@@ -1,0 +1,436 @@
+{
+  "corpus": {
+    "repo": "shrincsnet/bitcoin-dev",
+    "commit": "d8b78453361927175ce9c3c4465bd9294659f26a",
+    "path": "src/test/data/shrincs_vectors.json",
+    "git_blob": "29175c1f53f024838b0aced093c51f31e63813f2"
+  },
+  "counts": {
+    "accepted": 29,
+    "rejected": 12
+  },
+  "toolchain_versions": [
+    "rustc 1.88.0 (6b00bc388 2025-06-23)",
+    "cmake version 3.25.1",
+    "c++ (Debian 12.2.0-14+deb12u1) 12.2.0",
+    "Python 3.11.2"
+  ],
+  "build_image_id": "c9f34be147a4de1c6cc4ed68ec82b5be02bbb3ab0097296f1e2921a36e8ea58d",
+  "wallet_dependency_lock_sha256": "72458dcd0a0483e9b952c0c387f27736177891be672e000d413fade33f98000b",
+  "node_unit_test": {
+    "name": "shrincs_tests/reference_vectors",
+    "status": "passed"
+  },
+  "cases": [
+    {
+      "row": 1,
+      "inputs_sha256": "cc49ee9bfbf8d8c8bb4be836fef7e3d21001a49dcb324dce3ce4cc1c97d5d038",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 2,
+      "inputs_sha256": "22a4e0a1c92cff4e1f4fa6fd41dad4c810bd745be9341c5d797bb24b4c167365",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 3,
+      "inputs_sha256": "4b4c5b10b1b359d01b6aa73f187446285d22b291068fbbf11d0c5205d49405cc",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 4,
+      "inputs_sha256": "cd71906d4d633b242c35a8218e385b5de1e901b951a77054241d467de9d7bee8",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 5,
+      "inputs_sha256": "26420a0fdd6129476641da4e4c4a879c60dba2166cc07f6c5bfeb0c7fee10923",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 6,
+      "inputs_sha256": "7f2233c0472047dc5f5734272057e5d27185ffb5cb00f4fb77e56647529fba8b",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 7,
+      "inputs_sha256": "ed3327af5327af06e19493419d4d3abd4e6293604b6864f46b1ad27d16d65c13",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 8,
+      "inputs_sha256": "e0a24d3b2587418e5f1f93f8986275aa5754406f97a3f4a7817ee286f16db7e6",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 9,
+      "inputs_sha256": "eb5ef56ae55a3345a6d8912a7df98b00852af068d8356e850a3276274b666a11",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 10,
+      "inputs_sha256": "1811bf6030c6240b6c4af92991d4d7ed0fcac69709ed638dec329b5833c5fc85",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 11,
+      "inputs_sha256": "e643e1ca96757cbad9674b1cde2a8657e0e58f880bde3c65c85613a703538833",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 12,
+      "inputs_sha256": "267a8a9ddae8a8f3ca5d5ac46e7417373cf16d672a17ca73b9fe1277d165285c",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 13,
+      "inputs_sha256": "8e21475ad30626d732ce2a33d7e868ff7bd40848b4d0b6875b273d963260984c",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 14,
+      "inputs_sha256": "781789abcc8a1a145f22a9f8e4aa926d3564d81f651c66b060d050add4c978cb",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 15,
+      "inputs_sha256": "978ce1f511c9fdf332954227a0abe89699acc1403ec22743ec9d22e59b167e32",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 16,
+      "inputs_sha256": "4bc308789721c0bc412b08bf80bfc8428ef6a8fc1b9e3de798782ad9ffc85504",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 17,
+      "inputs_sha256": "eba2677034db13d6319477a9d32f0b041e4dcac264a21297fdf9eb1129645421",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 18,
+      "inputs_sha256": "22d6c8a887005b71b300ab1b1e80463423a08b8fd043cf96450c06d5ab560881",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 19,
+      "inputs_sha256": "3b8269f6f73dbcce9daab2cc9586ea0375c0f92f35cf8fadc41b66ea9ac94122",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 20,
+      "inputs_sha256": "3434077b6a2681cc6460e73a57b0fc7b351e2498abdd1f11f689c1a64835af63",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 21,
+      "inputs_sha256": "e7c9ceab26a928a79a20c1524c165a4fb8ee23b0933030b96e6c101cdb9f63c9",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 22,
+      "inputs_sha256": "346777725c696ebb62179ae3f7da7f8c67f635db0b030202043ab87bce6f6b0b",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 23,
+      "inputs_sha256": "03c97916ebfccdb953580c6cd89bcfa453cd5d0c441ef69aa117fa453940dce2",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 24,
+      "inputs_sha256": "3f53c1589ae5898b7a8fc3d9eb2eb3b6602ec5d8ce9e30e1207e0df219fa94bb",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 25,
+      "inputs_sha256": "ee64179660781afaf456850d46de35f6abb10770856e481bb3456b0e8d7ef9b0",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 26,
+      "inputs_sha256": "fc10b79bee758c802a249fa54343a26d3969ba7f02903142c884134cf96844cd",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 27,
+      "inputs_sha256": "b139221e226ae898b06a7c1c1ab0191c3f7b154ff07bd2692dd51e9b02cdd65e",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 28,
+      "inputs_sha256": "d44891c089f80a384351dc9c6e74369383f0739f5f8dcc9f9ef77267dd3cf5c1",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 29,
+      "inputs_sha256": "76658895ad0a52d9bce4d127f0179f3ff5fe6a3127b8b2375d545cfe0cde05ee",
+      "expected": "rejected",
+      "observed": {
+        "node": "rejected",
+        "r1_reference": "rejected",
+        "wallet": "rejected"
+      }
+    },
+    {
+      "row": 30,
+      "inputs_sha256": "ad96665a7d2b8db52b02bfc04e112c8422aba341d7d4eae389c7cb1891ef3641",
+      "expected": "rejected",
+      "observed": {
+        "node": "rejected",
+        "r1_reference": "rejected",
+        "wallet": "rejected"
+      }
+    },
+    {
+      "row": 31,
+      "inputs_sha256": "3c3132010744d8ed2ebca64439b6d2b0a1f35fcb24a8c4a4b9e02b2b0724e556",
+      "expected": "rejected",
+      "observed": {
+        "node": "rejected",
+        "r1_reference": "rejected",
+        "wallet": "rejected"
+      }
+    },
+    {
+      "row": 32,
+      "inputs_sha256": "c6a0b76dcb1a183d68ff570b3a22df802bd087c5511294408bfc43138c63be50",
+      "expected": "rejected",
+      "observed": {
+        "node": "rejected",
+        "r1_reference": "rejected",
+        "wallet": "rejected"
+      }
+    },
+    {
+      "row": 33,
+      "inputs_sha256": "b21d01b29618a410a32e0f3f1c44e0db185de25a5b3ee28a90dc1011b35e5a4e",
+      "expected": "rejected",
+      "observed": {
+        "node": "rejected",
+        "r1_reference": "rejected",
+        "wallet": "rejected"
+      }
+    },
+    {
+      "row": 34,
+      "inputs_sha256": "343c32833d32a65e690fdc24ccb42b12758a09d4dc6f051eeb0b18dc6106c55c",
+      "expected": "rejected",
+      "observed": {
+        "node": "rejected",
+        "r1_reference": "rejected",
+        "wallet": "rejected"
+      }
+    },
+    {
+      "row": 35,
+      "inputs_sha256": "638336a0ecb3aea52997fb755e265070588c2dba2aae68275c4a7e444d3df0bb",
+      "expected": "rejected",
+      "observed": {
+        "node": "rejected",
+        "r1_reference": "rejected",
+        "wallet": "rejected"
+      }
+    },
+    {
+      "row": 36,
+      "inputs_sha256": "86dd61bde5f5dcf48ea2f19f134d1c7d737672483294760c2860b2006270bebb",
+      "expected": "rejected",
+      "observed": {
+        "node": "rejected",
+        "r1_reference": "rejected",
+        "wallet": "rejected"
+      }
+    },
+    {
+      "row": 37,
+      "inputs_sha256": "9cce022a354fa2b103ea3b611bf5a8ccf7a8a00efdb2bbffa15fb38388184b45",
+      "expected": "accepted",
+      "observed": {
+        "node": "accepted",
+        "r1_reference": "accepted",
+        "wallet": "accepted"
+      }
+    },
+    {
+      "row": 38,
+      "inputs_sha256": "ab273f580b8558822f96a1fe001fe42ae1c314502bf5d4a7bf59d1799f5b4a06",
+      "expected": "rejected",
+      "observed": {
+        "node": "rejected",
+        "r1_reference": "rejected",
+        "wallet": "rejected"
+      }
+    },
+    {
+      "row": 39,
+      "inputs_sha256": "9c76bd777da24c1afa8942653facab3e25a8a6395ab7fd6ee462d63f696fa963",
+      "expected": "rejected",
+      "observed": {
+        "node": "rejected",
+        "r1_reference": "rejected",
+        "wallet": "rejected"
+      }
+    },
+    {
+      "row": 40,
+      "inputs_sha256": "c2ab724c1ac624eccc0a5cd1f1b419859d0e08b22146b69609f0a85db3102d85",
+      "expected": "rejected",
+      "observed": {
+        "node": "rejected",
+        "r1_reference": "rejected",
+        "wallet": "rejected"
+      }
+    },
+    {
+      "row": 41,
+      "inputs_sha256": "0adb62345f73e17d7803f789daf4bf3f480ccc9e2673845e8b6c0ebac850d862",
+      "expected": "rejected",
+      "observed": {
+        "node": "rejected",
+        "r1_reference": "rejected",
+        "wallet": "rejected"
+      }
+    }
+  ]
+}
