@@ -74,6 +74,12 @@ approval (`platform-approval-required`) and the rule that a PR author never appr
    outcome changes, and backfilled by the first settlement after the release. No daily cap and no pair cap apply.
    The event is **not** an accepted output for tiers (`ACCEPTED_EVENTS` is unchanged): object reviews count for T3
    as matched reviews, not for T2.
+   Clarification (issue 1146): "node on `main`" means `repo.nodes` (graph nodes, test-vector sets, adapters,
+   explainer modules). Graveyard records (`GRV-`: null results and failed refutations) are not nodes. Their object
+   reviews close the record's review task once `deliverables.object_reviews_required` reviews exist, and the record's
+   authors are paid `null_result_accepted` or `failed_refutation_accepted`, but those reviews are neither marked
+   matched for T3 (`markMatched` on import iterates nodes) nor paid `object-review-matched` (`matchedObjectReviews`
+   iterates nodes). Changing that is a policy decision (new settlement entries and a backfill), not a fix.
 3. **The open-PR limit no longer closes pull requests.** Over the author's cap `shrincs-gate` fails with
    `limit-open-prs` and a note that states the count and the limit; the PR stays open with the label
    `hygiene:open-pr-limit`. It passes when it is evaluated again with the author back under the cap: on any push or
