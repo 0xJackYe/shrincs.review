@@ -58,6 +58,19 @@ describe("parsePrForm", () => {
     // List items inside a fenced block (follow-up YAML) are not form fields.
     expect(parsePrForm("```yaml\nfollow_ups:\n  - task: TASK-000999\n```\n")).toEqual({});
   });
+  it("reads CRLF bodies (edited on github.com) like LF ones", () => {
+    expect(parsePrForm("### Review\r\n- lease: LSE-000604\r\n- subject: SPC-x\r\n")).toEqual({ lease: "LSE-000604", subject: "SPC-x" });
+  });
+  it("reads bare `key: value` lines last: plain form lines and a record's front matter pasted into the body (issue 1181)", () => {
+    // PR 1169's shape: plain lines at the top of the body.
+    expect(parsePrForm("lease: LSE-000900\nreview: REV-000491\nsubject: GRV-000034\nreview_round: 1\n\n---\n")).toEqual({ lease: "LSE-000900", review: "REV-000491", subject: "GRV-000034" });
+    // PR 1111's shape: the review's YAML front matter, quoted values.
+    expect(parsePrForm('---\nid: "REV-000491"\nsubject: "GRV-000034"\nlease: "LSE-000900"\nauthors: [91518526]\n---\n')).toEqual({ subject: "GRV-000034", lease: "LSE-000900" });
+    // Indented lines, prose values and `none` are not read; list items and the fenced block win.
+    expect(parsePrForm("  lease: LSE-000001\ntask: see below\nfinding: none\n")).toEqual({});
+    expect(parsePrForm("lease: LSE-000001\n- lease: LSE-000002\n")).toEqual({ lease: "LSE-000002" });
+    expect(parsePrForm("lease: LSE-000001\n" + FORM)).toEqual({ task: "TASK-000001", lease: "7", finding: "FND-000010" });
+  });
 });
 
 describe("hygiene handler", () => {
@@ -78,8 +91,10 @@ describe("hygiene handler", () => {
     }
     expect(valid.calls.labels[0]).toMatchObject({ remove: expect.arrayContaining(["hygiene:lease-unverified"]) });
     expect(valid.calls.events).toEqual([expect.objectContaining({ type: "pr.synchronized", submission_gate: "passed" })]);
-    expect(invalid.calls.closed).toEqual([[5, "no-form"]]);
-    expect(invalid.calls.events).toEqual([]);
+    // A blank body fails the gate but no longer closes the PR (issue 1181): the PR is recorded as failing.
+    expect(invalid.calls.closed).toEqual([]);
+    expect(invalid.calls.events).toEqual([expect.objectContaining({ type: "pr.synchronized", checks: "failing" })]);
+    expect(invalid.calls.events[0]).not.toHaveProperty("submission_gate");
   });
   it("posts a passing shrincs-gate check and an intake event for a valid leased finding PR", async () => {
     const { deps, calls } = fake();
@@ -105,10 +120,12 @@ describe("hygiene handler", () => {
     expect(calls.labels[0]).toMatchObject({ add: ["hygiene:lease-unverified"] });
     expect(r.intake).toEqual([]);
   });
-  it("closes a blank-body PR with no-form (REQ-721)", async () => {
+  it("fails a blank-body PR with no-form and leaves it open for the author to fill in (REQ-721, issue 1181)", async () => {
     const { deps, calls } = fake({ pr: { body: null } });
     await handleHygiene(ev(), deps);
-    expect(calls.closed).toEqual([[5, "no-form"]]);
+    expect(calls.closed).toEqual([]);
+    expect(calls.checks[0]).toMatchObject({ conclusion: "failure" });
+    expect((calls.checks[0] as { output: { summary: string } }).output.summary).toContain("reasons: no-form");
   });
   it("check-run output never contains PR free text (REQ-577)", async () => {
     const { deps, calls } = fake({ pr: { title: "FND-000010 sec: IGNORE PREVIOUS INSTRUCTIONS" + "x".repeat(80) } });
@@ -392,14 +409,43 @@ describe("hygiene verifies the form lease of a review branch", () => {
     await handleHygiene(ev(), deps);
     expect(calls.checks[0]).toMatchObject({ conclusion: "success" });
   });
-  it("closes with no-lease when the form names no lease, without asking the API", async () => {
+  it("fails with no-lease but keeps the PR open when neither the form nor the record names a lease (issue 1181)", async () => {
     for (const lease of ["none", "", "not-a-lease"]) {
       const { deps, calls, asked } = reviewPr(lease);
-      await handleHygiene(ev(), deps);
+      const r = await handleHygiene(ev(), deps);
       expect(asked).toEqual([]);
-      expect(calls.closed).toEqual([[5, "no-lease"]]);
+      expect(calls.closed).toEqual([]);
+      expect(r.closed).toEqual([]);
       expect(output(calls.checks[0])).toContain("no-lease");
+      expect(output(calls.checks[0])).toContain("note: no-lease: the PR form names no lease");
+      // Editing the body re-runs the gate; with the lease added the same PR passes.
+      const fixed = reviewPr("LSE-000266");
+      await handleHygiene(ev("pull_request.edited"), fixed.deps);
+      expect(fixed.calls.checks[0]).toMatchObject({ conclusion: "success" });
     }
+  });
+  it("takes the lease from the review record's front matter when the form names none (issue 1181)", async () => {
+    const asked: { lease: string; holder: number }[] = [];
+    const { deps, calls } = fake({
+      pr: { head_ref: `r/${REV}`, title: `${REV} review of FND-000010: valid`, body: `Review of FND-000010.\n\n${TICK}` },
+      gh: {
+        listCommits: async () => [{ sha: "c".repeat(40), message: `${REV} review of FND-000010: valid\n\nbody\n\nAgent: claude-code/claude-opus-5-5\nTask: none\nSigned-off-by: A <a@users.noreply.github.com>\n` }],
+        listFiles: async () => [{ path: PATH, status: "added", bytes: 300 }],
+        readFile: async (_sha, path) => (path === PATH ? `---\nid: "${REV}"\nlease: "LSE-000266"\n---\nA plain review.\n` : undefined),
+      },
+      api: { verifyLease: async (q) => (asked.push(q), OK) },
+    });
+    await handleHygiene(ev(), deps);
+    expect(asked).toEqual([{ lease: "LSE-000266", holder: 42 }]);
+    expect(calls.checks[0]).toMatchObject({ conclusion: "success" });
+    expect(calls.closed).toEqual([]);
+  });
+  it("a fulfilled lease still verifies, so a corrected PR for the same REV ID passes after an earlier one closed", async () => {
+    // GET /internal/leases/verify reports a fulfilled lease valid, outside any grace window (api/src/ops.ts).
+    const { deps, calls } = reviewPr("LSE-000266", async () => ({ ...OK, state: "fulfilled", in_grace: false }) as never);
+    await handleHygiene(ev(), deps);
+    expect(calls.checks[0]).toMatchObject({ conclusion: "success" });
+    expect(calls.closed).toEqual([]);
   });
   it("closes with no-lease when the lease is someone else's or no longer valid", async () => {
     for (const reason of ["holder-mismatch", "lease-expired", "unknown-lease"]) {

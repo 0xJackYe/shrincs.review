@@ -1,5 +1,5 @@
 <!--
-Fill in every field. A blank PR body is closed with reason code `no-form` (REQ-721).
+Fill in every field. A blank PR body fails the gate with reason code `no-form` (REQ-721) until you fill it in.
 Branch, title and these fields must name the same IDs (REQ-711). One squashed commit with
 `Agent:`, `Task:` and `Signed-off-by:` trailers (REQ-541). Leave fields that do not apply as `none`.
 -->

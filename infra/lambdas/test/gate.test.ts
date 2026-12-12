@@ -101,8 +101,12 @@ describe("shrincs-gate", () => {
     // T0 stays closed whatever the limit
     expect(evaluateGate(base({ author: { tier: "T0", open_prs: 0, maintainer: false, open_prs_limit: 20 } }), policy).close).toBe("tier-t0");
   });
-  it("closes blank bodies with no-form (REQ-721)", () => {
-    expect(evaluateGate(base({ pr: { ...base().pr, body: "  " } }), policy).close).toBe("no-form");
+  it("fails blank bodies with no-form but keeps the PR open for the author to fill in the form (REQ-721, issue 1181)", () => {
+    const d = evaluateGate(base({ pr: { ...base().pr, body: "  " } }), policy);
+    expect(d.conclusion).toBe("failure");
+    expect(d.reasons).toContain("no-form");
+    expect(d.close).toBeNull();
+    expect(d.notes.join("\n")).toContain("no-form: the pull request body is blank");
   });
   it("fails an approved platform PR with a blank body in the merge queue without closing it", () => {
     const group = base({
@@ -239,14 +243,24 @@ describe("shrincs-gate: review branches", () => {
     expect(d.issues).toEqual([]);
     expect(d.conclusion).toBe("success");
   });
-  it("closes a review PR with no verified lease (none in the form, someone else's, or one that did not reserve the REV ID)", () => {
-    const none = evaluateGate(review({ lease: { status: "none" } }), policy);
-    expect(none.close).toBe("no-lease");
-    expect(none.reasons).toEqual(expect.arrayContaining(["no-lease", "paths"]));
-    expect(none.issues).toContainEqual({ path: "files", rule: "paths.kind" });
+  it("closes a review PR whose named lease is not verified (someone else's, no longer valid, or not reserving the REV ID)", () => {
     const refused = evaluateGate(review({ lease: { status: "none", lease: "LSE-000266", task_kind: "finding-review" } }), policy);
     expect(refused.close).toBe("no-lease");
     expect(refused.reasons).toEqual(["no-lease"]);
+    const unknown = evaluateGate(review({ lease: { status: "none", lease: "LSE-000266" } }), policy);
+    expect(unknown.close).toBe("no-lease");
+    expect(unknown.issues).toContainEqual({ path: "files", rule: "paths.kind" });
+  });
+  it("fails, but keeps open, a review PR that names no lease: a form field the author can fix (issue 1181)", () => {
+    const d = evaluateGate(review({ form: { review: "REV-000031", subject: "FND-000010" }, lease: { status: "unnamed" } }), policy);
+    expect(d.conclusion).toBe("failure");
+    expect(d.reasons).toEqual(expect.arrayContaining(["no-lease", "paths"]));
+    expect(d.close).toBeNull();
+    expect(d.notes.join("\n")).toContain("no-lease: the PR form names no lease");
+    // Review and merge-group evaluations carry no note (nothing to tell the author there) and never close.
+    const group = evaluateGate(review({ event: "merge_group", lease: { status: "unnamed" } }), policy);
+    expect(group.close).toBeNull();
+    expect(group.notes).toEqual([]);
   });
   it("limits the path to the branch's REV ID and to the lease kind's rule", () => {
     const other = evaluateGate(review({ files: [{ path: "findings/FND-000010/reviews/REV-000032.md", status: "added", bytes: 900 }], contents: {} }), policy);

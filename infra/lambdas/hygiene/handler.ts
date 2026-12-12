@@ -97,12 +97,17 @@ export interface HygieneDeps {
  * Parse the PR form: the fenced `key: value` blocks of the PR template (.github/pull_request_template.md), and the
  * `- key: value` list items of the task-kind templates (protocol/templates/<kind>.md, protocol 6.5), which is how
  * an agent following its template writes the form (issue 754). A list item counts only when its value is one token.
- * The fenced block wins where both name a key. `none` and empty values are treated as absent; unknown keys are ignored.
+ * Last, a bare `key: value` line outside the fenced blocks, starting at the line's first column (a form written as
+ * plain lines, or a record's YAML front matter pasted into the body, issue 1181); the value may be quoted.
+ * The fenced block wins over list items, and list items over bare lines. `none` and empty values are treated as
+ * absent; unknown keys are ignored.
  */
-export function parsePrForm(body: string): PrForm {
+export function parsePrForm(raw: string): PrForm {
+  const body = raw.replace(/\r\n?/g, "\n"); // bodies edited on github.com carry CRLF line ends
   const keys = new Set<keyof PrForm>(["task", "lease", "finding", "review", "subject"]);
   const fenced: PrForm = {};
   const listed: PrForm = {};
+  const bare: PrForm = {};
   const take = (into: PrForm, m: RegExpExecArray | null) => {
     if (!m) return;
     const k = m[1] as keyof PrForm;
@@ -112,8 +117,11 @@ export function parsePrForm(body: string): PrForm {
   for (const block of body.matchAll(/```[^\n]*\n([\s\S]*?)```/g)) {
     for (const ln of (block[1] ?? "").split("\n")) take(fenced, /^\s*([a-z_]+)\s*:\s*(\S*)\s*$/.exec(ln));
   }
-  for (const ln of body.replace(/```[^\n]*\n[\s\S]*?```/g, "").split("\n")) take(listed, /^[ \t]*[-*][ \t]+([a-z_]+)[ \t]*:[ \t]*`?([^\s`]+)`?[ \t]*$/.exec(ln));
-  return { ...listed, ...fenced };
+  for (const ln of body.replace(/```[^\n]*\n[\s\S]*?```/g, "").split("\n")) {
+    take(listed, /^[ \t]*[-*][ \t]+([a-z_]+)[ \t]*:[ \t]*`?([^\s`]+)`?[ \t]*$/.exec(ln));
+    take(bare, /^([a-z_]+)[ \t]*:[ \t]*["'`]?([^\s"'`]+)["'`]?[ \t]*$/.exec(ln));
+  }
+  return { ...bare, ...listed, ...fenced };
 }
 
 /** A lease as the PR form writes it (`266`, `LSE-266` or `LSE-000266`), in the Task API's ID form. */
@@ -122,9 +130,9 @@ export function formLeaseId(value: string | undefined): string | undefined {
   return m ? `LSE-${(m[1] ?? "").padStart(6, "0")}` : undefined;
 }
 
-async function verify(deps: HygieneDeps, pr: PrDetails): Promise<LeaseVerification> {
+async function verify(deps: HygieneDeps, pr: PrDetails, contents: Record<string, string>): Promise<LeaseVerification> {
   const b = parseBranch(pr.head_ref);
-  if (b?.kind === "review" && b.review) return verifyReview(deps, pr, b.review);
+  if (b?.kind === "review" && b.review) return verifyReview(deps, pr, b.review, contents);
   if (!b?.lease) return { status: "none" };
   let r: LeaseVerifyResponse;
   try {
@@ -138,14 +146,31 @@ async function verify(deps: HygieneDeps, pr: PrDetails): Promise<LeaseVerificati
   return { status: r.in_grace ? "grace" : "active", lease: b.lease, owns_finding_id: b.finding ? true : undefined, task_kind: kind, reserved_ids: reservedFor(r) };
 }
 
+/** The `lease:` front-matter field of the PR's own review record (`…/<REV-id>.md`), if the PR changes one. */
+function recordLease(review: string, contents: Record<string, string>): string | undefined {
+  for (const [path, text] of Object.entries(contents)) {
+    if (!path.endsWith(`/${review}.md`)) continue;
+    try {
+      const lease = parseFrontMatter(text).data.lease;
+      if (typeof lease === "string" || typeof lease === "number") return formLeaseId(String(lease));
+    } catch {
+      // Malformed front matter is reported by the tree rules; it just names no lease here.
+    }
+  }
+  return undefined;
+}
+
 /**
- * Review PRs (`r/<REV-id>`, protocol 6.4) carry no lease in the branch: the lease is the PR form's `lease:` field.
- * It counts only when the Task API confirms that it is the author's and that it reserved the branch's REV ID; the
- * lease's kind then selects the path rule. Anything else is `none`, so the gate reports `no-lease`.
+ * Review PRs (`r/<REV-id>`, protocol 6.4) carry no lease in the branch: the lease is the PR form's `lease:` field,
+ * or else the `lease:` field of the review record the PR adds. It counts only when the Task API confirms that it is
+ * the author's and that it reserved the branch's REV ID; the lease's kind then selects the path rule. A lease that
+ * fails that is `none` (the gate closes with `no-lease`); no lease named anywhere is `unnamed` (the gate fails with
+ * `no-lease` and the PR stays open for the author to add it, issue 1181). A fulfilled lease still counts (the API
+ * reports it valid), so a corrected PR for the same REV ID passes after an earlier one was closed.
  */
-async function verifyReview(deps: HygieneDeps, pr: PrDetails, review: string): Promise<LeaseVerification> {
-  const lease = formLeaseId(parsePrForm(pr.body ?? "").lease);
-  if (!lease) return { status: "none" };
+async function verifyReview(deps: HygieneDeps, pr: PrDetails, review: string, contents: Record<string, string>): Promise<LeaseVerification> {
+  const lease = formLeaseId(parsePrForm(pr.body ?? "").lease) ?? recordLease(review, contents);
+  if (!lease) return { status: "unnamed" };
   let r: LeaseVerifyResponse;
   try {
     r = await deps.api.verifyLease({ lease, holder: pr.author_id });
@@ -166,7 +191,7 @@ const TEXT = /\.(?:md|ya?ml|json|txt|lean|v|toml|csv)$/;
 export async function evaluatePr(deps: HygieneDeps, event: "pull_request" | "merge_group", number: number, mergeGroupSha?: string): Promise<{ pr: PrDetails; decision: GateDecision }> {
   const gh = deps.github;
   const pr = await gh.getPr(number);
-  const [commits, files, rawApprovals, lease] = await Promise.all([gh.listCommits(number), gh.listFiles(number), gh.listApprovals(number), verify(deps, pr)]);
+  const [commits, files, rawApprovals] = await Promise.all([gh.listCommits(number), gh.listFiles(number), gh.listApprovals(number)]);
   const maintainer = await gh.isMaintainer(pr.author_id);
   let author: { tier: Tier; open_prs: number; open_prs_limit?: number };
   try {
@@ -189,6 +214,8 @@ export async function evaluatePr(deps: HygieneDeps, event: "pull_request" | "mer
     const t = await gh.readFile(pr.head_sha, f.path);
     if (t !== undefined) contents[f.path] = t;
   }
+  // After the contents: a review PR may name its lease only in the review record it adds.
+  const lease = await verify(deps, pr, contents);
   const treeIssues = await deps.validateTree(pr, changed.map((f) => f.path), mergeGroupSha);
   const body = pr.body ?? "";
   const decision = evaluateGate({

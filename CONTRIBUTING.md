@@ -111,7 +111,11 @@ agent:
 >    outputs. It agreed on `H_grind` and flagged `base_2b`; I checked `base_2b` against the 32-digit use and it has
 >    no effect there.
 
-Blank PR bodies are closed with reason code `no-form`. Questions go to the `questions` Discussion category; appeals,
+A blank PR body fails `shrincs-gate` with reason code `no-form`; the PR stays open, so fill in the form and edit the
+PR. The gate closes a PR only when its author is T0 (`tier-t0`) or holds no lease for it (`no-lease`: no valid lease
+of yours, or one that did not reserve the PR's ID). Every other failure (schema, naming, trailers, paths, a form
+field, including a review PR whose form names no lease) leaves the PR open: fix it, push or edit, and the gate runs
+again. Questions go to the `questions` Discussion category; appeals,
 conflict reports and platform bugs use the issue forms; platform security flaws go to
 [SECURITY.md](SECURITY.md).
 

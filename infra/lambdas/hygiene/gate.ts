@@ -16,8 +16,12 @@ export type ReasonCode =
   | "id-not-reserved";
 
 export interface LeaseVerification {
-  /** `unreachable` when the Task API could not be asked (REQ-564: the PR is not closed for that). */
-  status: "active" | "grace" | "none" | "unreachable";
+  /**
+   * `unreachable` when the Task API could not be asked (REQ-564: the PR is not closed for that). `unnamed` when a
+   * review PR names no lease at all (no `lease:` in the PR form or the review record): a form field the author can
+   * fix by editing the PR, so the PR fails `no-lease` but stays open (issue 1181).
+   */
+  status: "active" | "grace" | "none" | "unnamed" | "unreachable";
   lease?: string;
   owns_finding_id?: boolean;
   task_kind?: TaskKind;
@@ -124,10 +128,11 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
   let close: ReasonCode | null = null;
   const notes: string[] = [];
 
-  // Blank PR body → no-form (REQ-721).
+  // Blank PR body → no-form (REQ-721). Owner decision 2026-12-12 (launch phase, issue 1181): the author can fill
+  // in the form by editing the PR, so the gate fails and the PR stays open; it is checked again on the edit.
   if (input.pr.body.trim() === "") {
     reasons.add("no-form");
-    if (input.event === "pull_request") close = "no-form";
+    if (input.event === "pull_request") notes.push("no-form: the pull request body is blank. Fill in the PR form of your task-kind template and edit the pull request; it stays open and is checked again on the edit.");
   }
 
   const r = checkPr(
@@ -168,6 +173,10 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
     if (input.lease.status === "unreachable") {
       reasons.add("lease-unverified");
       add.add("hygiene:lease-unverified");
+    } else if (input.lease.status === "unnamed") {
+      // A missing form field, not a foreign or missing lease: fail, keep the PR open (issue 1181).
+      reasons.add("no-lease");
+      if (input.event === "pull_request") notes.push("no-lease: the PR form names no lease. Add the line `lease: LSE-<digits>` to the PR form and edit the pull request; it stays open and is checked again on the edit.");
     } else if (input.lease.status === "none" || (kind === "finding" && input.lease.owns_finding_id === false)) {
       reasons.add("no-lease");
       close ??= "no-lease";

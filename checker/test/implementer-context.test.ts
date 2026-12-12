@@ -35,6 +35,18 @@ describe("review.implementer-context", () => {
     expect(currentContext(refs, "2026-01-05").map((x) => x.id)).toEqual(["IMN-000003"]);
   });
 
+  it("a malformed implementer_context (a string) does not crash the rule; the schema reports it (issue 1181)", () => {
+    const index: ImplementerContextIndex = { [fid]: [{ id: "IMN-000001", at: `${day}T00:00:00.000Z`, superseded_by: null }] };
+    (r.data as unknown as Record<string, unknown>).implementer_context = "none present";
+    try {
+      expect(() => checkImplementerContext(repo)).not.toThrow();
+      expect(checkImplementerContext(repo, index).filter((i) => i.path === r.path).map((i) => i.message).join()).toContain("IMN-000001");
+      expect(validateRecord("review", r).some((i) => i.message.includes("implementer_context"))).toBe(true);
+    } finally {
+      delete r.data.implementer_context;
+    }
+  });
+
   it("schema: response must be agree | disagree | partly, with a note", () => {
     const data = { ...r.data, implementer_context: [{ id: "IMN-000001", response: "ignored" }] };
     const issues = validateRecord("review", { ...r, data });

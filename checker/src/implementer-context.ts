@@ -32,7 +32,9 @@ export function checkImplementerContext(repo: RepoContent, index?: ImplementerCo
   const out: Issue[] = [];
   for (const r of reviewsOf(repo)) {
     const d = r.data;
-    const listed = new Set((d.implementer_context ?? []).map((a) => a.id));
+    // A malformed field (e.g. a string) is the schema rule's to report; it must not crash validate (issue 1181).
+    const entries: unknown[] = Array.isArray(d.implementer_context) ? d.implementer_context : [];
+    const listed = new Set(entries.flatMap((a) => (a !== null && typeof a === "object" && typeof (a as { id?: unknown }).id === "string" ? [(a as { id: string }).id] : [])));
     if (!index) continue;
     const subject = String(d.subject ?? "").split("#")[0] as string;
     const known = new Set((index[subject] ?? []).map((x) => x.id));
