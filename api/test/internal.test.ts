@@ -1,7 +1,8 @@
 // /api/v1/queue, /internal/approvals/involvement, /internal/leases/reassignable, and pr.closed lease_release.
 import { describe, expect, it } from "vitest";
 import { allAudit } from "../src/audit.ts";
-import { AGENT, makeEnv, type TestEnv } from "./helpers.ts";
+import type { Policy } from "@shrincs/checker";
+import { AGENT, LEGACY_POLICY, POLICY, makeEnv, type TestEnv } from "./helpers.ts";
 
 async function contributor(env: TestEnv, id: number, login: string): Promise<string> {
   const t = await env.signIn(id, login);
@@ -67,13 +68,89 @@ describe("POST /internal/approvals/involvement", () => {
     expect(by.get(602)).toMatchObject({ tier: "T3", involved: false, reasons: [] });
     expect(by.get(603)).toMatchObject({ tier: "T3", involved: false, reasons: [] });
     expect(by.get(604)).toMatchObject({ involved: true, reasons: ["author"] });
-    expect(by.get(605)).toMatchObject({ tier: "T3", involved: true, reasons: ["reviewed-author-twice-in-30d"] });
+    // ADR 0032 decision 1: with the per-author cap off (launch policy) the ring reason is information only.
+    expect(by.get(605)).toMatchObject({ tier: "T3", involved: false, reasons: ["reviewed-author-twice-in-30d"] });
     expect(by.get(606)).toMatchObject({ involved: true, reasons: ["flagged-cluster"] });
     expect(by.get(999)).toMatchObject({ known: false, tier: "T0", involved: false });
     // Read-only: the same delivery may be retried.
     const again = await env.internal("/internal/approvals/involvement", { pr: 77, author: 601, approvers: [603] }, { delivery: "fixed-1" });
     const again2 = await env.internal("/internal/approvals/involvement", { pr: 77, author: 601, approvers: [603] }, { delivery: "fixed-1" });
     expect([again.status, again2.status]).toEqual([200, 200]);
+  });
+});
+
+describe("reviewed-author-twice-in-30d follows the per-author cap (ADR 0032)", () => {
+  const AUTHOR = 611, REVIEWER = 612;
+  /** A PR by AUTHOR; REVIEWER reviewed `subjects` distinct subjects by AUTHOR in the last 30 days (`daysAgo` days back). */
+  async function setup(policy: Policy | undefined, subjects: number, daysAgo = 0): Promise<TestEnv> {
+    const env = makeEnv(policy ? { policy } : {});
+    await contributor(env, AUTHOR, "ring-author");
+    await contributor(env, REVIEWER, "ring-reviewer");
+    const at = new Date(env.clock.now().getTime() - daysAgo * 86_400_000).toISOString();
+    for (let i = 0; i < subjects; i++) env.ctx.db.prepare("INSERT INTO review_history (reviewer, author, subject, at, source) VALUES (?, ?, ?, ?, 'test')").run(REVIEWER, AUTHOR, `FND-00020${i}`, at);
+    return env;
+  }
+  async function involvement(env: TestEnv, approvers = [REVIEWER]): Promise<Map<number, { involved: boolean; reasons: string[]; maintainer: boolean }>> {
+    const r = await env.internal("/internal/approvals/involvement", { pr: 88, author: AUTHOR, approvers });
+    expect(r.status).toBe(200);
+    return new Map(((await r.json()) as { approvers: { user_id: number; involved: boolean; reasons: string[]; maintainer: boolean }[] }).approvers.map((a) => [a.user_id, a]));
+  }
+  const withCap = (cap: number): Policy => {
+    const p = structuredClone(POLICY) as Policy & { quorum: Record<string, unknown> };
+    p.quorum.independence = { reviewed_author_per_30d: cap };
+    return p;
+  };
+
+  it("cap off (the launch policy): the reason is still reported and the approver is not involved", async () => {
+    expect((POLICY.quorum as unknown as { independence: { reviewed_author_per_30d: number } }).independence.reviewed_author_per_30d).toBe(0);
+    const env = await setup(undefined, 5);
+    expect((await involvement(env)).get(REVIEWER)).toMatchObject({ involved: false, reasons: ["reviewed-author-twice-in-30d"] });
+  });
+
+  it("cap off: a maintainer who reviewed another maintainer's work counts as uninvolved on that maintainer's PR", async () => {
+    const env = makeEnv();
+    const owner = env.ctx.governance.maintainers[0]!.id as number, other = 613;
+    env.ctx.governance.maintainers.push({ ...env.ctx.governance.maintainers[0]!, id: other, login: "maint-b" });
+    await env.signIn(owner, "maint-a");
+    await env.signIn(other, "maint-b");
+    const at = env.clock.now().toISOString();
+    for (const s of ["CON-a", "CON-b", "CON-c"]) env.ctx.db.prepare("INSERT INTO review_history (reviewer, author, subject, at, source) VALUES (?, ?, ?, ?, 'test')").run(other, owner, s, at);
+    const r = await env.internal("/internal/approvals/involvement", { pr: 89, author: owner, approvers: [owner, other] });
+    const by = new Map(((await r.json()) as { approvers: { user_id: number; involved: boolean; reasons: string[]; maintainer: boolean }[] }).approvers.map((a) => [a.user_id, a]));
+    expect(by.get(other)).toMatchObject({ maintainer: true, involved: false, reasons: ["reviewed-author-twice-in-30d"] });
+    expect(by.get(owner)).toMatchObject({ maintainer: true, involved: true, reasons: expect.arrayContaining(["author"]) }); // the author never counts
+  });
+
+  it("cap off: every other reason still makes the approver involved, alone or beside the ring reason", async () => {
+    const env = await setup(undefined, 2);
+    const at = env.clock.now().toISOString();
+    // Suspended.
+    env.ctx.db.prepare("UPDATE people SET suspended_reason = 'test' WHERE id = ?").run(REVIEWER);
+    expect((await involvement(env)).get(REVIEWER)).toMatchObject({ involved: true, reasons: expect.arrayContaining(["suspended", "reviewed-author-twice-in-30d"]) });
+    env.ctx.db.prepare("UPDATE people SET suspended_reason = NULL WHERE id = ?").run(REVIEWER);
+    // Flagged cluster with the author.
+    env.ctx.db.prepare("INSERT INTO controls (scope, value, reason, by, at) VALUES ('cluster:c9', ?, 'test', 'u1', ?)").run(JSON.stringify({ members: [AUTHOR, REVIEWER] }), at);
+    expect((await involvement(env)).get(REVIEWER)).toMatchObject({ involved: true, reasons: expect.arrayContaining(["flagged-cluster", "reviewed-author-twice-in-30d"]) });
+    env.ctx.db.prepare("DELETE FROM controls WHERE scope = 'cluster:c9'").run();
+    // Conflicts register (governance/conflicts.yaml, which also covers implementers of the subject, ADR 0025).
+    env.ctx.governance.conflicts.push({ id: REVIEWER, login: "ring-reviewer", reason: "test" } as never);
+    expect((await involvement(env)).get(REVIEWER)).toMatchObject({ involved: true, reasons: expect.arrayContaining(["conflicts-register"]) });
+    env.ctx.governance.conflicts.pop();
+    // Holder of a lease linked to the PR.
+    const lease = await claimUnsolicited(env, await contributor(env, REVIEWER, "ring-reviewer"));
+    await env.internal("/internal/events", { type: "pr.opened", pr: 88, author: AUTHOR, lease });
+    expect((await involvement(env)).get(REVIEWER)).toMatchObject({ involved: true, reasons: expect.arrayContaining(["lease-holder"]) });
+    // The author.
+    expect((await involvement(env, [AUTHOR])).get(AUTHOR)).toMatchObject({ involved: true, reasons: expect.arrayContaining(["author"]) });
+  });
+
+  it("cap on: an approver at or over the cap is involved; below it the reason is information", async () => {
+    expect((await involvement(await setup(LEGACY_POLICY, 2))).get(REVIEWER)).toMatchObject({ involved: true, reasons: ["reviewed-author-twice-in-30d"] });
+    expect((await involvement(await setup(withCap(3), 2))).get(REVIEWER)).toMatchObject({ involved: false, reasons: ["reviewed-author-twice-in-30d"] });
+    expect((await involvement(await setup(withCap(3), 3))).get(REVIEWER)).toMatchObject({ involved: true, reasons: ["reviewed-author-twice-in-30d"] });
+    // One subject is below the reporting threshold; reviews older than 30 days do not count.
+    expect((await involvement(await setup(LEGACY_POLICY, 1))).get(REVIEWER)).toMatchObject({ involved: false, reasons: [] });
+    expect((await involvement(await setup(LEGACY_POLICY, 4, 31))).get(REVIEWER)).toMatchObject({ involved: false, reasons: [] });
   });
 });
 

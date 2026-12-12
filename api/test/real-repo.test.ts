@@ -83,13 +83,13 @@ describe("task API on the real repo", () => {
       expect(all<{ role: string }>(env.ctx.db, "SELECT role FROM sessions WHERE person = ?", m.id)).toEqual([{ role: "maintainer" }]);
     }
     // A PR by one maintainer: all three are reported as maintainers (what the gate's platform approval needs) and
-    // only the author is involved as "author". Other involvement reasons depend on the review history in the repo
-    // (for example "reviewed-author-twice-in-30d"); they matter for tasks/, leads/ and baseline/ approvals only.
+    // only the author is involved as "author". "reviewed-author-twice-in-30d" depends on the review history in the
+    // repo and is information only while the per-author cap is off (ADR 0032), so the other two stay uninvolved.
     const inv = approverInvolvement(env.ctx, { pr: 9001, author: 6456095, approvers: [6456095, 3104223, 86306035], co_authors: [] });
     expect(inv.approvers.map((a) => [a.user_id, a.maintainer, a.reasons.includes("author")])).toEqual([
       [6456095, true, true], [3104223, true, false], [86306035, true, false],
     ]);
-    expect(inv.approvers[0]!.involved).toBe(true);
+    expect(inv.approvers.map((a) => a.involved)).toEqual([true, false, false]);
   });
 });
 

@@ -42,7 +42,9 @@ export interface ApproverInvolvement {
   known: boolean;
   tier: string;
   maintainer: boolean;
+  /** What the gate reads. `reviewed-author-twice-in-30d` alone does not set it while the per-author cap is off (ADR 0032, ADR 5014). */
   involved: boolean;
+  /** Every reason found, including ones that are information only. */
   reasons: string[];
 }
 

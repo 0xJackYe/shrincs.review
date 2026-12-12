@@ -50,9 +50,18 @@ const ints = (v: unknown, field: string, max: number, min = 0): number[] => {
   return [...new Set(v as number[])];
 };
 
+/** Reported for the record; whether it also makes the approver involved follows the per-author cap (see below). */
+export const RING_REASON = "reviewed-author-twice-in-30d";
+
 /**
  * For each approver: effective tier and whether they are involved in the PR (REQ-203 own/co-authored work, REQ-593
  * exclusions applied to the PR's authors). Unknown people are T0 and not involved (they cannot count anyway).
+ *
+ * `reviewed-author-twice-in-30d` follows the per-author cap `quorum.independence.reviewed_author_per_30d` (ADR 0032
+ * decision 1). While the cap is off (0) the reason is listed as information and does not make the approver involved:
+ * with a handful of maintainers who all review each other's work it would otherwise disqualify every one of them.
+ * With the cap on, an approver at or over it is involved, as a reviewer at the cap is refused the lease. Every other
+ * reason always makes the approver involved.
  */
 export function approverInvolvement(ctx: Ctx, body: Record<string, unknown>): ApproverInvolvementResult {
   const pr = body.pr;
@@ -68,9 +77,11 @@ export function approverInvolvement(ctx: Ctx, body: Record<string, unknown>): Ap
     "SELECT DISTINCT l.holder FROM leases l WHERE l.id IN (SELECT lease FROM submissions WHERE pr = ?) OR l.id = ?", pr as number, prRow?.lease ?? "").map((r) => r.holder));
   const since = iso(new Date(ctx.now().getTime() - 30 * DAY));
   const flagged = clusters(ctx);
+  const cap30 = Number((ctx.policy.quorum as { independence?: { reviewed_author_per_30d?: number } }).independence?.reviewed_author_per_30d ?? 0);
   const out = approvers.map((id): ApproverInvolvement => {
     const p = get<PersonRow>(ctx.db, "SELECT * FROM people WHERE id = ?", id);
     const reasons: string[] = [];
+    let ring = 0; // most distinct subjects by one of the PR's authors this approver reviewed in 30 days (2 or more)
     if (authors.includes(id)) reasons.push("author");
     if (holders.has(id)) reasons.push("lease-holder");
     if (p) {
@@ -79,14 +90,12 @@ export function approverInvolvement(ctx: Ctx, body: Record<string, unknown>): Ap
       for (const a of authors) {
         if (a === id) continue;
         const n = get<{ n: number }>(ctx.db, "SELECT COUNT(DISTINCT subject) AS n FROM review_history WHERE reviewer = ? AND author = ? AND at >= ?", id, a, since)?.n ?? 0;
-        if (n >= 2) {
-          reasons.push("reviewed-author-twice-in-30d");
-          break;
-        }
+        if (n >= 2) ring = Math.max(ring, n);
       }
+      if (ring > 0) reasons.push(RING_REASON);
       if (flagged.some((m) => m.includes(id) && authors.some((a) => a !== id && m.includes(a)))) reasons.push("flagged-cluster");
     }
-    return { user_id: id, known: !!p, tier: p ? effectiveTier(ctx, p) : "T0", maintainer: isMaintainer(ctx, id), involved: reasons.length > 0, reasons };
+    return { user_id: id, known: !!p, tier: p ? effectiveTier(ctx, p) : "T0", maintainer: isMaintainer(ctx, id), involved: reasons.some((r) => r !== RING_REASON) || (cap30 > 0 && ring >= cap30), reasons };
   });
   return { pr: pr as number, authors, approvers: out };
 }

@@ -18,9 +18,13 @@ returned to the queue. The sweeper closes stale PRs with `lease_release: "time-e
   request `{pr, author, approvers: [1..50 ids], co_authors?: [ids]}`; response
   `{pr, authors, approvers: [{user_id, known, tier, maintainer, involved, reasons[]}]}`. `tier` is the effective
   tier (badge holders and maintainers rank T3). Authors = `author` + `co_authors` + the PR author the API recorded.
-  An approver is involved when any reason applies: `author` (REQ-203), `lease-holder` (holds or held a lease linked
-  to the PR), (`shared-employer-or-funder` removed by ADR 0019), `conflicts-register` (REQ-204),
-  `reviewed-author-twice-in-30d` (one-way ring rule, REQ-593), `flagged-cluster` with an author, `suspended`.
+  An approver is involved when any of these reasons applies: `author` (REQ-203), `lease-holder` (holds or held a
+  lease linked to the PR), (`shared-employer-or-funder` removed by ADR 0019), `conflicts-register` (REQ-204, which
+  includes implementers, ADR 0025), `flagged-cluster` with an author, `suspended`.
+  `reviewed-author-twice-in-30d` (one-way ring rule, REQ-593) is always listed in `reasons`, but it follows the
+  per-author cap `quorum.independence.reviewed_author_per_30d` (ADR 0032 decision 1): while the cap is off (0) it is
+  information only and does not set `involved`; with the cap on it sets `involved` for an approver who reviewed at
+  least that many distinct subjects by one of the PR's authors in 30 days.
   Unknown people are `T0`, not involved (they can never count). The gate still decides what counts (2 uninvolved
   T3 or a maintainer); maintainer status is reported but does not clear involvement.
 - **`GET /internal/leases/reassignable?after=<lease id>&limit=1..500`** (HMAC over the empty body; default 100):
