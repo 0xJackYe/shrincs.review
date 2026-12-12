@@ -1,7 +1,8 @@
 # Next-task ordering (REQ-543). Applied in order; ties broken at random among the top candidates (REQ-592).
-version: dispatch-1
+version: dispatch-2
 order:
   - high-critical-review-slots
+  - directed-questions
   - other-review-slots
   - fewest-active-leases-per-slot
   - priority
@@ -12,4 +13,14 @@ review_debt:
   reviews_per_finding: 2
   applies_to_tiers: [T1, T2]
 newcomer_first_track: general
+# Directed questions (ADR 0037 amendment of 2026-12-12, owner direction; dispatch-2). While tiers.launch_open_tiers is
+# true, an open task of a directed_kinds kind with priority >= directed_priority_min ranks right after high/critical
+# finding reviews and before every other review, ordered among itself by fewest active leases per slot, then priority,
+# so the free slots of directed questions are offered first and spread across them. Review debt (REQ-546) does not
+# withhold such a task, at next-task or at claim. Directed: questions in tasks/ (lead-research, priority 66-90),
+# implementer focus and maintainer questions (rates.yaml implementer_focus.priority 60) and questions from
+# POST /api/v1/questions (questions.priority 50). Follow-up tasks (ADR 0033, priority 0) are not directed. With the
+# launch switch off, or without these keys, the ADR 4005 order and the debt rule apply unchanged.
+directed_priority_min: 50
+directed_kinds: [lead-research]
 seed_autospawn_when_general_slots_below: 20

@@ -1,4 +1,4 @@
-version: rates-8
+version: rates-9
 public_reads_per_minute: 120
 public_burst: 30
 contributor_mutations_per_minute: 30
@@ -38,7 +38,9 @@ follow_ups: { per_pr: 3, per_person_window: 200, window_days: 7, similarity: 0.8
 # ADR 0037 (launch-phase limits): auto_tasks_per_person_per_day 10 -> 25.
 # rates-7 (owner direction 2026-12-12): auto_task_slots 1 -> 6, so an implementer's question is worked by up to six
 # people in parallel, each lease producing its own deliverable and its own follow-ups.
-implementer_focus: { auto_task: true, auto_tasks_per_person_per_day: 25, auto_task_slots: 6, priority: 10 }
+# rates-9 (owner direction 2026-12-12): priority 10 -> 60, at or above dispatch.directed_priority_min, so next-task offers
+# its slots before ordinary reviews while launch_open_tiers is on (ADR 0037 amendment, directed questions).
+implementer_focus: { auto_task: true, auto_tasks_per_person_per_day: 25, auto_task_slots: 6, priority: 60 }
 # Read-only MCP server at POST /api/v1/mcp (ADR 0029). Each call also takes a token from the public-read bucket above.
 mcp_calls_per_minute_per_address: 60
 mcp_burst: 20
@@ -50,4 +52,6 @@ mcp_body_limit_bytes: 131072
 # from it is accepted (ADR 0033). priority sits below implementer_focus; a maintainer's question takes
 # implementer_focus.priority. Near-duplicates are refused by the follow_ups similarity rule above. auto_task_slots 6
 # (owner direction 2026-12-12): a directed question is worked by several people in parallel, not by one lease.
-questions: { auto_task: true, auto_tasks_per_person_per_day: 25, auto_task_slots: 6, priority: 5 }
+# rates-9 (owner direction 2026-12-12): priority 5 -> 50 (a maintainer's question 60), at dispatch.directed_priority_min,
+# so next-task offers its slots before ordinary reviews while launch_open_tiers is on (ADR 0037 amendment).
+questions: { auto_task: true, auto_tasks_per_person_per_day: 25, auto_task_slots: 6, priority: 50 }

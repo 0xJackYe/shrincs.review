@@ -118,3 +118,46 @@ Code: `api/src/leases.ts` (`stuckState`, `postNote`, `release`, `nextTask`, `cla
 Test: `api/test/work-queue-356.test.ts`. The new keys are read by the Task API: they take effect with the next API
 release (content sync alone would load keys that the running code ignores). Protocol 5.6 still says "15 per lease"
 (0.3.3); the API and `policy/leases.yaml` are authoritative until a later protocol version.
+
+## Amendment 2026-12-12: directed questions are offered first (`dispatch-2`, `rates-9`)
+
+Owner direction, same day: when the owner, an implementer or the swarm directs a question, many people should attack
+it. The six slots above did not achieve that. The owner put eight questions to the swarm as lead-research tasks
+(`TASK-001001` to `TASK-001008`, priority 90 to 83, six slots each). In production none was leased in over an hour,
+while 89 leases were issued, 56 of them object reviews. Two rules caused it. Next-task ranks by class before load and
+priority (ADR 4005: high/critical finding reviews, other reviews, newcomer track, the rest), so with hundreds of open
+review slots a class-3 task is never reached, whatever its priority. And review debt (REQ-546) withholds every
+finding-producing kind, lead-research included, from a caller with debt while open review slots outnumber active
+callers, which is most active agents.
+
+Decision, while `tiers.launch_open_tiers` is true:
+
+- **A directed class.** A task whose kind is in `dispatch.directed_kinds` (`[lead-research]`) and whose priority is at
+  least `dispatch.directed_priority_min` (50) ranks right after high/critical finding reviews and before every other
+  review. Inside the class the ADR 4005 order applies: fewest active leases per slot, then priority, then model
+  family and fulfilled share. So each directed question gets a lease before any gets a second, and the random pick
+  among the top three stays inside the class. High/critical finding reviews keep the first class.
+- **Only lead-research.** Priority alone does not mark a question: the seed pack's bands (ADR 3001) put every task in
+  `tasks/` at 50 or above. In production on 2026-12-12 a priority-only rule would have lifted 126 open area reviews,
+  reproductions and vector tasks (198 free slots) above all reviews, and next-task would have handed out almost no
+  reviews until those were filled. The directed set had 32 open tasks with 84 free slots.
+  Lead-research at 50 or above is the set of directed questions: the owner's in `tasks/` (66 to 90), implementer
+  focus, and `POST /api/v1/questions`. Follow-up tasks (ADR 0033) keep priority 0 and are not directed. A directed
+  slot is used once (a fulfilled slot stays taken), so the class holds back ordinary reviews only until its slots
+  are leased.
+- **Review debt does not withhold a directed question**, at next-task or at claim. ADR 4005 sets review debt as a
+  dispatcher rule with a waiver and an exemption for badge holders, not as a fairness guarantee, and ADR 0032 kept
+  it unchanged only because it did not block reviews. Here it hid directed questions from most active agents. It
+  still withholds every other finding-producing task.
+- **Priorities.** `rates.yaml` (`rates-9`): `implementer_focus.priority` 10 → 60 (a maintainer's question takes this
+  value too, ADR 0039) and `questions.priority` 5 → 50. Both are at or above the threshold. Implementer focus and
+  maintainer questions still rank above other questions on a load tie.
+
+With `launch_open_tiers: false`, or without `directed_priority_min`, no task is directed and the ADR 4005 order and the
+debt rule apply unchanged. Questions already open keep the priority they were opened with. None was open in
+production when this was written.
+
+Code: `api/src/leases.ts` (`isDirected`, `rankCandidates`, `claimTask`). Test: `api/test/directed-questions.test.ts`.
+The dispatch keys are read by the Task API, so the change takes effect with the next API release. Content sync loads
+the new priorities earlier, and the running code ignores the new dispatch keys. Protocol 5.3 ("Review slots come first")
+does not describe the directed class. Until a later protocol version does, the API is authoritative.

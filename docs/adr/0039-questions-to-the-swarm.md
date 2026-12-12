@@ -62,3 +62,9 @@ the Implementer roster.
   the protocol should wait until the next protocol version lists it. The proposed sentences are in the pull request.
 - **Release.** The route, the schema migration and the snapshot field take effect with the next API release; the
   `questions` policy block is read from main by content sync (ADR 0031) but does nothing until that release.
+
+## Amendment 2026-12-12: priorities raised for dispatch
+
+`questions.priority` 5 → 50 and `implementer_focus.priority` 10 → 60 (`rates-9`; a maintainer's question takes the
+latter). While `launch_open_tiers` is on, next-task offers these questions' slots before ordinary reviews and review
+debt does not withhold them (ADR 0037 amendment "directed questions are offered first", `dispatch-2`).

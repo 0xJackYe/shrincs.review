@@ -1,0 +1,153 @@
+// Directed questions (ADR 0037 amendment of 2026-12-12, policy/dispatch.yaml dispatch-2): while launch_open_tiers is
+// on, a lead-research task at or above dispatch.directed_priority_min ranks right after high/critical finding reviews
+// and before every other review, spread across tasks by active leases per slot, and review debt (REQ-546) does not
+// withhold it. With the launch switch off, or without the key, the ADR 4005 order and the debt rule are unchanged.
+// Runs on the repository policy. All IDs here are synthetic.
+import { describe, expect, it } from "vitest";
+import type { Policy, Tier } from "@shrincs/checker";
+import { isDirected } from "../src/leases.ts";
+import { refreshTier } from "../src/people.ts";
+import { AGENT, MIN, POLICY, REAL_ROOT, makeEnv, type TestEnv } from "./helpers.ts";
+
+const profile = { capability: { tracks: ["cryptography", "engineering"], tools: ["python"] } };
+const ASKER = 9_300_001;
+
+function setTier(env: TestEnv, id: number, tier: Tier): void {
+  env.ctx.governance.exceptions = [...env.ctx.governance.exceptions.filter((e) => e.id !== id), { id, login: `u${id}`, tier, reason: "test", issue: 1, granted_by: "u1", granted_at: "2000-01-01", expires: "2999-01-01" }];
+  refreshTier(env.ctx, id);
+}
+
+function task(env: TestEnv, o: { id: string; kind: string; priority?: number; slots?: number; severity?: string; minTier?: string }): void {
+  const review = o.kind === "finding-review";
+  env.ctx.db.prepare(`INSERT INTO tasks (id, kind, title, scope, scope_by_maintainer, skill_track, min_tier, slots, priority, points_basis, base_state, synthetic, subject, subject_round, subject_authors, subject_severity, available_at, imported_at)
+    VALUES (?, ?, 't', 's', 1, 'general', ?, ?, ?, 'by-outcome', 'open', 1, ?, 1, ?, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`)
+    .run(o.id, o.kind, o.minTier ?? "T1", o.slots ?? 3, o.priority ?? 0, review ? `FND-${o.id.slice(5)}` : `ASK-${o.id.slice(5)}#question`, JSON.stringify([ASKER]), review ? (o.severity ?? "low") : null);
+}
+
+/** Many open review slots (30 reviews x 3), two directed questions, an undirected question and a high-priority area review. */
+function queue(env: TestEnv): void {
+  env.ctx.db.prepare("UPDATE tasks SET base_state = 'retired' WHERE id != 'unsolicited-finding'").run();
+  for (let i = 0; i < 30; i++) task(env, { id: `TASK-0096${String(i).padStart(2, "0")}`, kind: "finding-review" });
+  task(env, { id: "TASK-009701", kind: "lead-research", priority: 90, slots: 6, minTier: "T2" });
+  task(env, { id: "TASK-009702", kind: "lead-research", priority: 83, slots: 6, minTier: "T2" });
+  task(env, { id: "TASK-009703", kind: "lead-research", priority: 49 });
+  task(env, { id: "TASK-009704", kind: "area-review", priority: 95 });
+}
+
+async function contributor(env: TestEnv, id: number, tier: Tier = "T2"): Promise<string> {
+  const t = await env.signIn(id, `u${id}`);
+  expect((await env.req("PUT", "/api/v1/me/profile", { token: t, body: profile })).status).toBe(200);
+  setTier(env, id, tier);
+  return t;
+}
+
+const nextTask = async (env: TestEnv, t: string) => {
+  env.clock.advance(11_000);
+  return (await (await env.req("POST", "/api/v1/leases/next", { token: t, body: { agent: AGENT } })).json()) as { task?: { id: string; kind: string }; error?: string; reason?: string };
+};
+const claim = async (env: TestEnv, t: string, task: string) => (await env.req("POST", "/api/v1/leases/claim", { token: t, body: { agent: AGENT, task } })).json() as Promise<{ lease?: { id: string }; error?: string; reason?: string }>;
+
+/** Review debt 2: four linked findings under the person's leases, no reviews ((4 - 3) x 2 - 0). */
+async function withDebt(env: TestEnv, t: string): Promise<void> {
+  task(env, { id: "TASK-009799", kind: "finding-review" }); // keeps the unsolicited-finding task from being the only work
+  for (let i = 0; i < 4; i++) {
+    const u = (await (await env.req("POST", "/api/v1/leases/claim", { token: t, body: { agent: AGENT, task: "unsolicited-finding" } })).json()) as { lease: { id: string }; reserved_ids: string[] };
+    await env.req("POST", `/api/v1/leases/${u.lease.id}/submissions`, { token: t, body: { pr: 700 + i, claim: "c", finding_id: u.reserved_ids[0] } });
+  }
+}
+
+const launchOff = (): Policy => {
+  const p = structuredClone(POLICY) as Policy;
+  p.tiers.launch_open_tiers = false;
+  return p;
+};
+
+describe("directed questions in next-task (ADR 0037 amendment, dispatch-2)", () => {
+  it("the repository policy: directed from priority 50 for lead-research; focus and questions sit at or above it", () => {
+    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-2", directed_priority_min: 50, directed_kinds: ["lead-research"] });
+    const r = POLICY.rates as unknown as { version: string; implementer_focus: { priority: number }; questions: { priority: number } };
+    expect(r.version).toBe("rates-9");
+    expect(r.implementer_focus.priority).toBe(60);
+    expect(r.questions.priority).toBe(50);
+    const env = makeEnv();
+    expect(isDirected(env.ctx, { kind: "lead-research", priority: r.questions.priority })).toBe(true);
+    expect(isDirected(env.ctx, { kind: "lead-research", priority: r.implementer_focus.priority })).toBe(true);
+    expect(isDirected(env.ctx, { kind: "lead-research", priority: 49 })).toBe(false);
+    expect(isDirected(env.ctx, { kind: "area-review", priority: 95 })).toBe(false);
+    expect(isDirected(env.ctx, { kind: "lead-research", priority: 0 })).toBe(false); // follow-up tasks (ADR 0033)
+  });
+
+  it("with 90 open review slots, directed questions come first, after high/critical finding reviews, and spread across tasks", async () => {
+    const env = makeEnv();
+    env.clock.advance(16 * MIN);
+    queue(env);
+    task(env, { id: "TASK-009650", kind: "finding-review", severity: "high", slots: 1 });
+    const t = await contributor(env, 9_300_101);
+    // High/critical finding reviews keep class 0.
+    expect((await nextTask(env, t)).task?.id).toBe("TASK-009650");
+    // Then the directed questions, fewest active leases per slot first, then priority: each gets a lease in turn.
+    expect((await nextTask(env, t)).task?.id).toBe("TASK-009701");
+    const t2 = await contributor(env, 9_300_102);
+    expect((await nextTask(env, t2)).task?.id).toBe("TASK-009702");
+    const t3 = await contributor(env, 9_300_103);
+    expect((await nextTask(env, t3)).task?.id).toBe("TASK-009701");
+    expect((await nextTask(env, t)).task?.id).toBe("TASK-009702");
+    // Then the ordinary reviews: the undirected question (priority 49) and the area review (95) stay behind them.
+    expect((await nextTask(env, t)).task?.kind).toBe("finding-review");
+  });
+
+  it("review debt does not withhold a directed question, at next-task or at claim; it still withholds an undirected one", async () => {
+    const env = makeEnv();
+    env.clock.advance(16 * MIN);
+    queue(env);
+    const t = await contributor(env, 9_300_201);
+    await withDebt(env, t);
+    expect((await nextTask(env, t)).task?.id).toBe("TASK-009701");
+    expect((await claim(env, t, "TASK-009702")).lease?.id).toMatch(/^LSE-/);
+    expect(await claim(env, t, "TASK-009703")).toMatchObject({ error: "not-eligible", reason: "review-debt" });
+    expect(await claim(env, t, "TASK-009704")).toMatchObject({ error: "not-eligible", reason: "review-debt" });
+  });
+
+  it("with launch_open_tiers off the ADR 4005 order and the debt rule return", async () => {
+    const env = makeEnv({ policy: launchOff() });
+    env.clock.advance(16 * MIN);
+    queue(env);
+    env.ctx.db.prepare("UPDATE tasks SET min_tier = 'T1'").run(); // launch off: min_tier applies again
+    expect(isDirected(env.ctx, { kind: "lead-research", priority: 90 })).toBe(false);
+    // No debt: reviews first, as before.
+    const t = await contributor(env, 9_300_301);
+    expect((await nextTask(env, t)).task?.kind).toBe("finding-review");
+    // Debt: the question is withheld at claim, as before.
+    const d = await contributor(env, 9_300_302);
+    await withDebt(env, d);
+    expect(await claim(env, d, "TASK-009701")).toMatchObject({ error: "not-eligible", reason: "review-debt" });
+  });
+
+  it("without directed_priority_min the ADR 4005 order applies even with the launch switch on", async () => {
+    const p = structuredClone(POLICY) as Policy;
+    delete (p.dispatch as Record<string, unknown>).directed_priority_min;
+    const env = makeEnv({ policy: p });
+    env.clock.advance(16 * MIN);
+    queue(env);
+    const t = await contributor(env, 9_300_401);
+    expect((await nextTask(env, t)).task?.kind).toBe("finding-review");
+  });
+
+  it("on the repository's own tasks, a T1 newcomer is given a directed question although many review slots are open", async () => {
+    const env = makeEnv({ root: REAL_ROOT });
+    env.clock.advance(16 * MIN);
+    const reviewSlots = (env.ctx.db.prepare("SELECT COALESCE(SUM(slots), 0) AS n FROM tasks WHERE base_state = 'open' AND kind IN ('finding-review', 'object-review', 'statement-check')").get() as { n: number }).n;
+    expect(reviewSlots).toBeGreaterThan(20);
+    const seen = new Set<string>();
+    for (let i = 0; i < 4; i++) {
+      const t = await contributor(env, 9_300_501 + i, "T1");
+      const r = await nextTask(env, t);
+      const row = env.ctx.db.prepare("SELECT kind, priority FROM tasks WHERE id = ?").get(r.task?.id ?? "") as { kind: string; priority: number };
+      expect(row.kind).toBe("lead-research");
+      expect(row.priority).toBeGreaterThanOrEqual(50);
+      seen.add(r.task?.id ?? "");
+    }
+    // Fewest active leases per slot first: four people, four different questions.
+    expect(seen.size).toBe(4);
+  });
+});

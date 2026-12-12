@@ -388,6 +388,21 @@ function reviewDebtWithholds(ctx: Ctx, p: PersonRow, openReviewSlots: () => numb
   return openReviewSlots() >= activeCallers;
 }
 
+/**
+ * A directed question (ADR 0037 amendment of 2026-12-12, `dispatch-2`): while the launch switch `launch_open_tiers`
+ * is on, a task of a `dispatch.directed_kinds` kind (any kind when the key is absent) whose priority is at least
+ * `dispatch.directed_priority_min`. Next-task offers its free slots before ordinary reviews (only high/critical
+ * finding reviews come first), and review debt (REQ-546) does not withhold it. Without the key, or with the launch
+ * switch off, no task is directed and the ADR 4005 order applies unchanged.
+ */
+export function isDirected(ctx: Ctx, t: Pick<TaskRow, "kind" | "priority">): boolean {
+  if (ctx.policy.tiers.launch_open_tiers !== true) return false;
+  const min = ctx.policy.dispatch.directed_priority_min;
+  if (typeof min !== "number" || t.priority < min) return false;
+  const kinds = ctx.policy.dispatch.directed_kinds;
+  return !Array.isArray(kinds) || kinds.includes(t.kind);
+}
+
 /** Open, unpaused tasks the dispatcher can hand out now (the standing unsolicited-finding task is claimed by name). */
 function dispatchableTasks(ctx: Ctx): TaskRow[] {
   return all<TaskRow>(ctx.db, "SELECT * FROM tasks WHERE base_state = 'open' AND available_at <= ? AND id != ?", iso(ctx.now()), UNSOLICITED)
@@ -433,15 +448,16 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[])
       continue;
     }
     const highReview = review && t.kind === "finding-review" && (SEV_RANK[t.subject_severity ?? ""] ?? 0) >= 3;
-    const cls = highReview ? 0 : review ? 1 : newcomer && t.skill_track === newcomerTrack ? 2 : 3;
+    // Classes: 0 high/critical finding review, 1 directed question, 2 other review, 3 newcomer track, 4 the rest.
+    const cls = highReview ? 0 : isDirected(ctx, t) ? 1 : review ? 2 : newcomer && t.skill_track === newcomerTrack ? 3 : 4;
     const onTask = all<{ agent: string }>(ctx.db, "SELECT agent FROM leases WHERE task = ? AND state IN ('active','fulfilled')", t.id).map((r) => parseJson<AgentDeclaration>(r.agent, { model: "" } as AgentDeclaration));
     eligible.push({ t, cls, ratio: t.slots ? counts.active / t.slots : 0, priority: t.priority, sameFamily: familyClash(fams, onTask), done: t.slots ? counts.fulfilled / t.slots : 0 });
   }
   // Review debt (REQ-546): finding-producing kinds blocked until debt is paid, unless waived. The eligible review
-  // candidates are exactly the set `openReviewSlotsFor` counts for a claim.
+  // candidates are exactly the set `openReviewSlotsFor` counts for a claim. Directed questions are never withheld.
   if (reviewDebtWithholds(ctx, p, () => eligible.filter((c) => isReviewKind(ctx, c.t.kind)).reduce((s, c) => s + freeSlots(ctx, c.t).length, 0))) {
     const before = eligible.length;
-    eligible = eligible.filter((c) => !isFindingKind(ctx, c.t.kind));
+    eligible = eligible.filter((c) => !isFindingKind(ctx, c.t.kind) || isDirected(ctx, c.t));
     if (before !== eligible.length) reasons.set("review-debt", before - eligible.length);
   }
   eligible.sort((a, b) => a.cls - b.cls || a.ratio - b.ratio || b.priority - a.priority || a.sameFamily - b.sameFamily || b.done - a.done || a.t.id.localeCompare(b.t.id));
@@ -514,7 +530,7 @@ export function claimTask(ctx: Ctx, person: number, body: Record<string, unknown
   const prob = probation(ctx, p).on;
   const e = eligibleFor(ctx, p, t, cap, { probation: prob, conflicted });
   if (!e.ok) throw new ApiError("not-eligible", e.reason);
-  if (isFindingKind(ctx, t.kind) && reviewDebtWithholds(ctx, p, () => openReviewSlotsFor(ctx, p, cap, prob))) {
+  if (isFindingKind(ctx, t.kind) && !isDirected(ctx, t) && reviewDebtWithholds(ctx, p, () => openReviewSlotsFor(ctx, p, cap, prob))) {
     throw new ApiError("not-eligible", "review-debt");
   }
   const st = liveState(ctx, t);

@@ -63,11 +63,13 @@ describe("POST /api/v1/questions (ADR 0039)", () => {
   });
 
   it("the repository policy opens six slots per question, so several people work it in parallel", async () => {
-    expect((POLICY.rates as any).questions).toEqual({ auto_task: true, auto_tasks_per_person_per_day: 25, auto_task_slots: 6, priority: 5 });
+    // rates-9: priority 50, at dispatch.directed_priority_min, so next-task offers the slots before ordinary reviews.
+    expect((POLICY.rates as any).questions).toEqual({ auto_task: true, auto_tasks_per_person_per_day: 25, auto_task_slots: 6, priority: 50 });
+    expect((POLICY.rates as any).questions.priority).toBeGreaterThanOrEqual((POLICY.dispatch as any).directed_priority_min);
     const env = makeEnv();
     const t = await env.signIn(ASKER, "asker");
     const r = await j(await ask(env, t, Q));
-    expect(taskRow(env.ctx, r.task)).toMatchObject({ slots: 6, priority: 5, base_state: "open" });
+    expect(taskRow(env.ctx, r.task)).toMatchObject({ slots: 6, priority: 50, base_state: "open" });
   });
 
   it("T0 is refused; an eligibility exception and a maintainer are allowed, the maintainer at implementer priority", async () => {
