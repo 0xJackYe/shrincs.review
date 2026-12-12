@@ -14,25 +14,42 @@ import { FOCUS_SUFFIX, QUESTION_OP, QUESTION_SUFFIX, restoreAskTask, restoreSeco
 import { questionViews } from "./questions.ts";
 import { canonical, iso, parseIdNumber, parseJson, sha256 } from "./util.ts";
 
-/**
- * A protocol version's text, hash and minisign signature. The signature is returned only when it verifies against
- * these exact bytes with the configured key (so a signature left over from an earlier text is never served as this
- * version's). The current version also accepts its per-release copy `versions/protocol-v<v>.txt.minisig`.
- */
 const keyring = (ctx: Ctx) => effectiveKeyring(ctx.config.minisignKeys ?? [], ctx.config.minisignPubkey);
 const verifies = (ctx: Ctx, bytes: Buffer, sig: string) => minisignVerifyKeyring(bytes, sig, keyring(ctx), protocolDate(bytes.toString("utf8")));
 
+/** The `Version: X.Y.Z` header of a protocol text, or null. */
+export function protocolTextVersion(text: string): string | null {
+  return /^Version:\s*(\d+\.\d+\.\d+)\s*$/m.exec(text.split("\n").slice(0, 12).join("\n"))?.[1] ?? null;
+}
+
+/**
+ * A protocol version's text, hash and minisign signature. The signature is returned only when it verifies against
+ * these exact bytes with the configured key (so a signature left over from an earlier text is never served as this
+ * version's). A signature may sit beside the file or in the per-release copy `versions/protocol-v<v>.txt.minisig`.
+ *
+ * The version is the one the served text names in its header, never only the configured one: content sync (ADR 0031)
+ * moves `protocol/protocol.txt` to a new release while `config.protocolVersion` keeps its boot value until the API
+ * restarts, so labelling the current file with the configured version served one release's text and digest under the
+ * other's name (issues 855, 908). A named version is served from its own copy in `protocol/versions/`, and from
+ * `protocol/protocol.txt` only when that file's header names it. A text without a parsable header falls back to the
+ * configured version.
+ */
 export function protocolInfo(ctx: Ctx, version: string): { version: string; text: string; sha256: string; minisign_signature: string | null; minisign_key_id: string | null; url: string } | null {
-  const current = version === "latest" || version === ctx.config.protocolVersion;
   if (!/^[0-9A-Za-z.-]+$/.test(version)) return null;
-  const v = current ? ctx.config.protocolVersion : version;
-  const candidates = current ? ["protocol/protocol.txt"] : [`protocol/versions/protocol-v${version}.txt`, `protocol/versions/${version}/protocol.txt`];
+  const latest = version === "latest";
+  const candidates = latest ? ["protocol/protocol.txt"] : [`protocol/versions/protocol-v${version}.txt`, `protocol/versions/${version}/protocol.txt`, "protocol/protocol.txt"];
   for (const rel of candidates) {
     const abs = join(ctx.repoRoot, rel);
     if (!existsSync(abs)) continue;
     const bytes = readFileSync(abs);
     const text = bytes.toString("utf8");
-    const sigPaths = [`${abs}.minisig`, ...(current ? [join(ctx.repoRoot, "protocol", "versions", `protocol-v${v}.txt.minisig`)] : [])];
+    const named = protocolTextVersion(text);
+    const isCurrentFile = rel === "protocol/protocol.txt";
+    const v = latest ? (named ?? ctx.config.protocolVersion) : version;
+    // Never serve another release's text under this version's name.
+    if (named !== null && named !== v) continue;
+    if (named === null && isCurrentFile && v !== ctx.config.protocolVersion) continue;
+    const sigPaths = [...new Set([`${abs}.minisig`, join(ctx.repoRoot, "protocol", "versions", `protocol-v${v}.txt.minisig`)])];
     const checked = sigPaths.filter((f) => existsSync(f)).map((f) => readFileSync(f, "utf8")).map((s) => ({ s, r: verifies(ctx, bytes, s) })).find((x) => x.r.ok) ?? null;
     return { version: v, text, sha256: sha256(text), minisign_signature: checked?.s ?? null, minisign_key_id: checked?.r.signedBy ?? null, url: `https://github.com/${ctx.config.contentRepo}/blob/protocol-v${v}/protocol/protocol.txt` };
   }
@@ -64,7 +81,7 @@ export function statusObject(ctx: Ctx): ApiSnapshot["status"] {
     ],
     mode: m,
     pauses: pauses(ctx),
-    protocol: { version: ctx.config.protocolVersion, sha256: proto?.sha256 ?? "", minisign_pubkey: ctx.config.minisignPubkey, url: proto?.url ?? "", minisign_signed: !!proto?.minisign_signature, minisign_key_id: proto?.minisign_key_id ?? null, last_signed_version: lastSignedProtocolVersion(ctx) },
+    protocol: { version: proto?.version ?? ctx.config.protocolVersion, sha256: proto?.sha256 ?? "", minisign_pubkey: ctx.config.minisignPubkey, url: proto?.url ?? "", minisign_signed: !!proto?.minisign_signature, minisign_key_id: proto?.minisign_key_id ?? null, last_signed_version: lastSignedProtocolVersion(ctx) },
     limits: { tiers: ctx.policy.tiers.tiers, rates: ctx.policy.rates, leases: { ttl_hours: ctx.policy.leases.ttl_hours, max_extensions: ctx.policy.leases.max_extensions, grace_minutes: ctx.policy.leases.grace_minutes, hoarding: ctx.policy.leases.hoarding } },
     budget: { github_api: {}, llm_month_usd: 0, llm_cap_usd: 1000, job_hours_today: 0, job_hours_cap: 40 },
     repo: { size_mb: null, commits_per_day: null, open_prs: all<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM prs WHERE state = 'open'")[0]?.n ?? 0 },

@@ -149,7 +149,7 @@ function serverFacts(ctx: Ctx, b: BugInput, reporter: string | null): ServerFact
     const rows = all<{ op: string; at: string; new_state: string | null }>(ctx.db, "SELECT op, at, new_state FROM audit WHERE request_id = ? ORDER BY seq LIMIT 5", id);
     return { id, recorded: rows.length ? rows.map((r) => `${r.op}${r.new_state ? ` → ${r.new_state}` : ""} at ${r.at}`).join("; ") : "no state change recorded (a rejected request leaves none)" };
   });
-  return { reported_at: iso(ctx.now()), protocol_version: ctx.config.protocolVersion, protocol_sha256: proto?.sha256 ?? "", release: releaseVersion(), reporter, requests };
+  return { reported_at: iso(ctx.now()), protocol_version: proto?.version ?? ctx.config.protocolVersion, protocol_sha256: proto?.sha256 ?? "", release: releaseVersion(), reporter, requests };
 }
 
 // ---- filing -------------------------------------------------------------------------------------------------
