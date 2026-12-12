@@ -6,7 +6,8 @@ import type { CommonFrontMatter, GraveyardFrontMatter, RecordFile, RepoContent, 
 import { OBJECT_POINT_EVENTS, acceptedObjects, objectPoints, type PointsPolicy } from "../src/points.ts";
 import { common, conRec, ctx, emptyRepo, policy, rec, reviewRec, spcRec } from "./fixtures.ts";
 
-const pp = policy.points as unknown as PointsPolicy;
+// Graph and deliverable rules only: matched object reviews (review_matched_object) are tested in object-review-points.test.ts.
+const pp = { ...(policy.points as unknown as PointsPolicy), review_matched_object: 0 };
 const sum = (xs: { centipoints: number }[]) => xs.reduce((a, b) => a + b.centipoints, 0);
 const of = (xs: { person: number; event: string; subject: string; centipoints: number }[]) => xs.map((x) => [x.person, x.event, x.subject, x.centipoints]);
 
@@ -161,7 +162,7 @@ describe("deliverables (REQ-908)", () => {
       graveyard: [grv("GRV-000001", "null-result"), grv("GRV-000002", "failed-refutation")],
     });
     repo.reviews = [...repo.nodes, ...repo.graveyard].flatMap((n) => two(String(n.data.id)));
-    const events = new Set(objectPoints(repo, ctx(), pp, { pointsLocked: () => 300 }).map((e) => e.event));
+    const events = new Set(objectPoints(repo, ctx(), policy.points as unknown as PointsPolicy, { pointsLocked: () => 300 }).map((e) => e.event));
     expect([...events].sort()).toEqual([...OBJECT_POINT_EVENTS].sort());
   });
 });
