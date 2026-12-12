@@ -29,6 +29,8 @@ export function configFromEnv(env: Record<string, string | undefined>): MergeQue
     maxEnqueuePerRun: int("MAX_ENQUEUE_PER_RUN", 50),
     maxApiCalls: int("MAX_API_CALLS_PER_RUN", 120),
     pageSize: Math.min(100, int("PAGE_SIZE", 50)),
+    ignoredChecks: (env.IGNORED_CHECKS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+    waitForChecks: env.WAIT_FOR_CHECKS === "true",
   };
 }
 
@@ -43,7 +45,7 @@ interface OpenPullNode {
   number: number; id: string; isDraft: boolean; baseRefName: string; headRefName: string; headRefOid: string; mergeable: string;
   labels: { nodes: { name: string }[] } | null;
   mergeQueueEntry: { state: string } | null;
-  timelineItems: { nodes: { createdAt: string }[] };
+  timelineItems: { nodes: { createdAt: string; reason?: string | null }[] };
   commits?: { nodes: { commit: { oid: string; checkSuites: {
     pageInfo: { hasNextPage: boolean };
     nodes: { checkRuns: { pageInfo: { hasNextPage: boolean }; nodes: { status: string; conclusion: string | null; completedAt: string | null }[] } | null }[];
@@ -63,7 +65,7 @@ export const openPullsQuery = (gate: boolean) => `query($owner: String!, $name: 
         number id isDraft baseRefName headRefName headRefOid mergeable
         labels(first: 50) { nodes { name } }
         mergeQueueEntry { state }
-        timelineItems(last: 2, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { createdAt } } }
+        timelineItems(last: 2, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } } }
         ${gate ? GATE_RUNS : ""}
       }
     }
@@ -99,7 +101,7 @@ export function githubPort(gh: GitHubClient, repo: string, warn: (msg: string, d
           number: n.number, node_id: n.id, draft: n.isDraft, head: { sha: n.headRefOid, ref: n.headRefName }, base: { ref: n.baseRefName },
           labels: (n.labels?.nodes ?? []).map((l) => ({ name: l.name })),
           mergeable: n.mergeable === "MERGEABLE" ? true : n.mergeable === "CONFLICTING" ? false : null,
-          queued: !!n.mergeQueueEntry, removed: n.timelineItems.nodes.map((e) => e.createdAt), gateRuns: gateRuns(n),
+          queued: !!n.mergeQueueEntry, removed: n.timelineItems.nodes.map((e) => ({ at: e.createdAt, reason: e.reason ?? null })), gateRuns: gateRuns(n),
         })),
         next: pageInfo.hasNextPage && pageInfo.endCursor ? pageInfo.endCursor : undefined,
       };
@@ -115,12 +117,12 @@ export function githubPort(gh: GitHubClient, repo: string, warn: (msg: string, d
       const query = `query($id: ID!) { node(id: $id) { ... on PullRequest {
         mergeQueueEntry { state }
         timelineItems(last: 2, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
-          nodes { ... on RemovedFromMergeQueueEvent { createdAt } }
+          nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } }
         }
       } } }`;
-      type History = { mergeQueueEntry: { state: string } | null; timelineItems: { nodes: { createdAt: string }[] } };
+      type History = { mergeQueueEntry: { state: string } | null; timelineItems: { nodes: { createdAt: string; reason?: string | null }[] } };
       const { node } = await gh.graphql<{ node: History | null }>(query, { id });
-      return node && { queued: !!node.mergeQueueEntry, removed: node.timelineItems.nodes.map((e) => e.createdAt) };
+      return node && { queued: !!node.mergeQueueEntry, removed: node.timelineItems.nodes.map((e) => ({ at: e.createdAt, reason: e.reason ?? null })) };
     },
     enqueuePullRequest: async (i) => {
       try {

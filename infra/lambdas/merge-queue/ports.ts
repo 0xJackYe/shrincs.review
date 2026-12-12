@@ -28,12 +28,18 @@ export interface OpenPull extends PullSummary {
   mergeable: boolean | null;
   queued: boolean;
   /** The last two removals from the merge queue, oldest first. */
-  removed: string[];
+  removed: QueueRemoval[];
   /**
    * Every check run named `gateCheckName` on the head commit, from any App. Undefined when the listing could not
    * read all of them (more than it pages, or the token may not read checks through GraphQL).
    */
   gateRuns?: { status: string; conclusion: string | null; completed_at?: string | null }[];
+}
+
+/** One removal from the merge queue: when, and GitHub's reason (`failed_checks`, `manual`, ...) when it gives one. */
+export interface QueueRemoval {
+  at: string;
+  reason?: string | null;
 }
 
 export interface CheckRun {
@@ -56,10 +62,10 @@ export interface MergeQueueGithubPort {
   getPull(number: number): Promise<PullDetail>;
   /** GET /repos/{owner}/{repo}/pulls/{pull_number}/files (adapter pages up to GitHub's 3000-file limit). */
   listPullFiles(number: number): Promise<{ filename: string; previous_filename?: string }[]>;
-  /** GET /repos/{owner}/{repo}/commits/{ref}/check-runs?check_name= */
-  listCheckRunsForRef(ref: string, q: { check_name: string }): Promise<CheckRun[]>;
-  /** Current queue membership and the last two removal timestamps for this PR, in one GraphQL read. */
-  getQueueHistory(pullRequestId: string): Promise<{ queued: boolean; removed: string[] } | null>;
+  /** GET /repos/{owner}/{repo}/commits/{ref}/check-runs, every check on the commit, or only `check_name` when given. */
+  listCheckRunsForRef(ref: string, q: { check_name?: string }): Promise<CheckRun[]>;
+  /** Current queue membership and the last two removals for this PR, in one GraphQL read. */
+  getQueueHistory(pullRequestId: string): Promise<{ queued: boolean; removed: QueueRemoval[] } | null>;
   /** GraphQL `enqueuePullRequest(input: {pullRequestId, expectedHeadOid})`. The repo's queue is squash-only. */
   enqueuePullRequest(input: { pullRequestId: string; expectedHeadOid: string }): Promise<"enqueued" | "unprocessable">;
 }
@@ -74,6 +80,10 @@ export interface MergeQueueConfig {
   maxApiCalls: number;
   /** Open PRs per listing call of a scan (GraphQL allows 100 at most). */
   pageSize: number;
+  /** Check names whose failure does not keep a PR out of the queue (ADR 5034). Empty by default. */
+  ignoredChecks?: string[];
+  /** Also keep a PR out while another check on its head is still running (ADR 5034). Off by default. */
+  waitForChecks?: boolean;
 }
 
 export interface MergeQueueDeps {

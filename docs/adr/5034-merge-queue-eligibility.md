@@ -16,6 +16,16 @@ merge-queue endpoint.
   `shrincs-review-bot` is `completed/success`. It is not already in the queue. GitHub reports `mergeable: true`
   (not `dirty`), and the head SHA is unchanged since the check was read. It touches no platform path from
   `policy/paths.yaml` other than `baseline/**`.
+- No other check on the head SHA has failed. The read that finds the gate returns every check run on the commit;
+  for each App and check name the newest run decides, and `failure`, `timed_out`, `startup_failure` or
+  `action_required` holds the PR (`check-failed`). Pending, cancelled and skipped runs do not. The gate alone is
+  not enough: on 2026-12-12 a PR with a passing gate and a failing `check` was queued twice, failed the same test
+  in its merge group, and left about 70 entries behind it unmergeable for half an hour. `IGNORED_CHECKS`
+  (comma-separated names, empty by default) exempts a check that is known to be unreliable.
+- The gate finishes seconds after a push and `check` takes about five minutes, and only `shrincs-gate` and
+  `ci-merge-group` are required for the queue. So a PR can be queued while `check` is still running. With
+  `WAIT_FOR_CHECKS=true` a running check on the head holds the PR too (`check-pending`), and the completed
+  suite's webhook brings it back. It is off by default: it adds the length of `check` to every PR that runs it.
 - Enqueue uses GraphQL `enqueuePullRequest(pullRequestId, expectedHeadOid = checked SHA)`. Squash-only and
   batching (≤ 50 / 15 min) are repo merge-queue settings, not code. No approve, merge, push or ruleset call
   exists in the port.
@@ -24,8 +34,10 @@ merge-queue endpoint.
   again when its missing check arrives.
 - The existing queue-entry lookup also reads the PR's last two removal times. After one removal since the latest
   green gate, wait 15 minutes before retrying. After two, stop until a fresh gate passes (`queue-retry-limit`).
-  This counts removals regardless of cause, including manual removals. A new head or a fresh PR evaluation can
-  clear the hold. Check the group's per-PR reason codes first. PR gate runs carry `external_id: pr:<number>` so
+  The lookup reads GitHub's reason for each removal too. A removal for failed checks (`queue-failed-checks`) or
+  by a person (`queue-removed-manually`) is not retried at all: the same head would fail its group again, or
+  undo a maintainer's decision. Removals for any other reason, or with none given, keep the wait-then-stop rule.
+  A new head or a fresh PR evaluation can clear every one of these holds. Check the group's per-PR reason codes first. PR gate runs carry `external_id: pr:<number>` so
   a different PR with the same commit cannot clear the hold. Older untagged gates remain eligible.
 - Review and check webhooks target the named PRs. A fork check carries no PR numbers, and GitHub lists no
   PRs for a commit that exists only in a fork, so a gate check names its PR through `external_id: pr:<number>`

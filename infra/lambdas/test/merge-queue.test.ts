@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BudgetExhaustedError } from "../lib/github.ts";
 import { isPlatformPath } from "../../../checker/src/pr.ts";
 import { loadPolicy } from "../../../checker/src/policy.ts";
-import { CALLS_TO_ENQUEUE, CALLS_TO_UNKNOWN, MERGEABLE_WAIT_MS, MergeQueue, QUEUE_RETRY_COOLDOWN_MS, SCAN_INTERVAL_MS, makeHandler, touchesPlatform } from "../merge-queue/handler.ts";
+import { CALLS_TO_ENQUEUE, CALLS_TO_UNKNOWN, MERGEABLE_WAIT_MS, MergeQueue, QUEUE_RETRY_COOLDOWN_MS, SCAN_INTERVAL_MS, failedChecks, makeHandler, pendingChecks, removalHold, touchesPlatform } from "../merge-queue/handler.ts";
 import { REQUIRED_ENV, configFromEnv } from "../merge-queue/main.ts";
 import type { CheckRun, MergeQueueDeps, PullDetail } from "../merge-queue/ports.ts";
 
@@ -15,7 +15,11 @@ interface FakePr extends PullDetail {
   checks: CheckRun[];
   queued?: boolean;
   removed?: string[];
+  /** GitHub's reason for each removal, by position; absent: none given. */
+  removedFor?: (string | null)[];
 }
+
+const removals = (p?: FakePr) => (p?.removed ?? []).map((at, i) => ({ at, reason: p?.removedFor?.[i] ?? null }));
 
 function pr(n: number, over: Partial<FakePr> = {}): FakePr {
   return {
@@ -37,7 +41,7 @@ function setup(prs: FakePr[], over: Partial<MergeQueueDeps["config"]> = {}) {
         const from = Number(after ?? 0);
         calls.pages.push(from / first + 1);
         const pulls = prs.slice(from, from + first).map((p) => ({
-          number: p.number, node_id: p.node_id, draft: p.draft, head: p.head, base: p.base, labels: p.labels, mergeable: p.mergeable, queued: !!p.queued, removed: p.removed ?? [],
+          number: p.number, node_id: p.node_id, draft: p.draft, head: p.head, base: p.base, labels: p.labels, mergeable: p.mergeable, queued: !!p.queued, removed: removals(p),
           // As GitHub's listing gives them: every run of that name on the head commit, whichever App posted it.
           gateRuns: listing.gate ? prs.flatMap((o) => o.checks).filter((c) => c.head_sha === p.head.sha).map((c) => ({ status: c.status, conclusion: c.conclusion, completed_at: c.completed_at })) : undefined,
         }));
@@ -52,7 +56,7 @@ function setup(prs: FakePr[], over: Partial<MergeQueueDeps["config"]> = {}) {
       listCheckRunsForRef: async (ref) => prs.flatMap((p) => p.checks).filter((c) => c.head_sha === ref),
       getQueueHistory: async (id) => {
         const p = prs.find((o) => o.node_id === id);
-        return { queued: !!p?.queued, removed: p?.removed ?? [] };
+        return { queued: !!p?.queued, removed: removals(p) };
       },
       enqueuePullRequest: async (i) => {
         calls.enqueued.push(i);
@@ -510,6 +514,117 @@ describe("merge-queue", () => {
     const f = (p: string) => isPlatformPath(p, policy);
     expect(touchesPlatform(["baseline/R0/PIN-R0-bip.md"], f)).toBe(false);
     expect(touchesPlatform(["findings/FND-000001/finding.md", ".github/CODEOWNERS"], f)).toBe(true);
+  });
+
+  const ciRun = (n: number, over: Partial<CheckRun> = {}): CheckRun => ({
+    id: 500 + n, name: "check", head_sha: sha(n), status: "completed", conclusion: "failure", app: { slug: "github-actions" }, ...over,
+  });
+
+  it("keeps a PR out while another check on its head has failed, whatever the gate says", async () => {
+    const red = pr(1);
+    red.checks.push(ciRun(1));
+    const { mq, deps, calls } = setup([red, pr(2)]);
+    const log = vi.spyOn(deps, "log");
+    const r = await mq.run();
+    expect(r.enqueued).toEqual([2]);
+    expect(r.skipped).toEqual({ 1: "check-failed" });
+    expect(log).toHaveBeenCalledWith("merge-queue.check-failed", { pr: 1, head_sha: sha(1), checks: ["check"] });
+    // A webhook that names the PR is held to the same rule, and the gate read is still one call.
+    const read = vi.spyOn(deps.github, "listCheckRunsForRef");
+    expect((await mq.run({ kind: "pull_request.labeled", pr: { number: 1 } })).skipped).toEqual({ 1: "check-failed" });
+    expect(read).toHaveBeenCalledExactlyOnceWith(sha(1), {});
+    expect(calls.enqueued.map((e) => e.pullRequestId)).toEqual(["PR_2"]);
+  });
+
+  it("judges each check by its newest run, and only failures count", async () => {
+    const rerun = pr(1);
+    rerun.checks.push(ciRun(1), ciRun(1, { id: 900, conclusion: "success" }));
+    const unproven = pr(2);
+    unproven.checks.push(ciRun(2, { conclusion: "cancelled" }), ciRun(2, { id: 901, name: "ci-merge-group", conclusion: "skipped" }), ciRun(2, { id: 902, name: "infra", status: "in_progress", conclusion: null }));
+    const regressed = pr(3);
+    regressed.checks.push(ciRun(3, { conclusion: "success" }), ciRun(3, { id: 903, conclusion: "timed_out" }));
+    const { mq } = setup([rerun, unproven, regressed]);
+    const r = await mq.run();
+    expect(r.enqueued).toEqual([1, 2]);
+    expect(r.skipped).toEqual({ 3: "check-failed" });
+  });
+
+  it("failedChecks: per App and name, on this head only, without the gate or ignored names", () => {
+    const runs = [
+      ciRun(1), ciRun(1, { id: 600, name: "infra" }), ciRun(1, { id: 601, name: "infra", app: { slug: "other-app" }, conclusion: "success" }),
+      ciRun(1, { id: 602, name: "shrincs-gate" }), ciRun(2, { id: 603, name: "elsewhere" }), ciRun(1, { id: 604, name: "startup", conclusion: "startup_failure" }),
+      ciRun(1, { id: 605, name: "approval", conclusion: "action_required" }),
+    ];
+    expect(failedChecks(runs, sha(1), "shrincs-gate")).toEqual(["approval", "check", "infra", "startup"]);
+    expect(failedChecks(runs, sha(1), "shrincs-gate", ["check", "infra"])).toEqual(["approval", "startup"]);
+    expect(failedChecks([], sha(1), "shrincs-gate")).toEqual([]);
+  });
+
+  it("WAIT_FOR_CHECKS also holds a PR while another check is running, and the finished suite brings it back", async () => {
+    const p = pr(1);
+    const running = ciRun(1, { status: "in_progress", conclusion: null });
+    p.checks.push(running);
+    // Off by default: a running check does not hold the PR.
+    expect((await setup([pr(1, { checks: [...p.checks] })]).mq.run()).enqueued).toEqual([1]);
+    const { mq } = setup([p], { waitForChecks: true });
+    expect((await mq.run()).skipped).toEqual({ 1: "check-pending" });
+    Object.assign(running, { status: "completed", conclusion: "success" });
+    const done = { kind: "check_suite.completed", check: { head_sha: sha(1), pull_requests: [1], conclusion: "success", app_slug: "github-actions" } };
+    expect((await mq.run(done)).enqueued).toEqual([1]);
+    const env = Object.fromEntries(REQUIRED_ENV.map((k) => [k, "x"]));
+    expect(configFromEnv(env).waitForChecks).toBe(false);
+    expect(configFromEnv({ ...env, WAIT_FOR_CHECKS: "true" }).waitForChecks).toBe(true);
+    expect(pendingChecks([running, ciRun(1, { id: 700, name: "queued", status: "queued", conclusion: null })], sha(1), "shrincs-gate", ["check"])).toEqual(["queued"]);
+  });
+
+  it("IGNORED_CHECKS lets a named check fail without holding the PR", async () => {
+    const p = pr(1);
+    p.checks.push(ciRun(1));
+    expect((await setup([p], { ignoredChecks: ["check"] }).mq.run()).enqueued).toEqual([1]);
+    expect(configFromEnv({ ...Object.fromEntries(REQUIRED_ENV.map((k) => [k, "x"])), IGNORED_CHECKS: " check , flaky ,," }).ignoredChecks).toEqual(["check", "flaky"]);
+    expect(configFromEnv(Object.fromEntries(REQUIRED_ENV.map((k) => [k, "x"]))).ignoredChecks).toEqual([]);
+  });
+
+  it.each([
+    { reason: "failed_checks", hold: "queue-failed-checks" },
+    { reason: "FAILED_CHECKS", hold: "queue-failed-checks" },
+    { reason: "manual", hold: "queue-removed-manually" },
+  ])("does not retry after a removal for $reason, until a fresh gate result", async ({ reason, hold }) => {
+    const p = pr(1, { removed: ["2026-12-12T12:01:00Z"], removedFor: [reason] });
+    p.checks[0]!.completed_at = "2026-12-12T12:00:00Z";
+    const { mq, listing } = setup([p]);
+    const clock = vi.spyOn(Date, "now");
+    try {
+      // Long past the cooldown that a transient removal would wait out.
+      clock.mockReturnValue(Date.parse("2026-12-12T18:00:00Z"));
+      expect((await mq.run()).skipped).toEqual({ 1: hold });
+      expect((await mq.run({ kind: "pull_request.labeled", pr: { number: 1 } })).skipped).toEqual({ 1: hold });
+      // The listing may be unable to read checks; consider() still holds the PR.
+      listing.gate = false;
+      expect((await mq.run()).skipped).toEqual({ 1: hold });
+      listing.gate = true;
+      p.checks.push({ ...p.checks[0]!, id: 99, completed_at: "2026-12-12T17:59:00Z" });
+      expect((await mq.run()).enqueued).toEqual([1]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("removalHold: a failed-checks or manual removal outranks the retry count; other reasons keep the old rule", () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-12T13:00:00Z"));
+    try {
+      const at = (hhmm: string, reason?: string | null) => ({ at: `2026-12-12T${hhmm}:00Z`, reason });
+      const passed = Date.parse("2026-12-12T12:00:00Z");
+      expect(removalHold([at("11:00", "failed_checks")], passed)).toBeUndefined();
+      expect(removalHold([at("12:01", "merge_conflict")], passed)).toBeUndefined();
+      expect(removalHold([at("12:50", "merge_conflict")], passed)).toBe("queue-cooldown");
+      expect(removalHold([at("12:01", null), at("12:20")], passed)).toBe("queue-retry-limit");
+      expect(removalHold([at("12:01", "merge_conflict"), at("12:20", "failed_checks")], passed)).toBe("queue-failed-checks");
+      expect(removalHold([at("12:01", "manual"), at("12:20", "failed_checks")], passed)).toBe("queue-failed-checks");
+      expect(removalHold([at("11:00", "failed_checks"), at("12:20", "manual")], passed)).toBe("queue-removed-manually");
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("main parses configuration", async () => {
