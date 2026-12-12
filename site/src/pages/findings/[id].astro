@@ -24,6 +24,8 @@ import { NOINDEX_STATES, designationFor, findings, graveyard, implementerEntries
 import { SUBJECTS, aboutSentence, isCore } from "../../lib/subject.ts";
 import { blobUrl, discussionSearchUrl, historyUrl } from "../../lib/config.ts";
 import { fitHeadings } from "../../lib/work.ts";
+// The finding schema accepts `assumptions` as a list of strings or a single string (checker/src/schema.ts).
+const assumptionList = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : typeof v === "string" && v.trim() !== "" ? [v] : []);
 
 export const getStaticPaths = (() => findings.map((f) => ({ params: { id: f.id }, props: { f } }))) satisfies GetStaticPaths;
 
@@ -118,7 +120,7 @@ const note = readingNotes.get(f.id);
         <h3>Severity argument</h3>
         {fm.severity_argument ? <Md text={fm.severity_argument} /> : <p class="muted">Not given.</p>}
         <h3>Assumptions</h3>
-        {(fm.assumptions ?? []).length === 0 ? <p class="muted">None stated.</p> : <ul class="list-disc pl-6">{(fm.assumptions ?? []).map((a) => <li><Md text={a} /></li>)}</ul>}
+        {assumptionList(fm.assumptions).length === 0 ? <p class="muted">None stated.</p> : <ul class="list-disc pl-6">{assumptionList(fm.assumptions).map((a) => <li><Md text={a} /></li>)}</ul>}
         <h3>Evidence</h3><Md text={fm.evidence} />
         <h3>Prior art</h3><Md text={fm.prior_art} />
         {fm.upstream_status && <p><strong>Upstream status (observed, never solicited):</strong> {fm.upstream_status}</p>}
