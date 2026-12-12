@@ -182,6 +182,8 @@ export interface SynthSpec {
   severity: string | null;
   targets: string[];
   baseline: string;
+  /** Pin IDs the subject cites (issue 948). Omitted: the task's pins are left as they are. */
+  pins?: string[];
   /** ADR 0033 follow-up tasks: their own scope and deliverable text (review tasks use the defaults). */
   scope?: string;
   deliverable?: string;
@@ -190,7 +192,7 @@ export interface SynthSpec {
 }
 
 export function ensureSynthetic(ctx: Ctx, spec: SynthSpec, requestId: string, actor: string): boolean {
-  const existing = get<{ id: string; slots: number; badge_slots: number; base_state: string; subject_authors: string }>(ctx.db, "SELECT id, slots, badge_slots, base_state, subject_authors FROM tasks WHERE synthetic = 1 AND kind = ? AND subject = ? AND subject_round = ?", spec.kind, spec.subject, spec.round);
+  const existing = get<{ id: string; slots: number; badge_slots: number; base_state: string; subject_authors: string; baseline: string; pins: string }>(ctx.db, "SELECT id, slots, badge_slots, base_state, subject_authors, baseline, pins FROM tasks WHERE synthetic = 1 AND kind = ? AND subject = ? AND subject_round = ?", spec.kind, spec.subject, spec.round);
   if (existing) {
     // A subject can gain authors after its task was made: a graph-curation PR adds its curator to the node's authors.
     // Keep the stored list current so the own-work check (eligibleFor, protocol 7.1) sees them. Never drop an author:
@@ -201,6 +203,13 @@ export function ensureSynthetic(ctx: Ctx, spec: SynthSpec, requestId: string, ac
       const authors = [...stored, ...added];
       run(ctx.db, "UPDATE tasks SET subject_authors = ? WHERE id = ?", JSON.stringify(authors), existing.id);
       appendAudit(ctx.db, { at: iso(ctx.now()), actor, op: "task.authors", object: existing.id, request_id: requestId, reason: "subject authors changed", data: { added, subject_authors: authors } });
+    }
+    // The subject moves to a new baseline or new pins after its task was made (a baseline-update PR, issue 948): an
+    // open task follows it, so a lease names what the reviewer must check now. A done task keeps what it was reviewed at.
+    const pins = spec.pins ? JSON.stringify(spec.pins) : existing.pins;
+    if (existing.base_state === "open" && (existing.baseline !== spec.baseline || existing.pins !== pins)) {
+      run(ctx.db, "UPDATE tasks SET baseline = ?, pins = ? WHERE id = ?", spec.baseline, pins, existing.id);
+      appendAudit(ctx.db, { at: iso(ctx.now()), actor, op: "task.rebaseline", object: existing.id, prior_state: "open", new_state: "open", request_id: requestId, reason: "subject baseline or pins changed", data: { baseline: spec.baseline, pins: parseJson<string[]>(pins, []), prior: { baseline: existing.baseline, pins: parseJson<string[]>(existing.pins, []) } } });
     }
     // Policy changes (ADR 0032) reach open tasks: more slots (never fewer) and badge reservations dropped.
     if (existing.base_state === "open" && (existing.slots < spec.slots || existing.badge_slots > spec.badgeSlots)) {
@@ -221,8 +230,8 @@ export function ensureSynthetic(ctx: Ctx, spec: SynthSpec, requestId: string, ac
   run(ctx.db,
     `INSERT INTO tasks (id, kind, title, scope, scope_by_maintainer, targets, baseline, pins, skill_track, min_tier, tools, slots, badge_slots, priority,
       points_basis, deliverable, base_state, synthetic, subject, subject_round, subject_authors, subject_severity, available_at, imported_at)
-     VALUES (?,?,?,?,1,?,?, '[]', ?, ?, '[]', ?, ?, ?, 'by-outcome', ?, 'open', 1, ?, ?, ?, ?, ?, ?)`,
-    id, spec.kind, spec.title, scope, JSON.stringify(spec.targets), spec.baseline, spec.track, spec.minTier, spec.slots, spec.badgeSlots, spec.priority ?? 0,
+     VALUES (?,?,?,?,1,?,?,?, ?, ?, '[]', ?, ?, ?, 'by-outcome', ?, 'open', 1, ?, ?, ?, ?, ?, ?)`,
+    id, spec.kind, spec.title, scope, JSON.stringify(spec.targets), spec.baseline, JSON.stringify(spec.pins ?? []), spec.track, spec.minTier, spec.slots, spec.badgeSlots, spec.priority ?? 0,
     spec.deliverable ?? (spec.kind === "finding-review" ? "One review file: findings/<FND>/reviews/<REV>.md" : "One review file: reviews/<REV>.md"),
     spec.subject, spec.round, JSON.stringify(spec.authors), spec.severity, available, iso(now));
   appendAudit(ctx.db, {
@@ -328,13 +337,13 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
         kind: "finding-review", subject: f.id, round: out.review_round, title: `Review ${f.id} (round ${out.review_round})`,
         slots: (q.quorum[sev] ?? 2) + q.spare_review_slots, badgeSlots: badgeSlotAt(q, sev) ? 1 : 0,
         minTier: sev === "informational" || sev === "low" ? "T1" : "T2", track: "general", authors: f.authors ?? [], severity: sev,
-        targets: [f.id], baseline: f.baseline ?? repo.baselineCurrent,
+        targets: [f.id], baseline: f.baseline ?? repo.baselineCurrent, pins: pinIdsOf(f),
       }, requestId, actor) ? 1 : 0;
     } else if (out.state === "escalated-review" || out.state === "contested") {
       n += ensureSynthetic(ctx, {
         kind: "finding-review", subject: `${f.id}${ESCALATION_SUFFIX}`, round: out.review_round, title: `Escalation review ${f.id} (round ${out.review_round})`,
         slots: q.escalation.extra_slots, badgeSlots: 0, minTier: q.escalation.slot_min_tier as Tier, track: "general",
-        authors: f.authors ?? [], severity: sev, targets: [f.id], baseline: f.baseline ?? repo.baselineCurrent,
+        authors: f.authors ?? [], severity: sev, targets: [f.id], baseline: f.baseline ?? repo.baselineCurrent, pins: pinIdsOf(f),
       }, requestId, actor) ? 1 : 0;
     } else {
       // Decided: close open synthetic review tasks for this subject.
@@ -365,7 +374,7 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
       kind: isProof ? "statement-check" : "object-review", subject: id, round: 1, title: `${isProof ? "Statement check" : "Object review"} of ${id}`,
       slots: (isProof ? (q.quorum.medium ?? 3) : q.curated_node.accept_supporting) + q.spare_review_slots, badgeSlots: isProof && badgeSlotAt(q, "medium") ? 1 : 0,
       minTier: isProof ? "T2" : "T1", track: TRACK_BY_NODE[prefix] ?? "general", authors: node.data.authors ?? [], severity: null,
-      targets: [id], baseline: node.data.baseline ?? repo.baselineCurrent,
+      targets: [id], baseline: node.data.baseline ?? repo.baselineCurrent, pins: pinIdsOf(node.data),
     }, requestId, actor) ? 1 : 0;
   }
   for (const g of repo.graveyard) {
@@ -378,11 +387,16 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
     reopenSubjectReviewTasks(ctx, g.data.id, requestId, actor);
     n += ensureSynthetic(ctx, {
       kind: "object-review", subject: g.data.id, round: 1, title: `Object review of ${g.data.id}`, slots: (q.deliverables.object_reviews_required as number) ?? 2,
-      badgeSlots: 0, minTier: "T1", track: "general", authors: g.data.authors ?? [], severity: null, targets: [g.data.id], baseline: repo.baselineCurrent,
+      badgeSlots: 0, minTier: "T1", track: "general", authors: g.data.authors ?? [], severity: null, targets: [g.data.id], baseline: g.data.baseline ?? repo.baselineCurrent, pins: pinIdsOf(g.data),
     }, requestId, actor) ? 1 : 0;
   }
   n += synthesizeFollowUps(ctx, repo, requestId, actor);
   return n;
+}
+
+/** The pin IDs a record cites in its `pins` front matter. */
+function pinIdsOf(data: { pins?: unknown }): string[] {
+  return (Array.isArray(data.pins) ? data.pins : []).map((p) => (p as { pin?: unknown })?.pin).filter((p): p is string => typeof p === "string");
 }
 
 /** Audit reason of a review task the import closed because its subject no longer needs reviews. */
