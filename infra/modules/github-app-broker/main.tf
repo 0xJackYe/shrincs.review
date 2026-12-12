@@ -30,7 +30,7 @@ locals {
     dispatcher = { enabled = var.enable_runner_fleet, app = "bot", caller = var.callers.dispatcher, mode = "installation-token", permissions = { contents = "read" } }
     collector  = { enabled = var.enable_runner_fleet, app = "bot", caller = var.callers.collector, mode = "installation-token", permissions = { checks = "write" } }
     webhost    = { enabled = var.enable_prelaunch_brokers, app = "bot", caller = var.callers.webhost, mode = "installation-token", permissions = { contents = "read" } }
-    deployer   = { enabled = var.enable_prelaunch_brokers, app = "bot", caller = var.callers.deployer, mode = "installation-token", permissions = { contents = "read" } }
+    deployer   = { enabled = var.enable_prelaunch_brokers || var.enable_deployer_broker, app = "bot", caller = var.callers.deployer, mode = "installation-token", permissions = { contents = "read" } }
     # API host bug reports (POST /api/v1/reports/bug, MCP report_bug): issues only, never pre-launch-gated.
     reporter     = { enabled = true, app = "bot", caller = var.callers.reporter, mode = "installation-token", permissions = { issues = "write" } }
     orchestrator = { enabled = var.enable_orchestrator, app = "orchestrator", caller = var.callers.orchestrator, mode = "installation-token", permissions = { contents = "write", pull_requests = "write", issues = "write", discussions = "write" } }

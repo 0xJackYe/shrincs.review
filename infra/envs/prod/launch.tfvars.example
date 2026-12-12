@@ -9,6 +9,9 @@ site_hostnames     = ["shrincs.review", "staging.shrincs.review"]
 artifacts_hostname = "artifacts.shrincs.review"
 launch             = true
 enable_prelaunch_brokers          = true # false at the phase 5b public flip removes broker-webhost/-deployer and rebuilds the egress proxy (short egress outage)
+# Keep broker-deployer (contents:read) so the site-deployer reads GitHub with a token, not anonymously
+# (60 API calls an hour per IP address, shared with other AWS tenants). Owner decision 2026-12-12.
+enable_deployer_broker = true
 
 enable_runner_fleet = false
 enable_orchestrator = false

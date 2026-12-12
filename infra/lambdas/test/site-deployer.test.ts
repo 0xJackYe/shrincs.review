@@ -598,6 +598,60 @@ describe("helpers and configuration", () => {
   });
 });
 
+describe("deploy: the public pointer check (no API call when nothing changed)", () => {
+  class CountingGithub extends FakeGithub {
+    releases = 0;
+    peek: (() => Promise<Uint8Array | undefined>) | undefined;
+    override async getRelease() {
+      this.releases++;
+      return super.getRelease();
+    }
+    peekPointer = () => (this.peek ? this.peek() : Promise.resolve(undefined));
+  }
+  function counted() {
+    const s = setup();
+    const github = new CountingGithub();
+    return { ...s, github, deps: { ...s.deps, github } };
+  }
+
+  it("stops before any API call when the public pointer equals the deployed one", async () => {
+    const s = counted();
+    s.github.publish({ sha: SHA1, runId: 4242, files: SITE_V1 });
+    expect(await deploy(CFG, s.deps, now)).toMatchObject({ outcome: "deployed", sha: SHA1 }); // no state yet: no peek
+    expect(s.github.releases).toBe(1);
+    s.github.peek = async () => s.github.assets.get(POINTER_ASSET);
+    expect(await deploy(CFG, s.deps, now)).toEqual({ outcome: "up-to-date", sha: SHA1 });
+    expect(s.github.releases).toBe(1);
+  });
+
+  it("takes the full checked path when the public pointer is new, unreadable or fails", async () => {
+    const s = counted();
+    s.github.publish({ sha: SHA1, runId: 4242, files: SITE_V1 });
+    await deploy(CFG, s.deps, now);
+    s.github.status[`${SHA1}...${SHA2}`] = "ahead";
+    s.github.publish({ sha: SHA2, runId: 4243, files: SITE_V2 });
+    s.github.peek = async () => s.github.assets.get(POINTER_ASSET);
+    expect(await deploy(CFG, s.deps, now)).toMatchObject({ outcome: "deployed", sha: SHA2 });
+    for (const peek of [async () => Buffer.from("not json"), async () => undefined, async () => { throw new Error("network"); }]) {
+      s.github.peek = peek as () => Promise<Uint8Array | undefined>;
+      const before = s.github.releases;
+      expect(await deploy(CFG, s.deps, now)).toEqual({ outcome: "up-to-date", sha: SHA2 });
+      expect(s.github.releases).toBe(before + 1);
+    }
+  });
+
+  it("never deploys on the strength of the public pointer: a new pointer still needs the uploader check", async () => {
+    const s = counted();
+    s.github.publish({ sha: SHA1, runId: 4242, files: SITE_V1 });
+    await deploy(CFG, s.deps, now);
+    s.github.status[`${SHA1}...${SHA2}`] = "ahead";
+    s.github.publish({ sha: SHA2, runId: 4243, files: SITE_V2 });
+    s.github.uploader[POINTER_ASSET] = "someone";
+    s.github.peek = async () => s.github.assets.get(POINTER_ASSET);
+    expect(await deploy(CFG, s.deps, now)).toMatchObject({ outcome: "rejected", code: "uploader" });
+  });
+});
+
 // ---------------------------------------------------------------- main.ts handler with the lib fakes
 
 describe("main handler with lib fakes", () => {
@@ -607,8 +661,16 @@ describe("main handler with lib fakes", () => {
     const assets = new Map<number, { name: string; body: Uint8Array }>();
     const compare: Record<string, string> = {};
     const release = () => ({ id: 1, tag_name: "site-current", draft: false, prerelease: true, assets: [...assets.entries()].map(([id, a]) => ({ id, name: a.name, size: a.body.length, content_type: "application/octet-stream", uploader: { login: "github-actions[bot]" } })) });
+    let publicPointer: Uint8Array | undefined;
+    let limited = 0;
     const fetch = fakeFetch((req) => {
       const p = req.url.pathname;
+      if (req.url.origin === "https://github.com") {
+        return p === `/${REPO}/releases/download/site-current/site-current.json` && publicPointer ? new Response(Buffer.from(publicPointer), { status: 200 }) : new Response("Not Found", { status: 404 });
+      }
+      if (limited && req.url.origin === "https://api.github.com") {
+        return jsonResponse({ message: "API rate limit exceeded" }, 403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(limited) });
+      }
       if (req.url.origin === "https://api.github.com") expect(req.headers.authorization).toMatch(/ghs_deployer/);
       if (p === `/repos/${REPO}/releases/tags/site-current`) return assets.size ? jsonResponse(release()) : jsonResponse({ message: "Not Found" }, 404);
       const a = /^\/repos\/[^/]+\/[^/]+\/releases\/assets\/(\d+)$/.exec(p);
@@ -636,7 +698,12 @@ describe("main handler with lib fakes", () => {
     const lines: string[] = [];
     const logger = makeLogger({ fn: "site-deployer" }, (line) => void lines.push(line));
     const run = makeSiteDeployer(loadConfig(ENV), { invoker, store, cdn, fetch, sleep: async () => {}, roots: ROOTS, logger, now });
-    return { run, publish, compare, store, cdn, invoker, fetch, lines };
+    const pointerBody = () => assets.get(13)!.body;
+    return {
+      run, publish, compare, store, cdn, invoker, fetch, lines, pointerBody,
+      set publicPointer(v: Uint8Array | undefined) { publicPointer = v; },
+      set limited(v: number) { limited = v; },
+    };
   }
 
   it("deploys through the broker token, S3 fake and CloudFront fake; then refuses a non-ancestor", async () => {
@@ -685,5 +752,36 @@ describe("main handler with lib fakes", () => {
       return v && { ...v, etag: '"stale"' };
     };
     await expect(w.run()).rejects.toThrow(/changed during the deploy/);
+  });
+
+  it("a scheduled run reads the pointer through the public link and makes no API call when nothing changed", async () => {
+    const w = world();
+    w.publish(SHA1, 4242, SITE_V1);
+    await w.run({ kind: "workflow_run", delivery: "d-1" });
+    const pointer = (await w.store.get("public-site", "site/_deploy/state.json")) ? w.pointerBody() : undefined;
+    w.publicPointer = pointer;
+    const n = w.fetch.requests.length;
+    expect(await w.run()).toEqual({ outcome: "up-to-date", sha: SHA1 });
+    const made = w.fetch.requests.slice(n);
+    expect(made.map((r) => r.url.origin)).toEqual(["https://github.com"]);
+    expect(made[0]!.url.pathname).toBe(`/${REPO}/releases/download/site-current/site-current.json`);
+    expect(made[0]!.headers.authorization).toBeUndefined();
+    // A push-triggered run always takes the API path.
+    const m = w.fetch.requests.length;
+    expect(await w.run({ kind: "workflow_run", delivery: "d-2" })).toEqual({ outcome: "up-to-date", sha: SHA1 });
+    expect(w.fetch.requests.slice(m).some((r) => r.url.origin === "https://github.com")).toBe(false);
+  });
+
+  it("returns rate-limited with one warn line instead of throwing when GitHub's limit outlasts the allowed wait", async () => {
+    const w = world();
+    w.publish(SHA1, 4242, SITE_V1);
+    w.limited = Math.floor(Date.now() / 1000) + 2000;
+    w.lines.length = 0;
+    const r = await w.run({ kind: "workflow_run", delivery: "d-9" });
+    expect(r).toMatchObject({ outcome: "rate-limited" });
+    expect((r as { wait_ms: number }).wait_ms).toBeGreaterThan(60_000);
+    const lines = w.lines.map((l) => JSON.parse(l)).filter((l) => l.msg === "site-deployer.rate-limited");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ level: "warn", delivery: "d-9" });
   });
 });

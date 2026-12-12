@@ -8,10 +8,10 @@ import { LambdaInvoker } from "../lib/aws/lambda.ts";
 import { S3ObjectStore } from "../lib/aws/s3.ts";
 import { AnonymousTokenSource, BrokerTokenSource } from "../lib/broker-client.ts";
 import { intEnv, makeLogger, readEnv, type Logger } from "../lib/env.ts";
-import { GitHubClient } from "../lib/github.ts";
+import { GitHubClient, RateLimitedError } from "../lib/github.ts";
 import type { Cdn, FetchLike, FunctionInvoker, Sleep, TokenSource, VersionedObjectStore } from "../lib/ports.ts";
 import { loadTrustedRoots, type LoadedRoots, type TrustedRoot } from "./attestation.ts";
-import { deploy, validatePrefix, type CdnPort, type DeployConfig, type DeployResult, type GithubPort, type StorePort } from "./handler.ts";
+import { MAX_POINTER_BYTES, POINTER_ASSET, deploy, validatePrefix, type CdnPort, type DeployConfig, type DeployResult, type GithubPort, type StorePort } from "./handler.ts";
 // Imported (not read from disk) so `bun build` inlines it into index.mjs.
 import trustedRootsFile from "./trusted-roots.json" with { type: "json" };
 
@@ -103,8 +103,29 @@ export async function readCapped(body: ReadableStream<Uint8Array>, declared: num
   return Buffer.concat(chunks, total);
 }
 
-export function githubPort(gh: GitHubClient): GithubPort {
+/**
+ * The pointer through the release's public download link on github.com, which is not a REST API call and so does
+ * not count against the API rate limit. Any failure (network, status, size, timeout) gives undefined, and the
+ * caller falls back to the API. Only used to decide that nothing changed (see GithubPort.peekPointer).
+ */
+export async function peekPointerPublic(fetchFn: FetchLike, repo: string, tag: string, timeoutMs = 5000): Promise<Uint8Array | undefined> {
+  try {
+    const url = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${POINTER_ASSET}`;
+    const res = await fetchFn(url, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(timeoutMs), headers: { accept: "application/octet-stream" } });
+    if (!res.ok || !res.body) {
+      await res.body?.cancel().catch(() => {});
+      return undefined;
+    }
+    const len = Number(res.headers.get("content-length"));
+    return await readCapped(res.body, Number.isFinite(len) && len > 0 ? len : undefined, MAX_POINTER_BYTES);
+  } catch {
+    return undefined;
+  }
+}
+
+export function githubPort(gh: GitHubClient, peek?: () => Promise<Uint8Array | undefined>): GithubPort {
   return {
+    ...(peek ? { peekPointer: peek } : {}),
     async getRelease(tag) {
       const r = await gh.getReleaseByTag(tag);
       if (!r || r.draft) return undefined;
@@ -160,7 +181,8 @@ export interface SiteDeployerPorts {
 
 export function makeSiteDeployer(cfg: SiteDeployerConfig, ports: SiteDeployerPorts) {
   const log = ports.logger ?? makeLogger({ fn: "site-deployer" });
-  // BROKER_FUNCTION_NAME=none after the public flip (enable_prelaunch_brokers = false): read the public repo anonymously.
+  // BROKER_FUNCTION_NAME=none after the public flip (enable_prelaunch_brokers = false) unless enable_deployer_broker
+  // is set: read the public repo anonymously (60 API calls an hour, shared by every caller on the same IP address).
   const tokens = ports.tokens ?? (cfg.brokerFunctionName === "none" ? new AnonymousTokenSource() : new BrokerTokenSource(ports.invoker, cfg.brokerFunctionName));
   const roots = ports.roots ?? loadBundledRoots();
   const store = storePort(ports.store, cfg.bucket);
@@ -168,17 +190,33 @@ export function makeSiteDeployer(cfg: SiteDeployerConfig, ports: SiteDeployerPor
   return async (event?: unknown): Promise<DeployResult> => {
     const delivery = typeof (event as { delivery?: unknown } | null)?.delivery === "string" ? (event as { delivery: string }).delivery : undefined;
     const gh = new GitHubClient({ tokens, repo: cfg.repo, baseUrl: cfg.githubApiBase, fetch: ports.fetch, sleep: ports.sleep, budget: cfg.callBudget });
+    // A run started by a push (it carries a webhook delivery) means something may be new: it takes the full API
+    // path. A scheduled or manual run first reads the pointer through the public link, and stops there if nothing
+    // changed. Only against github.com; a GITHUB_API_BASE override (tests, another host) always uses the API.
+    const fetchFn: FetchLike = ports.fetch ?? ((input, init) => fetch(input, init));
+    const peek = delivery === undefined && !cfg.githubApiBase ? () => peekPointerPublic(fetchFn, cfg.repo, cfg.releaseTag) : undefined;
     // One structured line per outcome. Rejections are `{"level":"warn","msg":"site-deployer.rejected","code":...}`
     // (CloudWatch metric filter: { $.msg = "site-deployer.rejected" }); they are returned, not thrown, because an
     // async retry would fail the same way.
-    const result = await deploy(cfg, {
-      github: githubPort(gh),
+    const deps = {
+      github: githubPort(gh, peek),
       store,
       cdn,
       roots,
-      log: (msg, fields) => (msg === "rejected" ? log.warn("site-deployer.rejected", { delivery, ...fields }) : log.info(`site-deployer.${msg.replace(/\s+/g, "-")}`, { delivery, ...fields })),
-    }, ports.now);
-    return result;
+      log: (msg: string, fields?: Record<string, unknown>) => (msg === "rejected" ? log.warn("site-deployer.rejected", { delivery, ...fields }) : log.info(`site-deployer.${msg.replace(/\s+/g, "-")}`, { delivery, ...fields })),
+    };
+    try {
+      return await deploy(cfg, deps, ports.now);
+    } catch (e) {
+      // GitHub's rate limit is not a fault of this function and a retry seconds later fails the same way: one warn
+      // line (metric filter { $.msg = "site-deployer.rate-limited" }), no throw, so no async retries and no error
+      // alarm. The next push or the schedule deploys once the limit resets.
+      if (e instanceof RateLimitedError) {
+        log.warn("site-deployer.rate-limited", { delivery, wait_ms: e.waitMs });
+        return { outcome: "rate-limited", wait_ms: e.waitMs };
+      }
+      throw e;
+    }
   };
 }
 

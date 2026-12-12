@@ -228,6 +228,12 @@ variable "broker_reporter_function_name" {
   type        = string
 }
 
+variable "enable_deployer_broker" {
+  description = "The site-deployer may invoke broker-deployer after the public flip (see the github-app-broker variable of the same name)."
+  type        = bool
+  default     = false
+}
+
 variable "broker_deployer_function_name" {
   type = string
 }

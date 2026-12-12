@@ -133,7 +133,8 @@ module "web_host" {
   enable_prelaunch_brokers      = var.enable_prelaunch_brokers
   broker_webhost_function_name  = local.brokers["webhost"]
   broker_reporter_function_name = local.brokers["reporter"]
-  broker_deployer_function_name = var.enable_prelaunch_brokers ? local.brokers["deployer"] : "none" # public repo: anonymous reads
+  enable_deployer_broker        = var.enable_deployer_broker
+  broker_deployer_function_name = var.enable_prelaunch_brokers || var.enable_deployer_broker ? local.brokers["deployer"] : "none" # none: anonymous reads of the public repo
   lambda_dist_dir               = var.lambda_dist_dir
   attestation_signer_workflow   = "${var.platform_repo}/${var.site_attestation_workflow}"
   site_workflow_path            = var.site_attestation_workflow
@@ -149,6 +150,7 @@ module "github_app_broker" {
   task_api_base                 = local.task_api
   lambda_dist_dir               = var.lambda_dist_dir
   enable_prelaunch_brokers      = var.enable_prelaunch_brokers
+  enable_deployer_broker        = var.enable_deployer_broker
   enable_runner_fleet           = local.runner_fleet_live # broker-dispatcher, broker-collector
   verify_merge_group_ci         = var.verify_merge_group_ci
   enable_orchestrator           = var.enable_orchestrator

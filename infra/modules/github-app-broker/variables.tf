@@ -85,6 +85,12 @@ variable "enable_prelaunch_brokers" {
   default     = true
 }
 
+variable "enable_deployer_broker" {
+  description = "Keeps broker-deployer (contents:read) after the public flip, so the site-deployer reads GitHub with an installation token instead of anonymously (60 calls an hour per IP address, shared with other AWS tenants). Owner decision 2026-12-12."
+  type        = bool
+  default     = false
+}
+
 variable "enable_runner_fleet" {
   description = "Creates broker-dispatcher and broker-collector."
   type        = bool

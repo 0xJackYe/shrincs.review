@@ -38,6 +38,12 @@ export interface GithubPort {
   downloadAsset(asset: ReleaseAsset, maxBytes: number): Promise<Uint8Array>;
   /** `GET /repos/{repo}/compare/{base}...{head}` → `status`. */
   compare(base: string, head: string): Promise<"ahead" | "behind" | "identical" | "diverged">;
+  /**
+   * Optional: the pointer's bytes read without the REST API (the release's public download link), or undefined
+   * when that fails. Used only to skip a run when nothing changed; it can never cause a deploy, so it is not
+   * checked against the uploader the way the API path is.
+   */
+  peekPointer?(): Promise<Uint8Array | undefined>;
 }
 
 /** S3, limited by the Lambda role to the site prefix. Keys passed in always start with that prefix. */
@@ -91,6 +97,7 @@ export type DeployResult =
   | { outcome: "deployed"; sha: string; uploaded: number; deleted: number; invalidated: number }
   | { outcome: "up-to-date"; sha: string }
   | { outcome: "no-release" }
+  | { outcome: "rate-limited"; wait_ms: number }
   | { outcome: "rejected"; code: string; reason: string };
 
 export class DeployError extends Error {
@@ -212,6 +219,21 @@ async function run(cfg: DeployConfig, deps: DeployDeps, now: () => Date, log: No
   const stateKey = `${prefix}${RESERVED_TOP}/state.json`;
   const limits = cfg.limits ?? DEFAULT_LIMITS;
 
+  // State first (S3, no GitHub call). When the public pointer equals the deployed one there is nothing to do,
+  // and the run spends no GitHub API call: the scheduled runs are most runs, and an anonymous caller gets 60 an hour.
+  const prev = await deps.store.get(stateKey);
+  const state = prev ? parseState(prev.body) : undefined;
+  if (state && deps.github.peekPointer) {
+    const peeked = await deps.github.peekPointer().catch(() => undefined);
+    let p: Pointer | undefined;
+    try {
+      p = peeked ? parsePointer(peeked) : undefined;
+    } catch {
+      p = undefined;
+    }
+    if (p && p.sha === state.sha && p.digest === state.digest) return { outcome: "up-to-date", sha: p.sha };
+  }
+
   const release = await deps.github.getRelease(cfg.releaseTag);
   if (!release) return { outcome: "no-release" };
   const uploader = cfg.uploader ?? PUBLISH_UPLOADER;
@@ -225,8 +247,6 @@ async function run(cfg: DeployConfig, deps: DeployDeps, now: () => Date, log: No
   };
   const pointer = parsePointer(await deps.github.downloadAsset(asset(POINTER_ASSET), MAX_POINTER_BYTES));
 
-  const prev = await deps.store.get(stateKey);
-  const state = prev ? parseState(prev.body) : undefined;
   if (state && state.sha === pointer.sha && state.digest === pointer.digest) return { outcome: "up-to-date", sha: pointer.sha };
 
   // Digest first (cheap), then the attestation that binds digest, commit, run, workflow and ref together.
