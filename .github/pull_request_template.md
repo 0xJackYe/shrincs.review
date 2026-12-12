@@ -21,7 +21,7 @@ tool: none
 model: none
 autonomy: manual
 operator_reviewed: yes
-protocol_version: 0.3.2
+protocol_version: 0.3.3
 subagents: none
 ```
 
