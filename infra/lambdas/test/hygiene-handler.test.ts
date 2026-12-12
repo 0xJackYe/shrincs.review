@@ -3,7 +3,7 @@ import { loadGovernance } from "../../../checker/src/loader.ts";
 import { loadPolicy } from "../../../checker/src/policy.ts";
 import type { NormalizedEvent } from "../webhook-ingest/core.ts";
 import { BudgetExhaustedError } from "../lib/github.ts";
-import { CHECK_NAME, RECHECK_DEADLINE_MS, RECHECK_MAX, formLeaseId, handleHygiene, parsePrForm, type GithubPort, type HygieneDeps, type PrDetails, type TaskApiPort } from "../hygiene/handler.ts";
+import { CHECK_NAME, RECHECK_DEADLINE_MS, RECHECK_MAX, authorChecks, formLeaseId, handleHygiene, parsePrForm, type GithubPort, type HygieneDeps, type PrDetails, type TaskApiPort } from "../hygiene/handler.ts";
 import { normalize, routesFor, sideRoutesFor } from "../webhook-ingest/core.ts";
 
 const policy = loadPolicy(new URL("../../..", import.meta.url).pathname);
@@ -70,6 +70,22 @@ describe("parsePrForm", () => {
     expect(parsePrForm("  lease: LSE-000001\ntask: see below\nfinding: none\n")).toEqual({});
     expect(parsePrForm("lease: LSE-000001\n- lease: LSE-000002\n")).toEqual({ lease: "LSE-000002" });
     expect(parsePrForm("lease: LSE-000001\n" + FORM)).toEqual({ task: "TASK-000001", lease: "7", finding: "FND-000010" });
+  });
+});
+
+describe("authorChecks: what the Task API records for the attention list (protocol 5.2, issue 1131)", () => {
+  const d = (conclusion: "success" | "failure", reasons: string[]) => ({ conclusion, reasons }) as unknown as Parameters<typeof authorChecks>[0];
+  it("a gate that fails only while it waits on approvals is not the author's failing PR", () => {
+    expect(authorChecks(d("success", ["ok"]))).toBe("passing");
+    expect(authorChecks(d("failure", ["approval-required"]))).toBe("passing");
+    expect(authorChecks(d("failure", ["platform-approval-required"]))).toBe("passing");
+    expect(authorChecks(d("failure", ["approval-required", "lease-unverified"]))).toBe("passing");
+  });
+  it("any reason the author can act on makes it failing", () => {
+    expect(authorChecks(d("failure", ["approval-required", "schema"]))).toBe("failing");
+    expect(authorChecks(d("failure", ["trailers"]))).toBe("failing");
+    expect(authorChecks(d("failure", ["limit-open-prs"]))).toBe("failing");
+    expect(authorChecks(d("failure", []))).toBe("failing");
   });
 });
 

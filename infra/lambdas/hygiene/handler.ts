@@ -9,7 +9,7 @@ import { parseBranch, type CommitInput, type PrFile, type PrForm } from "../../.
 import type { TaskKind, Tier } from "../../../checker/src/model.ts";
 import { BudgetExhaustedError } from "../lib/github.ts";
 import type { NormalizedEvent } from "../webhook-ingest/core.ts";
-import { OPEN_PR_LIMIT_LABEL, evaluateGate, type Approval, type GateDecision, type LeaseVerification } from "./gate.ts";
+import { OPEN_PR_LIMIT_LABEL, evaluateGate, waitsOnOthers, type Approval, type GateDecision, type LeaseVerification } from "./gate.ts";
 
 export const CHECK_NAME = "shrincs-gate";
 
@@ -237,10 +237,19 @@ export function checkOutput(d: GateDecision): { title: string; summary: string }
   return { title: `${CHECK_NAME}: ${d.conclusion}`, summary: "```\n" + lines.join("\n") + "\n```" };
 }
 
+/**
+ * `failing` when the author has something to fix. A gate that passes, or fails only while it waits on approvals
+ * (`approval-required`, `platform-approval-required`), is `passing`: a new commit cannot supply an independent
+ * approval, so the PR must not land on the author's attention list (protocol 5.2, issue 1131).
+ */
+export function authorChecks(d: GateDecision): "passing" | "failing" {
+  return d.conclusion === "success" || waitsOnOthers(d.reasons) ? "passing" : "failing";
+}
+
 async function intakeEvent(deps: HygieneDeps, pr: PrDetails, d: GateDecision): Promise<Record<string, unknown>> {
   const ev: Record<string, unknown> = {
     type: "pr.opened", pr: pr.number, author: pr.author_id, author_login: pr.author_login,
-    lease: parseBranch(pr.head_ref)?.lease ?? null, checks: d.conclusion === "success" ? "passing" : "failing",
+    lease: parseBranch(pr.head_ref)?.lease ?? null, checks: authorChecks(d),
     pr_url: `${deps.repoUrl}/pull/${pr.number}`,
   };
   if (d.intake) {

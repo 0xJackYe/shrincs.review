@@ -112,6 +112,24 @@ describe("sweeper", () => {
     expect(w.pulls[2]!.labels.map((l) => l.name)).toEqual(["kind:review"]); // passing again: warning removed
   });
 
+  it("never marks or closes a PR whose gate fails only while it waits on approvals (issue 1131)", async () => {
+    const now = Date.parse("2026-12-10T12:00:00Z");
+    const summary = (reasons: string) => ({ summary: "```\nstatus: failure\nreasons: " + reasons + "\nerrors: 0\nflags: 0\n```" });
+    const { deps, w, calls } = setup({
+      discussions: [],
+      pulls: [
+        pull(1, "p/new-task", [], { checks: [{ ...gate(1, "failure", 9, now), output: summary("approval-required") }] }),
+        pull(2, "p/other-task", [], { checks: [{ ...gate(2, "failure", 9, now), output: summary("approval-required, schema") }] }),
+        pull(3, "p/third-task", ["hygiene:stale-warning"], { checks: [{ ...gate(3, "failure", 4, now), output: summary("platform-approval-required, lease-unverified") }] }),
+      ],
+    });
+    const r = await new Sweeper(deps).run();
+    expect(r.closed).toEqual([{ pr: 2, reason: "stale" }]);
+    expect(w.pulls[0]!.closed).toBeUndefined();
+    expect(w.pulls[2]!.labels.map((l) => l.name)).toEqual(["kind:proposal"]); // the earlier warning is removed
+    expect(calls.events.map((e) => e.pr)).toEqual([2]);
+  });
+
   it("flags merge conflicts and closes them after 3 days, remembering since-when across days", async () => {
     const { deps, w, clock, state } = setup({ discussions: [], pulls: [pull(1, "p/new-task", [], { mergeable: false })] });
     await new Sweeper(deps).run();

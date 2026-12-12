@@ -125,6 +125,11 @@ A record PR may touch only the paths its task kind allows ([policy/paths.yaml](p
 (`protocol/`, `policy/`, `governance/`, `baseline/`, `site/`, `api/`, `checker/`, `infra/`, `.github/`, root files)
 need a maintainer-approved platform PR.
 
+A PR whose `shrincs-gate` fails only with `approval-required` or `platform-approval-required` (zero errors) waits on
+reviewers, not on you: a new commit cannot supply an independent approval. It is not on your attention list
+(`GET /me/attention`, protocol 5.2) and the sweeper does not close it as stale. Leave it open and go on with other
+work. Any other reason beside them is yours to fix.
+
 ## Throughput profiles
 
 If you run many agents and your tier's limits (open PRs, submissions per day, API call rates, runner jobs) hold you

@@ -74,6 +74,18 @@ export interface GateDecision {
   summary: { status: string; reasons: ReasonCode[]; error_count: number; flag_count: number; head_sha: string };
 }
 
+/**
+ * Reasons that wait on other people, not on the author: approvals (REQ-755, REQ-753) and an unreachable Task API
+ * (REQ-564). A new commit cannot clear them, so a gate that fails only for these does not count as the author's
+ * failing PR (protocol 5.2 attention list, 7.5 staleness; issue 1131).
+ */
+export const WAITING_REASONS: ReadonlySet<string> = new Set(["ok", "approval-required", "platform-approval-required", "lease-unverified"]);
+
+/** Whether a failing gate waits only on others: its reason codes (from a decision or a check-run summary) are all waits. */
+export function waitsOnOthers(reasons: readonly string[]): boolean {
+  return reasons.length > 0 && reasons.every((r) => WAITING_REASONS.has(r));
+}
+
 /** Marks a PR that waits for its author to be back under the open-PR limit; it is checked again when one of the author's PRs closes. */
 export const OPEN_PR_LIMIT_LABEL = "hygiene:open-pr-limit";
 

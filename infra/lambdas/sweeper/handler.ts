@@ -8,6 +8,7 @@
 // Never adds or removes `triage:*` or `gate:*` labels (§7.4: orchestrator / maintainers own them).
 import { defaultContext, deriveAll, type FindingOutcome } from "../../../checker/src/derive.ts";
 import { parseBranch, type BranchKind } from "../../../checker/src/pr.ts";
+import { waitsOnOthers } from "../hygiene/gate.ts";
 import type { SweepDiscussion, SweepPull, SweeperDeps, SweeperState } from "./ports.ts";
 
 const DAY_MS = 86_400_000;
@@ -158,7 +159,9 @@ export class Sweeper {
     const runs = (await this.gh(() => this.d.github.listCheckRunsForRef(p.head.sha, { check_name: c.gateCheckName })))
       .filter((r) => r.head_sha === p.head.sha && r.app?.slug === c.gateAppSlug);
     const newest = [...runs].sort((a, b) => b.id - a.id)[0];
-    const failing = newest?.status === "completed" && newest.conclusion === "failure";
+    // A gate that fails only while it waits on approvals is not the author's to fix: never stale (issue 1131).
+    const reasons = /^reasons: (.*)$/m.exec(newest?.output?.summary ?? "")?.[1]?.split(", ").filter(Boolean) ?? [];
+    const failing = newest?.status === "completed" && newest.conclusion === "failure" && !waitsOnOthers(reasons);
     const since = Math.min(...runs.map((r) => Date.parse(r.started_at)).filter(Number.isFinite));
     const age = failing && Number.isFinite(since) ? now - since : 0;
     let close: string | undefined;

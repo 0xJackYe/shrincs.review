@@ -18,6 +18,8 @@ export interface SweepCheckRun {
   conclusion: string | null;
   started_at: string;
   app: { slug: string } | null;
+  /** `shrincs-gate` writes `reasons: <codes>` into its summary (REQ-577: structured fields only). */
+  output?: { summary?: string | null } | null;
 }
 
 export interface SweepDiscussion {
