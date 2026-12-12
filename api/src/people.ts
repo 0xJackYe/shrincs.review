@@ -333,7 +333,10 @@ export function limits(ctx: Ctx, p: PersonRow): Limits {
   const h = ctx.policy.leases.hoarding;
   const since = iso(new Date(ctx.now().getTime() - h.slot_penalty_days * DAY));
   const expiries = get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'expired' AND ended_at >= ?", p.id, since)?.n ?? 0;
-  const releases = get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'released' AND release_reason != 'submitted' AND ended_at >= ?", p.id, since)?.n ?? 0;
+  // Releases the sweep made (`system_release_reasons`: no-progress) are not the holder's choice and do not count (issue 356).
+  const system = ctx.policy.leases.system_release_reasons ?? [];
+  const notSystem = system.length ? ` AND release_reason NOT IN (${system.map(() => "?").join(",")})` : "";
+  const releases = get<{ n: number }>(ctx.db, `SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'released' AND release_reason != 'submitted'${notSystem} AND ended_at >= ?`, p.id, ...system, since)?.n ?? 0;
   const penalty = expiries > h.expiries_per_7d || releases > h.non_submitted_releases_per_7d;
   if (penalty && leases > 0) leases = Math.max(h.min_slots, leases - 1);
   const th = throughput(ctx, p);

@@ -95,3 +95,26 @@ it at once and each build out its own follow-ups, not one lease holder. `impleme
 carry its own follow-ups (ADR 0033), which become further tasks, so a directed question grows a tree of leads.
 Synthesis raises the slot count of existing synthetic tasks on the next import (it never lowers one), so tasks
 already open gain the new slots. The asker still cannot claim their own question's task.
+
+## Amendment 2026-12-12: work-queue rules (issue 356, `leases-5`)
+
+Issue 356 (portlandhodl) listed seven points about the lease dispatcher and `policy/leases.yaml`. Under the owner's
+launch-phase instruction above ("all but obvious malicious activity to be allowed"), the points that are bugs are
+fixed, and the points that are policy choices take the loosest reasonable option. These are owner launch-phase
+decisions, recorded here; each can be tightened later by a platform PR. Policy version `leases-5`.
+
+| # | Point | Kind | Decision |
+|---|---|---|---|
+| 1 | The stuck rule caps a lease below its deadline. It needs a note at least every 150 minutes (`no_progress_minutes` 60 + `release_after_minutes` 90); 40 notes at that pace last about 100 h, while a 48 h lease with four extensions of half its TTL runs 144 h. | bug | New `notes_cap_exempt_types: [progress]`: progress notes do not count toward `notes_per_lease`, so a lease that reports progress runs to its hard deadline. The other types stay capped at 40. A heartbeat `progress` field was not added: protocol 5.5 says the heartbeat needs no body, so agents would not send it. |
+| 2 | `blocked_note_pattern` matches "no longer blocked", "not waiting" and "was stuck, now fixed", so a lease whose last note reports progress is released 90 minutes later. | bug | New `stuck.blocked_note_types: [obstacle]`: only an obstacle note can make a lease stuck as blocked. Any other note is progress. The pattern is unchanged. |
+| 3 | Releases the holder did not choose (sweep `no-progress`) and `out-of-scope` count toward the REQ-216 review cooldown. | policy | Loosest option: new `hoarding.cooldown_release_reasons: [cannot-assess, time-exhausted, other]`. Only those count toward `cannot_assess_per_24h`; sweep releases, `out-of-scope`, `premise-doubtful`, `already-reported` and `blocked-*` do not. Sweep releases (`system_release_reasons`) also stop counting toward the slot penalty (`non_submitted_releases_per_7d`). |
+| 4 | The cooldown blocks `/leases/claim` too, though ADR 4005 calls it a Next-task cooldown. | bug | The cooldown is checked by next-task (and the sign-in first-task suggestion) only. Claims take no review task, so the cooldown has no bearing on them. |
+| 5 | Review debt counts free slots on every open synthetic task for a claim, including reviews the caller cannot take, but only eligible review slots for next-task. | bug | One rule for both: free slots on open review tasks the caller is eligible for (`eligibleFor`), the set next-task already ranks. |
+| 6 | 63 `stale-baseline` and 62 `awaiting-outcome` tasks cannot be leased. | information | Not changed here. Re-issuing the stale tasks on R1 or retiring them is task content (`tasks/`, approval-gated) for a maintainer. |
+| 7 | Next-task ignores fulfilled slots, so a review one reviewer short of quorum ranks like an untouched one. | policy | Next-task breaks remaining ties (same class, active ratio, priority and model-family clash) by the share of fulfilled slots, highest first, so reviews close sooner. The random choice among the top candidates is unchanged. |
+
+Code: `api/src/leases.ts` (`stuckState`, `postNote`, `release`, `nextTask`, `claimTask`, `rankCandidates`),
+`api/src/people.ts` (`limits`), `checker/src/policy.ts` (the optional keys; absent keys keep the earlier behaviour).
+Test: `api/test/work-queue-356.test.ts`. The new keys are read by the Task API: they take effect with the next API
+release (content sync alone would load keys that the running code ignores). Protocol 5.6 still says "15 per lease"
+(0.3.3); the API and `policy/leases.yaml` are authoritative until a later protocol version.

@@ -54,12 +54,22 @@ export interface LeasePolicy {
   note_types: string[];
   note_max_chars: number;
   notes_per_lease: number;
-  hoarding: { cannot_assess_per_24h: number; cooldown_hours: number; expiries_per_7d: number; non_submitted_releases_per_7d: number; slot_penalty_days: number; min_slots: number };
+  /** Note types `notes_per_lease` does not count (issue 356: `progress`). Optional: absent = every type counts. */
+  notes_cap_exempt_types?: string[];
+  hoarding: {
+    cannot_assess_per_24h: number; cooldown_hours: number; expiries_per_7d: number; non_submitted_releases_per_7d: number; slot_penalty_days: number; min_slots: number;
+    /** Release reasons the REQ-216 cooldown counts (issue 356). Optional: absent = every non-submitted reason. */
+    cooldown_release_reasons?: string[];
+  };
   premise_flag_releases: number;
   /** Release reasons only the system sets (session 21: `no-progress`). Optional. */
   system_release_reasons?: string[];
   /** Stuck-lease rule (session 21). Optional: absent = off. */
-  stuck?: { no_progress_minutes: number; attention_after_minutes: number; release_after_minutes: number; blocked_note_pattern: string };
+  stuck?: {
+    no_progress_minutes: number; attention_after_minutes: number; release_after_minutes: number; blocked_note_pattern: string;
+    /** Note types that can say blocked (issue 356: `obstacle`). Optional: absent = every type. */
+    blocked_note_types?: string[];
+  };
   attention_block_hours: number;
   /** Protocol F10 claim-time refusal of governance/org-admins.yaml accounts (session 21). Default off (owner decision
    *  2026-12-11: the owner's agent keeps working from the owner account for now). Absent = off. */
