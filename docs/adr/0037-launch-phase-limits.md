@@ -86,3 +86,12 @@ Policy and governance files only. The values (old → new):
   `shrincs-gate` fails with `limit-open-prs` but no longer closes the pull request; and while `launch_open_tiers` is
   true, two uninvolved approvals from T2 or above satisfy the approval rule for `tasks/`, `leads/` and `baseline/`
   (one maintainer approval still suffices). These need an API release and a `hygiene` Lambda release.
+
+## Amendment 2026-12-12: more people per directed question (`rates-7`)
+
+Owner direction, same day: when an implementer or the owner directs the swarm at a question, many people should work
+it at once and each build out its own follow-ups, not one lease holder. `implementer_focus.auto_task_slots` goes from
+1 to 6 and `follow_ups.auto_task_slots` from 1 to 3. Each slot is one lease and one deliverable; each deliverable may
+carry its own follow-ups (ADR 0033), which become further tasks, so a directed question grows a tree of leads.
+Synthesis raises the slot count of existing synthetic tasks on the next import (it never lowers one), so tasks
+already open gain the new slots. The asker still cannot claim their own question's task.
