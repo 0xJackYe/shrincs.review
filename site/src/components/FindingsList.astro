@@ -5,16 +5,18 @@ import "../styles/pages-b.css";
 import Severity from "./Severity.astro";
 import StateLabel from "./StateLabel.astro";
 import Time from "./Time.astro";
-import { FACETS, type FacetKey } from "../lib/facets.ts";
+import { FACETS, facetValueLabel, type FacetKey } from "../lib/facets.ts";
+import { SUBJECTS } from "../lib/subject.ts";
 import { plural } from "../lib/format.ts";
 import { dateOnly, facetCounts } from "../lib/work.ts";
-import { findings, loginOf, type FindingRow } from "../lib/data.ts";
+import { findings, loginOf, subjectsOfFinding, type FindingRow } from "../lib/data.ts";
 
 interface Props { rows: FindingRow[]; active?: { facet: FacetKey; value: string } }
 const { rows, active } = Astro.props;
 const facetKeys = Object.keys(FACETS) as FacetKey[];
-// The two facets most readers want are always on screen; the rest fold away under "More filters".
-const FIRST: FacetKey[] = ["state", "claimed"];
+// The facets most readers want are always on screen; the rest fold away under "More filters". "About" comes
+// first: it separates findings about SHRINCS itself from findings about the things built around it.
+const FIRST: FacetKey[] = ["about", "state", "claimed"];
 const MORE = facetKeys.filter((k) => !FIRST.includes(k));
 const MONO: FacetKey[] = ["target"];
 const counts = (k: FacetKey) => facetCounts(FACETS[k].values(), findings, FACETS[k].match, active?.facet === k ? active.value : undefined);
@@ -29,7 +31,7 @@ const isActive = (k: FacetKey, v: string) => active?.facet === k && active.value
           {counts(k).length === 0 ? <span class="muted">none yet</span> : (
             <ul class="filter-row">
               {counts(k).map((c) => (
-                <li><a href={`/findings/${k}/${encodeURIComponent(c.value)}/`} aria-current={isActive(k, c.value) ? "true" : undefined}><span class="filter-v">{c.value}</span><span class="filter-n"> {c.n}</span></a></li>
+                <li><a href={`/findings/${k}/${encodeURIComponent(c.value)}/`} aria-current={isActive(k, c.value) ? "true" : undefined}><span class="filter-v">{facetValueLabel(k, c.value)}</span><span class="filter-n"> {c.n}</span></a></li>
               ))}
             </ul>
           )}
@@ -47,7 +49,7 @@ const isActive = (k: FacetKey, v: string) => active?.facet === k && active.value
             {counts(k).length === 0 ? <span class="muted">none yet</span> : (
               <ul class="filter-row">
                 {counts(k).map((c) => (
-                  <li><a href={`/findings/${k}/${encodeURIComponent(c.value)}/`} class:list={[MONO.includes(k) && "mono"]} aria-current={isActive(k, c.value) ? "true" : undefined}><span class="filter-v">{c.value}</span><span class="filter-n"> {c.n}</span></a></li>
+                  <li><a href={`/findings/${k}/${encodeURIComponent(c.value)}/`} class:list={[MONO.includes(k) && "mono"]} aria-current={isActive(k, c.value) ? "true" : undefined}><span class="filter-v">{facetValueLabel(k, c.value)}</span><span class="filter-n"> {c.n}</span></a></li>
                 ))}
               </ul>
             )}
@@ -62,7 +64,7 @@ const isActive = (k: FacetKey, v: string) => active?.facet === k && active.value
           <span>{FACETS[k].label}</span>
           <select name={k}>
             <option value="">any</option>
-            {FACETS[k].values().map((v) => <option value={v}>{v}</option>)}
+            {FACETS[k].values().map((v) => <option value={v}>{facetValueLabel(k, v)}</option>)}
           </select>
         </label>
       ))}
@@ -85,9 +87,10 @@ const isActive = (k: FacetKey, v: string) => active?.facet === k && active.value
       <tbody role="rowgroup">
         {rows.map((f) => (
           <tr role="row" data-row data-type={f.finding_type} data-state={f.state} data-claimed={f.claimed} data-verified={f.verified ?? "unverified"}
-              data-target={f.targets.join(" ")} data-finder={f.authors[0] !== undefined ? loginOf(f.authors[0]) : ""} data-source={f.source}>
+              data-about={subjectsOfFinding(f).join(" ")} data-target={f.targets.join(" ")} data-finder={f.authors[0] !== undefined ? loginOf(f.authors[0]) : ""} data-source={f.source}>
             <td role="cell"><a href={`/findings/${f.id}/`} class="mono">{f.id}</a></td>
-            <td role="cell" class="col-title">{f.title}{f.source === "intake" && <span class="muted"> (open pull request)</span>}</td>
+            <td role="cell" class="col-title">{f.title}{f.source === "intake" && <span class="muted"> (open pull request)</span>}
+              {subjectsOfFinding(f).length > 0 && <span class="row-about" data-row-about>About: {subjectsOfFinding(f).map((k) => SUBJECTS[k].label).join(", ")}</span>}</td>
             <td role="cell"><StateLabel state={f.state} /></td>
             <td role="cell"><Severity claimed={f.claimed} verified={f.verified} compact /></td>
             <td role="cell" class="col-date">{f.created ? <Time iso={dateOnly(f.created)} /> : "not recorded"}</td>

@@ -1,0 +1,19 @@
+---
+// The project's own words, explained where they are used: a reader who knows SHRINCS but not this site should not
+// have to guess what a state, a pin or a quorum is. Folded, so it costs one line on the page.
+import { repo } from "../lib/data.ts";
+---
+<details class="fold record-terms" data-terms>
+  <summary>Terms this page uses</summary>
+  <dl class="kv">
+    <div><dt>State</dt><dd>Where the claim stands. “accepted” means the review outcome rule confirmed it; “in-review”, “contested”, “refuted”, “duplicate” and “withdrawn” mean what they say. Nobody types a state by hand: it is computed from the reviews below.</dd></div>
+    <div><dt>Claimed and verified severity</dt><dd>“Claimed” is what the finder asked for. “Verified” is what the review settled on, and it is the one to rely on. “informational” means nothing is unsafe: the text or code could be clearer or more complete.</dd></div>
+    <div><dt>Type</dt><dd><code>sec</code> a security weakness; <code>math</code> an error or gap in a calculation or bound; <code>ambiguity</code> text that can be read two ways; <code>discrepancy</code> two sources that disagree; <code>impl-bug</code> a bug in code; <code>vector-gap</code> a case the test vectors miss; <code>docs</code> wording or guidance.</dd></div>
+    <div><dt>About and targets</dt><dd>“About” says which body of work the finding concerns, for example the SHRINCS specification or the CHECKSIGMUX draft. A target is the exact section, code unit or source it is filed against; identifiers that start with <code>SPC-</code> are specification sections, <code>COD-</code> code units, <code>CON-</code> concepts.</dd></div>
+    <div><dt>Baseline and pinned location</dt><dd>A baseline (<code>R0</code>, <code>R1</code>) is a fixed set of source commits that the review reads, so that every line number means the same thing to everyone. The current baseline is <code>{repo.baselineCurrent}</code>. A pinned location is a file and line range at one of those commits.</dd></div>
+    <div><dt>Task and lease</dt><dd>Bookkeeping. A task is the unit of work the finder was assigned; a lease is the time-limited claim on that task.</dd></div>
+    <div><dt>Finder confidence</dt><dd>The finder's own estimate, from 0 to 1, that the claim is right. It is not a review result.</dd></div>
+    <div><dt>Quorum and automatic review</dt><dd>A quorum is the number of independent supporting reviews the outcome rule asks for. An automatic review is a model's check of the claim. At informational, low and medium severity it decides the state by itself unless independent reviews overturn it within the appeal window; high and critical also need a maintainer. “Reviews (0)” with state “accepted” therefore means: decided by the automatic review, not yet checked by an independent reviewer.</dd></div>
+  </dl>
+  <p class="note">The rules in full: <a href="/about/#governance">governance</a>. What SHRINCS is: <a href="/shrincs/">the primer</a>.</p>
+</details>

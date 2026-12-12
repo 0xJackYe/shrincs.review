@@ -62,11 +62,12 @@ test("the filters are plain links to the facet pages, with counts; no tabs, chip
   const filters = page.locator("[data-filters]");
   const hrefs = await filters.locator("a").evaluateAll((as) => as.map((a) => a.getAttribute("href") ?? ""));
   expect(hrefs.length).toBeGreaterThan(8);
-  for (const h of hrefs) expect(h).toMatch(/^\/findings\/(type|state|claimed|verified|target|finder)\/[^/]+\/$/);
+  for (const h of hrefs) expect(h).toMatch(/^\/findings\/(about|type|state|claimed|verified|target|finder)\/[^/]+\/$/);
   await expect(filters.locator("[aria-current]")).toHaveCount(0);
   await expect(page.locator("main nav, main [role='tablist'], main [role='tab'], main .chip, main .tabs")).toHaveCount(0);
   await expect(page.locator("main [aria-current='page']")).toHaveCount(0);
-  // State and claimed severity are on screen; the other four facets are folded under "More filters".
+  // What a finding is about, state and claimed severity are on screen; the other four facets are folded under "More filters".
+  await expect(filters.locator("[data-facet='about'] a").first()).toBeVisible();
   await expect(filters.locator("[data-facet='state'] a").first()).toBeVisible();
   await expect(filters.locator("[data-facet='claimed'] a").first()).toBeVisible();
   await expect(filters.locator("[data-more-filters] > summary")).toHaveText("More filters");
@@ -106,6 +107,22 @@ test("filters can be combined on the page with JavaScript, on a phone too", asyn
   }
 });
 
+test("the About filter lists the findings on one subject, and every merged row says what it is about", async ({ page }) => {
+  await page.goto("/findings/");
+  const first = page.locator("[data-filters] [data-facet]").first();
+  await expect(first).toHaveAttribute("data-facet", "about");
+  await expect(first.locator("a").first()).toContainText("SHRINCS specification");
+  await first.locator("a").first().click();
+  await expect(page).toHaveURL(/\/findings\/about\/spec\/$/);
+  await expect(page.locator("h1")).toHaveText("Findings about: SHRINCS specification");
+  const rows = page.locator("#findings-table tbody tr");
+  expect(await rows.count()).toBeGreaterThan(0);
+  for (const r of await rows.all()) {
+    expect((await r.getAttribute("data-about"))!.split(" ")).toContain("spec");
+    await expect(r.locator("[data-row-about]")).toContainText("About: ");
+  }
+});
+
 test("a finding page has one h1 and its header fields, then the body, then evidence and history", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/findings/FND-000001/");
@@ -114,7 +131,17 @@ test("a finding page has one h1 and its header fields, then the body, then evide
   await expect(page.locator("[data-finding-id]")).toHaveText("FND-000001");
   await expect(page.locator("[data-finding-kicker]")).toHaveText("Confirmed finding");
   const fields = page.locator("dl[data-finding-labels]");
-  await expect(fields.locator("dt")).toHaveText(["State", "Severity", "Type", "Target", "Found by", "Reported"]);
+  await expect(fields.locator("dt")).toHaveText(["State", "Severity", "Type", "About", "Target", "Found by", "Reported"]);
+  // What the finding is about: a header field that links to the filtered list, one sentence, and the folded key to the terms.
+  await expect(fields.locator("[data-field='about'] dd a")).toHaveAttribute("href", "/findings/about/spec/");
+  await expect(fields.locator("[data-field='about'] dd a")).toHaveText("SHRINCS specification");
+  await expect(page.locator("[data-scope-note]")).toHaveAttribute("data-core", "yes");
+  await expect(page.locator("[data-scope-note]")).toContainText("This finding is about the SHRINCS specification text");
+  await expect(page.locator("details[data-terms] > summary")).toHaveText("Terms this page uses");
+  await expect(page.locator("details[data-terms] dl")).toBeHidden();
+  // The summary leads and the exact claim follows it.
+  await expect(page.locator("#claim-h")).toHaveText("In short");
+  expect(await page.evaluate(() => !!(document.querySelector("[data-finding-summary]")!.compareDocumentPosition(document.querySelector("[data-finding-claim]")!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
   await expect(fields.locator("[data-field='state'] dd")).toHaveText(/accepted/);
   await expect(fields.locator("[data-field='severity'] dd")).toContainText("claimed: medium");
   await expect(fields.locator("[data-field='severity'] dd")).toContainText("verified: medium");

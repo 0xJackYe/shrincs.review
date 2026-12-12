@@ -23,7 +23,8 @@
   .filter-form[hidden] { display: none; }
   .filter-form-note { flex: 1 0 100%; max-width: none; margin: 0; font-size: 14.5px; color: var(--color-muted); }
   .filter-form label { display: flex; flex-direction: column; gap: 2px; font-size: 14px; color: var(--color-muted); }
-  .filter-form select { font-size: 15px; }
+  .filter-form label { min-width: 0; max-width: 100%; }
+  .filter-form select { font-size: 15px; max-width: 100%; }
   .filter-form output { font-family: var(--font-mono); font-size: 13.5px; line-height: 36px; color: var(--color-muted); }
   @media (max-width: 640px) {
     .filter-rows { grid-template-columns: minmax(0, 1fr); }
@@ -37,6 +38,8 @@
 
   /* The title column takes the spare width; identifiers, tags and dates stay on one line. */
   .table-scroll > table .col-title { min-width: 16rem; }
+  /* Under a finding's title: what it is about. */
+  .row-about { display: block; margin-top: 3px; font-size: 13.5px; line-height: 1.4; color: var(--color-muted); }
   .table-scroll > table .col-date, .table-scroll > table .col-date time { font-family: var(--font-mono); font-size: 13.5px; color: var(--color-muted); white-space: nowrap; }
   /* The column of long generated identifiers keeps its width while the others give way; it wraps last. */
   .table-scroll > table th.col-id-long { width: 14.5rem; }
@@ -104,6 +107,13 @@
   .record-fields dt { margin: 0 0 4px; font-size: 13.5px; font-weight: 500; line-height: 1.4; color: var(--color-muted); }
   .record-fields dd { margin: 0; font-size: 15.5px; line-height: 1.5; overflow-wrap: anywhere; }
   .record-fields .field-wide { max-width: 34rem; }
+  /* What the finding is about, in one sentence right under the header fields, then the folded key to the page's terms. */
+  .record-fields:has(+ .scope-note) { margin-bottom: 14px; }
+  .scope-note { max-width: var(--measure-wide); margin: 0 0 14px; font-size: 15.5px; line-height: 1.55; }
+  .scope-note[data-core="no"] { padding-left: 12px; border-left: 2px solid var(--color-accent); }
+  .record-terms { margin: 0 0 28px; }
+  .record-terms > .kv { margin: 8px 0 0; font-size: 15px; }
+  .record-terms > .note { margin: 10px 0 0; }
   @media (max-width: 640px) {
     .record-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: dense; gap: 14px 20px; }
     .record-fields .field-wide { grid-column: 1 / -1; max-width: none; }

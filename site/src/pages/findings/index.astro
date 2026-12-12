@@ -45,7 +45,9 @@ const shown = (rows: number, total: number, noun: string, many?: string) => (tot
   <header class="page-head">
     <h1>Findings</h1>
     <p class="lede">
-      Every finding is a scoped, falsifiable claim about the SHRINCS specification or a pinned implementation. Its state and verified
+      Every finding is a scoped, falsifiable claim about the SHRINCS specification or about something built around it: the
+      reference code, the security analysis, the CHECKSIGMUX script-integration draft, the SHRINCSNET software or an independent
+      implementation. Each row says which, and the “About” filter keeps only the ones you want. A finding's state and verified
       severity are computed from merged reviews and decisions by the published outcome rule (<code>{policy.quorum.version}</code>), never
       typed by hand.
     </p>
