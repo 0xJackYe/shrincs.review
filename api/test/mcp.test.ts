@@ -240,6 +240,9 @@ describe("MCP tools on the real repo", () => {
     const c = corpus(env.ctx);
     const texts = new Set<string>();
     for (const e of c.entries.values()) if (!e.trusted) for (const v of Object.values(e.text)) if (v && v.length >= 12) texts.add(v);
+    // A contributor record may repeat trusted text verbatim (a graph node copying a pin's title): the trusted copy is
+    // allowed out unwrapped, so such a string is not evidence of a leak.
+    for (const e of c.entries.values()) if (e.trusted) for (const v of Object.values(e.text)) if (v) texts.delete(v);
     let checked = 0;
     for (const [name, args] of CALLS) {
       if (name === "validate_draft" || name === "protocol" || name === "testing_guide") continue;
