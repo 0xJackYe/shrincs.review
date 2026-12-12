@@ -21,7 +21,8 @@ Spec references: 03 §2.3 D (Apps 0–2, Rulesets, secret scanning), §2.3 E, T-
   (a warning if Ruleset T1 blocks it; `site-current.json` is authoritative).
 - **Build variables:** `SITE_ORIGIN` defaults to `https://staging.shrincs.review` (owner decision: the first
   deploy serves staging only); `CONTENT_REPO`/`PLATFORM_REPO` default to `github.repository`. Optional
-  `API_SNAPSHOT_URL`; without it the site builds with the empty snapshot.
+  `API_SNAPSHOT_URL`; without it the site builds with the empty snapshot (superseded by ADR 5097: required, with a
+  last-good fallback; empty only when explicitly allowed).
 - **App manifests:** `installation` and `installation_repositories` are not in the bot's `default_events`
   because GitHub delivers them to every App with a webhook (UNVERIFIED). The login App is `public: true` so any
   GitHub user can sign in; it has no permissions, so installing it anywhere grants nothing (UNVERIFIED whether

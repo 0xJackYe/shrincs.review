@@ -24,13 +24,16 @@ Before you start:
 
 1. [ ] **OWNER** Set the repository variables first, because creating `main` starts the first `site` run
    (Settings → Secrets and variables → Actions → **Variables**. These are variables, never secrets.):
-   `SITE_ORIGIN=https://staging.shrincs.review`, `CONTENT_REPO=$REPO`, `PLATFORM_REPO=$REPO`, and optionally
-   `API_SNAPSHOT_URL=$BASE/api/v1/snapshot`.
+   `SITE_ORIGIN=https://staging.shrincs.review`, `CONTENT_REPO=$REPO`, `PLATFORM_REPO=$REPO`, and
+   `API_SNAPSHOT_URL=$BASE/api/v1/snapshot`. A site build without a usable snapshot fails rather than publish an
+   empty site (`.github/workflows/README.md`, "API snapshot"). Only if the API does not serve yet, also set
+   `SITE_ALLOW_EMPTY_SNAPSHOT=true` for this first build, and delete it once a build has used a real snapshot.
 
    ```sh
    gh variable set SITE_ORIGIN -R $REPO -b https://staging.shrincs.review
    gh variable set CONTENT_REPO -R $REPO -b $REPO
    gh variable set PLATFORM_REPO -R $REPO -b $REPO
+   gh variable set API_SNAPSHOT_URL -R $REPO -b "$BASE/api/v1/snapshot"
    gh variable list -R $REPO
    ```
 2. [ ] **OWNER** Create `main` at the checkpoint commit. Either push it from the clone:

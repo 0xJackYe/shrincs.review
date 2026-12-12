@@ -1,0 +1,215 @@
+// Choose the API snapshot a `site.yml` build uses (see .github/workflows/README.md, "API snapshot").
+//
+// 1. API_SNAPSHOT_URL set but not an https URL ending in /api/v1/snapshot: fail at once (a mistyped variable).
+// 2. Fresh: GET API_SNAPSHOT_URL (3 attempts), and it passes the shape check below.
+// 3. Else the last good snapshot: the one the published site was built from, embedded in the `site-current`
+//    release's site.tgz at _build/api-snapshot.json. site.tgz must match the pointer's digest. Warn: stale.
+// 4. Else an empty snapshot, but only when that is explicitly allowed: the repository has no SITE_ORIGIN variable
+//    yet (an unconfigured project) or SITE_ALLOW_EMPTY_SNAPSHOT=true (the very first build of an empty project).
+// 5. Else fail, so an empty site is never published by accident.
+//
+// The CLI runs before `bun install` and holds no token: the workflow downloads the release with `gh` in an earlier
+// step that runs no repo code, and passes the directory here.
+import { createHash } from "node:crypto";
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { parsePointer } from "../../infra/lambdas/site-deployer/handler.ts";
+import { untarGz } from "../../infra/lambdas/site-deployer/untar.ts";
+
+export const SNAPSHOT_SCHEMA = "shrincs-api-snapshot/1";
+export const SNAPSHOT_URL_SUFFIX = "/api/v1/snapshot";
+/** Where a build stores the snapshot it used, inside site/dist (and so inside site.tgz and on the site). */
+export const EMBEDDED_SNAPSHOT = "_build/api-snapshot.json";
+export const ATTEMPTS = 3;
+const ARRAYS = ["tasks", "leases", "audit", "ledger", "people", "intake", "orchestrator_runs"] as const;
+
+/** Undefined when the URL is usable; otherwise the reason. */
+export function snapshotUrlProblem(raw: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return `API_SNAPSHOT_URL is not a URL: ${JSON.stringify(raw)}`;
+  }
+  if (url.protocol !== "https:") return `API_SNAPSHOT_URL must be https: ${raw}`;
+  if (!url.pathname.endsWith(SNAPSHOT_URL_SUFFIX) || url.search || url.hash) {
+    return `API_SNAPSHOT_URL must end in ${SNAPSHOT_URL_SUFFIX} (production: https://shrincs.review${SNAPSHOT_URL_SUFFIX}): got ${raw}`;
+  }
+  return undefined;
+}
+
+export interface ShapeContext {
+  /** The content checkout has task records, so a real snapshot lists tasks. */
+  contentHasTasks: boolean;
+  /** Counts in the last good snapshot, if any: a project never goes back to no tasks or no people. */
+  previous?: { tasks: number; people: number };
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Minimal shape check: required top-level keys, and non-empty tasks and people once the project has any. */
+export function snapshotProblems(value: unknown, ctx: ShapeContext): string[] {
+  if (!isRecord(value)) return ["not a JSON object"];
+  const out: string[] = [];
+  if (value.schema !== SNAPSHOT_SCHEMA) out.push(`schema is ${JSON.stringify(value.schema)}, expected ${SNAPSHOT_SCHEMA}`);
+  if (typeof value.generated_at !== "string" || !Number.isFinite(Date.parse(value.generated_at))) out.push("generated_at is missing or not a time");
+  if (!isRecord(value.status)) out.push("status is missing");
+  for (const k of ARRAYS) if (!Array.isArray(value[k])) out.push(`${k} is missing`);
+  if (out.length) return out;
+  const len = (k: (typeof ARRAYS)[number]) => (value[k] as unknown[]).length;
+  if (len("tasks") === 0 && (ctx.contentHasTasks || (ctx.previous?.tasks ?? 0) > 0)) out.push("tasks is empty but the project has tasks");
+  if (len("people") === 0 && (len("ledger") > 0 || len("leases") > 0 || (ctx.previous?.people ?? 0) > 0)) out.push("people is empty but the project has people");
+  return out;
+}
+
+export type LastGood =
+  | { ok: true; text: string; value: Record<string, unknown>; sha: string }
+  | { ok: false; reason: string };
+
+/** Read the snapshot embedded in the downloaded `site-current` assets (site-current.json + site.tgz) in `dir`. */
+export function readLastGood(dir: string): LastGood {
+  const pointerFile = join(dir, "site-current.json");
+  const tgzFile = join(dir, "site.tgz");
+  if (!existsSync(pointerFile) || !existsSync(tgzFile)) return { ok: false, reason: "no site-current release assets were downloaded" };
+  try {
+    const pointer = parsePointer(readFileSync(pointerFile));
+    const tgz = readFileSync(tgzFile);
+    const digest = createHash("sha256").update(tgz).digest("hex");
+    if (digest !== pointer.digest) return { ok: false, reason: "site.tgz does not match the site-current.json digest (release mid-update?)" };
+    const file = untarGz(tgz).find((f) => f.path === EMBEDDED_SNAPSHOT);
+    if (!file) return { ok: false, reason: `the published site.tgz (${pointer.sha.slice(0, 7)}) has no ${EMBEDDED_SNAPSHOT}` };
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(file.body);
+    const value = JSON.parse(text) as unknown;
+    if (!isRecord(value)) return { ok: false, reason: `${EMBEDDED_SNAPSHOT} is not a JSON object` };
+    return { ok: true, text, value, sha: pointer.sha };
+  } catch (e) {
+    return { ok: false, reason: `cannot read the published snapshot: ${(e as Error).message}` };
+  }
+}
+
+export interface ResolveInput {
+  /** vars.API_SNAPSHOT_URL ("" when unset). */
+  url: string;
+  /** No SITE_ORIGIN variable, or SITE_ALLOW_EMPTY_SNAPSHOT=true. */
+  allowEmpty: boolean;
+  contentHasTasks: boolean;
+  lastGood: LastGood;
+}
+
+export interface ResolveDeps {
+  fetchText(url: string): Promise<string>;
+  sleep(ms: number): Promise<void>;
+}
+
+export interface Decision {
+  source: "fresh" | "last-good" | "empty" | "fail";
+  /** The snapshot JSON to build with (fresh and last-good only). */
+  text?: string;
+  generatedAt?: string;
+  /** GitHub workflow commands (::error::, ::warning::, ::notice::), one line each. */
+  annotations: string[];
+}
+
+const oneLine = (s: string) => s.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+const EMPTY_HINT = "SITE_ALLOW_EMPTY_SNAPSHOT=true is only for the very first build of an empty project";
+
+export async function resolveSnapshot(input: ResolveInput, deps: ResolveDeps): Promise<Decision> {
+  const fail = (msg: string): Decision => ({ source: "fail", annotations: [`::error title=API snapshot::${oneLine(msg)}`] });
+  const empty = (msg: string, level: "notice" | "warning"): Decision => ({ source: "empty", annotations: [`::${level} title=API snapshot::${oneLine(msg)}`] });
+
+  if (!input.url) {
+    if (input.allowEmpty) return empty("API_SNAPSHOT_URL is not set; building with the empty API snapshot (explicitly allowed)", "notice");
+    return fail(`API_SNAPSHOT_URL is not set. Set it to the API's https://<origin>${SNAPSHOT_URL_SUFFIX}; ${EMPTY_HINT}.`);
+  }
+  const bad = snapshotUrlProblem(input.url);
+  if (bad) return fail(bad);
+
+  const lg = input.lastGood;
+  const ctx: ShapeContext = { contentHasTasks: input.contentHasTasks };
+  if (lg.ok && Array.isArray(lg.value.tasks) && Array.isArray(lg.value.people)) ctx.previous = { tasks: lg.value.tasks.length, people: lg.value.people.length };
+
+  let freshProblem = "";
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+    try {
+      const text = await deps.fetchText(input.url);
+      let value: unknown;
+      try {
+        value = JSON.parse(text);
+      } catch {
+        throw new Error("response is not JSON");
+      }
+      const problems = snapshotProblems(value, ctx);
+      if (!problems.length) return { source: "fresh", text, generatedAt: (value as { generated_at: string }).generated_at, annotations: [] };
+      freshProblem = `invalid snapshot: ${problems.join("; ")}`;
+    } catch (e) {
+      freshProblem = (e as Error).message;
+    }
+    if (attempt < ATTEMPTS) await deps.sleep(attempt * 5000);
+  }
+  freshProblem = `${input.url}: ${freshProblem}`;
+
+  if (lg.ok) {
+    const problems = snapshotProblems(lg.value, { contentHasTasks: input.contentHasTasks });
+    if (!problems.length) {
+      const at = lg.value.generated_at as string;
+      return {
+        source: "last-good",
+        text: lg.text,
+        generatedAt: at,
+        annotations: [`::warning title=Stale API snapshot::${oneLine(`${freshProblem}. Building with the last good snapshot, generated ${at}, from the published site ${lg.sha.slice(0, 7)}. Pages show that time.`)}`],
+      };
+    }
+    freshProblem += `; the published snapshot is invalid too: ${problems.join("; ")}`;
+  } else {
+    freshProblem += `; no last good snapshot: ${lg.reason}`;
+  }
+  if (input.allowEmpty) return empty(`${freshProblem}. Building with the empty API snapshot (explicitly allowed).`, "warning");
+  return fail(`${freshProblem}. Not publishing a site without API data; the live site stays as it is. ${EMPTY_HINT}.`);
+}
+
+export function contentHasTasks(root: string): boolean {
+  const dir = join(root, "tasks");
+  return existsSync(dir) && readdirSync(dir).some((f) => /^TASK-\d+\.md$/.test(f));
+}
+
+async function fetchText(url: string): Promise<string> {
+  const res = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(30_000), headers: { accept: "application/json" } });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return await res.text();
+}
+
+function arg(name: string): string | undefined {
+  const i = process.argv.indexOf(name);
+  return i === -1 ? undefined : process.argv[i + 1];
+}
+
+async function main(): Promise<number> {
+  const out = arg("--out");
+  const lastGoodDir = arg("--last-good");
+  if (!out || !lastGoodDir) {
+    console.error("usage: bun scripts/ops/site-snapshot-source.ts --out <file> --last-good <dir> [--content-root <dir>]");
+    return 2;
+  }
+  const env = process.env;
+  const decision = await resolveSnapshot(
+    {
+      url: (env.API_SNAPSHOT_URL ?? "").trim(),
+      allowEmpty: !env.SITE_ORIGIN_VAR || env.SITE_ALLOW_EMPTY_SNAPSHOT === "true",
+      contentHasTasks: contentHasTasks(resolve(arg("--content-root") ?? ".")),
+      lastGood: readLastGood(lastGoodDir),
+    },
+    { fetchText, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) },
+  );
+  for (const a of decision.annotations) console.log(a);
+  if (decision.source === "fail") return 1;
+  if (decision.text !== undefined) {
+    writeFileSync(out, decision.text);
+    if (env.GITHUB_ENV) appendFileSync(env.GITHUB_ENV, `API_SNAPSHOT=${resolve(out)}\n`);
+  }
+  const line = `API snapshot: **${decision.source}**${decision.generatedAt ? `, generated ${decision.generatedAt}` : ""}`;
+  console.log(line.replace(/\*/g, ""));
+  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${line}\n`);
+  return 0;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) process.exitCode = await main();

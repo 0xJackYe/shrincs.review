@@ -54,7 +54,44 @@ the verifier's `workflowBlob` with `git hash-object .github/workflows/ci.yml`.
 ## Repository variables used by `site.yml`
 
 `SITE_ORIGIN` (default `https://staging.shrincs.review`), `CONTENT_REPO` and `PLATFORM_REPO` (default: this
-repository), and the optional `API_SNAPSHOT_URL`. They are variables, not secrets.
+repository), `API_SNAPSHOT_URL` and `SITE_ALLOW_EMPTY_SNAPSHOT`. They are variables, not secrets.
+
+`API_SNAPSHOT_URL` is required. In production it is `https://shrincs.review/api/v1/snapshot`. It must be `https` and
+end in `/api/v1/snapshot`, or the build fails at once (on 2026-12-12 a mistyped value published an empty site four
+times).
+
+## API snapshot
+
+Owner decision, 2026-12-12 (ADR 5097): a site build never publishes an empty site because the API is down, and
+never stops publishing while a good snapshot exists. `scripts/ops/site-snapshot-source.ts` decides:
+
+| Case | Build |
+|---|---|
+| `API_SNAPSHOT_URL` returns a valid snapshot (3 attempts) | Uses it. |
+| Fetch fails or the snapshot is invalid, and the published site has one | Uses the snapshot the published site was built from, adds a `Stale API snapshot` warning, and publishes. Pages show that snapshot's older time. |
+| Neither | Fails. Nothing is published; the live site stays as it is. |
+| `API_SNAPSHOT_URL` unset, or not `https://…/api/v1/snapshot` | Fails at once. |
+
+"Valid" is a shape check: the schema string, `generated_at`, `status`, and the `tasks`, `leases`, `audit`, `ledger`,
+`people`, `intake` and `orchestrator_runs` arrays. `tasks` may not be empty once `tasks/` has records or the last
+good snapshot had tasks. `people` may not be empty once there are ledger entries or leases, or the last good snapshot
+had people.
+
+The last good snapshot comes from the `site-current` release: every build stores the snapshot it used at
+`_build/api-snapshot.json` inside `site.tgz` (and so on the site, for example
+`https://shrincs.review/_build/api-snapshot.json`). The build downloads `site-current.json` and `site.tgz` in a step
+that runs no repo code, and uses the snapshot only if `site.tgz` matches the pointer's digest. A fallback build
+stores the same older snapshot, so the next build can fall back again. Builds published before this change carry no
+snapshot, so the first build after it needs the API.
+
+The empty snapshot is used only when explicitly allowed: the repository has no `SITE_ORIGIN` variable (an
+unconfigured project), or `SITE_ALLOW_EMPTY_SNAPSHOT=true` (the very first build of an empty project, before the API
+serves). Never set either in production. Local builds (`bun run build` without `API_SNAPSHOT`) still use the empty
+snapshot.
+
+**A `Stale API snapshot` warning or a failed build:** check `curl -sS https://shrincs.review/api/v1/snapshot | jq
+.generated_at` and the variable (`gh variable list -R shrincsnet/shrincs.review`). Once the API answers, rerun the
+`site` workflow with `workflow_dispatch` on `main` (a re-run of an old run reuses its old variables).
 
 ## The `site-current` release
 

@@ -332,7 +332,7 @@ sudo /usr/local/sbin/shrincs-check-no-ssh            # OK: nothing listens on :2
 |---|---|
 | `SITE_ORIGIN` | `https://staging.shrincs.review` |
 | `CONTENT_REPO`, `PLATFORM_REPO` | `shrincsnet/shrincs.review` |
-| `API_SNAPSHOT_URL` | `https://staging.shrincs.review/api/v1/snapshot` |
+| `API_SNAPSHOT_URL` | `https://staging.shrincs.review/api/v1/snapshot` (production after launch: `https://shrincs.review/api/v1/snapshot`) |
 
 No secrets and no cloud credentials are configured in GitHub (03 §2.3 D).
 

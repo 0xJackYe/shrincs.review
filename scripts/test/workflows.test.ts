@@ -214,6 +214,28 @@ describe("workflow files", () => {
     expect(script).toMatch(/gh release create site-current[\s\S]*\|\| \{[^}]*exit 1; \}/);
   });
 
+  it("site.yml: API snapshot is fresh, else the last good published one, else the build fails (ADR 5097)", async () => {
+    const steps = parsed.get("site.yml")!.jobs!.build!.steps ?? [];
+    const idx = (name: string) => steps.findIndex((s) => s.name === name);
+    const download = steps[idx("download the published site (last good API snapshot)")]!;
+    const resolveStep = steps[idx("resolve API snapshot (fresh, else last good, else fail)")]!;
+    // The token step runs gh only, never repo code; the repo-code step gets no token.
+    expect(download.run).toMatch(/gh release download site-current .*--pattern site-current\.json --pattern site\.tgz/);
+    expect(download.run ?? "").not.toMatch(/\b(bun|npm|npx|bunx|node|yarn|pnpm|make|bash \S+\.sh)\b/);
+    expect(download.env).toMatchObject({ GH_TOKEN: "${{ github.token }}" });
+    expect(resolveStep.run).toContain("bun scripts/ops/site-snapshot-source.ts");
+    expect(JSON.stringify(resolveStep.env)).not.toMatch(/token|secrets/i);
+    expect(resolveStep.env).toMatchObject({ API_SNAPSHOT_URL: "${{ vars.API_SNAPSHOT_URL }}", SITE_ORIGIN_VAR: "${{ vars.SITE_ORIGIN }}", SITE_ALLOW_EMPTY_SNAPSHOT: "${{ vars.SITE_ALLOW_EMPTY_SNAPSHOT }}" });
+    // Fail fast (before install), then build, then embed the snapshot used so the next build can fall back on it.
+    expect(idx("download the published site (last good API snapshot)")).toBeLessThan(idx("resolve API snapshot (fresh, else last good, else fail)"));
+    expect(idx("resolve API snapshot (fresh, else last good, else fail)")).toBeLessThan(idx("install"));
+    expect(idx("build")).toBeLessThan(idx("embed the API snapshot this build used"));
+    expect(idx("embed the API snapshot this build used")).toBeLessThan(idx("pack site.tgz"));
+    const { EMBEDDED_SNAPSHOT } = await import("../ops/site-snapshot-source.ts");
+    expect(steps[idx("embed the API snapshot this build used")]!.run).toContain(`site/dist/${EMBEDDED_SNAPSHOT}`);
+    expect(raw.get("site.yml")).not.toContain("building with the empty API snapshot");
+  });
+
   it("site-deployer expectations match what site.yml produces", async () => {
     const h = await import("../../infra/lambdas/site-deployer/handler.ts");
     const a = await import("../../infra/lambdas/site-deployer/attestation.ts");

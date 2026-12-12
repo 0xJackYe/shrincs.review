@@ -1,0 +1,161 @@
+// Site build API snapshot choice (ADR 5097): fresh, else the last good published snapshot, else fail.
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gzipSync } from "node:zlib";
+import { describe, expect, it } from "vitest";
+import { makeTar } from "../../infra/lambdas/site-deployer/untar.ts";
+import {
+  ATTEMPTS, EMBEDDED_SNAPSHOT, contentHasTasks, readLastGood, resolveSnapshot, snapshotProblems, snapshotUrlProblem,
+  type LastGood, type ResolveDeps, type ResolveInput,
+} from "../ops/site-snapshot-source.ts";
+
+const URL_OK = "https://shrincs.review/api/v1/snapshot";
+const fixture = JSON.parse(readFileSync(new URL("../../tests/fixtures/api-snapshot.json", import.meta.url), "utf8")) as Record<string, unknown>;
+const fresh: Record<string, unknown> = { ...fixture, generated_at: "2026-12-12T21:40:00Z" };
+const older: Record<string, unknown> = { ...fixture, generated_at: "2026-12-12T21:30:00Z" };
+const SHA = "a".repeat(40);
+const lastGood: LastGood = { ok: true, text: JSON.stringify(older), value: older, sha: SHA };
+const noLastGood: LastGood = { ok: false, reason: "no site-current release assets were downloaded" };
+
+function deps(responses: (string | Error)[]): ResolveDeps & { calls: string[]; sleeps: number[] } {
+  const calls: string[] = [];
+  const sleeps: number[] = [];
+  return {
+    calls,
+    sleeps,
+    fetchText: async (url) => {
+      calls.push(url);
+      const r = responses[Math.min(calls.length - 1, responses.length - 1)]!;
+      if (r instanceof Error) throw r;
+      return r;
+    },
+    sleep: async (ms) => void sleeps.push(ms),
+  };
+}
+const input = (over: Partial<ResolveInput> = {}): ResolveInput => ({ url: URL_OK, allowEmpty: false, contentHasTasks: true, lastGood, ...over });
+
+describe("API_SNAPSHOT_URL shape", () => {
+  it("accepts the production URL and fails the 2026-12-12 typo", () => {
+    expect(snapshotUrlProblem(URL_OK)).toBeUndefined();
+    expect(snapshotUrlProblem("https://staging.shrincs.review/api/v1/snapshot")).toBeUndefined();
+    expect(snapshotUrlProblem("https://shrincs.review/api/v1/snapshotClick")).toMatch(/must end in \/api\/v1\/snapshot/);
+    for (const bad of ["http://shrincs.review/api/v1/snapshot", "https://shrincs.review/api/v1/snapshot/", "https://shrincs.review/api/v1/snapshot?x=1", "https://shrincs.review/api/v1/status", "shrincs.review/api/v1/snapshot"]) {
+      expect(snapshotUrlProblem(bad), bad).toBeDefined();
+    }
+  });
+  it("fails fast without fetching or falling back", async () => {
+    const d = deps([JSON.stringify(fresh)]);
+    const r = await resolveSnapshot(input({ url: "https://shrincs.review/api/v1/snapshotClick", allowEmpty: true }), d);
+    expect(r.source).toBe("fail");
+    expect(r.annotations[0]).toMatch(/^::error .*end in \/api\/v1\/snapshot/);
+    expect(d.calls).toEqual([]);
+  });
+});
+
+describe("snapshot shape check", () => {
+  const ctx = { contentHasTasks: true };
+  it("accepts the fixture and reports missing keys", () => {
+    expect(snapshotProblems(fresh, ctx)).toEqual([]);
+    expect(snapshotProblems([], ctx)).toEqual(["not a JSON object"]);
+    const { people: _p, status: _s, ...rest } = fresh;
+    expect(snapshotProblems({ ...rest, schema: "x" }, ctx)).toEqual([expect.stringMatching(/schema/), "status is missing", "people is missing"]);
+    expect(snapshotProblems({ ...fresh, generated_at: "yesterday" }, ctx)).toEqual(["generated_at is missing or not a time"]);
+  });
+  it("requires tasks and people once the project has any", () => {
+    expect(snapshotProblems({ ...fresh, tasks: [] }, ctx)).toEqual(["tasks is empty but the project has tasks"]);
+    expect(snapshotProblems({ ...fresh, tasks: [] }, { contentHasTasks: false, previous: { tasks: 3, people: 0 } })).toHaveLength(1);
+    const blank = { ...fresh, tasks: [], people: [], ledger: [], leases: [] };
+    expect(snapshotProblems(blank, { contentHasTasks: false })).toEqual([]);
+    expect(snapshotProblems({ ...blank, ledger: [{}] }, { contentHasTasks: false })).toEqual(["people is empty but the project has people"]);
+    expect(snapshotProblems(blank, { contentHasTasks: false, previous: { tasks: 0, people: 2 } })).toEqual(["people is empty but the project has people"]);
+  });
+  it("finds task records in a content checkout", () => {
+    const dir = mkdtempSync(join(tmpdir(), "content-"));
+    expect(contentHasTasks(dir)).toBe(false);
+    expect(contentHasTasks(join(import.meta.dirname, "../.."))).toBe(true);
+  });
+});
+
+describe("resolveSnapshot", () => {
+  it("fresh ok: builds with the fetched snapshot, no annotation", async () => {
+    const d = deps([JSON.stringify(fresh)]);
+    const r = await resolveSnapshot(input(), d);
+    expect(r).toMatchObject({ source: "fresh", generatedAt: fresh.generated_at, annotations: [] });
+    expect(JSON.parse(r.text!)).toEqual(fresh);
+  });
+  it("retries a transient failure before falling back", async () => {
+    const d = deps([new Error("HTTP 502"), JSON.stringify(fresh)]);
+    expect((await resolveSnapshot(input(), d)).source).toBe("fresh");
+    expect(d.sleeps).toEqual([5000]);
+  });
+  it("fetch fails with a last good snapshot: stale build with a warning and the older time", async () => {
+    const d = deps([new Error("HTTP 404")]);
+    const r = await resolveSnapshot(input(), d);
+    expect(d.calls).toHaveLength(ATTEMPTS);
+    expect(r.source).toBe("last-good");
+    expect(r.text).toBe(lastGood.ok && lastGood.text);
+    expect(r.generatedAt).toBe(older.generated_at);
+    expect(r.annotations).toHaveLength(1);
+    expect(r.annotations[0]).toMatch(/^::warning title=Stale API snapshot::.*HTTP 404.*generated 2026-12-12T21:30:00Z.*aaaaaaa/);
+  });
+  it("an invalid fresh snapshot (empty people and tasks, or not JSON) also falls back", async () => {
+    for (const body of [JSON.stringify({ ...fresh, tasks: [], people: [] }), "<html>Not Found</html>"]) {
+      const r = await resolveSnapshot(input(), deps([body]));
+      expect(r.source, body).toBe("last-good");
+      expect(r.annotations[0]).toMatch(/invalid snapshot|not JSON/);
+    }
+  });
+  it("a fresh snapshot that lost every person the last good one had is invalid", async () => {
+    const r = await resolveSnapshot(input(), deps([JSON.stringify({ ...fresh, people: [], ledger: [], leases: [] })]));
+    expect(r.source).toBe("last-good");
+    expect(r.annotations[0]).toMatch(/people is empty/);
+  });
+  it("fetch fails without a last good snapshot: fails rather than publish an empty site", async () => {
+    const r = await resolveSnapshot(input({ lastGood: noLastGood }), deps([new Error("HTTP 503")]));
+    expect(r.source).toBe("fail");
+    expect(r.text).toBeUndefined();
+    expect(r.annotations[0]).toMatch(/^::error .*HTTP 503.*no last good snapshot.*Not publishing/);
+  });
+  it("an invalid last good snapshot is not used", async () => {
+    const bad = { ...older, tasks: [] };
+    const r = await resolveSnapshot(input({ lastGood: { ok: true, text: JSON.stringify(bad), value: bad, sha: SHA } }), deps([new Error("timeout")]));
+    expect(r.source).toBe("fail");
+    expect(r.annotations[0]).toMatch(/published snapshot is invalid too/);
+  });
+  it("the empty snapshot only where explicitly allowed", async () => {
+    expect((await resolveSnapshot(input({ url: "" }), deps([]))).source).toBe("fail");
+    expect((await resolveSnapshot(input({ url: "" }), deps([]))).annotations[0]).toMatch(/API_SNAPSHOT_URL is not set.*SITE_ALLOW_EMPTY_SNAPSHOT=true is only/);
+    const first = await resolveSnapshot(input({ url: "", allowEmpty: true, lastGood: noLastGood }), deps([]));
+    expect(first).toMatchObject({ source: "empty", annotations: [expect.stringMatching(/^::notice /)] });
+    const down = await resolveSnapshot(input({ allowEmpty: true, lastGood: noLastGood }), deps([new Error("HTTP 503")]));
+    expect(down).toMatchObject({ source: "empty", annotations: [expect.stringMatching(/^::warning /)] });
+  });
+  it("annotations stay one line", async () => {
+    const r = await resolveSnapshot(input({ lastGood: noLastGood }), deps([new Error("a\nb%c")]));
+    expect(r.annotations[0]).not.toContain("\n");
+    expect(r.annotations[0]).toContain("a%0Ab%25c");
+  });
+});
+
+describe("readLastGood (site-current assets)", () => {
+  function release(files: { name: string; body: string }[], digestOverride?: string): string {
+    const dir = mkdtempSync(join(tmpdir(), "last-good-"));
+    const tgz = gzipSync(makeTar([{ name: "./", type: "5" }, ...files.map((f) => ({ name: `./${f.name}`, body: f.body }))]));
+    writeFileSync(join(dir, "site.tgz"), tgz);
+    const digest = digestOverride ?? createHash("sha256").update(tgz).digest("hex");
+    writeFileSync(join(dir, "site-current.json"), JSON.stringify({ sha: SHA, run_id: 7, digest: `sha256:${digest}` }));
+    return dir;
+  }
+  it("reads the embedded snapshot of a digest-matching release", () => {
+    const r = readLastGood(release([{ name: "index.html", body: "<p>" }, { name: EMBEDDED_SNAPSHOT, body: JSON.stringify(older) }]));
+    expect(r).toMatchObject({ ok: true, sha: SHA, value: { generated_at: older.generated_at } });
+  });
+  it("refuses a mismatched digest, a site built before this change, and nothing downloaded", () => {
+    expect(readLastGood(release([{ name: EMBEDDED_SNAPSHOT, body: "{}" }], "0".repeat(64)))).toMatchObject({ ok: false, reason: expect.stringMatching(/digest/) });
+    expect(readLastGood(release([{ name: "index.html", body: "<p>" }]))).toMatchObject({ ok: false, reason: expect.stringMatching(/has no _build\/api-snapshot\.json/) });
+    expect(readLastGood(release([{ name: EMBEDDED_SNAPSHOT, body: "not json" }]))).toMatchObject({ ok: false, reason: expect.stringMatching(/cannot read/) });
+    expect(readLastGood(mkdtempSync(join(tmpdir(), "none-")))).toMatchObject({ ok: false, reason: expect.stringMatching(/no site-current/) });
+  });
+});
