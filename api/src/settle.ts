@@ -52,7 +52,10 @@ function isSettled(d: LedgerDraft): boolean {
   return OBJECT_EVENTS.has(event);
 }
 
-/** Centipoints fixed at lease time (REQ-904) for the lease that reserved a deliverable's ID; null when none. */
+/**
+ * Centipoints fixed at lease time (REQ-904) for the lease that reserved a deliverable's ID; null when none (a vector
+ * set or adapter is then paid the policy's `vectors_by_outcome` / `adapter_by_outcome`).
+ */
 function pointsLocked(ctx: Ctx): (subject: string) => number | null {
   return (subject) => get<{ points_locked: number | null }>(ctx.db, "SELECT l.points_locked FROM lease_ids i JOIN leases l ON l.id = i.lease WHERE i.id = ?", subject)?.points_locked ?? null;
 }

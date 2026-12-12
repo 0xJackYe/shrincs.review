@@ -18,6 +18,12 @@ export interface PointsPolicy {
   failed_refutation_accepted: number;
   null_result_accepted: number;
   deliverable_range: [number, number];
+  /**
+   * An accepted vector set or adapter whose lease locked no amount (a `by-outcome` task, or no lease): the total
+   * paid, clamped to `deliverable_range` (owner decision 2026-12-12, ADR 0037 amendment). Absent = not paid.
+   */
+  vectors_by_outcome?: number;
+  adapter_by_outcome?: number;
   explainer_module: number;
   graph_node: number;
   graph_link: number;
@@ -186,7 +192,10 @@ export interface DeliverableInput {
   kind: "failed-refutation" | "null-result" | "explainer" | "proof" | "proof-recheck" | "vectors" | "adapter" | "model";
   subject: string;
   authors: number[];
-  /** Fixed at lease time for proofs, rechecks, vectors, adapters and model sections (REQ-904). */
+  /**
+   * Fixed at lease time for proofs, rechecks, vectors, adapters and model sections (REQ-904). For a vector set or
+   * adapter whose lease locked nothing, `objectPoints` passes the policy's by-outcome amount here.
+   */
   points_locked?: number;
 }
 
@@ -368,8 +377,8 @@ const DELIVERABLE_KIND: Record<string, DeliverableInput["kind"]> = {
  * - Graph: `graph_node` plus `graph_link` per declared link, split equally among the node's authors, capped at
  *   `graph_daily_cap` per person per UTC day of acceptance, in acceptance order (then node ID).
  * - Deliverables: the amounts of `deliverablePoints`, split equally among the authors; no cap. Null results and
- *   failed refutations (`GRV-`) and explainer modules have a policy amount; vector sets and adapters are paid
- *   only the amount their lease locked.
+ *   failed refutations (`GRV-`) and explainer modules have a policy amount; vector sets and adapters are paid the
+ *   amount their lease locked, or `vectors_by_outcome` / `adapter_by_outcome` when it locked none.
  * - Matched object reviews: `review_matched_object` to the reviewer, one entry per reviewer and object
  *   (`matchedObjectReviews`); no cap, no split.
  */
@@ -381,11 +390,12 @@ export function objectPoints(repo: RepoContent, ctx: DeriveContext, pp: PointsPo
     const kind = DELIVERABLE_KIND[a.event];
     if (!kind) continue;
     if (kind === "vectors" || kind === "adapter") {
-      // REQ-904: these are "fixed per task at lease time". A lease on a `by-outcome` task fixed nothing, and the
-      // policy names no amount for that case, so nothing is posted until the owner decides one (issue #584).
+      // REQ-904: the amount fixed at lease time when the lease locked one. A lease on a `by-outcome` task (or no
+      // lease) fixed nothing; then the policy's by-outcome amount applies (owner decision 2026-12-12, issue #584).
       const locked = facts.pointsLocked?.(a.subject);
-      if (typeof locked !== "number") continue;
-      out.push(...deliverablePoints({ kind, subject: a.subject, authors: a.authors, points_locked: locked }, pp));
+      const amount = typeof locked === "number" ? locked : kind === "vectors" ? pp.vectors_by_outcome : pp.adapter_by_outcome;
+      if (typeof amount !== "number") continue;
+      out.push(...deliverablePoints({ kind, subject: a.subject, authors: a.authors, points_locked: amount }, pp));
     } else out.push(...deliverablePoints({ kind, subject: a.subject, authors: a.authors }, pp));
   }
   const perReview = pp.review_matched_object ?? 0;
