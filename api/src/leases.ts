@@ -41,6 +41,13 @@ export const leaseRow = (ctx: Ctx, id: string): LeaseRow | undefined => get<Leas
 
 const actorOf = (id: number): string => `u${id}`;
 const isReviewKind = (ctx: Ctx, kind: string): boolean => ctx.policy.leases.review_kinds.includes(kind);
+/**
+ * A lease kind whose deliverable is a review file needs one REV- ID: the review kinds, plus any kind whose allowed
+ * paths (policy/paths.yaml) name a reviews/REV-*.md file, such as reproduce (issue 1264). Only the review kinds are
+ * assign-only and count toward review debt; this decides the ID alone.
+ */
+export const needsReviewId = (policy: Ctx["policy"], kind: string): boolean =>
+  policy.leases.review_kinds.includes(kind) || (policy.paths.kinds[kind] ?? []).some((p) => /(^|\/)reviews\/REV-/.test(p));
 const isFindingKind = (ctx: Ctx, kind: string): boolean => ctx.policy.leases.finding_producing_kinds.includes(kind);
 
 // ---- agent declaration -----------------------------------------------------------------------
@@ -311,7 +318,7 @@ export function issueLease(ctx: Ctx, p: PersonRow, t: TaskRow, agent: AgentDecla
     }
     const reserved: string[] = [];
     if (isFindingKind(ctx, fresh.kind)) reserved.push(nextId(ctx, "FND"));
-    if (isReviewKind(ctx, fresh.kind)) reserved.push(nextId(ctx, "REV"));
+    if (needsReviewId(ctx.policy, fresh.kind)) reserved.push(nextId(ctx, "REV"));
     for (const rid of reserved) run(ctx.db, "INSERT INTO lease_ids (id, lease, prefix, person, at, preallocated) VALUES (?,?,?,?,?,1)", rid, id, rid.split("-")[0] as string, p.id, iso(now));
     appendAudit(ctx.db, {
       at: iso(now), actor: actorOf(p.id), op: "lease.issue", object: id, prior_state: null, new_state: "active", request_id: requestId,
@@ -896,9 +903,31 @@ export function linkSubmission(ctx: Ctx, actor: string, l: LeaseRow, body: Recor
 
 export const RESERVABLE = ["FND", "TASK", "LEAD", "PRF", "TVS", "ADP", "QST", "GRV"];
 
+/**
+ * One REV- ID for an active lease of yours whose kind delivers a review file and that has none yet. Claims reserve it
+ * already; this covers leases claimed before a kind needed one (issue 1264: reproduce leases had none).
+ */
+function reserveReviewId(ctx: Ctx, person: number, body: Record<string, unknown>, requestId: string): Record<string, unknown> {
+  if (typeof body.lease !== "string") throw new ApiError("invalid-input", "lease required for REV");
+  if (body.count !== undefined && body.count !== 1) throw new ApiError("invalid-input", "count must be 1 for REV");
+  requirePerson(ctx, person);
+  return tx(ctx.db, () => {
+    const l = holderLease(ctx, person, body.lease as string);
+    if (!needsReviewId(ctx.policy, l.kind)) throw new ApiError("not-eligible", "lease-kind-not-review-producing");
+    if (l.state !== "active") throw new ApiError("invalid-input", `lease-${l.state}`);
+    if (get(ctx.db, "SELECT 1 AS x FROM lease_ids WHERE lease = ? AND prefix = 'REV'", l.id)) throw new ApiError("limit-reached", "one-rev-id-per-lease");
+    const id = nextId(ctx, "REV");
+    const now = iso(ctx.now());
+    run(ctx.db, "INSERT INTO lease_ids (id, lease, prefix, person, at) VALUES (?,?,?,?,?)", id, l.id, "REV", person, now);
+    appendAudit(ctx.db, { at: now, actor: actorOf(person), op: "id.reserve", object: l.id, new_state: id, request_id: requestId, data: { ids: [id], prefix: "REV", lease: l.id, person } });
+    return { ids: [id], lease: l.id };
+  });
+}
+
 export function reserveIds(ctx: Ctx, person: number, body: Record<string, unknown>, requestId: string): Record<string, unknown> {
   const prefix = typeof body.prefix === "string" ? body.prefix.replace(/-$/, "") : "";
-  if (!RESERVABLE.includes(prefix)) throw new ApiError("invalid-input", `prefix must be one of ${RESERVABLE.join(",")}`);
+  if (prefix === "REV") return reserveReviewId(ctx, person, body, requestId);
+  if (!RESERVABLE.includes(prefix)) throw new ApiError("invalid-input", `prefix must be one of ${RESERVABLE.join(",")},REV`);
   const count = body.count === undefined ? 1 : body.count;
   if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > 5) throw new ApiError("invalid-input", "count 1..5");
   const p = requirePerson(ctx, person);
