@@ -12,6 +12,7 @@ import {
 } from "@shrincs/checker";
 import type { Ctx } from "./context.ts";
 import { all, get } from "./db.ts";
+import { QUESTION_SUFFIX } from "./implementers.ts";
 import { postLedger } from "./ops.ts";
 import { deriveCtx } from "./tasks.ts";
 
@@ -152,6 +153,7 @@ export function settleLedger(ctx: Ctx, repo: RepoContent, requestId: string): nu
  * ADR 0033: when a finding written under a follow-up's auto task (synthetic lead-research, subject `LEAD-auto-…`) is
  * accepted, the asker(s) who are not among its authors share `follow_up_credit`. Event `follow-up-credit` is not an
  * accepted output for tiers. Reconciled like any finding entry, so a later reversal of the outcome reverses it too.
+ * ADR 0039: the same for a question put to the swarm (subject `<ASK>#question`).
  */
 export function followUpCredit(ctx: Ctx, bundles: FindingBundle[], outcomes: FindingOutcome[], pp: PointsPolicy): LedgerDraft[] {
   const credit = pp.follow_up_credit ?? 0;
@@ -163,7 +165,8 @@ export function followUpCredit(ctx: Ctx, bundles: FindingBundle[], outcomes: Fin
     const f = byId.get(o.id)?.finding.data;
     if (!f || typeof f.task !== "string") continue;
     const t = get<{ subject: string | null; subject_authors: string }>(ctx.db, "SELECT subject, subject_authors FROM tasks WHERE id = ? AND synthetic = 1 AND kind = 'lead-research'", f.task);
-    if (!t?.subject?.startsWith(FOLLOW_UP_SUBJECT_PREFIX)) continue;
+    // ADR 0039: a question put to the swarm (`<ASK>#question`) pays its asker the same way. Implementer focus does not.
+    if (!t?.subject?.startsWith(FOLLOW_UP_SUBJECT_PREFIX) && !t?.subject?.endsWith(QUESTION_SUFFIX)) continue;
     const authors = new Set(f.authors ?? []);
     const askers = (JSON.parse(t.subject_authors || "[]") as number[]).filter((a) => !authors.has(a));
     if (askers.length === 0) continue;

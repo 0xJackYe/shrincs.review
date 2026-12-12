@@ -24,6 +24,7 @@ import {
   requestSecondLook, respond, snapshotSection, subjectView, watchItems, watchRss,
 } from "./implementers.ts";
 import { RateLimiter } from "./ratelimit.ts";
+import { askQuestion, howToAsk, questionViews } from "./questions.ts";
 import { INTAKE_CSP, buildSnapshot, followUpItems, protocolInfo, renderIntake, snapshotLeases, statusObject } from "./snapshot.ts";
 import { importRepo, taskPublic, taskRow, type TaskRow } from "./tasks.ts";
 import { all } from "./db.ts";
@@ -270,6 +271,8 @@ export function createApp(deps: Deps): App {
   // Implementer reads (ADR 0025). Public, the same for everyone, at the same time: richer views over public data.
   app.get("/api/v1/implementer", (c) => cached(c, () => ({ status: 200, body: { generated_at: iso(ctx.now()), ...snapshotSection(ctx), reads: readIndex() } })));
   app.get("/api/v1/implementer/subjects/:id", (c) => cached(c, () => ({ status: 200, body: subjectView(ctx, c.req.param("id")) })));
+  // Questions put to the swarm by anyone at T1 or above (ADR 0039). Public, cached, contributor text enveloped.
+  app.get("/api/v1/questions", (c) => cached(c, () => ({ status: 200, body: { generated_at: iso(ctx.now()), questions: questionViews(ctx), ask: howToAsk(ctx) } })));
   app.get("/api/v1/implementer/focus", (c) => cached(c, () => ({ status: 200, body: { proposals: allEntries(ctx, "kind = 'focus'") } })));
   app.get("/api/v1/implementer/context-index", (c) => cached(c, () => ({ status: 200, body: { generated_at: iso(ctx.now()), context: contextIndex(ctx) } })));
   app.get("/api/v1/implementer/watch", (c) => {
@@ -433,6 +436,8 @@ export function createApp(deps: Deps): App {
     if (a.session.channel !== "browser") throw new ApiError("not-eligible", "browser-confirmation-required");
     return confirmHuman(ctx, a.person, c.req.param("id"), c.get("requestId"));
   }));
+  // ADR 0039: ask the swarm. The collection route; `/questions/:n/accept-answer` below is the Discussions answer route.
+  app.post("/api/v1/questions", (c) => mutate(c, (a, b) => askQuestion(ctx, a.person, b, c.get("requestId"))));
   app.post("/api/v1/questions/:n/accept-answer", (c) => mutate(c, (a, b) => {
     const rawN = c.req.param("n");
     const n = /^[1-9]\d*$/.test(rawN) ? Number(rawN) : Number.NaN;

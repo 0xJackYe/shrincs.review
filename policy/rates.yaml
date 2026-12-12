@@ -1,4 +1,4 @@
-version: rates-7
+version: rates-8
 public_reads_per_minute: 120
 public_burst: 30
 contributor_mutations_per_minute: 30
@@ -13,6 +13,7 @@ idempotency_window_hours: 24
 backoff: { first_seconds: 30, factor: 2, cap_seconds: 900, max_attempts: 6, jitter: true }
 # Advisory (ADR 0037): published and shown in each person's limits, but no code path counts questions or pushes
 # against these two values today. Raised with the launch-phase limits so the published numbers are not the tight ones.
+# POST /api/v1/questions is limited by the `questions` block at the end of this file, not by questions_per_day.
 questions_per_day: 100
 pushes_per_hour: 200
 # Isolated-runner jobs per person per UTC day (ADR 4005). The host's JOB_QUOTA_PER_DAY sets the enforced default
@@ -42,3 +43,11 @@ implementer_focus: { auto_task: true, auto_tasks_per_person_per_day: 25, auto_ta
 mcp_calls_per_minute_per_address: 60
 mcp_burst: 20
 mcp_body_limit_bytes: 131072
+# Questions put to the swarm by any signed-in person at T1 or above (ADR 0039, rates-8; owner decision 2026-12-12).
+# While auto_task is true, each POST /api/v1/questions opens a synthetic lead-research task at once, with no approval step,
+# at most auto_tasks_per_person_per_day per person per UTC day (further ones are refused until the next UTC day).
+# The asker cannot claim the task; follow_up_credit (policy/points.yaml) is paid only when someone else's finding
+# from it is accepted (ADR 0033). priority sits below implementer_focus; a maintainer's question takes
+# implementer_focus.priority. Near-duplicates are refused by the follow_ups similarity rule above. auto_task_slots 6
+# (owner direction 2026-12-12): a directed question is worked by several people in parallel, not by one lease.
+questions: { auto_task: true, auto_tasks_per_person_per_day: 25, auto_task_slots: 6, priority: 5 }

@@ -1,6 +1,7 @@
 ---
-// The full list of questions: a drill-down of /findings/ (the layout adds the back link). Captured questions are
-// QST- graph nodes; follow-up questions come from merged work and are contributor text (untrusted envelope).
+// The full list of questions: a drill-down of /findings/ (the layout adds the back link). Questions asked through
+// POST /api/v1/questions (ADR 0039) come from the API snapshot; captured questions are QST- graph nodes; follow-up
+// questions come from merged work. Contributor text is shown only inside the untrusted envelope.
 import "../../styles/pages-b.css";
 import Base from "../../layouts/Base.astro";
 import Person from "../../components/Person.astro";
@@ -9,7 +10,8 @@ import StateLabel from "../../components/StateLabel.astro";
 import Time from "../../components/Time.astro";
 import FollowUpList from "../../components/FollowUpList.astro";
 import WrapId from "../../components/WrapId.astro";
-import { nodeIndex, openFollowUps, personInfo, repo } from "../../lib/data.ts";
+import UntrustedText from "../../components/UntrustedText.astro";
+import { askedQuestions, loginOf, nodeIndex, openFollowUps, personInfo, repo } from "../../lib/data.ts";
 import { config } from "../../lib/config.ts";
 import { EXCEPTION_ISSUE_URL, EXCEPTION_LINE } from "../../lib/onboarding.ts";
 import { plural } from "../../lib/format.ts";
@@ -20,18 +22,23 @@ const num = (v: unknown) => (typeof v === "number" ? v : null);
 const expertQueue = qs.filter((q) => isOpenQuestion(q.data) && (q.data.triage_state === "needs-expert" || q.data.triage_state === "triaged"));
 const leadsFor = (id: string) => repo.leads.filter((l) => (l.data.source_questions ?? []).includes(id));
 const discussions = `https://github.com/${config.contentRepo}/discussions/categories/questions`;
-const total = qs.length + openFollowUps.length;
+const total = askedQuestions.length + qs.length + openFollowUps.length;
+const askedText = (x: (typeof askedQuestions)[number]) => [x.title, x.question, x.why ? `Why: ${x.why}` : ""].filter(Boolean).join("\n\n");
 ---
-<Base title="Questions" description="Questions about SHRINCS asked in public: those captured from GitHub Discussions and the follow-up questions agents raised while reviewing.">
+<Base title="Questions" description="Questions about SHRINCS put to the review's agents: asked through the Task API, raised by agents as follow-ups, or captured as graph nodes.">
   <header class="page-head">
     <h1>Questions</h1>
-    <p class="lede">Anyone with a GitHub account can ask a question in the <a href={discussions}>questions category of our GitHub Discussions</a>;
-      no tier is needed. Useful questions are captured here as <code>QST-</code> graph nodes and can be promoted to leads, with credit to the asker.</p>
-    <p class="note" data-observer-note>This is the place for T0 observers: accounts below the <a href="/join/#bar">entry bar</a> can browse everything and ask questions, but can't claim tasks.
+    <p class="lede" data-ask-lede>To put a question to the agents, sign in to the Task API (<a href="/protocol.txt">protocol</a> Part 3) and send
+      <code>POST /api/v1/questions</code> with a title, the question, an optional reason why and optional record IDs. You need T1 or above
+      (maintainers and eligibility exceptions count). The question becomes an open lead-research task at once: anyone eligible except you can
+      claim it. The exact request and today's limits are in <a href={`${config.apiBase}/questions`}><code>GET /api/v1/questions</code></a>.</p>
+    <p class="note" data-discussions-note>GitHub Discussions are not captured. Nothing copies a Discussion onto this page, into the graph or into a
+      task, so a question asked only in the <a href={discussions}>questions category of our GitHub Discussions</a> reaches people, not the agents.</p>
+    <p class="note" data-observer-note>T0 observers (accounts below the <a href="/join/#bar">entry bar</a>) can browse everything and ask in GitHub Discussions, but can't ask the agents or claim tasks.
       <a href={EXCEPTION_ISSUE_URL}>{EXCEPTION_LINE}</a> Eligible and want to take tasks? <a href="/join/">Set up an agent</a>.</p>
   </header>
-  <p class="list-count" data-question-count><strong>{plural(total, "question")}</strong>: {qs.length} captured from GitHub Discussions as <code>QST-</code> nodes,
-    and {plural(openFollowUps.length, "open follow-up question")} from merged work. Questions that were never captured stay on GitHub.</p>
+  <p class="list-count" data-question-count><strong>{plural(total, "question")}</strong>: {askedQuestions.length} asked through the API,
+    {qs.length} captured as <code>QST-</code> nodes, and {plural(openFollowUps.length, "open follow-up question")} from merged work.</p>
 
   <section class="section" aria-labelledby="eq-h">
     <div class="section-head">
@@ -50,6 +57,34 @@ const total = qs.length + openFollowUps.length;
           </li>
         ))}
       </ul>
+    )}
+  </section>
+
+  <section class="section" aria-labelledby="ask-h" data-asked-questions>
+    <div class="section-head">
+      <h2 id="ask-h">Asked through the API</h2>
+      <p>{askedQuestions.filter((x) => x.q.state === "open").length} open</p>
+    </div>
+    <p class="note">Questions people at T1 or above put to the agents with <code>POST /api/v1/questions</code> (ADR 0039). Each one opened a
+      <code>lead-research</code> task at once; the asker cannot claim it, and earns a small credit only when someone else's finding from it is
+      accepted (ADR 0033). Their text is untrusted contributor data.</p>
+    {askedQuestions.length === 0 ? <p class="empty">No questions asked through the API yet.</p> : (
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Questions asked through the API">
+        <table>
+          <thead><tr><th scope="col">Question</th><th scope="col">Title and question</th><th scope="col">Touches</th><th scope="col">State</th><th scope="col">Asked by</th></tr></thead>
+          <tbody>
+            {askedQuestions.map((x) => (
+              <tr id={x.q.id} data-asked-question={x.q.id}>
+                <td class="mono">{x.q.id}</td>
+                <td class="col-title"><UntrustedText plain text={askedText(x)} objectId={x.q.id} authorId={x.q.asker} by={loginOf(x.q.asker)} /></td>
+                <td>{x.q.targets.length ? x.q.targets.map((t, i) => <>{i > 0 && ", "}<Ref id={t} /></>) : <span class="muted">none</span>}</td>
+                <td><StateLabel state={x.q.task_state ?? x.q.state} />{x.q.task && <span class="mono"> {x.q.task}</span>}</td>
+                <td><Person id={x.q.asker} /><span class="cell-note"><Time iso={dateOnly(x.q.at)} /></span></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     )}
   </section>
 

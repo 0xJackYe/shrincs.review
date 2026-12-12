@@ -230,8 +230,9 @@ export function eligibleFor(ctx: Ctx, p: PersonRow, t: TaskRow, cap: Capability,
   if (tools.some((x) => !cap.tools.includes(x))) return { ok: false, reason: "tools" };
   if (t.kind === UNSOLICITED) return { ok: true };
   // ADR 0033: a follow-up's auto task is for others; the asker (subject_authors) cannot claim it.
-  // The same holds for an implementer's focus task (`<IMN>#focus`, ADR 0025 item 8).
-  if (t.synthetic === 1 && (t.subject?.startsWith("LEAD-auto-") || t.subject?.endsWith("#focus")) && parseJson<number[]>(t.subject_authors, []).includes(p.id)) return { ok: false, reason: "independence:own-question" };
+  // The same holds for an implementer's focus task (`<IMN>#focus`, ADR 0025 item 8) and for a question put to the
+  // swarm (`<ASK>#question`, ADR 0039).
+  if (t.synthetic === 1 && (t.subject?.startsWith("LEAD-auto-") || t.subject?.endsWith("#focus") || t.subject?.endsWith("#question")) && parseJson<number[]>(t.subject_authors, []).includes(p.id)) return { ok: false, reason: "independence:own-question" };
   const prior = get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM leases WHERE task = ? AND holder = ? AND (state IN ('active','fulfilled') OR ? = 1)", t.id, p.id, isReviewKind(ctx, t.kind) ? 1 : 0)?.n ?? 0;
   if (prior > 0) return { ok: false, reason: "independence:already-holds-slot" };
   if (isReviewKind(ctx, t.kind)) {

@@ -8,7 +8,7 @@ import {
   deriveFinding, deriveFollowUps, isReversalEvent, parseFrontMatter, deriveGraveyard, deriveNodeStatus, emptySnapshot, escalationClosedFromSnapshot, loadPolicy, loadRepo, minisignKeyId, effectiveKeyring, minisignVerifyKeyring, parseKeyring, protocolDate,
   type ApiSnapshot, type DerivedLead, type CommonFrontMatter, type DeriveContext, type DerivedGraveyardEntry, type FindingBundle,
   type FindingOutcome, type FindingState, type Link, type NodeStatus, type Policy, type RecordFile, type RepoContent,
-  type ReviewFrontMatter, type ReviewerInfo, type Severity, type SnapshotDesignation, type SnapshotImplementerEntry, type SnapshotIntake, type SnapshotPerson, type SnapshotTaskLive, type TaskFrontMatter,
+  type ReviewFrontMatter, type ReviewerInfo, type Severity, type SnapshotDesignation, type SnapshotImplementerEntry, type SnapshotIntake, type SnapshotPerson, type SnapshotQuestion, type SnapshotTaskLive, type TaskFrontMatter,
   type TaskState, type Tier,
 } from "@shrincs/checker";
 import { API_SNAPSHOT, CONTENT_ROOT, REPO_ROOT, config } from "./config.ts";
@@ -370,6 +370,21 @@ export const implementerFocus = implementerEntries
     const cut = text.indexOf("\n\n");
     return { entry: e, title: cut >= 0 ? text.slice(0, cut) : text, question: cut >= 0 ? text.slice(cut + 2) : "", state: (e.round_task ? "open" : "proposed") as "open" | "proposed", task: e.round_task ?? null };
   });
+
+// ---------------------------------------------------------------- questions put to the swarm (ADR 0039)
+
+/**
+ * Questions asked through POST /api/v1/questions, from the snapshot (absent in older snapshots), newest first. Each
+ * opened a lead-research task the asker cannot claim. Text fields are untrusted envelopes, unwrapped here to plain
+ * text for UntrustedText; an envelope that is not well formed shows as empty.
+ */
+export const askedQuestions = ((snapshot as { questions?: SnapshotQuestion[] }).questions ?? [])
+  .filter((q) => q && typeof q.id === "string")
+  .map((q) => ({ q, title: envelopeText(q.title) ?? "", question: envelopeText(q.question) ?? "", why: q.why ? envelopeText(q.why) : null }))
+  .sort((a, b) => (a.q.at < b.q.at ? 1 : a.q.at > b.q.at ? -1 : b.q.id.localeCompare(a.q.id)));
+for (const x of askedQuestions) noteLogin(x.q.asker, x.q.asker_login);
+/** Questions whose task is not done or retired yet. */
+export const openAskedQuestions = askedQuestions.filter((x) => x.q.state === "open");
 
 /** Canonical page for an ID, or null when it has none on this site. */
 export function hrefFor(id: string): string | null {
