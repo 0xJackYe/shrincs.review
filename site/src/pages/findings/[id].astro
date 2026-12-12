@@ -17,7 +17,11 @@ import SnapshotNote from "../../components/SnapshotNote.astro";
 import ImplementerSection from "../../components/ImplementerSection.astro";
 import PinTable, { type PinRow } from "../../components/PinTable.astro";
 import AutoReviewSection from "../../components/AutoReviewSection.astro";
-import { NOINDEX_STATES, designationFor, findings, graveyard, implementerEntriesFor, nodeIndex, personInfo, policy, reviewMatch, type FindingRow } from "../../lib/data.ts";
+import FindingTerms from "../../components/FindingTerms.astro";
+import ReadingNote from "../../components/ReadingNote.astro";
+import { readingNotes } from "../../lib/reading-notes.ts";
+import { NOINDEX_STATES, designationFor, findings, graveyard, implementerEntriesFor, nodeIndex, personInfo, policy, reviewMatch, subjectsOfFinding, type FindingRow } from "../../lib/data.ts";
+import { SUBJECTS, aboutSentence, isCore } from "../../lib/subject.ts";
 import { blobUrl, discussionSearchUrl, historyUrl } from "../../lib/config.ts";
 import { fitHeadings } from "../../lib/work.ts";
 
@@ -50,6 +54,9 @@ const targets = fm?.targets ?? [];
 const body = b?.finding.body ?? "";
 // The automatic review of this finding, if the snapshot has one (ADR 0035).
 const designation = designationFor(f.id);
+// What the finding is about (lib/subject.ts), so a reader can tell a finding about SHRINCS from one about its surroundings.
+const subjects = subjectsOfFinding(f);
+const note = readingNotes.get(f.id);
 ---
 <Base title={`${f.verified ? "" : "[UNVERIFIED CLAIM] "}${f.id}: ${f.title}`} noindex={noindex}>
   <div class="record" data-record={f.id}>
@@ -62,10 +69,21 @@ const designation = designationFor(f.id);
       <div data-field="state"><dt>State</dt><dd><StateLabel state={f.state} /></dd></div>
       <div data-field="severity" class="field-wide"><dt>Severity</dt><dd><Severity claimed={f.claimed} verified={f.verified} /></dd></div>
       <div data-field="type"><dt>Type</dt><dd><a href={`/findings/type/${encodeURIComponent(f.finding_type)}/`}>{f.finding_type}</a></dd></div>
+      {subjects.length > 0 && <div data-field="about"><dt>About</dt><dd>{subjects.map((k, i) => <>{i > 0 && ", "}<a href={`/findings/about/${k}/`}>{SUBJECTS[k].label}</a></>)}</dd></div>}
       {targets.length > 0 && <div data-field="targets" class:list={[targets.length > 1 && "field-wide"]}><dt>{targets.length === 1 ? "Target" : "Targets"}</dt><dd>{targets.map((t, i) => <>{i > 0 && ", "}<Ref id={t} /></>)}</dd></div>}
       <div data-field="finder"><dt>Found by</dt><dd>{f.authors.length === 0 ? <span class="muted">not recorded</span> : f.authors.map((a, i) => <>{i > 0 && (i === f.authors.length - 1 ? " and " : ", ")}<Person id={a} /></>)}</dd></div>
       <div data-field="date"><dt>{f.source === "intake" ? "Received" : "Reported"}</dt><dd>{f.created ? <Time iso={f.created} /> : <span class="muted">not recorded</span>}</dd></div>
     </dl>
+
+    {subjects.length > 0 && (
+      <p class="scope-note" data-scope-note data-core={isCore(subjects) ? "yes" : "no"}>
+        {!isCore(subjects) && <strong>Not about the SHRINCS signature scheme itself. </strong>}
+        This finding is about {aboutSentence(subjects)}.
+      </p>
+    )}
+    <FindingTerms />
+
+    {note && <ReadingNote note={note} />}
 
     {f.source === "intake" && f.intake && (
       <section class="callout" aria-labelledby="intake-note" data-intake>
@@ -78,9 +96,20 @@ const designation = designationFor(f.id);
     )}
 
     <section aria-labelledby="claim-h">
-      <h2 id="claim-h">Claim</h2>
-      <Md text={fm?.claim ?? f.intake?.claim} />
-      {fm?.summary && <><h3>Summary</h3><Md text={fm.summary} /></>}
+      {/* The summary leads: it is the finder's short account. The claim is the exact sentence the reviewers test. */}
+      {fm?.summary ? (
+        <>
+          <h2 id="claim-h">{note ? "The finder's summary" : "In short"}</h2>
+          <div data-finding-summary><Md text={fm.summary} /></div>
+          <h3>The exact claim under review</h3>
+          <div data-finding-claim><Md text={fm.claim} /></div>
+        </>
+      ) : (
+        <>
+          <h2 id="claim-h">Claim</h2>
+          <div data-finding-claim><Md text={fm?.claim ?? f.intake?.claim} /></div>
+        </>
+      )}
     </section>
 
     {fm && (

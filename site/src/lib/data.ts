@@ -12,6 +12,7 @@ import {
   type TaskState, type Tier,
 } from "@shrincs/checker";
 import { API_SNAPSHOT, CONTENT_ROOT, REPO_ROOT, config } from "./config.ts";
+import { subjectsOf, type SubjectKey } from "./subject.ts";
 
 // ---------------------------------------------------------------- raw inputs
 
@@ -285,6 +286,21 @@ for (const r of repo.reviews) addNode(r, "review", r.data.subject ? [{ type: "re
 for (const d of repo.decisions) addNode(d, "decision", d.data.subject ? [{ type: "about", target: d.data.subject }] : []);
 for (const l of repo.leads) addNode(l, "lead", (l.data.source_questions ?? []).map((target) => ({ type: "derived-from", target })));
 for (const g of repo.graveyard) addNode(g, "graveyard", g.data.subject ? [{ type: "about", target: g.data.subject }] : []);
+
+// ---------------------------------------------------------------- what a finding is about
+
+const pinIdsOf = (pins: unknown): string[] =>
+  Array.isArray(pins) ? pins.map((p) => (p as { pin?: unknown } | null)?.pin).filter((x): x is string => typeof x === "string") : [];
+const subjectCache = new Map<string, SubjectKey[]>();
+/** The subjects of a finding (lib/subject.ts): from the pins its targets cite, else from its own pins. Empty for an unmerged claim. */
+export function subjectsOfFinding(f: FindingRow): SubjectKey[] {
+  let s = subjectCache.get(f.id);
+  if (!s) {
+    s = subjectsOf(f.targets, pinIdsOf(f.bundle?.finding.data.pins), (id) => pinIdsOf(nodeIndex.get(id)?.data.pins));
+    subjectCache.set(f.id, s);
+  }
+  return s;
+}
 
 // ---------------------------------------------------------------- follow-up questions (ADR 0016)
 

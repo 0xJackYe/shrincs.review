@@ -5,7 +5,7 @@ import type { GetStaticPaths } from "astro";
 import "../../../styles/pages-b.css";
 import Base from "../../../layouts/Base.astro";
 import FindingsList from "../../../components/FindingsList.astro";
-import { FACETS, type FacetKey } from "../../../lib/facets.ts";
+import { FACETS, facetValueLabel, type FacetKey } from "../../../lib/facets.ts";
 import { findings } from "../../../lib/data.ts";
 
 export const getStaticPaths = (() =>
@@ -15,10 +15,11 @@ const facet = Astro.params.facet as FacetKey;
 const value = decodeURIComponent(String(Astro.params.value));
 const rows = findings.filter((f) => FACETS[facet].match(f, value));
 const label = FACETS[facet].label.toLowerCase();
+const shown = facetValueLabel(facet, value);
 ---
-<Base title={`Findings: ${label} ${value}`} scripts={["/js/filter.js"]}>
+<Base title={`Findings: ${label} ${shown}`} scripts={["/js/filter.js"]}>
   <header class="page-head">
-    <h1>Findings with {label} “<span class="verbatim">{value}</span>”</h1>
+    <h1>{facet === "about" ? <>Findings about: {shown}</> : <>Findings with {label} “<span class="verbatim">{value}</span>”</>}</h1>
   </header>
   <FindingsList rows={rows} active={{ facet, value }} />
 </Base>

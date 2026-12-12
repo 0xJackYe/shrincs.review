@@ -1,0 +1,22 @@
+---
+// A maintainers' reading note on a finding (lib/reading-notes.ts): shown first, above the finder's record, so a
+// reader who knows SHRINCS can tell in a minute what the finding says. Labelled as not part of the record.
+import Md from "./Md.astro";
+import type { ReadingNote } from "../lib/reading-notes.ts";
+interface Props { note: ReadingNote }
+const { note } = Astro.props;
+const s = note.sections;
+---
+<section class="reading-note" aria-labelledby="note-h" data-reading-note>
+  <h2 id="note-h">In plain words</h2>
+  <p class="reading-note-title" data-plain-title>{note.plainTitle}</p>
+  <h3>What the text says</h3><Md text={s.says} />
+  <h3>The issue</h3><Md text={s.issue} />
+  <h3>Does it matter</h3><Md text={s.matters} />
+  <h3>What would fix it</h3><Md text={s.fix} />
+  <details class="fold" data-note-words>
+    <summary>Words the finder uses</summary>
+    <Md text={s.words} />
+  </details>
+  <p class="note reading-note-source">A reading note by the shrincs.review maintainers, checked against the cited source. It is not part of the finder's record and does not change its state or severity. The finder's own text follows.</p>
+</section>
