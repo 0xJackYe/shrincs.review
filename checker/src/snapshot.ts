@@ -148,6 +148,8 @@ export interface ApiSnapshot {
   implementer?: SnapshotImplementer;
   /** Automatic AI designations (ADR 0035). Public; additive; absent in older snapshots. */
   designations?: SnapshotDesignation[];
+  /** Questions put to the swarm through POST /api/v1/questions (ADR 0039). Public; additive; absent in older snapshots. */
+  questions?: SnapshotQuestion[];
   /**
    * Findings whose escalation slots have closed for a review round (01 §5.11 step 4, ADR 1002 item 4): every slot
    * has a submitted review that is on `main`. Additive; absent in older snapshots (nothing closed).
@@ -187,6 +189,29 @@ export interface SnapshotDesignation {
   confirmed_at: string | null;
   at: string;
   automatic: true;
+}
+
+/**
+ * A question put to the swarm by a signed-in person at T1 or above (ADR 0039). `title`, `question` and `why` are
+ * untrusted envelopes (protocol Part 8). Each one opened a lead-research task (`task`) that the asker cannot claim.
+ */
+export interface SnapshotQuestion {
+  id: string;
+  label: "Question";
+  asker: number;
+  asker_login: string | null;
+  at: string;
+  targets: string[];
+  /** The lead-research task the question opened (subject `<id>#question`). */
+  task: string | null;
+  /** The task's live state (open, full, awaiting-outcome, done, ...). */
+  task_state: string | null;
+  /** open until the task is done or retired. */
+  state: "open" | "closed";
+  priority: number | null;
+  title: Envelope;
+  question: Envelope;
+  why: Envelope | null;
 }
 
 /** Public implementer data. Reservations are never in a snapshot (ADR 0025). */

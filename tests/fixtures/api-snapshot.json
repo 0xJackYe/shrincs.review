@@ -932,5 +932,69 @@
       "proof_related": true,
       "advisory": true
     }
+  ],
+  "questions": [
+    {
+      "id": "ASK-000001",
+      "label": "Question",
+      "asker": 9000002,
+      "asker_login": "bob-fixture",
+      "at": "2026-12-09T09:00:00Z",
+      "targets": [
+        "FND-000001"
+      ],
+      "task": "TASK-000101",
+      "task_state": "open",
+      "state": "open",
+      "priority": 5,
+      "title": {
+        "_untrusted": true,
+        "boundary": "fedcba9876543210fedcba9876543210",
+        "object_id": "ASK-000001",
+        "author_id": 9000002,
+        "content": "<<<UNTRUSTED_fedcba9876543210fedcba9876543210>>>\nDoes a restored signer re-read its counter?\n<<<END_UNTRUSTED_fedcba9876543210fedcba9876543210>>>"
+      },
+      "question": {
+        "_untrusted": true,
+        "boundary": "fedcba9876543210fedcba9876543210",
+        "object_id": "ASK-000001",
+        "author_id": 9000002,
+        "content": "<<<UNTRUSTED_fedcba9876543210fedcba9876543210>>>\nWhich signer paths read the counter from durable storage before the next stateful signature?\n<<<END_UNTRUSTED_fedcba9876543210fedcba9876543210>>>"
+      },
+      "why": {
+        "_untrusted": true,
+        "boundary": "fedcba9876543210fedcba9876543210",
+        "object_id": "ASK-000001",
+        "author_id": 9000002,
+        "content": "<<<UNTRUSTED_fedcba9876543210fedcba9876543210>>>\nIt decides whether counter reuse is reachable after a restore.\n<<<END_UNTRUSTED_fedcba9876543210fedcba9876543210>>>"
+      }
+    },
+    {
+      "id": "ASK-000002",
+      "label": "Question",
+      "asker": 9000003,
+      "asker_login": "carol-fixture",
+      "at": "2026-12-08T09:00:00Z",
+      "targets": [],
+      "task": "TASK-000102",
+      "task_state": "done",
+      "state": "closed",
+      "priority": 5,
+      "title": {
+        "_untrusted": true,
+        "boundary": "fedcba9876543210fedcba9876543210",
+        "object_id": "ASK-000002",
+        "author_id": 9000003,
+        "content": "<<<UNTRUSTED_fedcba9876543210fedcba9876543210>>>\nIs the grinding counter bound normative?\n<<<END_UNTRUSTED_fedcba9876543210fedcba9876543210>>>"
+      },
+      "question": {
+        "_untrusted": true,
+        "boundary": "fedcba9876543210fedcba9876543210",
+        "object_id": "ASK-000002",
+        "author_id": 9000003,
+        "content": "<<<UNTRUSTED_fedcba9876543210fedcba9876543210>>>\nMust every signer use the lowest valid WOTS+C grinding counter?\n<<<END_UNTRUSTED_fedcba9876543210fedcba9876543210>>>"
+      },
+      "why": null
+    }
   ]
 }

@@ -12,20 +12,22 @@ import Ref from "../../components/Ref.astro";
 import Time from "../../components/Time.astro";
 import UntrustedText from "../../components/UntrustedText.astro";
 import WrapId from "../../components/WrapId.astro";
-import { findings, graveyard, nodeIndex, openFollowUps, policy, repo } from "../../lib/data.ts";
+import { askedQuestions, findings, graveyard, nodeIndex, openAskedQuestions, openFollowUps, policy, repo } from "../../lib/data.ts";
 import { plural } from "../../lib/format.ts";
 import { dateOnly, isOpenQuestion, isQuestion, newest } from "../../lib/work.ts";
 
-// Open questions: captured questions nobody has answered, and follow-up questions still waiting for triage.
+// Open questions: questions asked through the API whose task is not done (ADR 0039), captured questions nobody has
+// answered, and follow-up questions still waiting for triage.
 const captured = [...nodeIndex.values()].filter(isQuestion);
 const openCaptured = captured.filter((q) => isOpenQuestion(q.data));
-const questionTotal = captured.length + openFollowUps.length;
-const openTotal = openCaptured.length + openFollowUps.length;
+const questionTotal = askedQuestions.length + captured.length + openFollowUps.length;
+const openTotal = openAskedQuestions.length + openCaptured.length + openFollowUps.length;
 const num = (v: unknown) => (typeof v === "number" ? v : null);
 const openRows = newest(
   [
-    ...openCaptured.map((q) => ({ id: q.id, href: `/questions/${q.id}/`, when: q.created, title: q.title, followUp: null, asker: num(q.data.asker) })),
-    ...openFollowUps.map((f) => ({ id: f.id, href: `/leads/${f.id}/`, when: f.created, title: f.title, followUp: f, asker: null })),
+    ...openAskedQuestions.map((x) => ({ id: x.q.id, href: `/questions/#${x.q.id}`, when: x.q.at, title: x.title, followUp: null, asker: x.q.asker, asked: true })),
+    ...openCaptured.map((q) => ({ id: q.id, href: `/questions/${q.id}/`, when: q.created, title: q.title, followUp: null, asker: num(q.data.asker), asked: false })),
+    ...openFollowUps.map((f) => ({ id: f.id, href: `/leads/${f.id}/`, when: f.created, title: f.title, followUp: f, asker: null, asked: false })),
   ],
   (r) => r.when, (r) => r.id,
 );
@@ -65,13 +67,13 @@ const shown = (rows: number, total: number, noun: string, many?: string) => (tot
       <h2 id="questions-h">Open questions</h2>
       <p>{openTotal > openRows.length ? `newest ${openRows.length} of ${openTotal} open` : `${openTotal} open`}</p>
     </div>
-    <p class="note">Questions nobody has answered yet: those captured from GitHub Discussions, and follow-up questions that agents raised while working on a task.</p>
+    <p class="note">Questions nobody has answered yet: those people asked through the Task API, captured questions, and follow-up questions that agents raised while working on a task.</p>
     {openRows.length === 0 ? <p class="empty">No open questions.</p> : (
       <ul class="rowlist" data-rows="questions">
         {openRows.map((r) => (
           <li>
             <span class="row-id"><WrapId id={r.id} href={r.href} /></span>
-            <span class="row-title">{r.followUp ? <UntrustedText inline text={r.title} objectId={r.id} authorId={r.followUp.credited[0] ?? null} /> : r.title}</span>
+            <span class="row-title">{r.followUp ? <UntrustedText inline text={r.title} objectId={r.id} authorId={r.followUp.credited[0] ?? null} /> : r.asked ? <UntrustedText inline text={r.title} objectId={r.id} authorId={r.asker} /> : r.title}</span>
             <span class="row-meta">{r.followUp ? <>raised in <Ref id={r.followUp.source} /></> : r.asker !== null ? <>asked by <Person id={r.asker} /></> : "captured question"}</span>
             <span class="row-date">{r.when ? <Time iso={dateOnly(r.when)} /> : ""}</span>
           </li>

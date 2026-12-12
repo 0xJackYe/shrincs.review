@@ -10,7 +10,8 @@ import { all, run, tx } from "./db.ts";
 import { leasePublic, type LeaseRow } from "./leases.ts";
 import { publicPerson, type PersonRow } from "./people.ts";
 import { bumpCounter, closedEscalations, importRepo, taskPublic, type TaskRow } from "./tasks.ts";
-import { restoreFocusTask, restoreSecondLook, snapshotSection } from "./implementers.ts";
+import { FOCUS_SUFFIX, QUESTION_OP, QUESTION_SUFFIX, restoreAskTask, restoreSecondLook, snapshotSection } from "./implementers.ts";
+import { questionViews } from "./questions.ts";
 import { canonical, iso, parseIdNumber, parseJson, sha256 } from "./util.ts";
 
 /**
@@ -113,6 +114,7 @@ export function buildSnapshot(ctx: Ctx, auditTailSize = 500): ApiSnapshot {
     escalations_closed: closedEscalations(ctx),
     implementer: snapshotSection(ctx) as unknown as ApiSnapshot["implementer"],
     designations: allDesignations(ctx) as unknown as ApiSnapshot["designations"],
+    questions: questionViews(ctx),
   };
 }
 
@@ -148,6 +150,7 @@ export function exportData(ctx: Ctx, dir: string, segmentSize = 1000): { manifes
   put("people", snap.people);
   put("intake", snap.intake);
   put("follow-ups", snap.follow_ups ?? []);
+  put("questions", snap.questions ?? []);
   put("status", snap.status);
   const chain = verifyChain(audit);
   const manifest = { schema: "shrincs-api-manifest/1", generated_at: iso(ctx.now()), audit_head: chain.head, audit_entries: audit.length, chain_ok: chain.ok, files };
@@ -188,10 +191,10 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
               suppressed.delete(db);
             }
           }
-          if (String(d.subject ?? "").endsWith("#focus")) {
+          if (String(d.subject ?? "").endsWith(FOCUS_SUFFIX) || String(d.subject ?? "").endsWith(QUESTION_SUFFIX)) {
             suppressed.add(db);
             try {
-              restoreFocusTask(ctx, e.object, d);
+              restoreAskTask(ctx, e.object, d);
             } finally {
               suppressed.delete(db);
             }
@@ -256,9 +259,10 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
         case "implementer.focus":
         case "implementer.answer":
         case "implementer.verified-fixed":
-          run(db, "INSERT OR IGNORE INTO implementer_entries (id, kind, subject, author, version, supersedes, category, body, link, round_task, at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            e.object, s("kind"), s("subject"), Number(d.author), Number(d.version ?? 1), s("supersedes"), s("category"), s("body") ?? "", s("link"), s("round_task"), e.at);
-          bumpCounter(ctx, "IMN", parseIdNumber(e.object) ?? 0);
+        case QUESTION_OP: // questions to the swarm (ADR 0039) share the table; their IDs are ASK-
+          run(db, "INSERT OR IGNORE INTO implementer_entries (id, kind, subject, author, version, supersedes, category, body, link, round_task, why, at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            e.object, s("kind"), s("subject"), Number(d.author), Number(d.version ?? 1), s("supersedes"), s("category"), s("body") ?? "", s("link"), s("round_task"), s("why"), e.at);
+          bumpCounter(ctx, e.object.split("-")[0] as string, parseIdNumber(e.object) ?? 0);
           break;
                 case "person.profile":
           // Older entries also carried employers/funders/author ties; those are ignored (ADR 0019).

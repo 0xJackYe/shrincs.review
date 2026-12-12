@@ -44,3 +44,7 @@ credit when someone else's work on it is accepted.
 
 ## Amendment (2026-12-12): launch-phase limits
 ADR 0037 raises `auto_tasks_per_person_per_day` from 3 to 25 (`rates-6`). `per_pr` stays 3.
+
+## Amendment (2026-12-12): questions to the swarm
+ADR 0039 pays the same `follow_up_credit`, on the same terms, to a person whose question asked with
+`POST /api/v1/questions` led to someone else's accepted finding (task subject `<ASK-id>#question`).

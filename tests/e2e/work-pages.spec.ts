@@ -48,7 +48,7 @@ test("the 'All N' links carry the counts of the full list pages", async ({ page 
   const [questions, leads, entries] = [await n("questions"), await n("leads"), await n("graveyard")];
   await page.goto("/questions/");
   await expect(page.locator("[data-question-count]")).toContainText(new RegExp(`^${questions} questions?:`));
-  expect((await count(page, "[data-question]")) + (await count(page, "[data-follow-up]"))).toBe(questions);
+  expect((await count(page, "[data-asked-question]")) + (await count(page, "[data-question]")) + (await count(page, "[data-follow-up]"))).toBe(questions);
   await page.goto("/leads/");
   expect(await count(page, "[data-lead]")).toBe(leads);
   await expect(page.locator("[data-lead-count]")).toContainText(new RegExp(`^${leads} leads?,`));

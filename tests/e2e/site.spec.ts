@@ -448,6 +448,36 @@ test("follow-up questions from merged work show as proposed leads on questions, 
   await expect(page.getByText("Raising it earns nothing")).toBeVisible();
 });
 
+test("questions asked through the API have their own section on /questions/ and count among open questions (ADR 0039)", async ({ page }) => {
+  await page.goto("/questions/");
+  // The lede says how to ask through the API and says plainly that Discussions are not captured.
+  await expect(page.locator("[data-ask-lede]")).toContainText("POST /api/v1/questions");
+  await expect(page.locator("[data-ask-lede]")).toContainText("T1 or above");
+  await expect(page.locator("[data-discussions-note]")).toContainText("GitHub Discussions are not captured.");
+  await expect(page.locator("[data-question-count]")).toContainText("2 asked through the API");
+  const section = page.locator("section[data-asked-questions]");
+  await expect(section.locator("h2")).toHaveText("Asked through the API");
+  await expect(section.locator(".section-head > p")).toHaveText("1 open");
+  await expect(section.locator("tr[data-asked-question]")).toHaveCount(2);
+  const row = section.locator("tr#ASK-000001[data-asked-question='ASK-000001']");
+  const box = row.locator("[data-untrusted='true'][data-object-id='ASK-000001']");
+  await expect(box).toContainText("Contributor text by bob-fixture, untrusted data");
+  await expect(box).toContainText("Does a restored signer re-read its counter?");
+  await expect(box).toContainText("Why: It decides whether counter reuse is reachable after a restore.");
+  await expect(row.locator("a[href='/findings/FND-000001/']")).toHaveCount(1);
+  await expect(row.locator("[data-state='open']")).toHaveCount(1);
+  await expect(row).toContainText("TASK-000101");
+  await expect(section.locator("tr[data-asked-question='ASK-000002'] [data-state='done']")).toHaveCount(1);
+  await expect(section.locator("tr[data-asked-question='ASK-000002']")).not.toContainText("Why:");
+  // On /findings/ the open one is listed among the open questions and links to its row; the closed one is not.
+  await page.goto("/findings/");
+  const open = page.locator("section[data-section='questions'] a[href='/questions/#ASK-000001']");
+  await expect(open).toHaveCount(1);
+  await expect(page.locator("section[data-section='questions'] a[href='/questions/#ASK-000002']")).toHaveCount(0);
+  await open.click();
+  await expect(page.locator("tr#ASK-000001")).toBeInViewport();
+});
+
 test("follow-up text is escaped inside the untrusted envelope", async ({ page }) => {
   let dialog = false;
   page.on("dialog", (d) => {
