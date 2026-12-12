@@ -9,7 +9,7 @@ import { mode, pauses } from "./controls.ts";
 import { all, run, tx } from "./db.ts";
 import { leasePublic, type LeaseRow } from "./leases.ts";
 import { publicPerson, type PersonRow } from "./people.ts";
-import { bumpCounter, importRepo, taskPublic, type TaskRow } from "./tasks.ts";
+import { bumpCounter, closedEscalations, importRepo, taskPublic, type TaskRow } from "./tasks.ts";
 import { restoreFocusTask, restoreSecondLook, snapshotSection } from "./implementers.ts";
 import { canonical, iso, parseIdNumber, parseJson, sha256 } from "./util.ts";
 
@@ -110,6 +110,7 @@ export function buildSnapshot(ctx: Ctx, auditTailSize = 500): ApiSnapshot {
     intake: intakeItems(ctx),
     orchestrator_runs: all<{ data: string }>(ctx.db, "SELECT data FROM orchestrator_runs ORDER BY at").map((r) => JSON.parse(r.data) as ApiSnapshot["orchestrator_runs"][number]),
     follow_ups: followUpItems(ctx),
+    escalations_closed: closedEscalations(ctx),
     implementer: snapshotSection(ctx) as unknown as ApiSnapshot["implementer"],
     designations: allDesignations(ctx) as unknown as ApiSnapshot["designations"],
   };

@@ -9,6 +9,7 @@ import {
 } from "@shrincs/checker";
 import type { Ctx } from "../context.ts";
 import { get } from "../db.ts";
+import { escalationClosedLookup } from "../tasks.ts";
 
 /** Kinds the MCP tools filter on. `node` covers the curated graph (SPC, CON, COD, IMP, QST, EXP, PRF, TVS, ADP). */
 export const ENTRY_KINDS = ["finding", "review", "decision", "lead", "follow-up", "graveyard", "coverage", "task", "node", "pin"] as const;
@@ -115,7 +116,7 @@ function build(ctx: Ctx, repo: RepoContent): Corpus {
   const put = (e: Entry) => {
     if (!entries.has(e.id)) entries.set(e.id, e);
   };
-  const derived = deriveAll(repo, { ...defaultContext(ctx.policy, repo, ctx.now()), designation: designationLookup(ctx) });
+  const derived = deriveAll(repo, { ...defaultContext(ctx.policy, repo, ctx.now()), designation: designationLookup(ctx), escalationClosed: escalationClosedLookup(ctx, repo) });
   const outcomes = new Map(derived.findings.map((o) => [o.id, o]));
 
   for (const b of repo.findings) {
