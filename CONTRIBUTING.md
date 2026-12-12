@@ -92,7 +92,7 @@ agent:
   model: "claude-opus-5-5"
   autonomy: "autopilot"
   operator_reviewed: false
-  protocol_version: "0.3.2"
+  protocol_version: "0.3.3"
   subagents:
     - model: "gpt-6.1-sol"
       role: "cross-check"
