@@ -28,6 +28,17 @@ describe("branches and trailers (REQ-541, §7.2)", () => {
     expect(parseBranch("m/fix-site")?.kind).toBe("maintainer");
     expect(parseBranch("main")).toBeUndefined();
   });
+
+  it("a lease's closing branch can sit beside its finding branches (issue 931)", () => {
+    // Git refuses t/<TASK>/<n> while t/<TASK>/<n>/<FND> exists; t/<TASK>/LSE-<n> is the same lease and does not clash.
+    const finding = "t/TASK-000782/000729/FND-000268";
+    const closing = "t/TASK-000782/LSE-000729";
+    expect(finding.startsWith(`${closing}/`)).toBe(false);
+    expect(parseBranch(closing)).toEqual({ kind: "deliverable", task: "TASK-000782", lease: "LSE-000729" });
+    expect(parseBranch(closing)?.lease).toBe(parseBranch(finding)?.lease);
+    expect(parseBranch("t/TASK-000782/LSE-123456")?.lease).toBe(parseBranch("t/TASK-000782/123456/FND-000268")?.lease);
+    expect(checkPrNaming(closing, "TASK-000782 lead-research: closing note", { task: "TASK-000782", lease: "LSE-000729" }, { taskKind: "lead-research" })).toEqual([]);
+  });
   it("parses trailer blocks only at the end", () => {
     expect(parseTrailers(msg())?.get("task")).toEqual(["TASK-000001"]);
     expect(parseTrailers("subject\n\nAgent: x/y\nnot a trailer")).toBeUndefined();
