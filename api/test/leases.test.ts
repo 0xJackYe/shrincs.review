@@ -192,8 +192,10 @@ describe("leasing", () => {
     expect((await env.req("POST", `/api/v1/leases/${l.id}/notes`, { token: a, body: { type: "gossip", content: "x" } })).status).toBe(400);
     expect((await env.req("POST", `/api/v1/leases/${l.id}/notes`, { token: a, body: { type: "progress", content: "x".repeat(3001) } })).status).toBe(400);
     expect(await (await env.req("POST", `/api/v1/leases/${l.id}/notes`, { token: a, body: { type: "progress", content: "bidi ‮ here" } })).json()).toMatchObject({ reason: "control-or-bidi-characters" });
-    for (let i = 0; i < 15; i++) expect((await env.req("POST", `/api/v1/leases/${l.id}/notes`, { token: a, body: { type: "progress", content: `step ${i}` } })).status).toBe(200);
-    expect(await (await env.req("POST", `/api/v1/leases/${l.id}/notes`, { token: a, body: { type: "progress", content: "16" } })).json()).toMatchObject({ error: "limit-reached" });
+    for (let i = 0; i < 15; i++) expect((await env.req("POST", `/api/v1/leases/${l.id}/notes`, { token: a, body: { type: i % 2 ? "approach" : "outcome", content: `step ${i}` } })).status).toBe(200);
+    expect(await (await env.req("POST", `/api/v1/leases/${l.id}/notes`, { token: a, body: { type: "obstacle", content: "16" } })).json()).toMatchObject({ error: "limit-reached" });
+    // Progress notes are not counted (policy notes_cap_exempt_types, issue 356), before or after the cap is reached.
+    expect((await env.req("POST", `/api/v1/leases/${l.id}/notes`, { token: a, body: { type: "progress", content: "still going" } })).status).toBe(200);
   });
 
   it("release reasons, cannot-assess cap -> cooldown, REQ-555 flag", async () => {

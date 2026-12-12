@@ -1,4 +1,4 @@
-version: leases-4
+version: leases-5
 heartbeat_interval_minutes: 10
 heartbeat_min_interval_minutes: 5
 expire_after_silence_minutes: 60
@@ -34,6 +34,10 @@ system_release_reasons: [no-progress]
 note_types: [approach, progress, obstacle, outcome]
 note_max_chars: 3000
 notes_per_lease: 40
+# Not counted toward notes_per_lease (issue 356, ADR 0037 amendment 2026-12-12): the stuck rule below needs a note at
+# least every 150 minutes, and 40 notes at that pace last about 100 h, short of a 48 h lease with its four extensions
+# (144 h). Progress notes stay uncapped so such a lease can run to its deadline.
+notes_cap_exempt_types: [progress]
 # Launch-phase limits (owner decision 2026-12-12, ADR 0037): notes_per_lease 15 -> 40, cannot_assess_per_24h 2 -> 6,
 # expiries_per_7d 3 -> 10, non_submitted_releases_per_7d 4 -> 15, slot_penalty_days 7 -> 2. slot_penalty_days is
 # also the look-back the Task API counts expiries and releases over (api/src/people.ts `limits`), so both counts
@@ -45,17 +49,24 @@ hoarding:
   non_submitted_releases_per_7d: 15
   slot_penalty_days: 2
   min_slots: 1
+  # Launch phase (ADR 0037 amendment 2026-12-12, issue 356): the REQ-216 cooldown counts only the holder's own
+  # cannot-assess, time-exhausted and other releases of review leases, not sweep releases (no-progress), out-of-scope,
+  # premise-doubtful, already-reported or blocked-*. Sweep releases also no longer count toward the slot penalty.
+  cooldown_release_reasons: [cannot-assess, time-exhausted, other]
 premise_flag_releases: 3
 attention_block_hours: 24
 # Stuck leases (session 21). Progress = a note that does not say blocked/waiting, or a linked submission (heartbeats
-# alone are not progress). A lease is stuck from its last blocked/waiting note, or from `no_progress_minutes` after
-# its last progress (issue time if none). It shows on /me/attention `attention_after_minutes` into being stuck and
-# the sweep releases it (reason no-progress, notes kept, slot freed) `release_after_minutes` into being stuck.
+# alone are not progress). A note says blocked/waiting only when its type is in `blocked_note_types` and its text
+# matches `blocked_note_pattern` (issue 356: a progress note "no longer blocked" is progress). A lease is stuck from
+# its last blocked/waiting note, or from `no_progress_minutes` after its last progress (issue time if none). It shows
+# on /me/attention `attention_after_minutes` into being stuck and the sweep releases it (reason no-progress, notes
+# kept, slot freed) `release_after_minutes` into being stuck.
 stuck:
   no_progress_minutes: 60
   attention_after_minutes: 30
   release_after_minutes: 90
   blocked_note_pattern: "\\b(blocked|waiting|stuck)\\b"
+  blocked_note_types: [obstacle]
 # Submissions made this soon after the claim are flagged (never blocked) so reviewers look harder (ADR 0032).
 quick_submission_flag_minutes: 5
 reassign_priority_bump: 0
