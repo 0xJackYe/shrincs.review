@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  deriveFinding, deriveFollowUps, parseFrontMatter, deriveGraveyard, deriveNodeStatus, emptySnapshot, loadPolicy, loadRepo, minisignKeyId, effectiveKeyring, minisignVerifyKeyring, parseKeyring, protocolDate,
+  deriveFinding, deriveFollowUps, parseFrontMatter, deriveGraveyard, deriveNodeStatus, emptySnapshot, escalationClosedFromSnapshot, loadPolicy, loadRepo, minisignKeyId, effectiveKeyring, minisignVerifyKeyring, parseKeyring, protocolDate,
   type ApiSnapshot, type DerivedLead, type CommonFrontMatter, type DeriveContext, type DerivedGraveyardEntry, type FindingBundle,
   type FindingOutcome, type FindingState, type Link, type NodeStatus, type Policy, type RecordFile, type RepoContent,
   type ReviewFrontMatter, type ReviewerInfo, type Severity, type SnapshotDesignation, type SnapshotImplementerEntry, type SnapshotIntake, type SnapshotPerson, type SnapshotTaskLive, type TaskFrontMatter,
@@ -165,6 +165,8 @@ export const deriveCtx: DeriveContext = {
   },
   activeReviewLeases: (fid) =>
     snapshot.leases.filter((l) => l.state === "active" && l.kind === "finding-review" && leaseSubject(l.task) === fid).length,
+  // The API says when a finding's escalation slots have closed (01 §5.11 step 4); without it a split vote never leaves escalated-review here.
+  escalationClosed: escalationClosedFromSnapshot(snapshot),
 };
 
 function placeholderOutcome(b: FindingBundle, err: unknown): FindingOutcome {

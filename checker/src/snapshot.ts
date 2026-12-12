@@ -148,6 +148,26 @@ export interface ApiSnapshot {
   implementer?: SnapshotImplementer;
   /** Automatic AI designations (ADR 0035). Public; additive; absent in older snapshots. */
   designations?: SnapshotDesignation[];
+  /**
+   * Findings whose escalation slots have closed for a review round (01 §5.11 step 4, ADR 1002 item 4): every slot
+   * has a submitted review that is on `main`. Additive; absent in older snapshots (nothing closed).
+   */
+  escalations_closed?: SnapshotEscalationClosed[];
+}
+
+export interface SnapshotEscalationClosed {
+  finding: string;
+  round: number;
+}
+
+/**
+ * `DeriveContext.escalationClosed` from a snapshot, so a consumer of the snapshot (the site) derives the same finding
+ * states as the API. Tolerates a snapshot without the field and malformed entries.
+ */
+export function escalationClosedFromSnapshot(snapshot: { escalations_closed?: unknown }): (findingId: string, round: number) => boolean {
+  const list = Array.isArray(snapshot.escalations_closed) ? (snapshot.escalations_closed as Partial<SnapshotEscalationClosed>[]) : [];
+  const closed = new Set(list.filter((e) => e && typeof e.finding === "string" && Number.isInteger(e.round)).map((e) => `${e.finding}#${e.round}`));
+  return (findingId, round) => closed.has(`${findingId}#${round}`);
 }
 
 export interface SnapshotDesignation {

@@ -97,6 +97,41 @@ function seedCounters(ctx: Ctx, repo: RepoContent): void {
   }
 }
 
+/** Subject suffix of the synthetic finding-review task that holds a finding's escalation slots (§5.11 step 3). */
+export const ESCALATION_SUFFIX = "#escalation";
+
+/**
+ * Whether a finding's escalation slots for a review round have closed, so the post-escalation supermajority can run
+ * (01 §5.11 step 4: "evaluated once escalation slots close"; ADR 1002 item 4: "once the API reports the escalation
+ * slots closed"; `DeriveContext.escalationClosed`: "expired or submitted").
+ *
+ * Closed here means submitted: every slot of the round's escalation task has a fulfilled lease, and the review each
+ * of those leases produced (its `lease:` field) is among the round's reviews of the finding in `repo`. The second
+ * condition keeps step 4 from running before the escalation reviews it has to count are merged: a lease is fulfilled
+ * when its pull request is linked, which is before the review is on `main`. No rule closes a slot nobody fills: no
+ * document gives escalation slots a deadline, so an escalation with a free slot stays `escalated-review`.
+ */
+export function escalationClosedLookup(ctx: Ctx, repo: RepoContent | null = ctx.repo): (findingId: string, round: number) => boolean {
+  return (fid, round) => {
+    const t = get<{ id: string; slots: number }>(ctx.db, "SELECT id, slots FROM tasks WHERE synthetic = 1 AND kind = 'finding-review' AND subject = ? AND subject_round = ?", `${fid}${ESCALATION_SUFFIX}`, round);
+    if (!t || t.slots <= 0) return false;
+    const fulfilled = all<{ id: string }>(ctx.db, "SELECT id FROM leases WHERE task = ? AND state = 'fulfilled'", t.id);
+    if (fulfilled.length < t.slots) return false;
+    const reviews = repo?.findings.find((b) => b.finding.data.id === fid)?.reviews ?? [];
+    const onMain = new Set(reviews.filter((r) => (r.data.review_round ?? 1) === round).map((r) => r.data.lease));
+    return fulfilled.filter((l) => onMain.has(l.id)).length >= t.slots;
+  };
+}
+
+/** The (finding, round) pairs whose escalation slots have closed, for the public snapshot (the site derives states from it). */
+export function closedEscalations(ctx: Ctx): { finding: string; round: number }[] {
+  const closed = escalationClosedLookup(ctx);
+  return all<{ subject: string; subject_round: number }>(ctx.db,
+    "SELECT subject, subject_round FROM tasks WHERE synthetic = 1 AND kind = 'finding-review' AND subject LIKE ? ORDER BY subject, subject_round", `%${ESCALATION_SUFFIX}`)
+    .map((t) => ({ finding: t.subject.slice(0, -ESCALATION_SUFFIX.length), round: t.subject_round }))
+    .filter((e) => closed(e.finding, e.round));
+}
+
 export function deriveCtx(ctx: Ctx): DeriveContext {
   return {
     policy: ctx.policy,
@@ -109,6 +144,7 @@ export function deriveCtx(ctx: Ctx): DeriveContext {
     designation: designationLookup(ctx),
     activeReviewLeases: (fid: string) =>
       get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM leases l JOIN tasks t ON t.id = l.task WHERE t.subject = ? AND l.state = 'active'", fid)?.n ?? 0,
+    escalationClosed: escalationClosedLookup(ctx),
   };
 }
 
@@ -279,7 +315,7 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
       }, requestId, actor) ? 1 : 0;
     } else if (out.state === "escalated-review" || out.state === "contested") {
       n += ensureSynthetic(ctx, {
-        kind: "finding-review", subject: `${f.id}#escalation`, round: out.review_round, title: `Escalation review ${f.id} (round ${out.review_round})`,
+        kind: "finding-review", subject: `${f.id}${ESCALATION_SUFFIX}`, round: out.review_round, title: `Escalation review ${f.id} (round ${out.review_round})`,
         slots: q.escalation.extra_slots, badgeSlots: 0, minTier: q.escalation.slot_min_tier as Tier, track: "general",
         authors: f.authors ?? [], severity: sev, targets: [f.id], baseline: f.baseline ?? repo.baselineCurrent,
       }, requestId, actor) ? 1 : 0;

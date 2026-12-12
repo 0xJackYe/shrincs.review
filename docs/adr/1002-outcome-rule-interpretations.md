@@ -27,3 +27,19 @@ The rule version is `policy/quorum.yaml` `version`; changing any of the above me
 
 ## Owner decision 2026-12-10
 Item 6 is corrected: ratios are rounded to two decimals before comparing (ADR 0008), so 2/3 meets 0.67. The code already did this; a 4-of-6 refutation test now covers it.
+
+## Implementation note 2026-12-12 (item 4: when escalation slots are closed)
+Until this date the API never reported escalation slots as closed, so a split vote would have stayed
+`escalated-review` for good (no finding was contested in production yet). The API now reports it
+(`escalationClosedLookup` in `api/src/tasks.ts`), and the public snapshot carries it as `escalations_closed` so the
+site derives the same state.
+
+- **Closed = submitted.** The escalation slots of a finding's review round are closed when every slot of the round's
+  escalation task has a fulfilled lease and the review that lease produced (the review's `lease:` field) is among
+  the round's reviews of the finding on `main`. A lease is fulfilled when its pull request is linked, before the
+  review is merged; step 4 has to count the escalation reviews, so it waits for them to be on `main`.
+- **Open gap: expiry.** 01 §5.11 says step 4 is "evaluated once escalation slots close or expire", but no document
+  or policy value gives an escalation slot a deadline, and an expired or released lease returns its slot to the
+  queue. So nothing closes a slot that nobody fills: such a finding stays `escalated-review` until the slots are
+  filled or a maintainer decides with a `DEC-` record (item 8). A deadline needs an owner decision and a
+  `policy/quorum.yaml` value.
