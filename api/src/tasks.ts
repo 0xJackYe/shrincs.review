@@ -58,11 +58,28 @@ export function slotCounts(ctx: Ctx, taskId: string): SlotCounts {
   return { active: r?.a ?? 0, fulfilled: r?.f ?? 0 };
 }
 
-/** Live task state (§4.1): stored base state plus automatic open/full/awaiting-outcome moves. */
+/**
+ * Fulfilled leases of a task whose work is merged: a closing submission's pull request is recorded as merged (the
+ * `pr.merged` webhook event sets `prs.state`) and no pull request linked to the lease is still open (an area review
+ * or lead research may link finding pull requests beside its closing one).
+ */
+export function mergedSlots(ctx: Ctx, taskId: string): number {
+  return get<{ n: number }>(ctx.db,
+    `SELECT COUNT(*) AS n FROM leases l WHERE l.task = ? AND l.state = 'fulfilled'
+       AND EXISTS (SELECT 1 FROM submissions s JOIN prs p ON p.pr = s.pr WHERE s.lease = l.id AND s.closing = 1 AND p.state = 'merged')
+       AND NOT EXISTS (SELECT 1 FROM submissions s JOIN prs p ON p.pr = s.pr WHERE s.lease = l.id AND p.state = 'open')`, taskId)?.n ?? 0;
+}
+
+/**
+ * Live task state (§4.1): stored base state plus the automatic open/full/awaiting-outcome/done moves (REQ-402).
+ * A task whose slots are all fulfilled is `awaiting-outcome` while a submitted pull request is still open, and
+ * `done` once every slot's work is merged (REQ-403). A slot whose only pull request was closed unmerged keeps the
+ * task in `awaiting-outcome`: no policy says when such a slot is offered again.
+ */
 export function liveState(ctx: Ctx, t: TaskRow, counts = slotCounts(ctx, t.id)): string {
   if (t.base_state !== "open") return t.base_state;
   if (t.slots === UNBOUNDED) return "open";
-  if (counts.fulfilled >= t.slots) return "awaiting-outcome";
+  if (counts.fulfilled >= t.slots) return mergedSlots(ctx, t.id) >= t.slots ? "done" : "awaiting-outcome";
   if (counts.active + counts.fulfilled >= t.slots) return "full";
   return "open";
 }
@@ -299,7 +316,13 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
     const status = deriveNodeStatus(node, nodeReviews.filter((r) => r.data.subject === id), dctx);
     markMatched(ctx, id, status === "accepted" ? "support" : status === "rejected" ? "refute" : null,
       nodeReviews.filter((r) => r.data.subject === id && typeof r.data.authors?.[0] === "number").map((r) => ({ reviewer: r.data.authors?.[0] as number, verdict: r.data.verdict })));
-    if (status !== "draft") continue;
+    // Decided (accepted or rejected, by reviews or by the automatic designation, ADR 0035) or deprecated: no review
+    // task is made, and one made while the node was a draft is closed, as for a decided finding above.
+    if (status !== "draft") {
+      closeSubjectReviewTasks(ctx, id, requestId, actor);
+      continue;
+    }
+    reopenSubjectReviewTasks(ctx, id, requestId, actor);
     const prefix = id.split("-")[0] as string;
     const isProof = prefix === "PRF";
     n += ensureSynthetic(ctx, {
@@ -312,7 +335,11 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
   for (const g of repo.graveyard) {
     if (g.data.kind !== "failed-refutation" && g.data.kind !== "null-result") continue;
     const reviews = nodeReviews.filter((r) => r.data.subject === g.data.id);
-    if (reviews.length >= (q.deliverables.object_reviews_required as number ?? 2)) continue;
+    if (reviews.length >= (q.deliverables.object_reviews_required as number ?? 2)) {
+      closeSubjectReviewTasks(ctx, g.data.id, requestId, actor);
+      continue;
+    }
+    reopenSubjectReviewTasks(ctx, g.data.id, requestId, actor);
     n += ensureSynthetic(ctx, {
       kind: "object-review", subject: g.data.id, round: 1, title: `Object review of ${g.data.id}`, slots: (q.deliverables.object_reviews_required as number) ?? 2,
       badgeSlots: 0, minTier: "T1", track: "general", authors: g.data.authors ?? [], severity: null, targets: [g.data.id], baseline: repo.baselineCurrent,
@@ -320,6 +347,43 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
   }
   n += synthesizeFollowUps(ctx, repo, requestId, actor);
   return n;
+}
+
+/** Audit reason of a review task the import closed because its subject no longer needs reviews. */
+export const SUBJECT_DECIDED = "subject-decided";
+const SUBJECT_UNDECIDED = "subject-undecided";
+/** The synthetic review kinds whose subject is a graph node, a deliverable or a graveyard record (round 1, subject = its ID). */
+const OBJECT_REVIEW_KINDS = "('object-review', 'statement-check')";
+
+/**
+ * Close the open review task of a node or graveyard record that needs no more reviews, so its free slots are no
+ * longer dispatched (the queue serves undecided subjects instead). Only `base_state` moves: leases already active on
+ * the task are not touched and may still heartbeat, submit and be credited. Second-look and focus tasks have a
+ * suffixed subject and are not matched.
+ */
+function closeSubjectReviewTasks(ctx: Ctx, subject: string, requestId: string, actor: string): void {
+  for (const t of all<{ id: string }>(ctx.db, `SELECT id FROM tasks WHERE synthetic = 1 AND kind IN ${OBJECT_REVIEW_KINDS} AND subject = ? AND base_state = 'open'`, subject)) {
+    run(ctx.db, "UPDATE tasks SET base_state = 'done' WHERE id = ?", t.id);
+    appendAudit(ctx.db, { at: iso(ctx.now()), actor, op: "task.state", object: t.id, prior_state: "open", new_state: "done", request_id: requestId, reason: SUBJECT_DECIDED, data: { subject } });
+  }
+}
+
+/**
+ * The reverse: a subject that is undecided again (its designation was cleared, or its reviews now meet both
+ * thresholds) gets its review task back. Without this the closed task would block a new one for good, because a
+ * subject has one review task per round. Only tasks closed by `closeSubjectReviewTasks` are reopened.
+ */
+function reopenSubjectReviewTasks(ctx: Ctx, subject: string, requestId: string, actor: string): void {
+  for (const t of all<{ id: string }>(ctx.db, `SELECT id FROM tasks WHERE synthetic = 1 AND kind IN ${OBJECT_REVIEW_KINDS} AND subject = ? AND base_state = 'done'`, subject)) {
+    if (!closedAsDecided(ctx, t.id)) continue;
+    run(ctx.db, "UPDATE tasks SET base_state = 'open' WHERE id = ?", t.id);
+    appendAudit(ctx.db, { at: iso(ctx.now()), actor, op: "task.state", object: t.id, prior_state: "done", new_state: "open", request_id: requestId, reason: SUBJECT_UNDECIDED, data: { subject } });
+  }
+}
+
+/** Whether the task's last recorded state change is the import closing it for a decided subject. */
+export function closedAsDecided(ctx: Ctx, taskId: string): boolean {
+  return get<{ reason: string | null }>(ctx.db, "SELECT reason FROM audit WHERE object = ? AND op = 'task.state' ORDER BY seq DESC LIMIT 1", taskId)?.reason === SUBJECT_DECIDED;
 }
 
 /**

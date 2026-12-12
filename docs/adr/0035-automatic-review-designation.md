@@ -63,3 +63,18 @@ designation that can decide the outcome, while human and agent reviews still cou
 - The model sees only pinned excerpts and the record, so a claim that needs running code ends as `needs-info`.
 - Enabling the module adds resources only. The API host learns the function name from `AUTO_REVIEW_FUNCTION_NAME`,
   added to `/etc/shrincs/api.env` by hand, so the instance's user data and the existing `api-host` policy don't change.
+
+## Implementation note 2026-12-12 (review tasks of decided graph objects)
+The import already made no review task for a graph object that was decided (accepted or rejected, by reviews or by
+the designation), but it never closed one made while the object was a draft. In production 235 open object-review
+tasks (608 free slots) were for nodes the designation had accepted, and most object-review leases went to them
+while undecided findings and graveyard records waited. The import now closes such a task (`task.state`, reason
+`subject-decided`), as it always did for the review tasks of a decided finding. It reopens the task if the object
+becomes a draft again, for example when the designation is cleared (reason `subject-undecided`).
+
+- Leases already active on a closed task are not touched: the holder can still heartbeat, submit and be credited,
+  and such a review still counts toward an overturn under item 5.
+- Consequence for item 5: once the task is closed no new reviewer is assigned to the object, so an overturn by
+  counted reviews can only come from leases issued before the close. After that, an
+  appeal, a maintainer decision or clearing the designation are the ways to reopen review. This is the same position
+  findings were already in.

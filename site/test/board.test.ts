@@ -60,6 +60,17 @@ describe("boardColumns", () => {
     expect(cols.reduce((s, c) => s + c.shown.length, 0)).toBeLessThanOrEqual(COLUMN_CAP * TASK_STATES.length);
   });
 
+  it("keeps finished tasks (done) apart from tasks whose pull requests are still open (awaiting-outcome)", () => {
+    // The API reports `done` once every slot's pull request is merged, and for a review task whose subject is decided.
+    const cols = boardColumns([...many(2), ...many(30, { state: "done", slots: 3, fulfilled: 3 }), ...many(4, { state: "awaiting-outcome", fulfilled: 1 })]);
+    const by = Object.fromEntries(cols.map((c) => [c.state, c]));
+    expect(by.done).toMatchObject({ total: 30, moreHref: "/board/state/done/" });
+    expect(by.done!.shown).toHaveLength(20);
+    expect(by["awaiting-outcome"]).toMatchObject({ total: 4, moreHref: null });
+    expect(by.open).toMatchObject({ total: 2 });
+    expect(facetRows([...many(2), ...many(3, { state: "done" })], "state", "done")).toHaveLength(3);
+  });
+
   it("takes another cap", () => {
     const open = boardColumns(many(2), 1).find((c) => c.state === "open")!;
     expect(open.shown.map((t) => t.id)).toEqual(["TASK-000001"]);

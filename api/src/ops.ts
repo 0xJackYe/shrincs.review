@@ -10,7 +10,7 @@ import { releaseOnClose } from "./internal.ts";
 import { inGrace, leasePublic, leaseRow, linkSubmission, type LeaseRow } from "./leases.ts";
 import { standing } from "./onboarding.ts";
 import { effectiveTier, isBadge, isMaintainer, limits, personRow, publicImplementer, refreshTier, requirePerson, syncException, throughput, tierException } from "./people.ts";
-import { importRepo, recordReviewHistory } from "./tasks.ts";
+import { closedAsDecided, importRepo, recordReviewHistory } from "./tasks.ts";
 import { offerFor, operatorAudit, operatorAuditEntries, pendingRoster, reservations, reserve, verifyFixed } from "./implementers.ts";
 import { EMERGENCY_MAX_DAYS } from "./throughput.ts";
 import { ApiError, DAY, HOUR, TIER_RANK, aliased, canonical, hmacHex, iso, isStringArray, parseJson, randomToken, sha256, utcDay } from "./util.ts";
@@ -215,7 +215,8 @@ export function reassign(ctx: Ctx, actor: string, id: string, body: Record<strin
     if (l.state !== "expired" && l.state !== "released") throw new ApiError("invalid-input", `lease-${l.state}: only expired or released slots can be reassigned`);
     const now = iso(ctx.now());
     run(ctx.db, "UPDATE leases SET reassigned_at = ? WHERE id = ?", now, id);
-    run(ctx.db, "UPDATE tasks SET base_state = 'open' WHERE id = ? AND base_state = 'done'", l.task);
+    // A review task the import closed because its subject is decided stays closed: the freed slot is not offered again.
+    if (!closedAsDecided(ctx, l.task)) run(ctx.db, "UPDATE tasks SET base_state = 'open' WHERE id = ? AND base_state = 'done'", l.task);
     appendAudit(ctx.db, { at: now, actor, op: "lease.reassign", object: id, prior_state: l.state, new_state: l.state, reason, request_id: requestId, data: { task: l.task, slot: l.slot } });
     return { lease: id, task: l.task, slot: l.slot, state: "requeued" };
   });
