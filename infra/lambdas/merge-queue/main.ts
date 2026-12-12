@@ -7,10 +7,10 @@ import type { Policy } from "../../../checker/src/policy.ts";
 import { LambdaInvoker } from "../lib/aws/lambda.ts";
 import { BrokerTokenSource } from "../lib/broker-client.ts";
 import { DEFAULT_REPO, makeLogger, readEnv, type Logger } from "../lib/env.ts";
-import { GitHubClient, GitHubError, parseLink } from "../lib/github.ts";
+import { GitHubClient, GitHubError } from "../lib/github.ts";
 import type { FetchLike, FunctionInvoker, TokenSource } from "../lib/ports.ts";
 import { MergeQueue, type MergeQueueEvent, type MergeQueueResult } from "./handler.ts";
-import type { CheckRun, MergeQueueConfig, MergeQueueGithubPort, PullDetail, PullSummary } from "./ports.ts";
+import type { CheckRun, MergeQueueConfig, MergeQueueGithubPort, OpenPull, PullDetail, PullSummary } from "./ports.ts";
 
 export const REQUIRED_ENV = ["AWS_REGION", "CONTENT_REPO", "BROKER_FUNCTION_NAME"] as const; // broker-merge
 
@@ -28,7 +28,7 @@ export function configFromEnv(env: Record<string, string | undefined>): MergeQue
     gateAppSlug: env.GATE_APP_SLUG ?? "shrincs-review-bot",
     maxEnqueuePerRun: int("MAX_ENQUEUE_PER_RUN", 50),
     maxApiCalls: int("MAX_API_CALLS_PER_RUN", 120),
-    pageSize: int("PAGE_SIZE", 100),
+    pageSize: Math.min(100, int("PAGE_SIZE", 50)),
   };
 }
 
@@ -39,14 +39,70 @@ const summary = (p: RawPull): PullSummary => ({
   labels: (p.labels ?? []).map((l) => ({ name: l.name })),
 });
 
+interface OpenPullNode {
+  number: number; id: string; isDraft: boolean; baseRefName: string; headRefName: string; headRefOid: string; mergeable: string;
+  labels: { nodes: { name: string }[] } | null;
+  mergeQueueEntry: { state: string } | null;
+  timelineItems: { nodes: { createdAt: string }[] };
+  commits?: { nodes: { commit: { oid: string; checkSuites: {
+    pageInfo: { hasNextPage: boolean };
+    nodes: { checkRuns: { pageInfo: { hasNextPage: boolean }; nodes: { status: string; conclusion: string | null; completedAt: string | null }[] } | null }[];
+  } | null } }[] };
+}
+
+// The gate's runs on the head commit, whichever App posted them: the scan only uses them to leave out PRs with
+// no passing run at all. Which App, which run is newest and whose `external_id` it carries is read over REST.
+const GATE_RUNS = `commits(last: 1) { nodes { commit { oid checkSuites(first: 10) { pageInfo { hasNextPage } nodes {
+  checkRuns(first: 10, filterBy: {checkName: $gate}) { pageInfo { hasNextPage } nodes { status conclusion completedAt } }
+} } } } }`;
+export const openPullsQuery = (gate: boolean) => `query($owner: String!, $name: String!, $base: String!, ${gate ? "$gate: String!, " : ""}$first: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, baseRefName: $base, first: $first, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number id isDraft baseRefName headRefName headRefOid mergeable
+        labels(first: 50) { nodes { name } }
+        mergeQueueEntry { state }
+        timelineItems(last: 2, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { createdAt } } }
+        ${gate ? GATE_RUNS : ""}
+      }
+    }
+  }
+}`;
+
+function gateRuns(n: OpenPullNode): OpenPull["gateRuns"] {
+  const suites = n.commits?.nodes[0]?.commit.oid === n.headRefOid ? n.commits.nodes[0].commit.checkSuites : undefined;
+  if (!suites || suites.pageInfo.hasNextPage || suites.nodes.some((s) => !s.checkRuns || s.checkRuns.pageInfo.hasNextPage)) return undefined;
+  return suites.nodes.flatMap((s) => s.checkRuns!.nodes.map((r) => ({ status: r.status.toLowerCase(), conclusion: r.conclusion?.toLowerCase() ?? null, completed_at: r.completedAt })));
+}
+
 /** MergeQueueGithubPort over the shared GitHubClient. */
-export function githubPort(gh: GitHubClient, repo: string): MergeQueueGithubPort {
+export function githubPort(gh: GitHubClient, repo: string, warn: (msg: string, data?: Record<string, unknown>) => void = () => {}): MergeQueueGithubPort {
+  const [owner, name] = repo.split("/");
+  // Reading checks through GraphQL may need a permission the token lacks. Without them the listing still names
+  // every open PR, and the handler reads each gate over REST as before.
+  let withGate = true;
   return {
-    listPulls: async (q) => {
-      const r = await gh.request<RawPull[]>("GET", `/repos/${repo}/pulls`, { query: { ...q, sort: "created", direction: "asc" } });
-      const last = parseLink(r.headers.get("link")).last;
-      const lastPage = last ? Number(new URL(last).searchParams.get("page")) : 0;
-      return { pulls: r.data.map(summary), lastPage: Number.isSafeInteger(lastPage) && lastPage > 0 ? lastPage : undefined };
+    listOpenPulls: async (q) => {
+      type Page = { repository: { pullRequests: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: OpenPullNode[] } } | null };
+      const read = () => gh.graphql<Page>(openPullsQuery(withGate), { owner, name, base: q.base, first: q.first, after: q.after ?? null, ...(withGate ? { gate: q.gateCheckName } : {}) });
+      const page = await read().catch((e: unknown) => {
+        if (!withGate || !(e instanceof GitHubError) || e.status !== 200) throw e;
+        withGate = false;
+        warn("merge-queue.listing-without-gate", { detail: e.detail });
+        return read();
+      });
+      if (!page.repository) throw new Error(`merge-queue: repository ${repo} not found`);
+      const { pageInfo, nodes } = page.repository.pullRequests;
+      return {
+        pulls: nodes.map((n) => ({
+          number: n.number, node_id: n.id, draft: n.isDraft, head: { sha: n.headRefOid, ref: n.headRefName }, base: { ref: n.baseRefName },
+          labels: (n.labels?.nodes ?? []).map((l) => ({ name: l.name })),
+          mergeable: n.mergeable === "MERGEABLE" ? true : n.mergeable === "CONFLICTING" ? false : null,
+          queued: !!n.mergeQueueEntry, removed: n.timelineItems.nodes.map((e) => e.createdAt), gateRuns: gateRuns(n),
+        })),
+        next: pageInfo.hasNextPage && pageInfo.endCursor ? pageInfo.endCursor : undefined,
+      };
     },
     listOpenPullNumbers: async (sha) => (await gh.listCommitPulls(sha)).filter((p) => p.state === "open").map((p) => p.number),
     getPull: async (n) => {
@@ -110,7 +166,7 @@ export function makeMergeQueueHandler(env: Record<string, string | undefined>, p
     // Fail closed: without a readable platform list every path counts as platform, so nothing is enqueued.
     const globs = Array.isArray(platform) && platform.every((g) => typeof g === "string") ? (platform as string[]) : ["**"];
     const policy = { paths: { platform: globs } } as unknown as Policy;
-    const r = await new MergeQueue({ config, github: githubPort(gh, e.CONTENT_REPO), isPlatformPath: (p) => isPlatformPath(p, policy), log: (m, d) => log.info(m, d), sleep: ports.sleep }).run(event ?? {});
+    const r = await new MergeQueue({ config, github: githubPort(gh, e.CONTENT_REPO, (m, d) => log.warn(m, d)), isPlatformPath: (p) => isPlatformPath(p, policy), log: (m, d) => log.info(m, d), sleep: ports.sleep }).run(event ?? {});
     log.info("merge-queue.done", { enqueued: r.enqueued, skipped: r.skipped, calls: r.calls, truncated: r.truncated, github_calls: gh.used });
     return r;
   };

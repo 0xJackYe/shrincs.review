@@ -1,6 +1,7 @@
 // Ports for merge-queue. All GitHub calls use a `broker-merge` installation token (contents:write,
-// pull_requests:write; 03 §2.3 D item 3). Method names follow the REST operations; the two merge-queue calls are
-// GraphQL (`enqueuePullRequest`, `PullRequest.mergeQueueEntry`) because REST has no merge-queue endpoint.
+// pull_requests:write; 03 §2.3 D item 3). Method names follow the REST operations; the merge-queue calls are
+// GraphQL (`enqueuePullRequest`, `PullRequest.mergeQueueEntry`) because REST has no merge-queue endpoint, and so is
+// the scan's listing of open PRs, because one query returns what REST needs three calls per PR for.
 // There is deliberately no method to approve, merge, push, or touch rulesets (REQ-751, T-31).
 
 export interface PullSummary {
@@ -21,6 +22,20 @@ export interface PullDetail extends PullSummary {
   changed_files?: number;
 }
 
+/** One open PR as the scan's listing sees it. Only used to leave PRs out; consider() decides (ADR 5034). */
+export interface OpenPull extends PullSummary {
+  /** null while GitHub is still computing mergeability. */
+  mergeable: boolean | null;
+  queued: boolean;
+  /** The last two removals from the merge queue, oldest first. */
+  removed: string[];
+  /**
+   * Every check run named `gateCheckName` on the head commit, from any App. Undefined when the listing could not
+   * read all of them (more than it pages, or the token may not read checks through GraphQL).
+   */
+  gateRuns?: { status: string; conclusion: string | null; completed_at?: string | null }[];
+}
+
 export interface CheckRun {
   id: number;
   name: string;
@@ -33,8 +48,8 @@ export interface CheckRun {
 }
 
 export interface MergeQueueGithubPort {
-  /** GET /repos/{owner}/{repo}/pulls?state=open&base=&sort=created&direction=asc&per_page=&page= */
-  listPulls(q: { state: "open"; base: string; per_page: number; page: number }): Promise<{ pulls: PullSummary[]; lastPage?: number }>;
+  /** GraphQL `repository.pullRequests(states: OPEN, baseRefName:, orderBy: CREATED_AT ASC)`, one page per call. */
+  listOpenPulls(q: { base: string; gateCheckName: string; first: number; after?: string }): Promise<{ pulls: OpenPull[]; next?: string }>;
   /** GET /repos/{owner}/{repo}/commits/{sha}/pulls; candidates only, not proof of the current head. */
   listOpenPullNumbers(sha: string): Promise<number[]>;
   /** GET /repos/{owner}/{repo}/pulls/{pull_number} */
@@ -57,6 +72,7 @@ export interface MergeQueueConfig {
   maxEnqueuePerRun: number;
   /** GitHub calls per run (merge/sweep share of the REST budget, REQ-762). */
   maxApiCalls: number;
+  /** Open PRs per listing call of a scan (GraphQL allows 100 at most). */
   pageSize: number;
 }
 

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BudgetExhaustedError } from "../lib/github.ts";
 import { isPlatformPath } from "../../../checker/src/pr.ts";
 import { loadPolicy } from "../../../checker/src/policy.ts";
-import { MERGEABLE_WAIT_MS, MergeQueue, QUEUE_RETRY_COOLDOWN_MS, SCAN_INTERVAL_MS, makeHandler, touchesPlatform } from "../merge-queue/handler.ts";
+import { CALLS_TO_ENQUEUE, CALLS_TO_UNKNOWN, MERGEABLE_WAIT_MS, MergeQueue, QUEUE_RETRY_COOLDOWN_MS, SCAN_INTERVAL_MS, makeHandler, touchesPlatform } from "../merge-queue/handler.ts";
 import { REQUIRED_ENV, configFromEnv } from "../merge-queue/main.ts";
 import type { CheckRun, MergeQueueDeps, PullDetail } from "../merge-queue/ports.ts";
 
@@ -14,6 +14,7 @@ interface FakePr extends PullDetail {
   files: (string | { filename: string; previous_filename: string })[];
   checks: CheckRun[];
   queued?: boolean;
+  removed?: string[];
 }
 
 function pr(n: number, over: Partial<FakePr> = {}): FakePr {
@@ -28,12 +29,19 @@ function pr(n: number, over: Partial<FakePr> = {}): FakePr {
 function setup(prs: FakePr[], over: Partial<MergeQueueDeps["config"]> = {}) {
   const calls = { enqueued: [] as { pullRequestId: string; expectedHeadOid: string }[], pages: [] as number[], sleeps: [] as number[] };
   const byNum = new Map(prs.map((p) => [p.number, p]));
+  const listing = { gate: true };
   const deps: MergeQueueDeps = {
     config: { baseRef: "main", gateCheckName: "shrincs-gate", gateAppSlug: "shrincs-review-bot", maxEnqueuePerRun: 50, maxApiCalls: 200, pageSize: 2, ...over },
     github: {
-      listPulls: async ({ page, per_page }) => {
-        calls.pages.push(page);
-        return { pulls: prs.slice((page - 1) * per_page, page * per_page), lastPage: Math.ceil(prs.length / per_page) };
+      listOpenPulls: async ({ first, after }) => {
+        const from = Number(after ?? 0);
+        calls.pages.push(from / first + 1);
+        const pulls = prs.slice(from, from + first).map((p) => ({
+          number: p.number, node_id: p.node_id, draft: p.draft, head: p.head, base: p.base, labels: p.labels, mergeable: p.mergeable, queued: !!p.queued, removed: p.removed ?? [],
+          // As GitHub's listing gives them: every run of that name on the head commit, whichever App posted it.
+          gateRuns: listing.gate ? prs.flatMap((o) => o.checks).filter((c) => c.head_sha === p.head.sha).map((c) => ({ status: c.status, conclusion: c.conclusion, completed_at: c.completed_at })) : undefined,
+        }));
+        return { pulls, next: from + first < prs.length ? String(from + first) : undefined };
       },
       listOpenPullNumbers: async (ref) => prs.filter((p) => p.head.sha === ref).map((p) => p.number),
       getPull: async (n) => {
@@ -42,7 +50,10 @@ function setup(prs: FakePr[], over: Partial<MergeQueueDeps["config"]> = {}) {
       },
       listPullFiles: async (n) => byNum.get(n)!.files.map((f) => (typeof f === "string" ? { filename: f } : f)),
       listCheckRunsForRef: async (ref) => prs.flatMap((p) => p.checks).filter((c) => c.head_sha === ref),
-      getQueueHistory: async (id) => ({ queued: !!prs.find((p) => p.node_id === id)?.queued, removed: [] }),
+      getQueueHistory: async (id) => {
+        const p = prs.find((o) => o.node_id === id);
+        return { queued: !!p?.queued, removed: p?.removed ?? [] };
+      },
       enqueuePullRequest: async (i) => {
         calls.enqueued.push(i);
         prs.find((p) => p.node_id === i.pullRequestId)!.queued = true;
@@ -53,7 +64,7 @@ function setup(prs: FakePr[], over: Partial<MergeQueueDeps["config"]> = {}) {
     log: () => {},
     sleep: async (ms) => void calls.sleeps.push(ms),
   };
-  return { deps, calls, mq: new MergeQueue(deps) };
+  return { deps, calls, listing, mq: new MergeQueue(deps) };
 }
 
 describe("merge-queue", () => {
@@ -76,10 +87,9 @@ describe("merge-queue", () => {
 
   it("backs off after removal, stops after a second removal and resumes on a fresh gate", async () => {
     const p = pr(1);
-    const { mq, deps } = setup([p]);
-    const removed = ["2026-12-12T12:01:00Z"];
+    const { mq } = setup([p]);
+    const removed = (p.removed = ["2026-12-12T12:01:00Z"]);
     p.checks[0]!.completed_at = "2026-12-12T12:00:00Z";
-    deps.github.getQueueHistory = async () => ({ queued: false, removed });
     const clock = vi.spyOn(Date, "now");
     try {
       clock.mockReturnValue(Date.parse("2026-12-12T12:02:00Z"));
@@ -91,6 +101,7 @@ describe("merge-queue", () => {
       clock.mockReturnValue(Date.parse("2026-12-12T12:16:00Z"));
       expect((await mq.run()).enqueued).toEqual([1]);
       removed.push("2026-12-12T12:17:00Z");
+      p.queued = false;
       clock.mockReturnValue(Date.parse("2026-12-12T13:00:00Z"));
       expect((await mq.run()).skipped).toEqual({ 1: "queue-retry-limit" });
       p.checks.push({ ...p.checks[0]!, id: 99, completed_at: "2026-12-12T12:59:00Z" });
@@ -193,15 +204,96 @@ describe("merge-queue", () => {
     expect(get).not.toHaveBeenCalledWith(2);
   });
 
-  it("rotates scheduled scans past a full budget of repeatedly rejected PRs", async () => {
-    const { mq, deps } = setup([pr(1), pr(2), pr(3), pr(4)], { maxApiCalls: 12 });
-    const enqueue = deps.github.enqueuePullRequest;
-    deps.github.enqueuePullRequest = async (i) => ["PR_1", "PR_2"].includes(i.pullRequestId) ? "unprocessable" : enqueue(i);
-    const run = (time: string) => mq.run({ source: "aws.events", time });
-    const first = await run("2026-12-12T12:00:00Z");
-    expect(first.skipped).toEqual({ 1: "enqueue-unprocessable", 2: "enqueue-unprocessable" });
-    expect(first.truncated).toBe(true);
-    expect((await run("2026-12-12T12:05:00Z")).enqueued).toEqual([3, 4]);
+  // Production, 2026-12-12: about 60 open PRs, most of them not eligible, `main` moving every few minutes. Each
+  // scan spent its 120 calls on first looks and never came back to the old green PRs (#594: 71 minutes).
+  const backlog = () => {
+    const prs = Array.from({ length: 70 }, (_, i) => {
+      const n = i + 1;
+      if (n % 7 === 0) return pr(n, { queued: true });
+      if (n % 7 === 1) return pr(n, { labels: [{ name: "kind:platform" }] });
+      if (n % 7 === 2) return pr(n, { checks: [] });
+      if (n % 7 === 3) return pr(n, { removed: ["2026-12-12T11:00:00Z", "2026-12-12T11:30:00Z"] }); // queue-retry-limit
+      return pr(n, { checks: [{ ...pr(n).checks[0]!, conclusion: "failure" }] });
+    });
+    return prs;
+  };
+  const scanAt = (i: number) => ({ source: "aws.events", time: new Date(Date.parse("2026-12-12T12:00:00Z") + i * SCAN_INTERVAL_MS).toISOString() });
+
+  it("enqueues an old green PR in one scan of 70 open PRs, most of them not eligible", async () => {
+    const prs = backlog();
+    prs[9] = pr(10, { mergeable: null }); // green since long ago; `main` moved, so GitHub has to compute it again
+    const { mq, deps, calls } = setup(prs, { maxApiCalls: 120, pageSize: 50 });
+    deps.sleep = async () => void (prs[9]!.mergeable = true);
+    const r = await mq.run(scanAt(0));
+    expect(r.enqueued).toEqual([10]);
+    expect(r.truncated).toBe(false);
+    expect(calls.pages).toEqual([1, 2]);
+    expect(r.calls).toBe(2 + 3 + 5); // two listing pages; one first look; one second look that enqueues
+    expect(Object.keys(r.skipped)).toHaveLength(69);
+    expect(r.skipped).toMatchObject({ 1: "held", 2: "gate-missing", 3: "queue-retry-limit", 4: "gate-failed", 7: "queued" });
+  });
+
+  it("comes back to PRs whose mergeability was unknown before the budget runs out", async () => {
+    // 40 green PRs, all unknown on the first read. Before: 3 calls each used up the budget and none was enqueued.
+    const prs = Array.from({ length: 40 }, (_, i) => pr(i + 1, { mergeable: null }));
+    const { mq, deps } = setup(prs, { maxApiCalls: 120, pageSize: 50 });
+    deps.sleep = async () => prs.forEach((p) => void (p.mergeable = true));
+    const window = Math.floor((120 - 1) / (CALLS_TO_UNKNOWN + CALLS_TO_ENQUEUE));
+    const enqueued: number[] = [];
+    for (let i = 0; i < Math.ceil(40 / window); i++) {
+      const r = await mq.run(scanAt(i));
+      expect(r.calls).toBeLessThanOrEqual(120);
+      expect(r.enqueued.length).toBeGreaterThanOrEqual(i < 2 ? window : 1);
+      enqueued.push(...r.enqueued);
+      prs.forEach((p) => void (p.mergeable = p.queued ? true : null)); // `main` moved again
+    }
+    expect(enqueued.toSorted((a, b) => a - b)).toEqual(prs.map((p) => p.number));
+  });
+
+  it("looks at every candidate within ceil(candidates / window) scans when none of them can go in", async () => {
+    // Green, mergeable PRs that the listing cannot rule out and that never leave: each touches a platform path.
+    // Four calls each, so 30 of them outlast a 60-call budget, scan after scan. One green PR sits among them.
+    const prs = [...backlog(), ...Array.from({ length: 30 }, (_, i) => pr(71 + i, { files: ["api/src/app.ts"] })), pr(101)];
+    const { mq, deps } = setup(prs, { maxApiCalls: 60, pageSize: 50 });
+    const window = Math.floor((60 - 3) / (CALLS_TO_UNKNOWN + CALLS_TO_ENQUEUE));
+    const bound = Math.ceil(31 / window);
+    const looked = new Set<number>();
+    const files = deps.github.listPullFiles;
+    deps.github.listPullFiles = async (n) => (looked.add(n), files(n));
+    const enqueued: number[] = [];
+    for (let i = 0; i < bound; i++) {
+      const r = await mq.run(scanAt(i));
+      expect(r.calls).toBeLessThanOrEqual(60);
+      enqueued.push(...r.enqueued);
+    }
+    expect(enqueued).toEqual([101]);
+    expect(looked.size).toBe(31);
+  });
+
+  it("still covers every open PR when the listing cannot read the gate", async () => {
+    const prs = backlog();
+    prs[69] = pr(70);
+    const { mq, listing } = setup(prs, { maxApiCalls: 40, pageSize: 50 });
+    listing.gate = false;
+    // 10 held and 9 queued PRs are still ruled out for free. The other 51 take one to five calls each, as before.
+    const window = Math.floor((40 - 2) / (CALLS_TO_UNKNOWN + CALLS_TO_ENQUEUE));
+    const enqueued: number[] = [];
+    let scans = 0;
+    while (!enqueued.length && scans < Math.ceil(51 / window)) {
+      const r = await mq.run(scanAt(scans++));
+      expect(r.calls).toBeLessThanOrEqual(40);
+      enqueued.push(...r.enqueued);
+    }
+    expect(enqueued).toEqual([70]);
+    expect(scans).toBeGreaterThan(1); // the PR is the newest of 70; one 40-call scan does not reach it
+  });
+
+  it("the listing only leaves PRs out: a passing run from another App is still refused by the gate read", async () => {
+    const foreign = pr(1, { checks: [{ ...pr(1).checks[0]!, app: { slug: "evil-app" } }] });
+    const stale = pr(2, { checks: [{ ...pr(2).checks[0]!, id: 1 }, { ...pr(2).checks[0]!, id: 2, conclusion: "failure" }] }); // an old pass, a newer failure
+    const tagged = pr(3, { checks: [{ ...pr(3).checks[0]!, external_id: "pr:9" }] });
+    const r = await setup([foreign, stale, tagged]).mq.run(scanAt(0));
+    expect(r).toMatchObject({ enqueued: [], skipped: { 1: "gate-missing", 2: "gate-failed", 3: "gate-missing" } });
   });
 
   it("takes one rotation turn per scheduled scan: the interval equals the module's default schedule", async () => {
@@ -209,16 +301,18 @@ describe("merge-queue", () => {
     const m = /variable "merge_queue_schedule" \{[^}]*default\s*=\s*"rate\((\d+) minutes?\)"/.exec(tf);
     expect(m, "merge_queue_schedule default").not.toBeNull();
     expect(SCAN_INTERVAL_MS).toBe(Number(m![1]) * 60_000);
-    // Three pages of PRs with no gate: consecutive scans start on consecutive pages.
-    const open = Array.from({ length: 6 }, (_, i) => pr(i + 1, { checks: [] }));
+    // Candidates that all fit the budget: consecutive scans start on consecutive PRs, in creation order.
+    const open = Array.from({ length: 3 }, (_, i) => pr(i + 1, { files: ["api/src/app.ts"] }));
     const starts: number[] = [];
-    for (const time of ["2026-12-12T12:00:00Z", "2026-12-12T12:05:00Z", "2026-12-12T12:10:00Z", "2026-12-12T12:15:00Z"]) {
+    for (let i = 0; i < 4; i++) {
       const { mq, deps } = setup(open);
-      const seen: string[] = [];
-      deps.github.listCheckRunsForRef = async (ref) => (seen.push(ref), []);
-      await mq.run({ source: "aws.events", time });
-      expect(seen).toHaveLength(6);
-      starts.push(Math.ceil(Number(seen[0]) / 2));
+      const seen: number[] = [];
+      const files = deps.github.listPullFiles;
+      deps.github.listPullFiles = async (n) => (seen.push(n), files(n));
+      await mq.run(scanAt(i));
+      expect(seen.toSorted()).toEqual([1, 2, 3]);
+      expect(seen[1]).toBe((seen[0]! % 3) + 1);
+      starts.push(seen[0]!);
     }
     expect(new Set(starts.slice(0, 3)).size).toBe(3);
     expect(starts[3]).toBe(starts[0]);
@@ -230,15 +324,16 @@ describe("merge-queue", () => {
     expect(await mq.run()).toMatchObject({ enqueued: [], truncated: true });
   });
 
-  it("reaches the next candidate on the same page when the physical HTTP budget ran out", async () => {
+  it("reaches the next candidate on a later scan when the physical HTTP budget ran out", async () => {
     const { mq, deps } = setup([pr(1), pr(2)]);
     const files = deps.github.listPullFiles;
     deps.github.listPullFiles = async (n) => {
       if (n === 1) throw new BudgetExhaustedError(130);
       return files(n);
     };
-    expect(await mq.run({ source: "aws.events", time: "2026-12-12T12:00:00Z" })).toMatchObject({ enqueued: [], truncated: true });
-    expect(await mq.run({ source: "aws.events", time: "2026-12-12T12:05:00Z" })).toMatchObject({ enqueued: [2], truncated: true });
+    const runs = [await mq.run(scanAt(0)), await mq.run(scanAt(1))];
+    expect(runs.every((r) => r.truncated)).toBe(true);
+    expect(runs.flatMap((r) => r.enqueued)).toEqual([2]);
   });
 
   it("skips failing, pending, missing, stale-SHA and foreign-App gate checks", async () => {

@@ -38,10 +38,23 @@ merge-queue endpoint.
   call budget and enqueue cap. Still unknown: they wait for the next run.
 - The schedule is the backstop for what the webhooks miss: every 5 minutes (`merge_queue_schedule`). The
   retry wait after a removal stays 15 minutes of real time and does not follow the schedule.
-- Scheduled scans walk creation-ordered pages, rotating the starting page on every scan and the starting
-  row on each cycle. This spreads the default 120-call budget across the backlog even when one PR consumes
-  many file pages. It is not a durable cursor: page boundaries can move; without a `last` link we start on
-  page one. Each run attempts at most 50 enqueues by default.
+- A scan first lists every open PR on `main` with one GraphQL query per 50 PRs (`PAGE_SIZE`), oldest first:
+  draft, base, labels, head SHA, `mergeable`, queue entry, the last two removals, and every `shrincs-gate` run
+  on the head commit. The listing only leaves PRs out, and only where the rules above would skip them too:
+  draft, other base, a hold label, no passing `shrincs-gate` run from any App on the head, already queued, the
+  removal hold counted from the latest passing run, or a conflict. It never makes a PR eligible. Which App
+  posted the gate, which run is newest, its `external_id`, the head SHA, mergeability and the files are read
+  per PR as before, and the enqueue stays pinned to that SHA. If the listing cannot read all gate runs of a PR
+  (more than 10 suites or 10 runs, or the token may not read checks through GraphQL: the query is repeated
+  without them and `merge-queue.listing-without-gate` is logged), that PR is not left out for its gate.
+- The PRs the listing leaves in are walked in creation order. One PR takes at most 8 calls: 3 to find
+  `mergeable` unknown, 5 to go all the way to the enqueue. With the default 120-call budget a scan is sure to
+  finish 14 of them (the window). While they all fit, the start moves by one PR per scan, so a PR that uses up
+  the HTTP budget (file pages, retries) cannot hide the ones after it. When they do not fit, the start moves
+  by one window per scan: every one is looked at within ceil(candidates / window) scans, however many PRs are
+  open. The rotation keeps no state; it assumes one scan per `merge_queue_schedule` interval.
+- The first pass stops while enough calls remain for the second look at every PR that read as unknown, and
+  the second look runs unless the enqueue cap was reached. Each run attempts at most 50 enqueues by default.
 
 ## Consequences
 - Measured on 2026-12-12 with the 15-minute schedule and about 60 record PRs opened per hour: every enqueue
@@ -56,3 +69,19 @@ merge-queue endpoint.
   cheaper scan first.
 - `broker-merge` must allow GraphQL with its token (contents:write + pull_requests:write are enough for
   `enqueuePullRequest`; UNVERIFIED against GitHub docs).
+- Measured later on 2026-12-12 (40 or more open PRs, the queue merging into `main` every few minutes): green
+  PRs #610 to #620 were looked at by every scan from 18:45Z to 19:48Z and skipped as `mergeable-unknown` each
+  time; #594 waited 71 minutes. Every merge resets `mergeable`, so each scan's first read found it unknown.
+  Until the second look was deployed (19:42Z) that was the end of it. After, the scans still spent the 120
+  calls on first looks (3 calls per unknown PR, 1 to 2 per PR with a failed gate, a hold or a queue entry),
+  and the second look got what was left: 9 PRs at 19:43Z, 1 at 19:48Z. Page rotation was not the cause: the
+  pages were visited.
+- GitHub calls per scan. Before: up to 120 plus the policy read, reached by every scan in that hour, so up to
+  1,452 per hour on the 5-minute schedule whatever the outcome. After: the policy read, one listing query per
+  50 open PRs, and per-PR calls only for PRs the listing leaves in (5 for a PR that is enqueued, as in a
+  webhook run). With 100 open PRs and nothing to enqueue that is 3 calls per scan, 36 per hour. The listing
+  costs 7 GraphQL points per 50 PRs (measured), about 170 points per hour of the installation's separate
+  5,000-point GraphQL budget. The 120-call cap stays as the bound.
+- UNVERIFIED: that the `broker-merge` token (contents:write, pull_requests:write) may read check suites
+  through GraphQL on this public repo. The REST read of check runs works with it. If GraphQL refuses, the
+  fallback above applies: more calls per scan, same decisions, same bound.

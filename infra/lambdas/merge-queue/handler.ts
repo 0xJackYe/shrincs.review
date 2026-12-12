@@ -1,16 +1,21 @@
 // merge-queue (01 REQ-751, REQ-752, REQ-753, REQ-755; 03 §2.3 D step 6, §3.2; T-31; ADR 5034).
 // Reserved concurrency 1. Triggered by webhook-ingest (an event naming a PR; a passing gate names its PR in
-// `external_id`) or by the 5-minute schedule (full, bounded scan; the backstop). Adds open PRs to GitHub's native
-// merge queue when the required `shrincs-gate` check from `shrincs-review-bot` passed on the current head SHA and
-// GitHub reports the PR mergeable. It never approves, merges directly, pushes or touches rulesets; the rulesets
-// still decide what can merge. Idempotent: PRs already in the queue are skipped, and the enqueue is pinned to the
-// head SHA that was checked (`expectedHeadOid`).
+// `external_id`) or by the 5-minute schedule (the backstop: one listing of every open PR, then the per-PR checks
+// for the PRs that listing does not rule out). Adds open PRs to GitHub's native merge queue when the required
+// `shrincs-gate` check from `shrincs-review-bot` passed on the current head SHA and GitHub reports the PR
+// mergeable. It never approves, merges directly, pushes or touches rulesets; the rulesets still decide what can
+// merge. Idempotent: PRs already in the queue are skipped, and the enqueue is pinned to the head SHA that was
+// checked (`expectedHeadOid`).
 import { BudgetExhaustedError } from "../lib/github.ts";
-import type { MergeQueueDeps, PullSummary } from "./ports.ts";
+import type { MergeQueueDeps, OpenPull, PullSummary } from "./ports.ts";
 
 // Matches merge_queue_schedule in infra/modules/github-app-broker/variables.tf (a test compares the two). It only
 // paces the scan rotation: one turn per scheduled scan.
 export const SCAN_INTERVAL_MS = 5 * 60_000;
+// Port calls consider() makes for one PR: gate, queue history and the PR when it stops at an uncomputed
+// `mergeable`; those three plus files and the enqueue when it goes all the way.
+export const CALLS_TO_UNKNOWN = 3;
+export const CALLS_TO_ENQUEUE = 5;
 // Wait after a queue removal before the one retry (ADR 5034). Real time, independent of the scan schedule.
 export const QUEUE_RETRY_COOLDOWN_MS = 15 * 60_000;
 // GitHub computes `mergeable` in the background after the first read (and again whenever the base moves). Wait
@@ -51,6 +56,14 @@ export function touchesPlatform(paths: string[], isPlatformPath: (p: string) => 
   return paths.some((p) => isPlatformPath(p) && !p.startsWith("baseline/"));
 }
 
+/** The hold after removals from the queue since the gate passed (ADR 5034): wait after one, stop after two. */
+export function removalHold(removed: string[], passedAt: number): "queue-retry-limit" | "queue-cooldown" | undefined {
+  const removals = removed.map(Date.parse).filter((t) => t >= passedAt);
+  if (removals.length >= 2) return "queue-retry-limit";
+  if (removals.length && Date.now() - removals[0]! < QUEUE_RETRY_COOLDOWN_MS) return "queue-cooldown";
+  return undefined;
+}
+
 export class MergeQueue {
   private calls = 0;
   private attempts = 0;
@@ -64,30 +77,57 @@ export class MergeQueue {
     return f();
   }
 
-  /** Scheduled scans rotate the first page so a permanently busy prefix cannot consume every run. */
-  private async *scan(time?: string): AsyncGenerator<PullSummary> {
-    const { config: c, github } = this.d;
-    const turn = time ? Math.floor(Date.parse(time) / SCAN_INTERVAL_MS) || 0 : 0;
-    // Reserve two list calls (page 1 for Link, then the starting page) and five port calls per candidate.
-    const pageSize = time ? Math.min(c.pageSize, c.maxEnqueuePerRun, Math.max(1, Math.floor((c.maxApiCalls - 2) / 5))) : c.pageSize;
-    const load = (page: number) => this.call(() => github.listPulls({ state: "open", base: c.baseRef, per_page: pageSize, page }));
-    const first = await load(1);
-    const last = first.lastPage;
-    const start = last ? turn % last : 0;
-    for (let i = 0; !last || i < last; i++) {
-      const page = 1 + (last ? (start + i) % last : i);
-      const { pulls } = page === 1 ? first : await load(page);
-      // File pagination and retries also consume the HTTP budget. Rotate within the starting page each cycle.
-      if (i === 0 && pulls.length) {
-        const offset = Math.floor(turn / (last ?? 1)) % pulls.length;
-        yield* pulls.slice(offset);
-        yield* pulls.slice(0, offset);
-      } else yield* pulls;
-      if (!last && pulls.length < pageSize) break;
-    }
+  /**
+   * Why the listing alone rules a PR out, if it does. It may only leave out what consider() would skip too: every
+   * rule here is one of consider()'s, read from older data, and a PR that passes is still decided by consider().
+   */
+  private screen(p: OpenPull): Skip | undefined {
+    const c = this.d.config;
+    if (p.draft) return "draft";
+    if (p.base.ref !== c.baseRef) return "base";
+    if (p.labels.some((l) => HOLD_LABELS.has(l.name))) return "held";
+    if (p.gateRuns) {
+      // The listing does not say which App posted a run or which is newest. No passing run from anyone: no gate.
+      const green = p.gateRuns.filter((r) => r.status === "completed" && r.conclusion === "success");
+      if (!green.length) return !p.gateRuns.length ? "gate-missing" : p.gateRuns.some((r) => r.status !== "completed") ? "gate-pending" : "gate-failed";
+      if (p.queued) return "queued";
+      // The real gate is one of the passing runs, so it passed no later than the latest of them.
+      const hold = removalHold(p.removed, Math.max(...green.map((r) => Date.parse(r.completed_at ?? "") || 0)));
+      if (hold) return hold;
+    } else if (p.queued) return "queued";
+    if (p.mergeable === false) return "not-mergeable";
+    return undefined;
   }
 
-  private async *candidates(ev: MergeQueueEvent): AsyncGenerator<PullSummary> {
+  /**
+   * The scan (scheduled, or an event that names nothing). One listing call per `pageSize` open PRs says which PRs
+   * are worth the per-PR calls; PRs it rules out cost nothing more. The rest are walked in creation order. The
+   * start moves by one PR per scan while they all fit the budget, so one PR that eats the budget cannot hide
+   * the PRs after it. When they do not fit, it moves by as many PRs as the budget is sure to cover, so every
+   * candidate is looked at within ceil(candidates / window) scans, however many PRs are open.
+   */
+  private async *scan(time: string | undefined, res: MergeQueueResult): AsyncGenerator<PullSummary> {
+    const { config: c, github } = this.d;
+    const open: OpenPull[] = [];
+    for (let after: string | undefined; ; ) {
+      const page = await this.call(() => github.listOpenPulls({ base: c.baseRef, gateCheckName: c.gateCheckName, first: c.pageSize, after }));
+      open.push(...page.pulls);
+      if (!(after = page.next)) break;
+    }
+    const candidates = open.filter((p) => {
+      const why = this.screen(p);
+      if (why) res.skipped[p.number] = why;
+      return !why;
+    });
+    if (!candidates.length) return;
+    const turn = time ? Math.floor(Date.parse(time) / SCAN_INTERVAL_MS) || 0 : 0;
+    const window = Math.max(1, Math.floor((c.maxApiCalls - this.calls) / (CALLS_TO_UNKNOWN + CALLS_TO_ENQUEUE)));
+    const start = (turn * (candidates.length > window ? window : 1)) % candidates.length;
+    yield* candidates.slice(start);
+    yield* candidates.slice(0, start);
+  }
+
+  private async *candidates(ev: MergeQueueEvent, res: MergeQueueResult): AsyncGenerator<PullSummary> {
     const target = ev.pr?.number ?? ev.review?.pr;
     let ids = target !== undefined ? [target] : ev.check?.pull_requests;
     // Fork checks carry no PR numbers, and GitHub lists no PRs for a commit that only exists in a fork. The gate's
@@ -106,7 +146,7 @@ export class MergeQueue {
         if (Number.isSafeInteger(n) && n > 0) yield await this.call(() => this.d.github.getPull(n));
       }
     } else if (!ev.kind && !ev.check) {
-      yield* this.scan(ev.source === "aws.events" ? ev.time : undefined);
+      yield* this.scan(ev.source === "aws.events" ? ev.time : undefined, res);
     }
   }
 
@@ -115,17 +155,24 @@ export class MergeQueue {
     this.attempts = 0;
     this.unknown = [];
     const res: MergeQueueResult = { enqueued: [], skipped: {}, calls: 0, truncated: false };
+    let capped = false;
     try {
-      for await (const p of this.candidates(ev)) {
+      for await (const p of this.candidates(ev, res)) {
+        // Keep what the second look needs for every PR waiting for it: a first pass that spends the whole budget
+        // would leave them unknown again on the next scan, whenever the base moved in between.
+        if (this.unknown.length && this.d.config.maxApiCalls - this.calls < CALLS_TO_ENQUEUE * (this.unknown.length + 1)) {
+          res.truncated = true;
+          break;
+        }
         if ("state" in p && p.state !== "open") res.skipped[p.number] = "closed";
         else if (ev.check && p.head.sha !== ev.check.head_sha) res.skipped[p.number] = "head-moved";
         else await this.consider(p, res);
         if (this.attempts >= this.d.config.maxEnqueuePerRun) {
-          res.truncated = true;
+          res.truncated = capped = true;
           break;
         }
       }
-      if (!res.truncated) await this.secondLook(res);
+      if (!capped) await this.secondLook(res);
     } catch (e) {
       if (!(e instanceof BudgetExhaustedError)) throw e;
       res.truncated = true;
@@ -177,10 +224,8 @@ export class MergeQueue {
     if (!history) return skip("closed");
     if (history.queued) return skip("queued");
     // A stale green gate must not keep re-enqueuing an ejected PR. Allow one delayed retry for transient CI.
-    const passedAt = Date.parse(gate.completed_at ?? "") || 0;
-    const removals = history.removed.map(Date.parse).filter((t) => t >= passedAt);
-    if (removals.length >= 2) return skip("queue-retry-limit");
-    if (removals.length && Date.now() - removals[0]! < QUEUE_RETRY_COOLDOWN_MS) return skip("queue-cooldown");
+    const hold = removalHold(history.removed, Date.parse(gate.completed_at ?? "") || 0);
+    if (hold) return skip(hold);
     const detail = await this.call(() => gh.getPull(p.number));
     if (detail.state !== "open") return skip("closed");
     if (detail.head.sha !== sha) return skip("head-moved");

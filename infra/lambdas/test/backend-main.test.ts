@@ -168,6 +168,19 @@ describe("reaper main", () => {
   });
 });
 
+/** The scan's GraphQL listing of open PRs, as GitHub answers it. */
+function openPullsPage(pulls: { number: number; node_id: string; head: { sha: string; ref: string }; labels?: { name: string }[] }[]) {
+  const nodes = pulls.map((p) => ({
+    number: p.number, id: p.node_id, isDraft: false, baseRefName: "main", headRefName: p.head.ref, headRefOid: p.head.sha, mergeable: "MERGEABLE",
+    labels: { nodes: p.labels ?? [] }, mergeQueueEntry: null, timelineItems: { nodes: [] },
+    commits: { nodes: [{ commit: { oid: p.head.sha, checkSuites: { pageInfo: { hasNextPage: false }, nodes: [
+      { checkRuns: { pageInfo: { hasNextPage: false }, nodes: [] } },
+      { checkRuns: { pageInfo: { hasNextPage: false }, nodes: [{ status: "COMPLETED", conclusion: "SUCCESS", completedAt: "2026-12-12T12:00:00Z" }] } },
+    ] } } }] },
+  }));
+  return { data: { repository: { pullRequests: { pageInfo: { hasNextPage: false, endCursor: "c1" }, nodes } } } };
+}
+
 describe("merge-queue main", () => {
   it("ignores failed gates, foreign repositories and destroyed groups before any reads", async () => {
     const f = fakeFetch();
@@ -191,7 +204,6 @@ describe("merge-queue main", () => {
     let removals: { createdAt: string }[] = [];
     const f = fakeFetch(
       gh("GET", `/repos/${REPO}/contents/policy/paths.yaml`, () => new Response("platform: ['api/**']")),
-      gh("GET", `/repos/${REPO}/pulls`, () => jsonResponse(pulls)),
       ...pulls.flatMap((p) => [
         gh("GET", `/repos/${REPO}/pulls/${p.number}`, () => jsonResponse(p)),
         gh("GET", `/repos/${REPO}/pulls/${p.number}/files`, () => jsonResponse([{ filename: "reviews/REV-000001.md" }])),
@@ -202,6 +214,7 @@ describe("merge-queue main", () => {
       gh("POST", "/graphql", (r) => {
         const { query, variables } = JSON.parse(r.body);
         if (rejectLookup) return jsonResponse({ errors });
+        if (query.includes("pullRequests(")) return jsonResponse(openPullsPage(pulls));
         if (query.includes("mergeQueueEntry") && !query.includes("enqueuePullRequest")) {
           return jsonResponse({ data: { node: { mergeQueueEntry: null, timelineItems: { nodes: removals } } } });
         }
@@ -228,13 +241,13 @@ describe("merge-queue main", () => {
     const gql: string[] = [];
     const f = fakeFetch(
       gh("GET", `/repos/${REPO}/contents/policy/paths.yaml`, () => new Response("platform:\n  - \"api/**\"\n", { status: 200, headers: { "content-type": "application/vnd.github.raw+json; charset=utf-8" } })),
-      gh("GET", `/repos/${REPO}/pulls`, () => jsonResponse([pr])),
       gh("GET", `/repos/${REPO}/pulls/1`, () => jsonResponse(pr)),
       gh("GET", `/repos/${REPO}/pulls/1/files`, () => jsonResponse([{ filename: "findings/FND-000010/finding.md", status: "added", additions: 1, deletions: 0, changes: 1 }])),
       gh("GET", `/repos/${REPO}/commits/${SHA}/check-runs`, () => jsonResponse({ check_runs: [{ id: 9, name: "shrincs-gate", head_sha: SHA, status: "completed", conclusion: "success", app: { slug: "shrincs-review-bot" } }] })),
       gh("POST", "/graphql", (r) => {
         const q = JSON.parse(r.body).query as string;
-        gql.push(q.includes("enqueuePullRequest") ? "enqueue" : "entry");
+        gql.push(q.includes("enqueuePullRequest") ? "enqueue" : q.includes("pullRequests(") ? "list" : "entry");
+        if (q.includes("pullRequests(")) return jsonResponse(openPullsPage([pr]));
         return jsonResponse(q.includes("enqueuePullRequest") ? { data: { enqueuePullRequest: { mergeQueueEntry: { position: 1, state: "QUEUED" } } } } : { data: { node: { mergeQueueEntry: null, timelineItems: { nodes: [] } } } });
       }),
     );
@@ -242,8 +255,67 @@ describe("merge-queue main", () => {
       { invoker: new FakeInvoker({ "broker-merge": brokerToken }), fetch: f, sleep: async () => {}, logger: silentLogger });
     const r = await h({});
     expect(r.enqueued).toEqual([1]);
-    expect(gql).toEqual(["entry", "enqueue"]);
+    expect(gql).toEqual(["list", "entry", "enqueue"]);
     expect(f.requests.every((q) => q.url.origin !== GH || q.headers.authorization === "Bearer ghs_test")).toBe(true);
+  });
+
+  it("a scan lists every open PR in one query and spends per-PR calls only on PRs the listing does not rule out", async () => {
+    const mk = (number: number, labels: { name: string }[] = []) => ({
+      number, node_id: `PR_${number}`, draft: false, state: "open", mergeable: true, changed_files: 1,
+      head: { sha: String(number).repeat(40), ref: `t/TASK-000001/${number}` }, base: { ref: "main" }, labels,
+    });
+    const pulls = [mk(1), mk(2), mk(3), mk(4, [{ name: "kind:platform" }]), mk(5), mk(6)];
+    const failed = { pageInfo: { hasNextPage: false }, nodes: [{ checkRuns: { pageInfo: { hasNextPage: false }, nodes: [{ status: "COMPLETED", conclusion: "FAILURE", completedAt: null }] } }] };
+    const page = openPullsPage(pulls);
+    const nodes = page.data.repository.pullRequests.nodes as Record<string, unknown>[];
+    nodes[0]!.commits = { nodes: [{ commit: { oid: pulls[0]!.head.sha, checkSuites: failed } }] };
+    nodes[1]!.mergeQueueEntry = { state: "QUEUED" };
+    nodes[2]!.mergeable = "CONFLICTING";
+    // More suites than one page: the listing cannot tell, so the PR goes to the REST gate read (which fails it here).
+    nodes[4]!.commits = { nodes: [{ commit: { oid: pulls[4]!.head.sha, checkSuites: { ...failed, pageInfo: { hasNextPage: true } } } }] };
+    let allowChecks = true;
+    const warned: string[] = [];
+    const seen: { gate: boolean; variables: Record<string, unknown> }[] = [];
+    const f = fakeFetch(
+      gh("GET", `/repos/${REPO}/contents/policy/paths.yaml`, () => new Response("platform: ['api/**']")),
+      ...pulls.flatMap((p) => [
+        gh("GET", `/repos/${REPO}/pulls/${p.number}`, () => jsonResponse(p)),
+        gh("GET", `/repos/${REPO}/pulls/${p.number}/files`, () => jsonResponse([{ filename: "reviews/REV-000001.md" }])),
+        gh("GET", `/repos/${REPO}/commits/${p.head.sha}/check-runs`, () => jsonResponse({ check_runs: [
+          { id: 9, name: "shrincs-gate", head_sha: p.head.sha, status: "completed", conclusion: p.number === 6 ? "success" : "failure", app: { slug: "shrincs-review-bot" } },
+        ] })),
+      ]),
+      gh("POST", "/graphql", (r) => {
+        const { query, variables } = JSON.parse(r.body);
+        if (query.includes("pullRequests(")) {
+          const gate = query.includes("checkSuites");
+          seen.push({ gate, variables });
+          if (gate && !allowChecks) return jsonResponse({ errors: [{ type: "FORBIDDEN", message: "Resource not accessible by integration" }] });
+          if (gate) return jsonResponse(page);
+          const bare = nodes.map((n) => ({ ...n, commits: undefined }));
+          return jsonResponse({ data: { repository: { pullRequests: { ...page.data.repository.pullRequests, nodes: bare } } } });
+        }
+        if (query.includes("enqueuePullRequest")) return jsonResponse({ data: { enqueuePullRequest: { mergeQueueEntry: { position: 1, state: "QUEUED" } } } });
+        return jsonResponse({ data: { node: { mergeQueueEntry: null, timelineItems: { nodes: [] } } } });
+      }),
+    );
+    const h = makeMergeQueueHandler({ ...base, BROKER_FUNCTION_NAME: "broker-merge", GITHUB_API_BASE: GH },
+      { invoker: new FakeInvoker({ "broker-merge": brokerToken }), fetch: f, sleep: async () => {}, logger: { ...silentLogger, warn: (m: string) => void warned.push(m) } });
+    const r = await h({ source: "aws.events", time: "2026-12-12T12:00:00Z" });
+    expect(r).toMatchObject({ enqueued: [6], skipped: { 1: "gate-failed", 2: "queued", 3: "not-mergeable", 4: "held", 5: "gate-failed" }, truncated: false });
+    expect(r.calls).toBe(1 + 1 + 5); // the listing, PR 5's gate, PR 6 all the way
+    expect(seen).toEqual([{ gate: true, variables: { owner: REPO.split("/")[0], name: REPO.split("/")[1], base: "main", gate: "shrincs-gate", first: 50, after: null } }]);
+    expect(warned).toEqual([]);
+
+    // A token that may not read checks through GraphQL: the listing is read again without them, and each gate
+    // comes from REST. Same decisions.
+    allowChecks = false;
+    seen.length = 0;
+    const again = await h({ source: "aws.events", time: "2026-12-12T12:05:00Z" });
+    expect(again).toMatchObject({ enqueued: [6], skipped: { 1: "gate-failed", 2: "queued", 3: "not-mergeable", 4: "held", 5: "gate-failed" } });
+    expect(again.calls).toBe(1 + 1 + 1 + 5); // PR 1's gate is now a call too
+    expect(seen.map((q) => q.gate)).toEqual([true, false]);
+    expect(warned).toEqual(["merge-queue.listing-without-gate"]);
   });
 
   it("before main exists: merge-queue.base-missing and a clean empty run (ADR 5062)", async () => {
