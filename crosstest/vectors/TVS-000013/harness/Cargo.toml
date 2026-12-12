@@ -1,0 +1,14 @@
+[package]
+name = "shrincs-vec3"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "shrincs-vec3"
+path = "wallet_main.rs"
+
+[dependencies]
+bdk_shrincs = { path = "shrincs" }
+
+[workspace]
