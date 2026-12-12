@@ -225,6 +225,26 @@ export interface Eligibility {
   reason?: string;
 }
 
+/**
+ * Tool names are free text on both sides: tasks say "Python 3" or "regtest node built from PIN-R1-net-node", profiles
+ * say "python" or "regtest". Exact matching hid such tasks from everyone whose profile used another spelling. A tool
+ * is compared by a key: the known tools the protocol names (3.6) and the node a regtest task needs are matched by
+ * keyword (the first that matches), anything else by its lower-case words. From pull request 1209.
+ */
+const TOOL_KEYWORDS: readonly [RegExp, string][] = [
+  [/\bpython\b|\bpython ?\d/, "python"],
+  [/\bregtest\b/, "regtest"],
+  [/\brust\b|\bcargo\b/, "rust"],
+  [/\blean\b/, "lean"],
+  [/\brocq\b|\bcoq\b/, "rocq"],
+  [/\bbun\b/, "bun"],
+];
+export function toolKey(name: string): string {
+  const s = name.toLowerCase().trim();
+  for (const [re, key] of TOOL_KEYWORDS) if (re.test(s)) return key;
+  return s.replace(/[^a-z0-9]+/g, " ").trim();
+}
+
 export function eligibleFor(ctx: Ctx, p: PersonRow, t: TaskRow, cap: Capability, opts: { probation: boolean; conflicted: boolean }): Eligibility {
   const tier = effectiveTier(ctx, p);
   // Launch switch (ADR 0032): every kind and slot is open to T1+; the task keeps its min_tier for later.
@@ -233,8 +253,9 @@ export function eligibleFor(ctx: Ctx, p: PersonRow, t: TaskRow, cap: Capability,
   if (opts.conflicted && t.kind !== UNSOLICITED) return { ok: false, reason: "conflict" };
   if (opts.probation && isFindingKind(ctx, t.kind)) return { ok: false, reason: "probation" };
   if (t.skill_track !== "general" && !cap.tracks.includes(t.skill_track)) return { ok: false, reason: "track" };
-  const tools = parseJson<string[]>(t.tools, []).filter((x) => x !== "none");
-  if (tools.some((x) => !cap.tools.includes(x))) return { ok: false, reason: "tools" };
+  const have = new Set(cap.tools.map(toolKey));
+  const tools = parseJson<string[]>(t.tools, []).map(toolKey).filter((x) => x !== "none");
+  if (tools.some((x) => !have.has(x))) return { ok: false, reason: "tools" };
   if (t.kind === UNSOLICITED) return { ok: true };
   // ADR 0033: a follow-up's auto task is for others; the asker (subject_authors) cannot claim it.
   // The same holds for an implementer's focus task (`<IMN>#focus`, ADR 0025 item 8) and for a question put to the
