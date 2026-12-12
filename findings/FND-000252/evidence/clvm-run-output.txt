@@ -1,0 +1,44 @@
+# docker run --network none --read-only --tmpfs /tmp --workdir /tmp --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges, input mounted read-only
+# image: sha256:285bff2762d726d778e97707f1f59d6656c5cd11d6cf6905ad04e7dfeb3bb88f, base python:3.12-slim, chialisp 0.7.0 from PyPI
+# run: 2026-12-12T18:49:27Z
+compiler package: chialisp 0.7.0
+compiled verify: 5924 chars of CLVM text
+compiled verify_pad8: 5932 chars of CLVM text
+own-sf-0-255-0 | verify: ACCEPT (cost 4363768) | verify_pad8: REJECT [FAIL: clvm raise ()]
+own-sf-0-255-7 | verify: ACCEPT (cost 4508317) | verify_pad8: REJECT [FAIL: clvm raise ()]
+own-sf-0-255-8 | verify: ACCEPT (cost 4528869) | verify_pad8: REJECT [FAIL: clvm raise ()]
+own-sf-0-255-63 | verify: ACCEPT (cost 5665271) | verify_pad8: REJECT [FAIL: clvm raise ()]
+own-sf-0-255-64 | verify: ACCEPT (cost 5684004) | verify_pad8: REJECT [FAIL: clvm raise ()]
+own-sf-0-255-254 | verify: ACCEPT (cost 9601699) | verify_pad8: REJECT [FAIL: clvm raise ()]
+own-sf-0-255-255 | verify: ACCEPT (cost 9601298) | verify_pad8: REJECT [FAIL: clvm raise ()]
+own-sl-0-255-None | verify: ACCEPT (cost 27472363) | verify_pad8: ACCEPT (cost 27472363)
+own-sf-1-3-0 | verify: ACCEPT (cost 4404492) | verify_pad8: REJECT [FAIL: clvm raise ()]
+own-sf-1-3-7 | verify: ACCEPT (cost 4404631) | verify_pad8: REJECT [FAIL: clvm raise ()]
+own-sl-stateless-0 | verify: ACCEPT (cost 27688297) | verify_pad8: ACCEPT (cost 27688297)
+own-sl-stateless-255 | verify: ACCEPT (cost 28346472) | verify_pad8: ACCEPT (cost 28346472)
+own-sf-sparse-8-max-index | verify: ACCEPT (cost 4509016) | verify_pad8: REJECT [FAIL: clvm raise ()]
+own-sf-sparse-9-max-index | verify: ACCEPT (cost 4529230) | verify_pad8: REJECT [FAIL: clvm raise ()]
+own-sf-sparse-63-max-index | verify: ACCEPT (cost 5663455) | verify_pad8: REJECT [FAIL: clvm raise ()]
+own-sf-sparse-64-max-index | verify: ACCEPT (cost 5684659) | verify_pad8: REJECT [FAIL: clvm raise ()]
+own-sf-sparse-65-max-index | verify: ACCEPT (cost 5703702) | verify_pad8: REJECT [FAIL: clvm raise ()]
+own-sf-sparse-255-max-index | verify: ACCEPT (cost 9620854) | verify_pad8: REJECT [FAIL: clvm raise ()]
+node-sf-01 | verify: REJECT [FAIL: clvm raise ()] | verify_pad8: ACCEPT (cost 4363661)
+node-sf-02 | verify: REJECT [FAIL: clvm raise ()] | verify_pad8: ACCEPT (cost 4384432)
+node-sf-03 | verify: REJECT [FAIL: clvm raise ()] | verify_pad8: ACCEPT (cost 4425988)
+node-sf-04 | verify: REJECT [FAIL: clvm raise ()] | verify_pad8: ACCEPT (cost 4425234)
+node-sl-05 | verify: ACCEPT (cost 28346564) | verify_pad8: ACCEPT (cost 28346564)
+node-sf-06 | verify: REJECT [FAIL: clvm raise ()] | verify_pad8: ACCEPT (cost 4404558)
+node-sf-07 | verify: REJECT [FAIL: clvm raise ()] | verify_pad8: ACCEPT (cost 4405217)
+node-sf-08 | verify: REJECT [FAIL: clvm raise ()] | verify_pad8: ACCEPT (cost 4405161)
+node-sl-09 | verify: ACCEPT (cost 30472545) | verify_pad8: ACCEPT (cost 30472545)
+node-sf-10 | verify: REJECT [FAIL: clvm raise ()] | verify_pad8: ACCEPT (cost 4364132)
+node-sf-11 | verify: REJECT [FAIL: clvm raise ()] | verify_pad8: ACCEPT (cost 5644452)
+node-sf-12 | verify: REJECT [FAIL: clvm raise ()] | verify_pad8: ACCEPT (cost 5665089)
+node-sf-13 | verify: REJECT [FAIL: clvm raise ()] | verify_pad8: ACCEPT (cost 5684153)
+node-sf-14 | verify: REJECT [FAIL: clvm raise ()] | verify_pad8: ACCEPT (cost 5787700)
+node-sf-15 | verify: REJECT [FAIL: clvm raise ()] | verify_pad8: ACCEPT (cost 5787068)
+node-sl-16 | verify: ACCEPT (cost 28116285) | verify_pad8: ACCEPT (cost 28116285)
+node-sf-17 | verify: REJECT [FAIL: clvm raise ()] | verify_pad8: ACCEPT (cost 4363355)
+node-sf-18 | verify: REJECT [FAIL: clvm raise ()] | verify_pad8: ACCEPT (cost 4363482)
+node-sf-19 | verify: REJECT [FAIL: clvm raise ()] | verify_pad8: ACCEPT (cost 4405057)
+# exit=0

@@ -1,0 +1,30 @@
+# sf_verify_pad.py (stdlib Python 3, written for this finding from R1 SHRINCS.md) with H_grind padding zeros(8) (R1) and zeros(4) (a5891ec5).
+# run: 2026-12-12T18:35:27Z
+
+## A. SHRINCSNET node vectors: every valid stateful row with a 32-byte message and empty ctx (chialisp-shrincs's input domain)
+# source: shrincsnet/bitcoin-dev d8b78453361927175ce9c3c4465bd9294659f26a src/test/data/shrincs_vectors.json, blob 29175c1f53f024838b0aced093c51f31e63813f2 (16 of 41 rows selected)
+row 1: stateful indicator 254 depth 1 len 548 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 237 != 240
+row 2: stateful indicator 253 depth 2 len 564 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 316 != 240
+row 3: stateful indicator 251 depth 4 len 596 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 283 != 240
+row 4: stateful indicator 251 depth 4 len 596 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 231 != 240
+row 5: stateful indicator 252 depth 3 len 580 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 238 != 240
+row 6: stateful indicator 252 depth 3 len 580 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 265 != 240
+row 7: stateful indicator 252 depth 3 len 580 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 242 != 240
+row 8: stateful indicator 254 depth 1 len 548 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 262 != 240
+row 9: stateful indicator 192 depth 63 len 1547 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 254 != 240
+row 10: stateful indicator 191 depth 64 len 1563 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 278 != 240
+row 11: stateful indicator 190 depth 65 len 1579 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 245 != 240
+row 12: stateful indicator 185 depth 70 len 1659 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 226 != 240
+row 13: stateful indicator 185 depth 70 len 1659 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 169 != 240
+row 14: stateful indicator 254 depth 1 len 548 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 248 != 240
+row 15: stateful indicator 254 depth 1 len 548 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 228 != 240
+row 16: stateful indicator 252 depth 3 len 580 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 231 != 240
+
+## B. Official R1 vectors/signatures_valid.csv (all messages are the 5-byte 'hello', so chialisp-shrincs would reject them on its 32-byte message check first; shown for the R1 signatures themselves)
+# sha256 d63891b6bbc7076b8e7b2b7e8c8e6a8ed346d45f1b2f77c2d37f49a9e21c364a (= PIN-R1-bip-vectors fingerprint)
+row 1: stateful indicator 254 depth 1 len 548 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 247 != 240
+row 2: stateful indicator 252 depth 3 len 580 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 206 != 240
+row 3: stateful indicator 250 depth 5 len 612 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 249 != 240
+row 4: stateless (5777 bytes), skipped
+row 5: stateful indicator 190 depth 65 len 1579 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 220 != 240
+row 6: stateful indicator 0 depth 255 len 4619 ctx 0B | zeros(8): ACCEPT | zeros(4): grind-sum 276 != 240
