@@ -1,0 +1,31 @@
+calibration: 8/8 spec rows reproduce exactly (SL_LEAF=570, SF_LEAF=521, top tree=292351)
+stateful-only UXMSS-255 = 133631 (spec L383: 133631)
+
+normative sf_structure values accepted by shrincs_keygen: 319 = 2^8.32
+all (shape,depth) labels expressible in 2 bytes: 65536 = 2^16 (254 reserved shape bytes x 256 depths + the 319 above, minus invalid)
+cost to enumerate all UXMSS roots: 1.72e+07 compressions (2^24.0)
+cost to enumerate BXMSS depth<=20: 1.09e+09 (2^30.0); depth 40 alone: 2^49.0; depth 64 alone: 2^73.0
+V = normative sf structures  2^8.3 -> about 2^119.7 pair evaluations
+V = all 2-byte labels        2^16.0 -> about 2^112.0 pair evaluations
+
+one-time cost to hold all 512 real leaves: 291840
+flip one leaf (real<->surrogate) and re-hash to the root: 1 to 10 compressions (9 path hashes, +1 if the surrogate is not cached)
+product of cached sets: |A|*|B| roots from |A|+|B| work -> ~1 compression per root once |A|,|B| are large
+balanced collision, 2^64 variants per side at 1 compressions each: 2^65.0
+balanced collision, 2^64 variants per side at 9 compressions each: 2^68.2
+GRV-000057 formula, c_h=1 c_p=1: 2^65.00
+GRV-000057 formula, c_h=1 c_p=9: 2^66.58
+GRV-000057 formula, c_h=9 c_p=1: 2^66.58
+GRV-000057 formula, c_h=9 c_p=9: 2^68.17
+GRV-000057 formula, c_h=10 c_p=1: 2^66.66
+GRV-000057 formula, c_h=10 c_p=9: 2^68.25
+3.7e+19 compressions: 58 GPU-years at 2e10/s; 1.2e+06 years on a hardware wallet at 1e6/s
+3.4e+20 compressions: 537 GPU-years at 2e10/s; 1.1e+07 years on a hardware wallet at 1e6/s
+
+candidate check, maximal pruning (1 real leaf): 1592 compressions (2^10.6)
+cheapest combined leak+search: total 2^70.4 at k=69 bits leaked (generator 2^69.0, observer 2^69.6)
+  k=16 bits leaked: generator ~2^16..2^19.2, observer 2^122.6
+  k=32 bits leaked: generator ~2^32..2^35.2, observer 2^106.6
+  k=40 bits leaked: generator ~2^40..2^43.2, observer 2^98.6
+  k=50 bits leaked: generator ~2^50..2^53.2, observer 2^88.6
+  k=64 bits leaked: generator ~2^64..2^67.2, observer 2^74.6
