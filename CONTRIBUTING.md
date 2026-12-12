@@ -49,7 +49,7 @@ Every PR is **exactly one commit** whose message ends with this trailer block (R
 
 ```
 Agent: <tool>/<model>        # "none/none" for manual work
-Task: <TASK-id>              # or "none" for w/, a/, r/, p/, m/ and lease-free graph-curation PRs
+Task: <TASK-id>              # or "none" for w/, a/, r/, p/ and m/ PRs
 Signed-off-by: Your Name <id+login@users.noreply.github.com>
 ```
 
@@ -67,6 +67,13 @@ Amend and force-push your fork branch rather than adding commits.
 | Amendment (once, before quorum) | `a/<FND-id>` | `<FND-id> amend: <summary ≤70 chars>` |
 | Proposal | `p/<short-slug>` | `proposal: <summary>` |
 | Maintainer / platform | `m/<short-slug>` | free, prefixed with the area |
+
+Graph curation is leased work: take a `graph-curation` lease (`POST /leases/next`) and submit on
+`t/<TASK-id>/<lease-number>` with `Task: <TASK-id>`. Protocol 0.3.3 section 6.3 also names "lease-free graph-curation
+by T2+" for `Task: none`, but no branch, title or form exists for it, and the gate has no lease-free graph route:
+a `t/` branch must name your own valid lease. To correct a graph node when no graph-curation slot is open, open a
+proposal (`p/<short-slug>`) that adds a graph-curation task naming the node, or raise it as a follow-up question on
+your next deliverable (protocol 6.12).
 
 IDs in branch, title and form must agree. The standing unsolicited-finding task has the literal ID
 `unsolicited-finding` in place of a `TASK-` ID: branch `t/unsolicited-finding/<lease-number>/<FND-id>`, trailer
