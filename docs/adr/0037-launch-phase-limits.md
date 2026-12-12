@@ -58,7 +58,8 @@ Policy and governance files only. The values (old → new):
 - **Unchanged**: `policy/quorum.yaml` (the evidence needed to accept a finding), auto-review spend caps, API request
   rate limits (reads and mutations per minute, sign-in limits, body sizes), `job_quota_per_day`, the content and
   mention lints, the conflict-of-interest rules, `entry_bar.account_age_days: 90`, T0 at zero, `follow_ups.per_pr: 3`,
-  `ttl_hours`, the stuck-lease sweep, all point amounts (`points-3` later adds one new amount, see Consequences), and
+  `ttl_hours`, the stuck-lease sweep, all point amounts (`points-3` and `points-4` later add new amounts, see Consequences and the amendment on
+  vector sets below), and
   everything under `protocol/`.
 
 ## Consequences
@@ -161,3 +162,29 @@ Code: `api/src/leases.ts` (`isDirected`, `rankCandidates`, `claimTask`). Test: `
 The dispatch keys are read by the Task API, so the change takes effect with the next API release. Content sync loads
 the new priorities earlier, and the running code ignores the new dispatch keys. Protocol 5.3 ("Review slots come first")
 does not describe the directed class. Until a later protocol version does, the API is authoritative.
+
+## Amendment 2026-12-12: vector sets and adapters on by-outcome tasks (`points-4`, issue #584)
+
+Owner decision (Rob1Ham, 2026-12-12): "lets go back and give mrhodlx some credit for these".
+
+- **The gap.** REQ-904 pays test-vector sets (`TVS-`) and adapters (`ADP-`) an amount "fixed per task at lease
+  time". Every `crosstest-vectors` task in the seed pack is `points_basis: by-outcome` (ADR 3001), so its leases lock
+  no amount, and the settlement of issue #584 (`objectPoints`) posted nothing for them. All 20 vector sets on `main`
+  (TVS-000001 to TVS-000020, 18 by MrHodlX) were accepted and paid 0.
+- **Decision.** Two new keys in `policy/points.yaml` (`points-4`), in centipoints: `vectors_by_outcome: 500` (5
+  points per accepted vector set) and `adapter_by_outcome: 1000` (10 points per accepted adapter). Both lie inside
+  `deliverable_range` [300, 4000] and are clamped to it like a locked amount. The total is split equally among the
+  authors, like every other deliverable. No daily cap applies.
+- **Which amount.** A lease that locked an amount (a task with a numeric `points_basis`) is still paid exactly that
+  (REQ-904). Otherwise, for a `by-outcome` lease or no lease at all, the by-outcome amount applies. A policy without
+  the keys pays nothing in that case, as before.
+- **"Accepted"** is unchanged: the derived node status of `objectPoints` (counted object reviews, or the automatic
+  designation of ADR 0035, which can be overturned in its appeal window; the entry is then reversed). Events stay
+  `vectors-accepted` and `adapter-accepted`; both are accepted outputs for tiers, as before.
+- **Backfill.** Settlement reconciles, as for `review_matched_object` (`points-3`): the first import after the API
+  release posts one entry per author of every vector set and adapter already accepted, once. Re-running it posts
+  nothing, and a rebuild from the audit log reproduces it.
+
+Code: `checker/src/points.ts` (`objectPoints`, `PointsPolicy`). Tests: `checker/test/object-points.test.ts`,
+`api/test/settle-objects.test.ts`. Takes effect with the next API release: content sync alone loads keys the running
+code ignores.

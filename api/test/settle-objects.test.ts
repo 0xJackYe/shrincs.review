@@ -231,21 +231,45 @@ describe("deliverables, other events and the finding path", () => {
   const tvs: RecordFile<CommonFrontMatter> = { path: "crosstest/vectors/TVS-000900.md", body: "", data: front("TVS-000900", "test-vector-set", [A]) as unknown as CommonFrontMatter };
   const exp: RecordFile<CommonFrontMatter> = { path: "explainer/modules/EXP-01-a.md", body: "", data: front("EXP-01-a", "explainer", [B]) as unknown as CommonFrontMatter };
 
-  it("pays accepted null results, failed refutations and explainer modules; vector sets only what the lease locked", () => {
+  it("pays accepted null results, failed refutations and explainer modules; vector sets the locked or by-outcome amount", () => {
     const env = makeEnv({ root: CONTENT, policy: CAPPED });
     const repo = withObjects({
       nodes: [tvs, exp], graveyard: [grv("GRV-000901", "null-result", [A]), grv("GRV-000902", "failed-refutation", [A, B]), grv("GRV-000903", "null-result", [C])],
       reviews: [...accept("TVS-000900"), ...accept("EXP-01-a"), ...accept("GRV-000901"), ...accept("GRV-000902"), review("GRV-000903", R1, "2026-12-05")],
     });
     importRepo(env.ctx, "r1", "system:import", repo);
-    expect(net(env.ctx)).toMatchObject({ [`${A}|GRV-000901`]: 100, [`${A}|GRV-000902`]: 100, [`${B}|GRV-000902`]: 100, [`${B}|EXP-01-a`]: 800 });
-    expect(objectRows(env.ctx).some((r) => r.subject === "TVS-000900" || r.subject === "GRV-000903")).toBe(false);
-    // A lease on a fixed-points task reserved the vector set's ID: REQ-904 pays exactly that amount.
+    // No lease locked an amount for TVS-000900: the policy's vectors_by_outcome (owner decision 2026-12-12).
+    expect(net(env.ctx)).toMatchObject({ [`${A}|GRV-000901`]: 100, [`${A}|GRV-000902`]: 100, [`${B}|GRV-000902`]: 100, [`${B}|EXP-01-a`]: 800, [`${A}|TVS-000900`]: 500 });
+    expect(objectRows(env.ctx).some((r) => r.subject === "GRV-000903")).toBe(false);
+    expect(importRepo(env.ctx, "r1b", "system:import", repo).ledger_posted).toBe(0);
+    // A lease on a fixed-points task reserved the vector set's ID: REQ-904 pays exactly that amount instead.
     run(env.ctx.db, `INSERT INTO leases (id, task, slot, holder, kind, agent, issued_at, last_heartbeat_at, expires_at, hard_deadline, points_locked, state, last_checkpoint_at)
       VALUES ('LSE-000900', 'TASK-000001', 1, ?, 'crosstest-vectors', '{}', 't', 't', 't', 't', 700, 'fulfilled', 't')`, A);
     run(env.ctx.db, "INSERT INTO lease_ids (id, lease, prefix, person, at) VALUES ('TVS-000900', 'LSE-000900', 'TVS', ?, 't')", A);
-    expect(importRepo(env.ctx, "r2", "system:import", repo).ledger_posted).toBe(1);
-    expect(objectRows(env.ctx).filter((r) => r.subject === "TVS-000900").map((r) => [r.person, r.centipoints, r.event])).toEqual([[A, 700, "vectors-accepted"]]);
+    expect(importRepo(env.ctx, "r2", "system:import", repo).ledger_posted).toBe(2);
+    expect(net(env.ctx)[`${A}|TVS-000900`]).toBe(700);
+    expect(importRepo(env.ctx, "r3", "system:import", repo).ledger_posted).toBe(0);
+  });
+
+  it("backfills accepted vector sets on by-outcome leases once when the policy gains vectors_by_outcome (points-3 to points-4)", () => {
+    const { vectors_by_outcome: _v, adapter_by_outcome: _a, ...p3 } = CAPPED.points as Record<string, unknown>;
+    const env = makeEnv({ root: CONTENT, policy: { ...CAPPED, points: { ...p3, version: "points-3" } } as typeof POLICY });
+    const tvs2: RecordFile<CommonFrontMatter> = { path: "crosstest/vectors/TVS-000901.md", body: "", data: front("TVS-000901", "test-vector-set", [A, B]) as unknown as CommonFrontMatter };
+    const repo = withObjects({ nodes: [tvs, tvs2], reviews: [...accept("TVS-000900"), ...accept("TVS-000901")] });
+    // A by-outcome lease reserved the ID and locked nothing.
+    run(env.ctx.db, `INSERT INTO leases (id, task, slot, holder, kind, agent, issued_at, last_heartbeat_at, expires_at, hard_deadline, points_locked, state, last_checkpoint_at)
+      VALUES ('LSE-000901', 'TASK-000001', 1, ?, 'crosstest-vectors', '{}', 't', 't', 't', 't', NULL, 'fulfilled', 't')`, A);
+    run(env.ctx.db, "INSERT INTO lease_ids (id, lease, prefix, person, at) VALUES ('TVS-000900', 'LSE-000901', 'TVS', ?, 't')", A);
+    importRepo(env.ctx, "r1", "system:import", repo);
+    expect(objectRows(env.ctx).filter((r) => r.subject.startsWith("TVS-"))).toEqual([]);
+    // The release: the same database under points-4.
+    env.ctx.policy = CAPPED;
+    expect(importRepo(env.ctx, "r2", "system:import", repo).ledger_posted).toBe(3);
+    expect(objectRows(env.ctx).filter((r) => r.subject.startsWith("TVS-")).map((r) => [r.person, r.centipoints, r.event, r.subject])).toEqual([
+      [A, 500, "vectors-accepted", "TVS-000900"],
+      [A, 250, "vectors-accepted", "TVS-000901"],
+      [B, 250, "vectors-accepted", "TVS-000901"],
+    ]);
     expect(importRepo(env.ctx, "r3", "system:import", repo).ledger_posted).toBe(0);
   });
 

@@ -25,3 +25,5 @@ start above the highest committed task ID.
 
 ## Consequences
 A later `policy/` file may replace the bands; regenerating the pack is a `tasks/` PR (REQ-755).
+Amended 2026-12-12 (ADR 0037, `points-4`): a vector set or adapter accepted under a `by-outcome` lease, which locks no
+amount, is paid `vectors_by_outcome` or `adapter_by_outcome` from `policy/points.yaml`.
