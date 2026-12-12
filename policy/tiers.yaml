@@ -1,4 +1,4 @@
-version: tiers-3
+version: tiers-4
 # Entry bar (owner decision 2026-12-12, ADR 0019): only the age of the GitHub account gates task access.
 # min_contributions and min_distinct_months are 0 (0 or absent = not in force). The public contribution counts over
 # window_days are still collected and shown as tier inputs, but they do not gate entry.
@@ -13,15 +13,23 @@ probation:
   acceptance_rate_below: 0.25
   pause_days: 7
   or_matched_reviews: 4
+# Launch-phase limits (owner decision 2026-12-12, ADR 0037): open_prs 10 -> 50 (M 20 -> 100), leases 6 -> 12
+# (M 10 -> 20), T2 after 1 accepted output (was 3), T3 after 5 matched reviews on 1 distinct day (was 10 on 2).
+# submissions_per_day is advisory: it is published and returned in each person's limits, but no code path counts
+# submissions against it today.
+# T2 no_reversal_days: the Task API reads its reversal window from code (30 days, tier input `reversal_last_30d`),
+# not from this key, until an API release reads the key.
 tiers:
   T0: { leases: 0, open_prs: 0, submissions_per_day: 0 }
-  T1: { leases: 6, open_prs: 10, submissions_per_day: 20 }
-  T2: { leases: 6, open_prs: 10, submissions_per_day: 20, accepted_outputs: 3, distinct_days: 1, no_reversal_days: 30 }
-  T3: { leases: 6, open_prs: 10, submissions_per_day: 20, matched_reviews: 10, distinct_days: 2, match_rate: 0.8 }
-  E: { leases: 6, open_prs: 10, submissions_per_day: 20 }
-  M: { leases: 10, open_prs: 20, submissions_per_day: null }
-recheck_per_day: 1
+  T1: { leases: 12, open_prs: 50, submissions_per_day: 200 }
+  T2: { leases: 12, open_prs: 50, submissions_per_day: 200, accepted_outputs: 1, distinct_days: 1, no_reversal_days: 7 }
+  T3: { leases: 12, open_prs: 50, submissions_per_day: 200, matched_reviews: 5, distinct_days: 1, match_rate: 0.8 }
+  E: { leases: 12, open_prs: 50, submissions_per_day: 200 }
+  M: { leases: 20, open_prs: 100, submissions_per_day: null }
+recheck_per_day: 10
 # Tiers are also recomputed on every outcome and every import (ADR 0032); recheck_per_day is only the floor.
+# ADR 0037: 1 -> 10. The Task API still refuses a second POST /auth/recheck-tier in one UTC day (the limit is in
+# code, reason `recheck-tier-1-per-day`) until an API release reads this key.
 # Launch switch (owner decision 2026-12-11, ADR 0032): while true, any eligible person at T1 or above may claim and
 # submit every task kind and slot, whatever its min_tier (T2/T3 tasks, escalation slots, lead research). Tasks keep
 # their min_tier, so setting this to false restores tiered access without rewriting tasks. The T0 entry bar,

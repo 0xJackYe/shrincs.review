@@ -1,5 +1,5 @@
 # All values in centipoints (1 pt = 100 cp). 01 §9.2.
-version: points-1
+version: points-2
 finding_accepted: { informational: 100, low: 300, medium: 1000, high: 3000, critical: 6000 }
 finding_refuted: { informational: -200, low: -300, medium: -600, high: -1500, critical: -3000 }
 duplicate_spam_penalty: -200
@@ -14,7 +14,9 @@ deliverable_range: [300, 4000]
 explainer_module: 800
 graph_node: 50
 graph_link: 20
-graph_daily_cap: 1000
+# ADR 0037 (owner decision 2026-12-12): 1000 -> 5000, i.e. 50 points per person per UTC day of acceptance. Nodes the
+# old cap left unpaid are paid by the next import, up to the new cap (reconcileLedger).
+graph_daily_cap: 5000
 answer_accepted: 200
 answer_accepted_badge: 400
 answer_daily_cap: 400
@@ -23,5 +25,6 @@ lead_produced_finding: 300
 # ADR 0033: paid to the asker(s) of a follow-up when someone else's finding from its auto task is accepted. Not an
 # accepted output for tiers (event follow-up-credit is not in ACCEPTED_EVENTS).
 follow_up_credit: 50
-pair_cap_per_30d: 3
+# ADR 0037: 3 -> 10 paid reviews per reviewer-author pair per 30 days.
+pair_cap_per_30d: 10
 probation_points_threshold: -1000

@@ -16,7 +16,10 @@ import { importRepo } from "../src/tasks.ts";
 import { AGENT, POLICY, REAL_ROOT, makeEnv } from "./helpers.ts";
 
 const CONTENT = resolve(REAL_ROOT, "tests", "fixtures", "content");
-const pp = POLICY.points as unknown as PointsPolicy;
+// The cap tests below were sized for a 10-point daily cap; they keep checking the mechanism with that number.
+// The value in force (5000 since ADR 0037) is pinned in launch-policy.test.ts.
+const CAPPED = { ...POLICY, points: { ...POLICY.points, graph_daily_cap: 1000 } } as typeof POLICY;
+const pp = CAPPED.points as unknown as PointsPolicy;
 const A = 7001, B = 7002, C = 7003; // authors
 const R1 = 7101, R2 = 7102; // reviewers
 
@@ -54,7 +57,7 @@ const withObjects = (extra: { nodes?: RecordFile<CommonFrontMatter>[]; reviews?:
 
 describe("settlement of accepted graph nodes (issue #584)", () => {
   it("posts graph points to the author when a node is accepted, once", () => {
-    const env = makeEnv({ root: CONTENT });
+    const env = makeEnv({ root: CONTENT, policy: CAPPED });
     expect(objectRows(env.ctx)).toEqual([]); // the fixture's nodes are all drafts
     const node = con("a", [A], 2);
     const merged = withObjects({ nodes: [node] });
@@ -68,7 +71,7 @@ describe("settlement of accepted graph nodes (issue #584)", () => {
   });
 
   it("posts on an accepting designation at once (ADR 0035) and reverses when it is cleared", () => {
-    const env = makeEnv({ root: CONTENT });
+    const env = makeEnv({ root: CONTENT, policy: CAPPED });
     const repo = withObjects({ nodes: [con("a", [A, B], 1)] });
     importRepo(env.ctx, "r1", "system:import", repo);
     designate(env.ctx, "CON-a", "2026-12-10T11:00:00.000Z");
@@ -83,7 +86,7 @@ describe("settlement of accepted graph nodes (issue #584)", () => {
   });
 
   it("reverses once when a node stops being accepted and re-posts once when it is accepted again", () => {
-    const env = makeEnv({ root: CONTENT });
+    const env = makeEnv({ root: CONTENT, policy: CAPPED });
     const node = con("a", [A], 1);
     const accepted = withObjects({ nodes: [node], reviews: accept("CON-a") });
     // Two refuting reviews as well: both thresholds met, so the node is a draft again (ADR 1002 item 13).
@@ -105,7 +108,7 @@ describe("settlement of accepted graph nodes (issue #584)", () => {
   });
 
   it("re-posts the difference when a node's links or authors change, like a changed finding outcome", () => {
-    const env = makeEnv({ root: CONTENT });
+    const env = makeEnv({ root: CONTENT, policy: CAPPED });
     const reviews = accept("CON-a");
     importRepo(env.ctx, "r1", "system:import", withObjects({ nodes: [con("a", [A], 1)], reviews }));
     // A curator adds two links and is added to the authors (protocol: a graph-curation PR adds its curator).
@@ -128,7 +131,7 @@ describe("daily cap and the backfill", () => {
   const repo = withObjects({ nodes });
 
   it("the first settlement after a release credits everything already accepted, capped on each record's own acceptance day", () => {
-    const env = makeEnv({ root: CONTENT });
+    const env = makeEnv({ root: CONTENT, policy: CAPPED });
     stamp(env.ctx);
     env.clock.advance(3 * 86_400_000); // the release happens days after the work was accepted
     const posted = importRepo(env.ctx, "backfill", "system:import", repo).ledger_posted;
@@ -145,13 +148,13 @@ describe("daily cap and the backfill", () => {
   });
 
   it("settling as the work is accepted and settling it all at once give the same ledger", () => {
-    const step = makeEnv({ root: CONTENT });
+    const step = makeEnv({ root: CONTENT, policy: CAPPED });
     for (let i = 1; i <= nodes.length; i++) {
       stamp(step.ctx, i);
       settleLedger(step.ctx, repo, `s${i}`);
       settleLedger(step.ctx, repo, `s${i}-again`);
     }
-    const once = makeEnv({ root: CONTENT });
+    const once = makeEnv({ root: CONTENT, policy: CAPPED });
     stamp(once.ctx);
     importRepo(once.ctx, "all", "system:import", repo);
     const shape = (ctx: Ctx) => objectRows(ctx).map((r) => [r.person, r.centipoints, r.event, r.subject, r.reverses]).sort();
@@ -161,7 +164,7 @@ describe("daily cap and the backfill", () => {
   });
 
   it("the desired ledger is a pure function of the content: nothing is posted by computing it", () => {
-    const env = makeEnv({ root: CONTENT });
+    const env = makeEnv({ root: CONTENT, policy: CAPPED });
     stamp(env.ctx);
     const before = ledger(env.ctx).length;
     const a = desiredLedger(env.ctx, repo);
@@ -183,7 +186,7 @@ describe("re-designation after an edit", () => {
   };
 
   it("keeps the first acceptance date, so an edit cannot move a node to a day with a fresh cap", () => {
-    const env = makeEnv({ root: CONTENT });
+    const env = makeEnv({ root: CONTENT, policy: CAPPED });
     // Day one: 8 nodes of 150 cp, capped at 1000 (6 full, 100 of the 7th, nothing for the 8th).
     const nodes = Array.from({ length: 8 }, (_, i) => con(`e${i}`, [A], 5));
     nodes.forEach((n, i) => record(env.ctx, n.data.id, `2026-12-08T10:0${i}:00.000Z`));
@@ -201,7 +204,7 @@ describe("re-designation after an edit", () => {
   });
 
   it("a clear or a non-accepting designation ends the run; a later acceptance is dated anew", () => {
-    const env = makeEnv({ root: CONTENT });
+    const env = makeEnv({ root: CONTENT, policy: CAPPED });
     record(env.ctx, "CON-x", "2026-12-08T10:00:00.000Z");
     record(env.ctx, "CON-x", "2026-12-09T10:00:00.000Z");
     record(env.ctx, "CON-y", "2026-12-08T10:00:00.000Z");
@@ -224,7 +227,7 @@ describe("deliverables, other events and the finding path", () => {
   const exp: RecordFile<CommonFrontMatter> = { path: "explainer/modules/EXP-01-a.md", body: "", data: front("EXP-01-a", "explainer", [B]) as unknown as CommonFrontMatter };
 
   it("pays accepted null results, failed refutations and explainer modules; vector sets only what the lease locked", () => {
-    const env = makeEnv({ root: CONTENT });
+    const env = makeEnv({ root: CONTENT, policy: CAPPED });
     const repo = withObjects({
       nodes: [tvs, exp], graveyard: [grv("GRV-000901", "null-result", [A]), grv("GRV-000902", "failed-refutation", [A, B]), grv("GRV-000903", "null-result", [C])],
       reviews: [...accept("TVS-000900"), ...accept("EXP-01-a"), ...accept("GRV-000901"), ...accept("GRV-000902"), review("GRV-000903", R1, "2026-12-05")],
@@ -242,8 +245,8 @@ describe("deliverables, other events and the finding path", () => {
   });
 
   it("leaves the finding path and events it does not own untouched", () => {
-    const plain = makeEnv({ root: CONTENT });
-    const env = makeEnv({ root: CONTENT });
+    const plain = makeEnv({ root: CONTENT, policy: CAPPED });
+    const env = makeEnv({ root: CONTENT, policy: CAPPED });
     const answer = postLedger(env.ctx, { person: A, centipoints: 200, event: "answer-accepted", subject: "QST-000001" }, "test", "hand");
     const repo = withObjects({ nodes: [con("a", [A], 2), con("b", [B])], reviews: [...accept("CON-a"), ...accept("CON-b")] });
     importRepo(env.ctx, "r1", "system:import", repo);
@@ -256,7 +259,7 @@ describe("deliverables, other events and the finding path", () => {
   });
 
   it("graph points are accepted outputs: three accepted nodes promote their author to T2", async () => {
-    const env = makeEnv({ root: CONTENT });
+    const env = makeEnv({ root: CONTENT, policy: CAPPED });
     await env.signIn(A, "curator");
     expect(personRow(env.ctx, A)?.tier).toBe("T1");
     const nodes = [con("a"), con("b"), con("c")];

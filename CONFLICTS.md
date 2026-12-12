@@ -45,8 +45,8 @@ decision 2026-12-10, ADR 0019). The register above is the only conflicts list, a
 - Review assignment excludes the object's authors, people in the conflicts register, implementers (ADR 0025), people already holding a slot on
   the object, and people who reviewed that author's work twice in the past 30 days (one-way, which also breaks review
   rings) (REQ-593, in part; ADR 0019).
-- Review and refutation points are not paid between linked people, and paid reviews are capped at 3 per
-  reviewer-author pair per 30 days (REQ-909).
+- Review and refutation points are not paid between linked people, and paid reviews are capped at 10 per
+  reviewer-author pair per 30 days (REQ-909; `policy/points.yaml` `pair_cap_per_30d`, ADR 0037).
 - A second-look round requested by an implementer takes only new reviewers: nobody who reviewed that finding in any
   earlier round (ADR 0025).
 - A review found after merge to break a rule is marked not counted automatically, with a feed entry (REQ-596).

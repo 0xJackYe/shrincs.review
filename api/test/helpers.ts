@@ -13,7 +13,7 @@ export const POLICY = loadPolicy(REAL_ROOT); // shared policy contract (policy/*
 
 /**
  * The pre-launch values (tiers-1, leases-1, quorum-1) that the older lease tests were written against. ADR 0032
- * changed them; those tests keep checking the mechanisms (caps, jitter, TTLs) with the old numbers.
+ * and ADR 0037 changed them; those tests keep checking the mechanisms (caps, jitter, TTLs) with the old numbers.
  */
 export const LEGACY_POLICY: Policy = (() => {
   const p = structuredClone(POLICY) as Policy & { tiers: Record<string, unknown>; quorum: Record<string, unknown> };
@@ -23,6 +23,8 @@ export const LEGACY_POLICY: Policy = (() => {
   p.tiers.tiers.T3 = { leases: 6, open_prs: 10, submissions_per_day: 20, matched_reviews: 30, distinct_days: 7, match_rate: 0.8 } as never;
   p.leases.expire_after_silence_minutes = 30;
   p.leases.max_extensions = 2;
+  p.leases.notes_per_lease = 15;
+  p.leases.hoarding = { cannot_assess_per_24h: 2, cooldown_hours: 2, expiries_per_7d: 3, non_submitted_releases_per_7d: 4, slot_penalty_days: 7, min_slots: 1 };
   p.leases.ttl_hours = { ...p.leases.ttl_hours, "area-review": 12, "finding-review": 8, "object-review": 4, reproduce: 6, "lead-research": 12, "graph-curation": 2 };
   p.quorum.review_slot_jitter_minutes = [2, 15];
   p.quorum.independence = { reviewed_author_per_30d: 2 };

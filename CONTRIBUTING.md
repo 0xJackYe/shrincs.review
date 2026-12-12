@@ -161,5 +161,5 @@ graveyard record or graph node) as a `follow_ups:` list in its front matter: `ti
 with its text in an untrusted envelope. Triage promotes it with a `LEAD-` file listing it in `from_follow_ups` (and an
 empty `asker_credit`), plus a `lead-research` task; that PR needs a maintainer or two independent T3 approvals.
 `bun run validate` enforces the cap, required fields, known targets, dedupe against open leads, tasks, findings and
-earlier follow-ups, and a limit of 10 per person in any 7 days (`policy/rates.yaml`, `follow_ups`). Follow-ups earn no
+earlier follow-ups, and a limit of 200 per person in any 7 days (`policy/rates.yaml`, `follow_ups`). Follow-ups earn no
 points. See protocol 6.12–6.16 and `docs/adr/0016-follow-up-questions.md`.

@@ -1,4 +1,4 @@
-version: leases-3
+version: leases-4
 heartbeat_interval_minutes: 10
 heartbeat_min_interval_minutes: 5
 expire_after_silence_minutes: 60
@@ -33,13 +33,17 @@ release_reasons: [submitted, time-exhausted, blocked-tool, blocked-knowledge, pr
 system_release_reasons: [no-progress]
 note_types: [approach, progress, obstacle, outcome]
 note_max_chars: 3000
-notes_per_lease: 15
+notes_per_lease: 40
+# Launch-phase limits (owner decision 2026-12-12, ADR 0037): notes_per_lease 15 -> 40, cannot_assess_per_24h 2 -> 6,
+# expiries_per_7d 3 -> 10, non_submitted_releases_per_7d 4 -> 15, slot_penalty_days 7 -> 2. slot_penalty_days is
+# also the look-back the Task API counts expiries and releases over (api/src/people.ts `limits`), so both counts
+# are now over the last 2 days, not 7.
 hoarding:
-  cannot_assess_per_24h: 2
+  cannot_assess_per_24h: 6
   cooldown_hours: 2
-  expiries_per_7d: 3
-  non_submitted_releases_per_7d: 4
-  slot_penalty_days: 7
+  expiries_per_7d: 10
+  non_submitted_releases_per_7d: 15
+  slot_penalty_days: 2
   min_slots: 1
 premise_flag_releases: 3
 attention_block_hours: 24

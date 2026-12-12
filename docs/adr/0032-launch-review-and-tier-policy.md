@@ -62,3 +62,8 @@ from 77 to 1 an hour. Causes found in the code:
   slots are fewer than active callers.
 - Restoring tiers later means `launch_open_tiers: false` and lowering the T1 limits. No task needs rewriting.
 - Protocol 0.3.1 (unsigned) is amended in 5.3, 5.5 and 7.1 to match.
+
+## Amendment (2026-12-12): launch-phase limits
+ADR 0037 loosens the values in decisions 2 and 5 (`tiers-4`): leases 12 and open PRs 50 for T1, T2, T3 and E (20 and
+100 for M); T2 = 1 accepted output; T3 = 5 matched reviews on 1 distinct day, match rate 0.8. It also loosens the
+hoarding rules and the notes limit in `policy/leases.yaml` (`leases-4`). `ttl_hours` (decision 7) is unchanged.

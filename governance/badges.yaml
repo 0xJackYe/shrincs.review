@@ -1,4 +1,16 @@
 # Expert badge grants and revocations (REQ-206, REQ-214, C21, C35).
 # Each entry: id, login, path (1-4), reason, granted_by, date, optional revoked (date + reason in a DEC- file).
 # Paths are described in governance/criteria.md.
-badges: []
+badges:
+  - id: 3104223
+    login: "portlandhodl"
+    path: 4
+    reason: "Owner discretion: owner decision of 2026-12-12 (ADR 0037). Maintainer appointed by the owner the same day."
+    granted_by: "Rob1Ham"
+    date: "2026-12-12"
+  - id: 86306035
+    login: "nhamilton1"
+    path: 4
+    reason: "Owner discretion: owner decision of 2026-12-12 (ADR 0037). Maintainer appointed by the owner the same day."
+    granted_by: "Rob1Ham"
+    date: "2026-12-12"

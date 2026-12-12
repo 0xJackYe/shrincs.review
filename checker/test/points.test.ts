@@ -5,7 +5,10 @@ import {
 } from "../src/points.ts";
 import { rec, bundle, ctx, findingData, policy, reviewRec } from "./fixtures.ts";
 
-const pp = policy.points as unknown as PointsPolicy;
+const real = policy.points as unknown as PointsPolicy;
+// The cap tests were sized for the first caps (10 points a day, 3 paid reviews per pair); they keep checking the
+// mechanism with those numbers. The values in force are pinned in "launch-phase caps" below.
+const pp: PointsPolicy = { ...real, graph_daily_cap: 1000, pair_cap_per_30d: 3 };
 const F = "FND-000001";
 const sum = (xs: { centipoints: number }[]) => xs.reduce((a, b) => a + b.centipoints, 0);
 const of = (xs: { person: number; event: string; centipoints: number }[]) => xs.map((x) => [x.person, x.event, x.centipoints]);
@@ -74,6 +77,21 @@ describe("finding points (§9.2)", () => {
     const bs = ["FND-000001", "FND-000002", "FND-000003", "FND-000004"].map(mk);
     const e = pointsForOutcomes(bs, bs.map((b) => deriveFinding(b, ctx())), pp, { ctx: ctx() });
     expect(e.filter((x) => x.person === 2 && x.event === "review-matched")).toHaveLength(3);
+  });
+});
+
+describe("launch-phase caps (ADR 0037)", () => {
+  it("the repository policy is points-2: 50 points of graph work a day, 10 paid reviews per pair, amounts unchanged", () => {
+    expect(real).toMatchObject({ version: "points-2", graph_daily_cap: 5000, pair_cap_per_30d: 10, graph_node: 50, graph_link: 20 });
+    expect(real.finding_accepted).toEqual({ informational: 100, low: 300, medium: 1000, high: 3000, critical: 6000 });
+    // 100 nodes of 70 cp in one day (7000 uncapped) pay 5000.
+    const items = Array.from({ length: 100 }, (_, i) => ({ subject: `CON-n${i}`, authors: [1], links: 1, day: "2026-12-10" }));
+    expect(sum(graphPoints(items, real))).toBe(5000);
+    // The pair cap stops the 11th paid review of the same author, not the 4th.
+    const b = bundle(findingData(F), [reviewRec(F, 2, "valid"), reviewRec(F, 3, "valid"), reviewRec(F, 4, "valid")]);
+    const paid = (prior: number) => of(findingPoints(b, deriveFinding(b, ctx()), real, { ctx: ctx(), history: { pairPaid: (r) => (r === 2 ? prior : 0) } })).map((x) => x[0]);
+    expect(paid(9)).toEqual([1, 2, 3, 4]);
+    expect(paid(10)).toEqual([1, 3, 4]);
   });
 });
 

@@ -120,3 +120,7 @@ Still open (accepted for now): amendments that add follow-ups to an old record a
 per-PR cap; list-position IDs rely on review to keep merged entries append-only (protocol 6.13 now says so); the
 per-PR cap counts entries already merged in an amended file; the snapshot uses its own envelope boundary for
 follow-ups, and the content export carries raw front matter (as it does for every record body).
+
+## Amendment (2026-12-12): launch-phase limits
+ADR 0037 raises the per-person rate limit from 10 to 200 follow-ups in any rolling 7 days (`rates-6`). The per-PR cap
+is 3 (ADR 0033). Nothing else here changes.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  checkFollowUpCap, checkFollowUpCreated, deriveFollowUps, followUpViews, normaliseText, similar, validateFollowUps,
+  checkFollowUpCap, checkFollowUpCreated, deriveFollowUps, followUpPolicy, followUpViews, normaliseText, similar, validateFollowUps,
 } from "../src/follow-ups.ts";
 import type { FollowUp, LeadFrontMatter, RepoContent } from "../src/model.ts";
 import { pointsForOutcomes } from "../src/points.ts";
@@ -163,12 +163,15 @@ describe("follow-up validator rules", () => {
     r.findings.push(bundle(findingData("FND-000002", { created: "2026-12-05", title: "Leaf index reuse after a wallet restore" })));
     expect(rules(r)).not.toContain("follow-up.duplicate");
   });
-  it("rate-limits a person to 10 follow-ups in any rolling 7 days", () => {
+  it("rate-limits a person to per_person_window follow-ups in any rolling 7 days (checked with 10; 200 in force, ADR 0037)", () => {
+    expect(followUpPolicy(policy)).toMatchObject({ per_pr: 3, per_person_window: 200, window_days: 7, auto_tasks_per_person_per_day: 25 });
+    const ten = { ...policy, rates: { ...policy.rates, follow_ups: { ...followUpPolicy(policy), per_person_window: 10 } } } as typeof policy;
     const at = (fid: string, created: string, ns: number[]) => bundle(findingData(fid, { created, title: `Claim ${fid} unique words ${fid}`, follow_ups: ns.map((n) => fu(n)) }));
     const ok = emptyRepo({ pins: [pinRec()], nodes: [spcRec("root")], findings: [at("FND-000001", "2026-12-01", [1, 2, 3, 4, 5]), at("FND-000002", "2026-12-03", [6, 7, 8, 9, 10]), at("FND-000003", "2026-12-08", [11, 12, 13, 14, 15])] });
-    expect(rules(ok)).not.toContain("follow-up.rate-limit");
+    expect(validateFollowUps(ok, ten).map((i) => i.rule)).not.toContain("follow-up.rate-limit");
     const over = emptyRepo({ pins: [pinRec()], nodes: [spcRec("root")], findings: [at("FND-000001", "2026-12-01", [1, 2, 3, 4, 5]), at("FND-000002", "2026-12-03", [6, 7, 8, 9, 10]), at("FND-000003", "2026-12-07", [11, 12, 13, 14, 15])] });
-    const hits = validateFollowUps(over, policy).filter((i) => i.rule === "follow-up.rate-limit");
+    const hits = validateFollowUps(over, ten).filter((i) => i.rule === "follow-up.rate-limit");
+    expect(rules(over)).not.toContain("follow-up.rate-limit"); // the same 15 in 7 days are within the limit in force
     expect(hits.map((i) => i.path)).toEqual(["findings/FND-000003/finding.md"]);
   });
   it("lints follow-up text as content (flags, not errors)", () => {

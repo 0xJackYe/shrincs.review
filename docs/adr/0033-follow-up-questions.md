@@ -41,3 +41,6 @@ credit when someone else's work on it is accepted.
 - Null results (`GRV-`) from an auto task do not pay the asker; only accepted findings do **[design choice]**.
 - A follow-up whose text the checker accepts but which is low value still costs one task slot; the per-day cap and
   the per-person rolling cap of ADR 0016 bound that.
+
+## Amendment (2026-12-12): launch-phase limits
+ADR 0037 raises `auto_tasks_per_person_per_day` from 3 to 25 (`rates-6`). `per_pr` stays 3.

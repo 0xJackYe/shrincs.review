@@ -6,7 +6,9 @@ import type { CommonFrontMatter, GraveyardFrontMatter, RecordFile, RepoContent, 
 import { OBJECT_POINT_EVENTS, acceptedObjects, objectPoints, type PointsPolicy } from "../src/points.ts";
 import { common, conRec, ctx, emptyRepo, policy, rec, reviewRec, spcRec } from "./fixtures.ts";
 
-const pp = policy.points as unknown as PointsPolicy;
+// The cap tests were sized for a 10-point daily cap; they keep checking the mechanism with that number (the value in
+// force is 5000 since ADR 0037, pinned in points.test.ts).
+const pp = { ...(policy.points as unknown as PointsPolicy), graph_daily_cap: 1000 };
 const sum = (xs: { centipoints: number }[]) => xs.reduce((a, b) => a + b.centipoints, 0);
 const of = (xs: { person: number; event: string; subject: string; centipoints: number }[]) => xs.map((x) => [x.person, x.event, x.subject, x.centipoints]);
 

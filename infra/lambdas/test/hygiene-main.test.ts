@@ -102,6 +102,8 @@ interface HeadOpts {
   mergeable?: { mergeable: boolean | null; merge_commit_sha: string | null }[];
   /** Parents of the test merge commit (default: MAIN, HEAD). */
   mergeParents?: string[];
+  /** Rewrites the trusted `policy/rates.yaml` served from main (default: the repository's file as it is). */
+  rates?: (yaml: string) => string;
 }
 
 function github(opts: HeadOpts = {}) {
@@ -129,7 +131,7 @@ function github(opts: HeadOpts = {}) {
     const dir = /^\/contents\/(policy|governance)$/.exec(p);
     if (dir && r.url.searchParams.get("ref") === MAIN) return jsonResponse(dirFiles(dir[1]!));
     const file = /^\/contents\/((?:policy|governance)\/[a-z0-9-]+\.yaml)$/.exec(p);
-    if (file) return new Response(readFileSync(join(ROOT, file[1]!), "utf8"), { headers: { "content-type": "application/vnd.github.raw+json; charset=utf-8" } });
+    if (file) return new Response(file[1] === "policy/rates.yaml" && opts.rates ? opts.rates(readFileSync(join(ROOT, file[1]), "utf8")) : readFileSync(join(ROOT, file[1]!), "utf8"), { headers: { "content-type": "application/vnd.github.raw+json; charset=utf-8" } });
     if (p === "/pulls/5" && r.method === "GET") {
       return jsonResponse({ number: 5, node_id: "PR_5", state: "open", title: "FND-000005 docs: explainer wording about tree height", body: FORM, user: { id: 42, login: "alice" }, changed_files: opts.changedFiles ?? files.length, head: { sha: HEAD, ref: "t/TASK-000001/7/FND-000005", repo: { full_name: "alice/shrincs.review" } }, base: { sha: MAIN, ref: "main" }, labels: [{ name: "triage:needs-info" }, { name: "hygiene:lease-unverified" }], ...mergeState() });
     }
@@ -770,6 +772,12 @@ describe("hygiene main", () => {
     // The PR's own record asks three follow-up questions; on its own branch that is within every limit.
     const own = { name: "findings/FND-000005/finding.md", data: finding("FND-000005", 0, [1, 2, 3]), type: "0" };
     // `main` has since gained nine more follow-ups by the same person (three merged records): twelve in the window.
+    // The limit in force is 200 (ADR 0037); these tests keep the 10 they were written for, to show the merged tree is
+    // what the trusted policy is applied to.
+    const rates = (yaml: string) => {
+      expect(yaml).toContain("per_person_window: 200,");
+      return yaml.replace("per_person_window: 200,", "per_person_window: 10,");
+    };
     const onMain = [["FND-000101", [4, 5, 6]], ["FND-000102", [7, 8, 9]], ["FND-000103", [10, 11, 12]]].map(([id, ns]) => ({ name: `findings/${id}/finding.md`, data: finding(id as string, 1, ns as number[]) }));
     const check = (s: ReturnType<typeof setup>) => s.gh.checks[0] as { conclusion: string; output: { summary: string } } | undefined;
     const tarballs = (s: ReturnType<typeof setup>) => s.f.requests.filter((q) => q.url.pathname.includes("/tarball/")).map((q) => q.url.pathname.split("/").pop());
@@ -782,7 +790,7 @@ describe("hygiene main", () => {
       expect(s.f.requests.some((q) => q.url.pathname.endsWith(`/git/commits/${MERGE}`))).toBe(true);
     });
     it("fails a stale branch that is only over the follow-up rate limit once merged (the case of PRs 557, 569, 573, 585, 591, 600)", async () => {
-      const s = setup(true, { extra: [own], mergeExtra: onMain });
+      const s = setup(true, { extra: [own], mergeExtra: onMain, rates });
       const r = await s.h(prEvent()) as HygieneResult;
       expect(check(s)?.conclusion).toBe("failure");
       expect(check(s)?.output.summary).toContain("reasons: schema");
@@ -791,12 +799,12 @@ describe("hygiene main", () => {
       expect(r.intake).toEqual([]);
     });
     it("uses the test merge even when GitHub built it on an older base commit (the tree CI's check ran on)", async () => {
-      const s = setup(true, { extra: [own], mergeExtra: onMain, mergeParents: ["9".repeat(40), HEAD] });
+      const s = setup(true, { extra: [own], mergeExtra: onMain, rates, mergeParents: ["9".repeat(40), HEAD] });
       await s.h(prEvent());
       expect(check(s)?.output.summary).toContain("- follow-up.rate-limit ");
     });
     it("waits for GitHub to compute the test merge, then validates it", async () => {
-      const s = setup(true, { extra: [own], mergeExtra: onMain, mergeable: [{ mergeable: null, merge_commit_sha: null }, { mergeable: null, merge_commit_sha: MERGE }, { mergeable: true, merge_commit_sha: MERGE }] });
+      const s = setup(true, { extra: [own], mergeExtra: onMain, rates, mergeable: [{ mergeable: null, merge_commit_sha: null }, { mergeable: null, merge_commit_sha: MERGE }, { mergeable: true, merge_commit_sha: MERGE }] });
       await s.h(prEvent());
       expect(check(s)?.output.summary).toContain("- follow-up.rate-limit ");
     });
