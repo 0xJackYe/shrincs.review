@@ -1,5 +1,5 @@
 // People, tiers (01 §2.3, policy/tiers.yaml), probation, limits, conflicts and badges.
-import { activeException, activeImplementers, type SnapshotThroughput, type Tier, type TierException } from "@shrincs/checker";
+import { REVERSAL_EVENT, activeException, activeImplementers, type SnapshotThroughput, type Tier, type TierException } from "@shrincs/checker";
 import { appendAudit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
 import { all, get, run, tx } from "./db.ts";
@@ -137,13 +137,21 @@ function reevaluateEntry(ctx: Ctx, p: PersonRow, entry: Record<string, unknown>,
 /** Project-record inputs for T2/T3 (01 §2.3). */
 export function projectInputs(ctx: Ctx, id: number, now: Date): Record<string, number | boolean> {
   const since30 = iso(new Date(now.getTime() - 30 * DAY));
-  const entries = all<{ seq: number; event: string; centipoints: number; at: string; reverses: number | null }>(
-    ctx.db, "SELECT seq, event, centipoints, at, reverses FROM ledger WHERE person = ?", id,
+  const entries = all<{ seq: number; event: string; subject: string; centipoints: number; at: string; reverses: number | null }>(
+    ctx.db, "SELECT seq, event, subject, centipoints, at, reverses FROM ledger WHERE person = ? ORDER BY seq", id,
   );
   const reversed = new Set(entries.filter((e) => e.reverses !== null).map((e) => e.reverses));
   const accepted = entries.filter((e) => ACCEPTED_EVENTS.has(e.event) && e.centipoints > 0 && !reversed.has(e.seq));
   const acceptedDays = new Set(accepted.map((e) => utcDay(e.at))).size;
-  const recentReversal = entries.some((e) => e.event === "reversal" && e.at >= since30);
+  // Only a `reversal` counts: a decided outcome changed and the credit no longer stands. A `reconcile-adjust` (an
+  // amount the reconcile changed) never counts, and neither does a `reversal` whose credit was posted again later
+  // and stands now (rows written before `reconcile-adjust` existed). ADR 4004 amendment of 2026-12-12.
+  const bySeq = new Map(entries.map((e) => [e.seq, e]));
+  const restored = (r: { seq: number; reverses: number | null }) => {
+    const orig = r.reverses !== null ? bySeq.get(r.reverses) : undefined;
+    return orig !== undefined && entries.some((e) => e.seq > r.seq && e.event === orig.event && e.subject === orig.subject && e.centipoints > 0 && !reversed.has(e.seq));
+  };
+  const recentReversal = entries.some((e) => e.event === REVERSAL_EVENT && e.at >= since30 && !restored(e));
   const reviews = all<{ matched: number | null; at: string; violation: number }>(ctx.db, "SELECT matched, at, violation FROM review_history WHERE reviewer = ?", id);
   const decided = reviews.filter((r) => r.matched !== null);
   const matched = decided.filter((r) => r.matched === 1);

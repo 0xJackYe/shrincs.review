@@ -20,7 +20,7 @@ query public data by login with the sign-in App's own zero-permission credential
 - Recheck: `GitHubClient.fetchUser(login)` with the App's own credential (no user token), at most once per identity
   per UTC day (`rate-limited` with seconds until the next UTC day). The numeric ID must still match.
 - T2/T3 from project records: accepted outputs = non-reversed positive ledger entries of acceptance events; reversal
-  = a `reversal` ledger entry in 30 days; matched reviews, match rate and independence violations from
+  = a `reversal` ledger entry in 30 days (not a `reconcile-adjust`; amendment of 2026-12-12 below); matched reviews, match rate and independence violations from
   `review_history` (fed by `review.result` internal events from the outcome engine).
 - Overrides: latest of `governance/tier-overrides.yaml` and admin `tier-override` control wins. **Superseded by ADR
   0019:** both are gone; `governance/exceptions.yaml` (with a required expiry) is the one source.
@@ -64,3 +64,30 @@ window is still queried and the counts are still stored and shown in `tier_input
 without fresh GitHub data (ledger post, import, exception sync) checks the stored inputs against the policy in force
 and takes the account age from the stored GitHub creation date, so a policy change reaches people who are already
 signed in.
+
+## Amendment 2026-12-12: a reconcile adjustment is not a reversal
+Under the owner's launch stance of 2026-12-12 ("all but obvious malicious activity to be allowed", ADR 0037) a tier
+must not drop because the rules changed. It did: the settlement reconcile (issue #584) takes back the posted sum of a
+(person, event, subject) whenever the amount the rules pay changes, and wrote every take-back as a `reversal`. When
+ADR 0037 raised `graph_daily_cap`, the first import would have posted 7 such rows (amounts re-posted higher), set
+`reversal_last_30d` for six people and, since T3 needs T2 today, taken stickies-v from T3 to T1 and four people from
+T2 to T1. Two such rows from an earlier cap reshuffle (ledger seq 155 and 156, 2026-12-12) already hold Rob1Ham at T1.
+
+Decision:
+- **Two names for a take-back.** `reversal` (unchanged) when the decided outcome behind the entry no longer stands:
+  a finding no longer accepted or refuted as before, a designation cleared or overturned, a node no longer accepted,
+  a deliverable withdrawn. `reconcile-adjust` when the outcome stands and only the amount changed: a policy value or
+  cap changed, a node's links or authors changed, or the acceptance order under a daily cap moved, including to 0.
+  "Stands" means the entry is still in the desired ledger computed with the graph daily cap and the pair cap lifted
+  (`standingKeys` in `api/src/settle.ts`); a take-back followed by a fresh entry of the same key is always an
+  adjustment. Both name the row they take back (`reverses`), both inherit its leaderboard track, and the
+  arithmetic is the same, so ledger totals and points do not change.
+- **Tiers.** `reversal_last_30d` counts `reversal` rows only. A `reversal` whose credit was posted again later for
+  the same person, event and subject, and stands now, does not count either; this covers rows written before
+  `reconcile-adjust` existed. Reversals posted through the internal event `ledger.reverse` stay `reversal`.
+- **Edge cases [design choice].** A changed verified severity of an accepted finding re-posts a different amount and
+  is an adjustment (the finding is still accepted). A review payout or duplicate penalty that disappears for a reason
+  other than the caps (a new link between reviewer and author, the 30-day duplicate window) is still a `reversal`.
+
+Tests: `api/test/reconcile-adjust.test.ts`, `checker/test/points.test.ts`.
+

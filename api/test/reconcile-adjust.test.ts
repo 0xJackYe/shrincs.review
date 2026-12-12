@@ -1,0 +1,102 @@
+// A take-back the reconcile makes because only an amount changed is a `reconcile-adjust`, not a `reversal`, and it
+// never counts for tiers (ADR 4004 amendment of 2026-12-12). A `reversal` is a decided outcome that no longer stands.
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { loadRepo, type CommonFrontMatter, type PointsPolicy, type RecordFile, type RepoContent } from "@shrincs/checker";
+import { clearDesignation } from "../src/autoreview.ts";
+import { makeCtx, type Ctx } from "../src/context.ts";
+import { all, run } from "../src/db.ts";
+import { postLedger } from "../src/ops.ts";
+import { projectInputs } from "../src/people.ts";
+import { settleLedger } from "../src/settle.ts";
+import { importRepo } from "../src/tasks.ts";
+import { AGENT, POLICY, REAL_ROOT, makeEnv, type TestEnv } from "./helpers.ts";
+
+const CONTENT = resolve(REAL_ROOT, "tests", "fixtures", "content");
+const withCap = (cap: number) => ({ ...POLICY, points: { ...POLICY.points, graph_daily_cap: cap } }) as typeof POLICY;
+const A = 7001;
+
+type Row = { seq: number; person: number; centipoints: number; event: string; subject: string; reverses: number | null };
+const rows = (ctx: Ctx) => all<Row>(ctx.db, "SELECT seq, person, centipoints, event, subject, reverses FROM ledger ORDER BY seq").filter((r) => !r.subject.startsWith("FND-"));
+const total = (ctx: Ctx) => rows(ctx).filter((r) => r.person === A).reduce((s, r) => s + r.centipoints, 0);
+const reversalFlag = (env: TestEnv) => projectInputs(env.ctx, A, env.clock.now()).reversal_last_30d;
+
+const con = (slug: string, links = 5): RecordFile<CommonFrontMatter> => ({
+  path: `graph/concepts/CON-${slug}.md`, body: "",
+  data: { id: `CON-${slug}`, type: "concept", title: slug, summary: "s", authors: [A], agent: AGENT, created: "2026-12-01", updated: "2026-12-01", license: "MIT",
+    links: Array.from({ length: links }, (_, i) => ({ type: "cites", target: `CON-t${i}` })) } as unknown as CommonFrontMatter,
+});
+const designate = (ctx: Ctx, object: string, at: string) =>
+  run(ctx.db, `INSERT OR REPLACE INTO designations (object, kind, job, content_hash, verdict, severity, confidence, duplicate_of, citations, reasoning, model, cost_micros, effect, confirmed_by, confirmed_at, at, proof_related)
+    VALUES (?, 'object', 'ARJ-x', 'h', 'valid', NULL, 0.9, NULL, '[]', 'r', 'm', 0, 'decides', NULL, NULL, ?, 0)`, object, at);
+
+const base = loadRepo(CONTENT);
+/** 8 nodes of 150 cp each for A, all accepted on one UTC day. */
+const nodes = Array.from({ length: 8 }, (_, i) => con(`e${i}`));
+const repo: RepoContent = { ...base, nodes: [...base.nodes, ...nodes] };
+/** The same database read with another points policy, as after a policy merge (content sync). */
+const withPolicy = (env: TestEnv, policy: typeof POLICY): Ctx =>
+  makeCtx({ db: env.ctx.db, clock: env.clock, github: env.gh, repoRoot: CONTENT, config: env.ctx.config, secrets: env.ctx.secrets, policy, random: () => 0 });
+
+function settledAt(cap: number): TestEnv {
+  const env = makeEnv({ root: CONTENT, policy: withCap(cap) });
+  nodes.forEach((n, i) => designate(env.ctx, n.data.id, `2026-12-08T10:0${i}:00.000Z`));
+  importRepo(env.ctx, "r1", "system:import", repo);
+  return env;
+}
+
+describe("reconcile adjustments are not reversals (ADR 4004 amendment, 2026-12-12)", () => {
+  it("a raised daily cap (ADR 0037) re-posts with reconcile-adjust; no reversal, no tier effect, same totals", () => {
+    const env = settledAt(1000);
+    // 6 full, 100 of the 7th, nothing for the 8th.
+    expect(total(env.ctx)).toBe(1000);
+    expect(reversalFlag(env)).toBe(false);
+    const raised = withPolicy(env, withCap(5000));
+    expect(settleLedger(raised, repo, "r2")).toBe(3);
+    const r = rows(env.ctx);
+    expect(r.slice(-3).map((x) => [x.event, x.subject, x.centipoints])).toEqual([
+      ["reconcile-adjust", "CON-e6", -100], ["graph-accepted", "CON-e6", 150], ["graph-accepted", "CON-e7", 150],
+    ]);
+    expect(r.find((x) => x.event === "reconcile-adjust")!.reverses).toBe(r.find((x) => x.subject === "CON-e6")!.seq);
+    expect(r.some((x) => x.event === "reversal")).toBe(false);
+    expect(total(env.ctx)).toBe(8 * 150);
+    expect(reversalFlag(env)).toBe(false);
+    expect(settleLedger(raised, repo, "r3")).toBe(0);
+  });
+
+  it("a lowered cap that pays a still-accepted node 0 is an adjustment too", () => {
+    const env = settledAt(1000);
+    const lowered = withPolicy(env, withCap(500));
+    settleLedger(lowered, repo, "r2");
+    const taken = rows(env.ctx).filter((x) => x.centipoints < 0);
+    // CON-e3 drops to 50 (re-posted), CON-e4..e6 to 0 (not re-posted): all four are adjustments.
+    expect(taken.map((x) => [x.event, x.subject])).toEqual([
+      ["reconcile-adjust", "CON-e3"], ["reconcile-adjust", "CON-e4"], ["reconcile-adjust", "CON-e5"], ["reconcile-adjust", "CON-e6"],
+    ]);
+    expect(total(env.ctx)).toBe(500);
+    expect(reversalFlag(env)).toBe(false);
+    expect(settleLedger(lowered, repo, "r3")).toBe(0);
+  });
+
+  it("an outcome that no longer stands is still a reversal and still counts", () => {
+    const env = settledAt(1000);
+    clearDesignation(env.ctx, "CON-e0", "operator:test", "wrong", "r2");
+    const r = rows(env.ctx);
+    // The cap room CON-e0 freed moves to CON-e6 and CON-e7: that part is an adjustment, the withdrawn node a reversal.
+    expect(r.filter((x) => x.centipoints < 0).map((x) => [x.event, x.subject, x.centipoints])).toEqual([["reversal", "CON-e0", -150], ["reconcile-adjust", "CON-e6", -100]]);
+    expect(reversalFlag(env)).toBe(true);
+  });
+
+  it("an older reversal whose credit was posted again later does not count; one whose credit is gone does", () => {
+    const env = makeEnv({ root: CONTENT, policy: withCap(1000) });
+    const a = postLedger(env.ctx, { person: A, centipoints: 1, event: "graph-accepted", subject: "CON-l" }, "system:settle", "t");
+    postLedger(env.ctx, { person: A, centipoints: -1, event: "reversal", subject: "CON-l" }, "system:settle", "t", a);
+    postLedger(env.ctx, { person: A, centipoints: 55, event: "graph-accepted", subject: "CON-l" }, "system:settle", "t");
+    expect(reversalFlag(env)).toBe(false);
+    const b = postLedger(env.ctx, { person: A, centipoints: 110, event: "graph-accepted", subject: "CON-m" }, "system:settle", "t");
+    postLedger(env.ctx, { person: A, centipoints: -110, event: "reversal", subject: "CON-m" }, "system:settle", "t", b);
+    expect(reversalFlag(env)).toBe(true);
+    postLedger(env.ctx, { person: A, centipoints: 110, event: "graph-accepted", subject: "CON-m" }, "system:settle", "t");
+    expect(reversalFlag(env)).toBe(false);
+  });
+});

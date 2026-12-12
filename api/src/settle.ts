@@ -7,7 +7,7 @@
 // The first run after a release that widens the rules is the backfill: everything already accepted on `main` is
 // "new" to the ledger and is posted once, with daily caps applied on each record's own acceptance day.
 import {
-  FOLLOW_UP_SUBJECT_PREFIX, OBJECT_POINT_EVENTS, deriveFinding, objectPoints, pointsForOutcomes, reconcileLedger, splitHalfEven,
+  FOLLOW_UP_SUBJECT_PREFIX, OBJECT_POINT_EVENTS, deriveFinding, isReversalEvent, objectPoints, pointsForOutcomes, reconcileLedger, splitHalfEven,
   type FindingBundle, type FindingOutcome, type LedgerDraft, type PointsPolicy, type RepoContent,
 } from "@shrincs/checker";
 import type { Ctx } from "./context.ts";
@@ -25,12 +25,12 @@ interface LedgerRow {
   reverses: number | null;
 }
 
-/** Ledger rows in the shape `reconcileLedger` expects (reversals carry `reversal-of:<event>`). */
+/** Ledger rows in the shape `reconcileLedger` expects (take-backs carry `reversal-of:<event>`). */
 function postedDrafts(rows: LedgerRow[]): LedgerDraft[] {
   const bySeq = new Map(rows.map((r) => [r.seq, r]));
   return rows.map((r) => {
     const d: LedgerDraft = { person: r.person, centipoints: r.centipoints, event: r.event, subject: r.subject, policy_version: r.policy_version };
-    if (r.event === "reversal") {
+    if (isReversalEvent(r.event)) {
       const of = r.reverses !== null ? bySeq.get(r.reverses)?.event : undefined;
       d.note = `reversal-of:${of ?? "unknown"}`;
     }
@@ -47,7 +47,7 @@ const OBJECT_EVENTS = new Set(OBJECT_POINT_EVENTS);
  */
 function isSettled(d: LedgerDraft): boolean {
   if (d.subject.startsWith("FND-")) return true;
-  const event = d.event === "reversal" ? (d.note?.startsWith("reversal-of:") ? d.note.slice("reversal-of:".length) : "") : d.event;
+  const event = isReversalEvent(d.event) ? (d.note?.startsWith("reversal-of:") ? d.note.slice("reversal-of:".length) : "") : d.event;
   return OBJECT_EVENTS.has(event);
 }
 
@@ -82,6 +82,22 @@ export function acceptedSince(ctx: Ctx): Map<string, string> {
 
 /** Everything the published rules assign right now, for the given repo content. Pure read: posts nothing. */
 export function desiredLedger(ctx: Ctx, repo: RepoContent): LedgerDraft[] {
+  return desiredFor(ctx, repo, ctx.policy.points as unknown as PointsPolicy);
+}
+
+/**
+ * The (person, event, subject) keys whose outcome stands, whatever the caps now pay: the desired ledger with the
+ * graph daily cap and the pair cap lifted. A take-back of one of these keys is an amount change, not a reversal.
+ */
+export function standingKeys(ctx: Ctx, repo: RepoContent): Set<string> {
+  const pp = ctx.policy.points as unknown as PointsPolicy;
+  const uncapped: PointsPolicy = { ...pp, graph_daily_cap: Number.MAX_SAFE_INTEGER, pair_cap_per_30d: Number.MAX_SAFE_INTEGER };
+  return new Set(desiredFor(ctx, repo, uncapped).filter((d) => d.centipoints !== 0).map(ledgerKey));
+}
+
+const ledgerKey = (d: LedgerDraft) => `${d.person}|${d.event}|${d.subject}`;
+
+function desiredFor(ctx: Ctx, repo: RepoContent, pp: PointsPolicy): LedgerDraft[] {
   const base = deriveCtx(ctx);
   const since = acceptedSince(ctx);
   const dctx: typeof base = {
@@ -93,7 +109,6 @@ export function desiredLedger(ctx: Ctx, repo: RepoContent): LedgerDraft[] {
     },
   };
   const outcomes = repo.findings.map((b) => deriveFinding(b, dctx));
-  const pp = ctx.policy.points as unknown as PointsPolicy;
   return [
     ...pointsForOutcomes(repo.findings, outcomes, pp, { ctx: dctx }),
     ...followUpCredit(ctx, repo.findings, outcomes, pp),
@@ -112,15 +127,22 @@ function reversalTarget(rows: LedgerRow[], d: LedgerDraft): number | null {
   return null;
 }
 
+/**
+ * Post the difference between the desired and the posted ledger. A take-back is a `reversal` when the outcome no
+ * longer stands and a `reconcile-adjust` when only an amount changed (a policy value or cap, links, authors, cap
+ * order); only `reversal` counts for tiers (ADR 4004 amendment of 2026-12-12).
+ */
 export function settleLedger(ctx: Ctx, repo: RepoContent, requestId: string): number {
   const pp = ctx.policy.points as unknown as PointsPolicy;
   const desired = desiredLedger(ctx, repo);
   const rows = all<LedgerRow>(ctx.db, "SELECT seq, person, centipoints, event, subject, policy_version, reverses FROM ledger ORDER BY seq");
   const posted = postedDrafts(rows).filter(isSettled);
-  const delta = reconcileLedger(posted, desired, pp.version);
+  let standing: Set<string> | undefined;
+  const stands = (d: LedgerDraft) => (standing ??= standingKeys(ctx, repo)).has(ledgerKey(d));
+  const delta = reconcileLedger(posted, desired, pp.version, { stands });
   for (const d of delta) {
-    // A reversal must point at the row it reverses, so the next settlement counts it (and never reverses twice).
-    const reverses = d.event === "reversal" ? reversalTarget(rows, d) : null;
+    // A take-back must point at the row it reverses, so the next settlement counts it (and never reverses twice).
+    const reverses = isReversalEvent(d.event) ? reversalTarget(rows, d) : null;
     postLedger(ctx, { person: d.person, centipoints: d.centipoints, event: d.event, subject: d.subject }, "system:settle", requestId, reverses);
   }
   return delta.length;

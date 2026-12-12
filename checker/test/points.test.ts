@@ -113,11 +113,32 @@ describe("deliverables, graph and answers", () => {
 });
 
 describe("reconcileLedger (REQ-903, REQ-5104)", () => {
-  it("reverses changed entries and appends new ones; unchanged entries produce nothing", () => {
+  it("takes back changed entries and appends new ones; unchanged entries produce nothing", () => {
     const posted = [{ person: 1, centipoints: 1000, event: "finding-accepted", subject: F, policy_version: "points-1" }];
     expect(reconcileLedger(posted, posted, "points-1")).toEqual([]);
     const r = reconcileLedger(posted, [{ ...posted[0]!, centipoints: 300 }], "points-2");
-    expect(of(r)).toEqual([[1, "reversal", -1000], [1, "finding-accepted", 300]]);
+    // Only the amount changed: the outcome stands, so the take-back is a reconcile-adjust, not a reversal.
+    expect(of(r)).toEqual([[1, "reconcile-adjust", -1000], [1, "finding-accepted", 300]]);
+    expect(r[0]!.note).toBe("reversal-of:finding-accepted");
     expect(reconcileLedger([...posted, ...r], [{ ...posted[0]!, centipoints: 300 }], "points-2")).toEqual([]);
+  });
+  it("is a reversal only when the outcome no longer stands (ADR 4004 amendment, 2026-12-12)", () => {
+    const posted = [{ person: 1, centipoints: 70, event: "graph-accepted", subject: "CON-a", policy_version: "points-1" }];
+    // The node is no longer accepted: nothing is desired and nothing stands.
+    expect(of(reconcileLedger(posted, [], "points-2"))).toEqual([[1, "reversal", -70]]);
+    expect(of(reconcileLedger(posted, [], "points-2", { stands: () => false }))).toEqual([[1, "reversal", -70]]);
+    // Still accepted, but a cap now pays it 0 (acceptance order moved under the daily cap): an adjustment.
+    expect(of(reconcileLedger(posted, [], "points-2", { stands: (d) => d.subject === "CON-a" }))).toEqual([[1, "reconcile-adjust", -70]]);
+    // The cap rose and the node is paid in full: an adjustment whatever `stands` says.
+    expect(of(reconcileLedger(posted, [{ ...posted[0]!, centipoints: 150 }], "points-2", { stands: () => false }))).toEqual([[1, "reconcile-adjust", -70], [1, "graph-accepted", 150]]);
+  });
+  it("counts posted reconcile-adjust rows like reversals, so settlement stays idempotent", () => {
+    const posted = [
+      { person: 1, centipoints: 70, event: "graph-accepted", subject: "CON-a", policy_version: "points-1" },
+      { person: 1, centipoints: -70, event: "reconcile-adjust", subject: "CON-a", policy_version: "points-2", note: "reversal-of:graph-accepted" },
+      { person: 1, centipoints: 150, event: "graph-accepted", subject: "CON-a", policy_version: "points-2" },
+    ];
+    expect(reconcileLedger(posted, [{ ...posted[2]! }], "points-2")).toEqual([]);
+    expect(of(reconcileLedger(posted, [], "points-2"))).toEqual([[1, "reversal", -150]]);
   });
 });

@@ -119,7 +119,7 @@ describe("settlement of accepted graph nodes (issue #584)", () => {
     // A curator adds two links and is added to the authors (protocol: a graph-curation PR adds its curator).
     expect(importRepo(env.ctx, "r2", "system:import", withObjects({ nodes: [con("a", [A, B], 3)], reviews })).ledger_posted).toBe(3);
     expect(net(env.ctx)).toMatchObject({ [`${A}|CON-a`]: 55, [`${B}|CON-a`]: 55 });
-    expect(objectRows(env.ctx).map((r) => [r.person, r.centipoints, r.event])).toEqual([[A, 70, "graph-accepted"], [A, -70, "reversal"], [A, 55, "graph-accepted"], [B, 55, "graph-accepted"]]);
+    expect(objectRows(env.ctx).map((r) => [r.person, r.centipoints, r.event])).toEqual([[A, 70, "graph-accepted"], [A, -70, "reconcile-adjust"], [A, 55, "graph-accepted"], [B, 55, "graph-accepted"]]);
   });
 });
 

@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  deriveFinding, deriveFollowUps, parseFrontMatter, deriveGraveyard, deriveNodeStatus, emptySnapshot, escalationClosedFromSnapshot, loadPolicy, loadRepo, minisignKeyId, effectiveKeyring, minisignVerifyKeyring, parseKeyring, protocolDate,
+  deriveFinding, deriveFollowUps, isReversalEvent, parseFrontMatter, deriveGraveyard, deriveNodeStatus, emptySnapshot, escalationClosedFromSnapshot, loadPolicy, loadRepo, minisignKeyId, effectiveKeyring, minisignVerifyKeyring, parseKeyring, protocolDate,
   type ApiSnapshot, type DerivedLead, type CommonFrontMatter, type DeriveContext, type DerivedGraveyardEntry, type FindingBundle,
   type FindingOutcome, type FindingState, type Link, type NodeStatus, type Policy, type RecordFile, type RepoContent,
   type ReviewFrontMatter, type ReviewerInfo, type Severity, type SnapshotDesignation, type SnapshotImplementerEntry, type SnapshotIntake, type SnapshotPerson, type SnapshotTaskLive, type TaskFrontMatter,
@@ -610,17 +610,17 @@ export const WINDOWS = { all: { label: "All time", days: null }, "30d": { label:
 export type WindowKey = keyof typeof WINDOWS;
 
 function trackOfEvent(event: string, subject: string): TrackKey | null {
-  if (event === "reversal") return null;
+  if (isReversalEvent(event)) return null;
   for (const [k, v] of Object.entries(TRACKS)) if ((v.events as readonly string[]).includes(event)) return k as TrackKey;
   return subject.startsWith("FND-") ? "findings" : null;
 }
 
-/** Reversal entries carry the track of the entry they reverse. */
+/** Reversal and reconcile-adjust entries carry the track of the entry they reverse. */
 const ledgerBySeq = new Map(snapshot.ledger.map((e) => [e.seq, e]));
 export function entryTrack(seq: number): TrackKey | null {
   const e = ledgerBySeq.get(seq);
   if (!e) return null;
-  if (e.event === "reversal" && e.reverses !== null && e.reverses !== undefined) {
+  if (isReversalEvent(e.event) && e.reverses !== null && e.reverses !== undefined) {
     const orig = ledgerBySeq.get(e.reverses);
     return orig ? trackOfEvent(orig.event, orig.subject) : null;
   }

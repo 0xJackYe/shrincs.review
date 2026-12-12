@@ -423,26 +423,49 @@ export function pointsForOutcomes(
   return out;
 }
 
+/** A reversal that a decided outcome caused: the reversed credit no longer stands. Counts for tiers (ADR 4004). */
+export const REVERSAL_EVENT = "reversal";
+/**
+ * A reversal that the reconcile made because an amount changed while the outcome still stands: a policy value or a
+ * cap changed, a node's links or authors changed, or the acceptance order under a daily cap moved. Same arithmetic
+ * as `reversal` (it names the row it reverses), but it is not a reversal for tiers (`reversal_last_30d`).
+ */
+export const RECONCILE_ADJUST_EVENT = "reconcile-adjust";
+/** Whether a ledger event takes back an earlier entry (it carries `reverses`, or `reversal-of:<event>` in a draft). */
+export function isReversalEvent(event: string): boolean {
+  return event === REVERSAL_EVENT || event === RECONCILE_ADJUST_EVENT;
+}
+
+export interface ReconcileOptions {
+  /**
+   * Whether the outcome behind (person, event, subject) still stands, whatever amount the rules now pay for it
+   * (for example a node still accepted but paid 0 under a daily cap). A take-back of such a key is a
+   * `reconcile-adjust`. Without it, only a take-back followed by a fresh entry of the same key is one.
+   */
+  stands?: (d: LedgerDraft) => boolean;
+}
+
 /**
  * Bring a posted ledger in line with a recomputed one without editing history (REQ-312, REQ-903, REQ-5104):
- * for each (person, event, subject) whose posted sum differs, append a `reversal` of the posted sum and,
- * when the new amount is non-zero, a fresh entry.
+ * for each (person, event, subject) whose posted sum differs, append a take-back of the posted sum and,
+ * when the new amount is non-zero, a fresh entry. The take-back is a `reversal` when the outcome no longer stands,
+ * and a `reconcile-adjust` when only the amount changed.
  */
-export function reconcileLedger(posted: LedgerDraft[], desired: LedgerDraft[], policyVersion: string): LedgerDraft[] {
+export function reconcileLedger(posted: LedgerDraft[], desired: LedgerDraft[], policyVersion: string, opts: ReconcileOptions = {}): LedgerDraft[] {
   const key = (e: LedgerDraft) => `${e.person}|${e.event}|${e.subject}`;
   const sum = (list: LedgerDraft[]) => {
     const m = new Map<string, { e: LedgerDraft; cp: number }>();
     for (const e of list) {
-      if (e.event === "reversal") continue;
+      if (isReversalEvent(e.event)) continue;
       const k = key(e);
       m.set(k, { e, cp: (m.get(k)?.cp ?? 0) + e.centipoints });
     }
     return m;
   };
-  // Reversals in the posted ledger carry the reversed event in `note` as "reversal-of:<event>".
+  // Take-backs in the posted ledger carry the reversed event in `note` as "reversal-of:<event>".
   const p = sum(posted);
   for (const e of posted) {
-    if (e.event !== "reversal" || !e.note?.startsWith("reversal-of:")) continue;
+    if (!isReversalEvent(e.event) || !e.note?.startsWith("reversal-of:")) continue;
     const k = `${e.person}|${e.note.slice("reversal-of:".length)}|${e.subject}`;
     const cur = p.get(k);
     if (cur) cur.cp += e.centipoints;
@@ -455,7 +478,10 @@ export function reconcileLedger(posted: LedgerDraft[], desired: LedgerDraft[], p
     if (have === (want?.cp ?? 0)) continue;
     const base = (want ?? p.get(k))?.e;
     if (!base) continue;
-    if (have !== 0) out.push({ person: base.person, centipoints: -have, event: "reversal", subject: base.subject, policy_version: policyVersion, note: `reversal-of:${base.event}` });
+    if (have !== 0) {
+      const adjust = (want !== undefined && want.cp !== 0) || opts.stands?.(base) === true;
+      out.push({ person: base.person, centipoints: -have, event: adjust ? RECONCILE_ADJUST_EVENT : REVERSAL_EVENT, subject: base.subject, policy_version: policyVersion, note: `reversal-of:${base.event}` });
+    }
     if (want && want.cp !== 0) out.push({ ...want.e, centipoints: want.cp, policy_version: policyVersion });
   }
   return out;

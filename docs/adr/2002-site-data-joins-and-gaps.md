@@ -13,7 +13,7 @@ Some data the §12 table lists has no field in `checker/src/model.ts` or `snapsh
 - **after_public_review (§3.7.1).** Not computable from merged records; not shown.
 - **Match results (REQ-912).** A review "matched" when the finding is decided accepted/refuted/duplicate and the verdict class agrees (duplicate also needs the same `duplicate_of`); reviews the checker marks not counted are excluded. Window filter uses the review's `created` date.
 - **Ranking eligibility (REQ-905).** People with tier T0 in the snapshot are not ranked; unknown tiers are treated as T1 (the checker's convention).
-- **Tracks (REQ-911).** Ledger events map to tracks as in `site/src/lib/data.ts` `TRACKS`; `reversal` entries inherit the track of the entry they reverse.
+- **Tracks (REQ-911).** Ledger events map to tracks as in `site/src/lib/data.ts` `TRACKS`; `reversal` and `reconcile-adjust` entries inherit the track of the entry they reverse.
 - **Orchestrator approval rate.** Not in the snapshot; the page links to the PR list on GitHub instead.
 - **Intake vs repo.** If an ID exists both in `intake[]` and in the repo, the repo record wins (the PR merged).
 - **Logins.** Resolved from snapshot people, then `people/u<id>.md`, governance rosters, intake and lease records; unknown logins fall back to `u<id>`, and the person page then lives at `/people/u<id>/` itself.

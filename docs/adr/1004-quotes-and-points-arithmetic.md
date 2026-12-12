@@ -16,4 +16,4 @@ Spec references: 01 REQ-314, REQ-1106, §9.1, §9.2, REQ-906, REQ-907, REQ-909; 
 - Refuter pool = `min(|penalty|, Q(claimed) × base_refute_rate)`, split equally; shares withheld by the pair cap or a link are not redistributed (sum stays ≤ 0).
 - Pair cap and linked-people checks key on the finder (`authors[0]`) for the cap and on any author for links.
 - Duplicate spam penalty goes to the finder only, when their prior non-corroborating duplicates in 30 days ≥ `duplicate_free_count_30d`; corroboration = created within 24 h of the canonical finding.
-- Reconciliation appends a `reversal` of the posted sum per (person, event, subject) plus a fresh entry, never editing history.
+- Reconciliation appends a take-back of the posted sum per (person, event, subject) plus a fresh entry, never editing history. The take-back is a `reversal` when the outcome no longer stands and a `reconcile-adjust` when only the amount changed (ADR 4004 amendment of 2026-12-12).
