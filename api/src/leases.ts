@@ -11,7 +11,7 @@ import { lintText } from "./lint.ts";
 import {
   effectiveTier, isBadge, isConflicted, limits, personRow, probation, requirePerson, syncException, throughput, type Capability, type PersonRow,
 } from "./people.ts";
-import { UNBOUNDED, UNSOLICITED, liveState, nextId, recordReviewHistory, slotCounts, taskRow, type TaskRow } from "./tasks.ts";
+import { UNBOUNDED, UNSOLICITED, answerOf, liveState, nextId, recordReviewHistory, settleAnswered, slotCounts, taskRow, type TaskRow } from "./tasks.ts";
 import { ApiError, DAY, HOUR, MIN, SEV_RANK, TIER_RANK, addMs, canonical, iso, isStringArray, parseJson, sha256 } from "./util.ts";
 
 export interface LeaseRow {
@@ -394,13 +394,31 @@ function reviewDebtWithholds(ctx: Ctx, p: PersonRow, openReviewSlots: () => numb
  * `dispatch.directed_priority_min`. Next-task offers its free slots before ordinary reviews (only high/critical
  * finding reviews come first), and review debt (REQ-546) does not withhold it. Without the key, or with the launch
  * switch off, no task is directed and the ADR 4005 order applies unchanged.
+ * A question already answered by a merged deliverable (`answerOf`, ADR 0037 amendment, dispatch-3) is not directed:
+ * it ranks as ordinary work, so the directed slots go to unanswered questions first. Without `id` that is not checked.
  */
-export function isDirected(ctx: Ctx, t: Pick<TaskRow, "kind" | "priority">): boolean {
+export function isDirected(ctx: Ctx, t: Pick<TaskRow, "kind" | "priority"> & Partial<Pick<TaskRow, "id">>): boolean {
   if (ctx.policy.tiers.launch_open_tiers !== true) return false;
   const min = ctx.policy.dispatch.directed_priority_min;
   if (typeof min !== "number" || t.priority < min) return false;
   const kinds = ctx.policy.dispatch.directed_kinds;
-  return !Array.isArray(kinds) || kinds.includes(t.kind);
+  if (Array.isArray(kinds) && !kinds.includes(t.kind)) return false;
+  return t.id === undefined || answerOf(ctx, { id: t.id, kind: t.kind }) === null;
+}
+
+/** Default for `dispatch.no_reoffer_release_reasons`. */
+export const NO_REOFFER_DEFAULT = ["already-reported", "premise-doubtful", "out-of-scope"];
+
+/**
+ * Tasks next-task does not offer `person` again (ADR 0037 amendment, dispatch-3; issues 1139, 1155): those on which
+ * they released a lease with a reason in `dispatch.no_reoffer_release_reasons`. They found the work done, the premise
+ * doubtful or the scope wrong; offering the same task again only costs another release. A claim by name still works.
+ */
+function declinedTasks(ctx: Ctx, person: number): Set<string> {
+  const v = ctx.policy.dispatch.no_reoffer_release_reasons;
+  const reasons = Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : NO_REOFFER_DEFAULT;
+  if (!reasons.length) return new Set();
+  return new Set(all<{ task: string }>(ctx.db, `SELECT DISTINCT task FROM leases WHERE holder = ? AND state = 'released' AND release_reason IN (${reasons.map(() => "?").join(",")})`, person, ...reasons).map((r) => r.task));
 }
 
 /** Open, unpaused tasks the dispatcher can hand out now (the standing unsolicited-finding task is claimed by name). */
@@ -436,10 +454,15 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[])
   const newcomer = (get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'fulfilled'", p.id)?.n ?? 0) === 0;
   const newcomerTrack = String(ctx.policy.dispatch.newcomer_first_track ?? "general");
   const reasons = new Map<string, number>();
+  const declined = declinedTasks(ctx, p.id);
   let eligible: Candidate[] = [];
   for (const t of dispatchableTasks(ctx)) {
     const review = isReviewKind(ctx, t.kind);
     if (degraded && !review) continue;
+    if (declined.has(t.id)) {
+      reasons.set("released-before", (reasons.get("released-before") ?? 0) + 1);
+      continue;
+    }
     const counts = slotCounts(ctx, t.id);
     if (liveState(ctx, t, counts) !== "open") continue;
     const e = eligibleFor(ctx, p, t, cap, { probation: prob, conflicted: false });
@@ -756,6 +779,9 @@ export function release(ctx: Ctx, person: number, id: string, body: Record<strin
         out.task_flagged = true;
       }
     }
+    // ADR 0037 amendment (dispatch-3, issues 1178, 1180): an answered question that enough people found already
+    // answered is retired, so next-task stops offering it. Active leases on it are not touched.
+    if (reason === "already-reported" && settleAnswered(ctx, l.task, requestId, "system:dispatcher") === "retired") out.task_retired = true;
     return { lease: leasePublic(ctx, leaseRow(ctx, l.id) as LeaseRow), ...out };
   });
 }

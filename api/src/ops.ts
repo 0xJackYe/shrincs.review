@@ -10,7 +10,7 @@ import { releaseOnClose } from "./internal.ts";
 import { inGrace, leasePublic, leaseRow, linkSubmission, type LeaseRow } from "./leases.ts";
 import { standing } from "./onboarding.ts";
 import { effectiveTier, isBadge, isMaintainer, limits, personRow, publicImplementer, refreshTier, requirePerson, syncException, throughput, tierException } from "./people.ts";
-import { closedAsDecided, importRepo, recordReviewHistory } from "./tasks.ts";
+import { closedAsDecided, importRepo, recordReviewHistory, retiredAsAnswered } from "./tasks.ts";
 import { offerFor, operatorAudit, operatorAuditEntries, pendingRoster, reservations, reserve, verifyFixed } from "./implementers.ts";
 import { EMERGENCY_MAX_DAYS } from "./throughput.ts";
 import { ApiError, DAY, HOUR, TIER_RANK, aliased, canonical, hmacHex, iso, isStringArray, parseJson, randomToken, sha256, utcDay } from "./util.ts";
@@ -216,7 +216,8 @@ export function reassign(ctx: Ctx, actor: string, id: string, body: Record<strin
     const now = iso(ctx.now());
     run(ctx.db, "UPDATE leases SET reassigned_at = ? WHERE id = ?", now, id);
     // A review task the import closed because its subject is decided stays closed: the freed slot is not offered again.
-    if (!closedAsDecided(ctx, l.task)) run(ctx.db, "UPDATE tasks SET base_state = 'open' WHERE id = ? AND base_state = 'done'", l.task);
+    // So does a question retired as answered (ADR 0037 amendment, dispatch-3).
+    if (!closedAsDecided(ctx, l.task) && !retiredAsAnswered(ctx, l.task)) run(ctx.db, "UPDATE tasks SET base_state = 'open' WHERE id = ? AND base_state = 'done'", l.task);
     appendAudit(ctx.db, { at: now, actor, op: "lease.reassign", object: id, prior_state: l.state, new_state: l.state, reason, request_id: requestId, data: { task: l.task, slot: l.slot } });
     return { lease: id, task: l.task, slot: l.slot, state: "requeued" };
   });
@@ -581,5 +582,7 @@ export function verifyLease(ctx: Ctx, q: { lease?: string; holder?: string; find
     reason = "finding-id-not-reserved";
   }
   const holderTier = get<{ tier: string }>(ctx.db, "SELECT tier FROM people WHERE id = ?", l.holder)?.tier ?? "T0";
-  return { lease: l.id, valid, reason, state: l.state, in_grace: grace, holder: l.holder, holder_tier: holderTier, kind: l.kind, task: l.task, reserved_ids: reserved };
+  // Issue 1166: the gate checks that each new record's ID was reserved to this lease or its holder.
+  const holderReserved = all<{ id: string }>(ctx.db, "SELECT id FROM lease_ids WHERE person = ? ORDER BY id", l.holder).map((r) => r.id);
+  return { lease: l.id, valid, reason, state: l.state, in_grace: grace, holder: l.holder, holder_tier: holderTier, kind: l.kind, task: l.task, reserved_ids: reserved, holder_reserved_ids: holderReserved };
 }

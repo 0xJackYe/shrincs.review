@@ -163,6 +163,58 @@ The dispatch keys are read by the Task API, so the change takes effect with the 
 the new priorities earlier, and the running code ignores the new dispatch keys. Protocol 5.3 ("Review slots come first")
 does not describe the directed class. Until a later protocol version does, the API is authoritative.
 
+## Amendment 2026-12-12: answered questions leave the directed class (`dispatch-3`, issues 1139, 1155, 1166, 1178, 1180)
+
+The directed class above went live at about 21:55Z. In the next hours 97 of 149 leases were lead-research, and many
+went to questions already answered by a merged deliverable: `TASK-000460` (answered by `GRV-000001`) was leased and
+released as already-reported eight times, `TASK-000462` nine times, `TASK-000470` eight times. A directed slot is
+used once only when it is fulfilled. A released slot is free again, so the dispatcher kept offering it, often to the
+same account right after that account released it as already-reported. Each re-offer costs the contributor a
+prior-work report and a release. On the snapshot of 22:47Z, 51 open lead-research tasks were answered by a record on
+`main`, 15 of them directed (priority 50 or more).
+
+Decision:
+
+- **No re-offer to whoever declined.** Next-task never offers a task to a person who released a lease on it with a
+  reason in `dispatch.no_reoffer_release_reasons` (`already-reported`, `premise-doubtful`, `out-of-scope`). They found
+  the work done, the premise doubtful or the scope wrong. The exclusion shows as `released-before` in a `no-work`
+  reply. A claim by name still works. Review tasks already exclude every former holder.
+- **Answered.** A lead-research task is answered when a deliverable on `main` cites it: a graveyard record whose
+  `subject` is the task, a finding (not withdrawn) or coverage note whose `task` is the task, or any of these whose
+  `lease` is one of the task's leases. A lease of the task whose closing pull request is merged (the merged-PR logic
+  of `liveState`, PR 759) answers it too. The import writes `task.answered` (and `task.unanswered`) to the audit log
+  when that changes.
+- **An answered task is not directed.** It ranks as ordinary work (class "newcomer track" or "the rest") and review
+  debt applies to it again, so the directed slots go to unanswered questions first. Its free slots stay open: a second
+  answer is still welcome, it is just no longer pushed.
+- **Retirement.** An answered open task is retired (base state `done`, audit `task.state` reason `answered-retired`
+  with the rule, the answers and the answer time) when at least `dispatch.answered_retire_after` (2) distinct people
+  released it as already-reported after the answer merged, or at once when every slot except those of fulfilled or
+  answering leases was last released as already-reported. "After the answer merged" uses the earlier of the first
+  merged pull request of the answering leases and the import's `task.answered` entry. Releases before that do not
+  count toward the threshold; the slot rule looks at each slot's last lease whatever its time. The release that triggers it returns `task_retired: true`. Each import checks again, so the release history
+  from before this change counts at the first import after the API release. Active leases are not touched: they
+  heartbeat (`continue`), submit and are credited as before. A retired task is not claimable, and an admin reassign
+  does not reopen it. If the answer later leaves `main` (a revert), the import reopens the task (reason
+  `answer-reverted`). A rebuild from the audit log replays both moves.
+- **Record IDs (issue 1166).** The API never reserved an ID twice: `lease_ids.id` is a primary key, the counter
+  moves past every ID on `main` on each import, and the public lease list shows no ID under two leases. The
+  duplicate `GRV-000057` was reserved to `LSE-000945` and used, unreserved, by the pull request of `LSE-000933`. 21 of
+  the 105 graveyard records and vector sets on `main` use an ID reserved to neither their lease nor their author.
+  `shrincs-gate` now fails (never closes) a record pull request that adds a record whose sequential ID (`FND`, `REV`,
+  `GRV`, `LEAD`, `TASK`, `PRF`, `TVS`, `ADP`, `QST`) is reserved to neither its lease nor its author (reason
+  `id-not-reserved`, rule `gate.id-not-reserved`). The note names the ID and the `POST /api/v1/ids/reserve` call that
+  fixes it. `GET /internal/leases/verify` reports the holder's reservations (`holder_reserved_ids`). An API without
+  that field leaves the check off, so the order of the two deploys does not matter.
+
+Code: `api/src/tasks.ts` (`answerOf`, `settleAnswered`, import), `api/src/leases.ts` (`isDirected`,
+`rankCandidates`, `release`), `api/src/ops.ts` (`verifyLease`, `reassign`), `api/src/snapshot.ts` (replay),
+`infra/lambdas/hygiene/gate.ts` and `handler.ts`. Tests: `api/test/answered-questions.test.ts`,
+`infra/lambdas/test/gate.test.ts`, `infra/lambdas/test/hygiene-handler.test.ts`. Takes effect with the next API
+release and, for the record-ID check, the next hygiene Lambda deploy. The protocol's `/ids/reserve` entry and the
+lead-research template do not yet say to reserve a `GRV` ID before writing a null result, or that next-task skips
+declined tasks. A later protocol version should. Until then the API and the gate are authoritative.
+
 ## Amendment 2026-12-12: vector sets and adapters on by-outcome tasks (`points-4`, issue #584)
 
 Owner decision (Rob1Ham, 2026-12-12): "lets go back and give mrhodlx some credit for these".

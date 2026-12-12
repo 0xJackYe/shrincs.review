@@ -469,3 +469,26 @@ describe("an object review in its template's form passes the gate (issue 754)", 
     expect(summary(calls.checks[0])).not.toContain("paths.kind");
   });
 });
+
+// Issue 1166: the lease's and the author's reservations reach the gate; an older API that does not report the
+// author's reservations leaves the check off.
+describe("hygiene passes the reserved IDs to the gate (issue 1166)", () => {
+  const output = (c: unknown) => (c as { output: { summary: string } }).output.summary;
+  it("fails a finding PR whose FND is reserved to neither the lease nor the author, without closing it", async () => {
+    const { deps, calls } = fake({ api: { verifyLease: async () => ({ valid: true, reason: "ok", in_grace: false, kind: "area-review", reserved_ids: ["FND-000011"], holder_reserved_ids: ["FND-000012"] }) } });
+    // The API's finding check is by branch ID; here it is told the branch ID is fine, so only the record check fails.
+    await handleHygiene(ev(), deps);
+    expect(calls.checks[0]).toMatchObject({ conclusion: "failure" });
+    expect(output(calls.checks[0])).toContain("reasons: id-not-reserved");
+    expect(output(calls.checks[0])).toContain('- gate.id-not-reserved "findings/FND-000010/finding.md"');
+    expect(calls.closed).toEqual([]);
+  });
+  it("passes when the ID is among the author's reservations, and skips the check on an older API", async () => {
+    const own = fake({ api: { verifyLease: async () => ({ valid: true, reason: "ok", in_grace: false, kind: "area-review", reserved_ids: [], holder_reserved_ids: ["FND-000010"] }) } });
+    await handleHygiene(ev(), own.deps);
+    expect(own.calls.checks[0]).toMatchObject({ conclusion: "success" });
+    const older = fake({ api: { verifyLease: async () => ({ valid: true, reason: "ok", in_grace: false, kind: "area-review", reserved_ids: [] }) } });
+    await handleHygiene(ev(), older.deps);
+    expect(older.calls.checks[0]).toMatchObject({ conclusion: "success" });
+  });
+});

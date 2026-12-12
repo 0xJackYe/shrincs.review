@@ -12,6 +12,11 @@ export interface LeaseVerifyResult {
   kind?: string;
   task?: string;
   reserved_ids?: string[];
+  /**
+   * Every ID reserved by the lease's holder, under any lease or none (issue 1166). The gate fails a PR that adds a
+   * record whose sequential ID is in neither list. Absent from an API older than this field: the gate skips the check.
+   */
+  holder_reserved_ids?: string[];
 }
 
 export interface QuotaRequest {

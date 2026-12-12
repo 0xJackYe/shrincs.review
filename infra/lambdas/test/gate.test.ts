@@ -268,3 +268,48 @@ describe("shrincs-gate: review branches", () => {
     expect(d.conclusion).toBe("failure"); // the lease kind is unknown, so the path rule cannot be applied
   });
 });
+
+describe("shrincs-gate: new record IDs must be reserved to the PR's lease or author (issue 1166)", () => {
+  const grvMsg = "TASK-001001 lead-research: null result\n\nbody\n\nAgent: claude-code/claude-opus-5-5\nTask: TASK-001001\nSigned-off-by: A <a@users.noreply.github.com>\n";
+  const grv = (id: string) => `---\nid: ${id}\ntype: graveyard\nsubject: TASK-001001\n---\nbody\n`;
+  const lead = (over: Partial<GateInput>, reserved: string[] | undefined, id = "GRV-000057", status: "added" | "modified" = "added"): GateInput => base({
+    pr: { number: 1123, head_sha: "b".repeat(40), branch: "t/TASK-001001/933", title: "TASK-001001 lead-research: null result", body: "form\n- [x] No writes outside the `shrincsnet` organisation: neither I nor my agent created anything outside it.\n", author_id: 42, author_login: "alice" },
+    commits: [{ sha: "c".repeat(40), message: grvMsg }],
+    files: [{ path: `graveyard/${id}.md`, status, bytes: 500 }],
+    contents: { [`graveyard/${id}.md`]: grv(id) },
+    lease: { status: "active", lease: "LSE-000933", task_kind: "lead-research", reserved_ids: reserved },
+    ...over,
+  });
+
+  it("passes when the ID is reserved to the lease or to the author", () => {
+    expect(evaluateGate(lead({}, ["FND-000322", "GRV-000057"]), policy)).toMatchObject({ conclusion: "success", close: null });
+  });
+
+  it("fails, never closes, a PR whose new record uses an unreserved ID, with a note that says how to fix it", () => {
+    const d = evaluateGate(lead({}, ["FND-000322"]), policy);
+    expect(d.conclusion).toBe("failure");
+    expect(d.reasons).toEqual(["id-not-reserved"]);
+    expect(d.close).toBeNull();
+    expect(d.issues).toEqual([{ path: "graveyard/GRV-000057.md", rule: "gate.id-not-reserved" }]);
+    expect(d.summary.error_count).toBe(1);
+    expect(d.notes).toEqual([
+      'id-not-reserved: GRV-000057 is not reserved to lease LSE-000933 or to the author of this pull request, so another pull request may use the same ID. Reserve one with POST /api/v1/ids/reserve {"prefix":"GRV","lease":"LSE-000933"}, use the ID it returns for the record\'s file name and id, and push again.',
+    ]);
+  });
+
+  it("checks only new records: an edited record, a file without front matter, a slug ID or an older API (no reservations reported) passes", () => {
+    expect(evaluateGate(lead({ contents: { "graveyard/GRV-000057.md": "no front matter" } }, []), policy).reasons).not.toContain("id-not-reserved");
+    expect(evaluateGate(lead({}, ["FND-000322"], "GRV-000057", "modified"), policy).conclusion).toBe("success");
+    expect(evaluateGate(lead({}, undefined), policy).conclusion).toBe("success");
+    const slug = lead({ contents: { "graveyard/GRV-000057.md": "---\nid: CON-a-slug\n---\n" } }, []);
+    expect(evaluateGate(slug, policy).conclusion).toBe("success");
+  });
+
+  it("also covers a finding PR's FND and a review's REV", () => {
+    const finding = base({ lease: { status: "active", lease: "LSE-000007", owns_finding_id: true, task_kind: "area-review", reserved_ids: ["FND-000099"] }, contents: { "findings/FND-000010/finding.md": "---\nid: FND-000010\n---\nA plain claim." } });
+    const d = evaluateGate(finding, policy);
+    expect(d.reasons).toContain("id-not-reserved");
+    expect(d.intake).toBeNull();
+    expect(evaluateGate(base({ lease: { ...finding.lease, reserved_ids: ["FND-000010"] }, contents: finding.contents }), policy).conclusion).toBe("success");
+  });
+});

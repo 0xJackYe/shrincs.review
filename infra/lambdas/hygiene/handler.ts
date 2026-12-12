@@ -54,6 +54,13 @@ export interface LeaseVerifyResponse {
   holder_tier?: string;
   kind?: string;
   reserved_ids?: string[];
+  /** IDs reserved by the lease's holder under any lease or none (issue 1166); absent from an older API. */
+  holder_reserved_ids?: string[];
+}
+
+/** The IDs a PR may use for new records: its lease's and its author's reservations (undefined: the API did not say). */
+function reservedFor(r: LeaseVerifyResponse): string[] | undefined {
+  return r.holder_reserved_ids === undefined ? undefined : [...(r.reserved_ids ?? []), ...r.holder_reserved_ids];
 }
 
 export interface TaskApiPort {
@@ -126,9 +133,9 @@ async function verify(deps: HygieneDeps, pr: PrDetails): Promise<LeaseVerificati
     return { status: "unreachable" };
   }
   const kind = r.kind as TaskKind | undefined;
-  if (r.reason === "finding-id-not-reserved") return { status: "active", lease: b.lease, owns_finding_id: false, task_kind: kind };
+  if (r.reason === "finding-id-not-reserved") return { status: "active", lease: b.lease, owns_finding_id: false, task_kind: kind, reserved_ids: reservedFor(r) };
   if (!r.valid) return { status: "none", lease: b.lease, task_kind: kind };
-  return { status: r.in_grace ? "grace" : "active", lease: b.lease, owns_finding_id: b.finding ? true : undefined, task_kind: kind };
+  return { status: r.in_grace ? "grace" : "active", lease: b.lease, owns_finding_id: b.finding ? true : undefined, task_kind: kind, reserved_ids: reservedFor(r) };
 }
 
 /**
@@ -147,7 +154,7 @@ async function verifyReview(deps: HygieneDeps, pr: PrDetails, review: string): P
   }
   const kind = r.kind as TaskKind | undefined;
   if (!r.valid || !(r.reserved_ids ?? []).includes(review)) return { status: "none", lease, task_kind: kind };
-  return { status: r.in_grace ? "grace" : "active", lease, task_kind: kind };
+  return { status: r.in_grace ? "grace" : "active", lease, task_kind: kind, reserved_ids: reservedFor(r) };
 }
 
 const TEXT = /\.(?:md|ya?ml|json|txt|lean|v|toml|csv)$/;

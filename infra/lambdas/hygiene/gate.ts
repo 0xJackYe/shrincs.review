@@ -2,6 +2,8 @@
 // 755, 1211, 1218; 03 §2.3 D–E). Pure decision logic: GitHub and Task API access are injected by the handler.
 // The check-run output carries only structured fields generated here (REQ-577) — never free text from the PR.
 import { checkPr, type CommitInput, type PrFile, type PrForm } from "../../../checker/src/pr.ts";
+import { parseFrontMatter } from "../../../checker/src/frontmatter.ts";
+import { SEQ_ID } from "../../../checker/src/ids.ts";
 import { checkFollowUpCap, checkFollowUpCreated } from "../../../checker/src/follow-ups.ts";
 import { lintContent } from "../../../checker/src/lint-content.ts";
 import type { Issue } from "../../../checker/src/issues.ts";
@@ -10,7 +12,8 @@ import type { TaskKind, Tier } from "../../../checker/src/model.ts";
 
 export type ReasonCode =
   | "ok" | "no-form" | "tier-t0" | "no-lease" | "limit-open-prs" | "lease-unverified" | "schema" | "naming" | "trailers"
-  | "paths" | "file-size" | "notification-lint" | "approval-required" | "platform-approval-required" | "superseded";
+  | "paths" | "file-size" | "notification-lint" | "approval-required" | "platform-approval-required" | "superseded"
+  | "id-not-reserved";
 
 export interface LeaseVerification {
   /** `unreachable` when the Task API could not be asked (REQ-564: the PR is not closed for that). */
@@ -18,6 +21,11 @@ export interface LeaseVerification {
   lease?: string;
   owns_finding_id?: boolean;
   task_kind?: TaskKind;
+  /**
+   * IDs reserved to the lease or its holder (issue 1166). Undefined when the Task API did not report them (an older
+   * API): the reservation check is skipped then.
+   */
+  reserved_ids?: string[];
 }
 
 export interface Approval {
@@ -71,7 +79,36 @@ const LAUNCH_APPROVER_TIERS: ReadonlySet<Tier> = new Set<Tier>(["T2", "T3"]);
 
 const LEASE_FREE_KINDS = new Set(["withdrawal", "amendment", "proposal", "maintainer", "orchestrator"]);
 
+/** Rule of a new record whose sequential ID is not reserved to the PR's lease or author (issue 1166). */
+export const ID_NOT_RESERVED = "gate.id-not-reserved";
+/** Prefixes of the sequential IDs the Task API hands out per lease or person (`POST /ids/reserve`, lease issue). */
+const RESERVED_PREFIXES = new Set(["FND", "REV", "GRV", "LEAD", "TASK", "PRF", "TVS", "ADP", "QST"]);
+
+/**
+ * New records (added or renamed files) whose front-matter `id` is a sequential ID of a reserved prefix that is not in
+ * `reserved`. Two PRs that pick the same unreserved number both pass review and collide at merge (issue 1166:
+ * GRV-000057 was reserved to one lease and used, unreserved, by another PR).
+ */
+export function unreservedRecordIds(files: PrFile[], contents: Record<string, string>, reserved: ReadonlySet<string>): { path: string; id: string }[] {
+  const out: { path: string; id: string }[] = [];
+  for (const f of files) {
+    if (f.status !== "added" && f.status !== "renamed") continue;
+    const text = contents[f.path];
+    if (text === undefined) continue;
+    let id: unknown;
+    try {
+      id = parseFrontMatter(text, f.path).data.id;
+    } catch {
+      continue; // not a record (evidence, notes); the validator reports broken records
+    }
+    if (typeof id !== "string" || !SEQ_ID.test(id) || !RESERVED_PREFIXES.has(id.split("-")[0] ?? "")) continue;
+    if (!reserved.has(id)) out.push({ path: f.path, id });
+  }
+  return out;
+}
+
 function reasonFor(rule: string): ReasonCode {
+  if (rule === ID_NOT_RESERVED) return "id-not-reserved";
   if (rule.startsWith("pr.trailer") || rule === "pr.commit-count") return "trailers";
   if (rule.startsWith("pr.")) return "naming";
   if (rule.startsWith("paths.")) return "paths";
@@ -135,6 +172,18 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
       reasons.add("no-lease");
       close ??= "no-lease";
     } else remove.add("hygiene:lease-unverified");
+  }
+
+  // Issue 1166: a new record's ID must be reserved to this PR's lease or its author. Fails, never closes: the author
+  // reserves an ID, renames the record and pushes again.
+  if (needsLease && (input.lease.status === "active" || input.lease.status === "grace") && input.lease.reserved_ids !== undefined) {
+    for (const u of unreservedRecordIds(input.files, input.contents, new Set(input.lease.reserved_ids))) {
+      const message = `${u.id} is not reserved to lease ${input.lease.lease ?? "?"} or to the pull request's author`;
+      errors.push({ path: u.path, rule: ID_NOT_RESERVED, message, level: "error" });
+      reasons.add("id-not-reserved");
+      const prefix = u.id.split("-")[0] ?? "";
+      notes.push(`id-not-reserved: ${u.id} is not reserved to lease ${input.lease.lease ?? "?"} or to the author of this pull request, so another pull request may use the same ID. Reserve one with POST /api/v1/ids/reserve {"prefix":"${prefix}","lease":"${input.lease.lease ?? "<LSE-id>"}"}, use the ID it returns for the record's file name and id, and push again.`);
+    }
   }
 
   // Approval gate (REQ-755, REQ-813). Platform PRs rely on CODEOWNERS; we still report the state.

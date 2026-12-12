@@ -308,6 +308,7 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
       appendAudit(ctx.db, { at: now, actor, op: "task.synthesize", object: UNSOLICITED, new_state: "open", request_id: requestId });
     }
     res.synthesized += synthesize(ctx, repo, requestId, actor);
+    settleAnsweredTasks(ctx, requestId, actor);
   });
   if (opts.settle !== false) res.ledger_posted = settleLedger(ctx, repo, requestId);
   if (ctx.autoReview) tx(ctx.db, () => enqueueFromImport(ctx, repo, requestId));
@@ -461,6 +462,167 @@ function synthesizeFollowUps(ctx: Ctx, repo: RepoContent, requestId: string, act
     appendAudit(ctx.db, { at: iso(ctx.now()), actor, op: "task.state", object: t.id, prior_state: "open", new_state: "done", request_id: requestId, reason: "follow-up-promoted-or-removed" });
   }
   return n;
+}
+
+// ---- answered questions (ADR 0037 amendment "answered questions leave the directed class", dispatch-3) ----------
+
+/** Task kinds that ask a question: a merged deliverable that cites such a task answers it. */
+export const ANSWERABLE_KINDS: readonly string[] = ["lead-research"];
+/** Audit reason (`task.state`, open → done) of an answered task retired after repeated already-reported releases. */
+export const ANSWERED_RETIRED = "answered-retired";
+/** Audit reason (`task.state`, done → open) of a retired answered task whose answer is no longer on `main`. */
+export const ANSWER_REVERTED = "answer-reverted";
+/** Default for `dispatch.answered_retire_after`. */
+export const ANSWERED_RETIRE_AFTER_DEFAULT = 2;
+
+interface AnswerIndex {
+  /** Task ID → records whose `subject` (graveyard) or `task` (finding, coverage note) names it. */
+  byTask: Map<string, Set<string>>;
+  /** Lease ID → records whose `lease` field names it. */
+  byLease: Map<string, Set<string>>;
+  /** Record ID → its `lease` field. */
+  leaseOf: Map<string, string>;
+}
+const answerIndexes = new WeakMap<RepoContent, AnswerIndex>();
+
+/** Records on `main` that can answer a task, indexed once per loaded repo. A withdrawn finding answers nothing. */
+function answerIndex(repo: RepoContent): AnswerIndex {
+  const cached = answerIndexes.get(repo);
+  if (cached) return cached;
+  const idx: AnswerIndex = { byTask: new Map(), byLease: new Map(), leaseOf: new Map() };
+  const put = (m: Map<string, Set<string>>, key: unknown, id: string) => {
+    if (typeof key !== "string" || !key) return;
+    const s = m.get(key) ?? new Set<string>();
+    s.add(id);
+    m.set(key, s);
+  };
+  const add = (id: unknown, task: unknown, lease: unknown) => {
+    if (typeof id !== "string") return;
+    put(idx.byTask, task, id);
+    put(idx.byLease, lease, id);
+    if (typeof lease === "string" && lease) idx.leaseOf.set(id, lease);
+  };
+  for (const g of repo.graveyard) add(g.data.id, g.data.subject, g.data.lease);
+  for (const b of repo.findings) if (!b.withdrawal) add(b.finding.data.id, b.finding.data.task, b.finding.data.lease);
+  for (const c of repo.coverage) add(c.data.id, c.data.task, c.data.lease);
+  answerIndexes.set(repo, idx);
+  return idx;
+}
+
+export interface Answer {
+  /** Records on `main` that answer the task: graveyard `subject`, finding or coverage `task`, or a `lease` on it. */
+  records: string[];
+  /** Leases whose work is the answer: the records' leases, and leases of the task with a merged closing pull request. */
+  leases: string[];
+  /** When the answer merged: the earlier of the first merged pull request of those leases and the import's `task.answered`. */
+  merged_at: string | null;
+}
+
+/**
+ * The merged deliverables that answer a question task (ADR 0037 amendment, dispatch-3), or null when nothing does or
+ * the kind asks no question. A record answers when it is on `main` and its `subject` or `task` is the task ID or its
+ * `lease` is one of the task's leases; a lease of the task whose closing pull request is merged (PR 759, `prs.state`)
+ * answers too.
+ */
+export function answerOf(ctx: Ctx, t: Pick<TaskRow, "id" | "kind">): Answer | null {
+  if (!ANSWERABLE_KINDS.includes(t.kind)) return null;
+  const idx = ctx.repo ? answerIndex(ctx.repo) : null;
+  const records = new Set<string>(idx?.byTask.get(t.id) ?? []);
+  for (const { id } of all<{ id: string }>(ctx.db, "SELECT id FROM leases WHERE task = ?", t.id)) for (const r of idx?.byLease.get(id) ?? []) records.add(r);
+  const leases = new Set<string>();
+  for (const r of records) {
+    const l = idx?.leaseOf.get(r);
+    if (l) leases.add(l);
+  }
+  for (const { lease } of all<{ lease: string }>(ctx.db,
+    "SELECT DISTINCT s.lease FROM submissions s JOIN leases l ON l.id = s.lease JOIN prs p ON p.pr = s.pr WHERE l.task = ? AND s.closing = 1 AND p.state = 'merged'", t.id)) leases.add(lease);
+  if (records.size === 0 && leases.size === 0) return null;
+  const list = [...leases];
+  const prMerged = list.length
+    ? get<{ m: string | null }>(ctx.db, `SELECT MIN(p.updated_at) AS m FROM submissions s JOIN prs p ON p.pr = s.pr WHERE p.state = 'merged' AND s.lease IN (${list.map(() => "?").join(",")})`, ...list)?.m ?? null
+    : null;
+  const seen = get<{ at: string }>(ctx.db, "SELECT at FROM audit WHERE object = ? AND op = 'task.answered' ORDER BY seq DESC LIMIT 1", t.id)?.at ?? null;
+  const merged_at = prMerged && seen ? (prMerged < seen ? prMerged : seen) : (prMerged ?? seen);
+  return { records: [...records].sort(), leases: list.sort(), merged_at };
+}
+
+/** Whether the task's last recorded state change is its retirement as answered (so a revert of the answer reopens it). */
+export function retiredAsAnswered(ctx: Ctx, taskId: string): boolean {
+  return get<{ reason: string | null }>(ctx.db, "SELECT reason FROM audit WHERE object = ? AND op = 'task.state' ORDER BY seq DESC LIMIT 1", taskId)?.reason === ANSWERED_RETIRED;
+}
+
+function retireAfter(ctx: Ctx): number {
+  const n = Number(ctx.policy.dispatch.answered_retire_after ?? ANSWERED_RETIRE_AFTER_DEFAULT);
+  return Number.isInteger(n) && n >= 1 ? n : ANSWERED_RETIRE_AFTER_DEFAULT;
+}
+
+/**
+ * Why an answered open task is retired now, or null: at least `dispatch.answered_retire_after` distinct people
+ * released it as already-reported after the answer merged, or every slot but the answering ones was last released
+ * as already-reported (whoever answered holds the other slots; everyone else who looked found the answer).
+ */
+function retireRule(ctx: Ctx, t: TaskRow, ans: Answer): { rule: string; already_reported_by: number } | null {
+  const rows = all<{ id: string; slot: number; holder: number; state: string; release_reason: string | null; ended_at: string | null }>(ctx.db,
+    "SELECT id, slot, holder, state, release_reason, ended_at FROM leases WHERE task = ? ORDER BY issued_at, id", t.id);
+  const reported = (r: (typeof rows)[number]) => r.state === "released" && r.release_reason === "already-reported";
+  const since = ans.merged_at;
+  const after = new Set(rows.filter((r) => reported(r) && since !== null && (r.ended_at ?? "") > since).map((r) => r.holder));
+  if (after.size >= retireAfter(ctx)) return { rule: "already-reported-after-answer", already_reported_by: after.size };
+  if (t.slots <= 0) return null;
+  const answering = new Set(rows.filter((r) => r.state === "fulfilled" || ans.leases.includes(r.id)).map((r) => r.slot));
+  const last = new Map<number, (typeof rows)[number]>();
+  for (const r of rows) last.set(r.slot, r);
+  const others: number[] = [];
+  for (let s = 1; s <= t.slots; s++) if (!answering.has(s)) others.push(s);
+  if (others.length > 0 && others.every((s) => { const r = last.get(s); return r !== undefined && reported(r); })) {
+    return { rule: "other-slots-already-reported", already_reported_by: after.size };
+  }
+  return null;
+}
+
+/**
+ * Retire an answered question task, or reopen one whose answer left `main` (ADR 0037 amendment, dispatch-3). Only
+ * `base_state` moves (open → done, audit `task.state` reason `answered-retired`; back with `answer-reverted`): leases
+ * already active on the task are not touched and may still heartbeat, submit and be credited. Returns what changed.
+ */
+export function settleAnswered(ctx: Ctx, taskId: string, requestId: string, actor: string): "retired" | "reopened" | null {
+  const t = taskRow(ctx, taskId);
+  if (!t || !ANSWERABLE_KINDS.includes(t.kind)) return null;
+  const ans = answerOf(ctx, t);
+  const now = iso(ctx.now());
+  if (t.base_state === "done") {
+    if (ans || !retiredAsAnswered(ctx, t.id)) return null;
+    run(ctx.db, "UPDATE tasks SET base_state = 'open' WHERE id = ?", t.id);
+    appendAudit(ctx.db, { at: now, actor, op: "task.state", object: t.id, prior_state: "done", new_state: "open", request_id: requestId, reason: ANSWER_REVERTED });
+    return "reopened";
+  }
+  if (t.base_state !== "open" || !ans) return null;
+  const why = retireRule(ctx, t, ans);
+  if (!why) return null;
+  run(ctx.db, "UPDATE tasks SET base_state = 'done' WHERE id = ?", t.id);
+  appendAudit(ctx.db, {
+    at: now, actor, op: "task.state", object: t.id, prior_state: "open", new_state: "done", request_id: requestId, reason: ANSWERED_RETIRED,
+    data: { rule: why.rule, already_reported_by: why.already_reported_by, retire_after: retireAfter(ctx), answers: ans.records, leases: ans.leases, answered_at: ans.merged_at },
+  });
+  return "retired";
+}
+
+/**
+ * On every import: record when a question task becomes answered or unanswered (audit `task.answered` /
+ * `task.unanswered`; the latest `task.answered` bounds the answer time), then retire or reopen it.
+ */
+function settleAnsweredTasks(ctx: Ctx, requestId: string, actor: string): void {
+  const kinds = ANSWERABLE_KINDS.map(() => "?").join(",");
+  for (const t of all<TaskRow>(ctx.db, `SELECT * FROM tasks WHERE kind IN (${kinds}) AND base_state IN ('open', 'done') ORDER BY id`, ...ANSWERABLE_KINDS)) {
+    const ans = answerOf(ctx, t);
+    const last = get<{ op: string }>(ctx.db, "SELECT op FROM audit WHERE object = ? AND op IN ('task.answered', 'task.unanswered') ORDER BY seq DESC LIMIT 1", t.id)?.op;
+    if (ans && last !== "task.answered") {
+      appendAudit(ctx.db, { at: iso(ctx.now()), actor, op: "task.answered", object: t.id, new_state: "answered", request_id: requestId, data: { answers: ans.records, leases: ans.leases } });
+    } else if (!ans && last === "task.answered") {
+      appendAudit(ctx.db, { at: iso(ctx.now()), actor, op: "task.unanswered", object: t.id, new_state: "unanswered", request_id: requestId });
+    }
+    settleAnswered(ctx, t.id, requestId, actor);
+  }
 }
 
 const SUPPORT_V = new Set(["valid", "valid-narrower"]);

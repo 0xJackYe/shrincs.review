@@ -9,7 +9,7 @@ import { mode, pauses } from "./controls.ts";
 import { all, run, tx } from "./db.ts";
 import { leasePublic, type LeaseRow } from "./leases.ts";
 import { publicPerson, type PersonRow } from "./people.ts";
-import { bumpCounter, closedEscalations, importRepo, taskPublic, type TaskRow } from "./tasks.ts";
+import { ANSWERED_RETIRED, ANSWER_REVERTED, bumpCounter, closedEscalations, importRepo, taskPublic, type TaskRow } from "./tasks.ts";
 import { FOCUS_SUFFIX, QUESTION_OP, QUESTION_SUFFIX, restoreAskTask, restoreSecondLook, snapshotSection } from "./implementers.ts";
 import { questionViews } from "./questions.ts";
 import { canonical, iso, parseIdNumber, parseJson, sha256 } from "./util.ts";
@@ -290,6 +290,12 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
           break;
         case "task.flag":
           run(db, "UPDATE tasks SET flagged = 1 WHERE id = ?", e.object);
+          break;
+        case "task.state":
+          // Only the moves that depend on lease history the rebuild's import cannot see (ADR 0037 amendment,
+          // dispatch-3): an answered question retired, or reopened when its answer left main.
+          if (e.reason !== ANSWERED_RETIRED && e.reason !== ANSWER_REVERTED) continue;
+          run(db, "UPDATE tasks SET base_state = ? WHERE id = ?", e.new_state, e.object);
           break;
         default:
           if (replayAutoReview(ctx, e)) break; // ADR 0035: designations, confirmations, clears

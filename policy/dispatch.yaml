@@ -1,5 +1,5 @@
 # Next-task ordering (REQ-543). Applied in order; ties broken at random among the top candidates (REQ-592).
-version: dispatch-2
+version: dispatch-3
 order:
   - high-critical-review-slots
   - directed-questions
@@ -23,4 +23,15 @@ newcomer_first_track: general
 # launch switch off, or without these keys, the ADR 4005 order and the debt rule apply unchanged.
 directed_priority_min: 50
 directed_kinds: [lead-research]
+# Answered questions (ADR 0037 amendment of 2026-12-12, dispatch-3; issues 1139, 1155, 1178, 1180). A lead-research
+# task is answered once a deliverable on main cites it (a graveyard record whose subject is the task, a finding whose
+# task is the task, a record whose lease is one of the task's leases) or one of its leases has a merged closing pull
+# request. An answered task is not directed: it ranks as ordinary work and review debt applies to it again. It is
+# retired (base state done, audit task.state reason answered-retired; reopened with answer-reverted if the answer
+# leaves main) once answered_retire_after distinct people released it as already-reported after the answer merged, or
+# at once when every slot but the answering ones was last released as already-reported. Active leases are not touched.
+answered_retire_after: 2
+# Next-task never offers a task again to a person who released a lease on it with one of these reasons. A claim by
+# name still works.
+no_reoffer_release_reasons: [already-reported, premise-doubtful, out-of-scope]
 seed_autospawn_when_general_slots_below: 20
