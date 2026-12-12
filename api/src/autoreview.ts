@@ -236,12 +236,21 @@ function citationsFor(repo: RepoContent, data: Record<string, unknown>): Citatio
   return out.slice(0, 20);
 }
 
+/** Finding IDs are allocated in order, so a lower number is an earlier finding. */
+const findingNumber = (id: string) => Number(/^FND-(\d{6})$/.exec(id)?.[1] ?? NaN);
+/**
+ * A finding can only be a duplicate of an earlier one. Without this rule two findings could each be marked a
+ * duplicate of the other and neither would stand (FND-000331 and FND-000443, 2026-12-12).
+ */
+export const isEarlierFinding = (target: string, self: string) => findingNumber(target) < findingNumber(self);
+
 const tokens = (s: string) => new Set(s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 3));
 
 function neighbours(repo: RepoContent, self: string, text: string): AutoReviewJob["neighbours"] {
   const mine = tokens(text);
+  // Only earlier findings are offered as duplicate candidates (see isEarlierFinding).
   return repo.findings
-    .filter((b) => b.finding.data.id !== self)
+    .filter((b) => b.finding.data.id !== self && isEarlierFinding(String(b.finding.data.id), self))
     .map((b) => {
       const f = b.finding.data;
       const t = `${f.title}\n${f.claim}`;
@@ -372,6 +381,10 @@ export function applyResult(ctx: Ctx, ev: Record<string, unknown>, requestId: st
   const repo = ctx.repo;
   if (v.duplicate_of && repo && !repo.findings.some((b) => b.finding.data.id === v.duplicate_of && b.finding.data.id !== j.object)) {
     failJob(ctx, j, `duplicate_of ${v.duplicate_of} is not an existing finding`, "auto-review-failed", cost);
+    return { job: j.id, state: "auto-review-failed" };
+  }
+  if (v.duplicate_of && j.kind === "finding" && !isEarlierFinding(v.duplicate_of, j.object)) {
+    failJob(ctx, j, `duplicate_of ${v.duplicate_of} is not earlier than ${j.object}`, "auto-review-failed", cost);
     return { job: j.id, state: "auto-review-failed" };
   }
   const now = iso(ctx.now());

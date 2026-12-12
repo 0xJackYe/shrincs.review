@@ -158,6 +158,22 @@ describe("auto-review designation", () => {
     expect(parseAutoReviewOutput(JSON.stringify({ ...JSON.parse(verdict(j, {})), tools: ["x"] }), "finding", j.citations).ok).toBe(false);
   });
 
+  it("a finding is a duplicate only of an earlier one: later findings are not offered, and a later duplicate_of is refused", async () => {
+    const s = setup();
+    const [job] = await queueAndDispatch(s, "finding");
+    expect(job!.object).toBe("FND-000004");
+    expect(job!.neighbours.length).toBeGreaterThan(0);
+    expect(job!.neighbours.every((n) => Number(n.id.slice(4)) < 4)).toBe(true);
+    await runJob(s.env, job!, [verdict(job!, { verdict: "duplicate", severity: null, duplicate_of: "FND-000005" })]);
+    expect(get<{ state: string; error: string }>(s.env.ctx.db, "SELECT state, error FROM auto_review_jobs WHERE id = ?", job!.job_id)).toMatchObject({ state: "auto-review-failed", error: expect.stringMatching(/not earlier than FND-000004/) });
+    expect(outcome(s.env).state).toBe("in-review");
+
+    const t = setup();
+    const [job2] = await queueAndDispatch(t, "finding");
+    await runJob(t.env, job2!, [verdict(job2!, { verdict: "duplicate", severity: null, duplicate_of: "FND-000002" })]);
+    expect(outcome(t.env).state).toBe("duplicate");
+  });
+
   it("graph object: the designation counts as the accepting review", async () => {
     const s = setup();
     const jobs = await queueAndDispatch(s, "object");
