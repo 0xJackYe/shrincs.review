@@ -105,7 +105,7 @@ export interface CommitInput {
  * `Signed-off-by:` trailers. `Task` must name the branch's task on `t/` branches (`unsolicited-finding` on a finding
  * branch under that task) and be `none` on lease-free ones.
  */
-export function checkCommits(commits: CommitInput[], branch?: BranchInfo, opts: { leaseFreeGraphCuration?: boolean } = {}): Issue[] {
+export function checkCommits(commits: CommitInput[], branch?: BranchInfo): Issue[] {
   const out: Issue[] = [];
   if (commits.length !== 1) out.push(err("commits", "pr.commit-count", `PR must be one squashed commit (has ${commits.length}) (REQ-541)`));
   commits.forEach((c, i) => {
@@ -123,7 +123,7 @@ export function checkCommits(commits: CommitInput[], branch?: BranchInfo, opts: 
       out.push(err(where, "pr.trailer-task", "needs exactly one `Task: <TASK-id | unsolicited-finding | none>` trailer"));
     } else if (branch) {
       const v = task[0];
-      if (branch.task && v !== branch.task && !(v === "none" && opts.leaseFreeGraphCuration)) {
+      if (branch.task && v !== branch.task) {
         out.push(err(where, "pr.trailer-task", `Task: ${v} does not match branch task ${branch.task}`));
       }
       if (!branch.task && branch.kind !== "orchestrator" && v !== "none") out.push(err(where, "pr.trailer-task", `lease-free ${branch.kind} PRs use \`Task: none\``));
@@ -406,7 +406,6 @@ export interface PrInput {
   form?: PrForm;
   /** The task's kind for `t/` branches (looked up from tasks/), or the review lease kind for `r/` branches. */
   taskKind?: TaskKind;
-  leaseFreeGraphCuration?: boolean;
   /**
    * The file list does not cover every changed file (GitHub lists at most 3000). Unchecked files could be anything,
    * so the PR fails and is treated as a platform PR: only a maintainer can take it.
@@ -443,7 +442,7 @@ export function checkPr(input: PrInput, policy: Policy): PrCheckResult {
   const issues: Issue[] = [];
   const branch = parseBranch(input.branch);
   issues.push(...checkPrNaming(input.branch, input.title, input.form, { taskKind: input.taskKind }));
-  issues.push(...checkCommits(input.commits, branch, { leaseFreeGraphCuration: input.leaseFreeGraphCuration }));
+  issues.push(...checkCommits(input.commits, branch));
   const orgs = policy.contentLint.upstream_orgs;
   issues.push(...lintNotifications(input.title, "PR title", orgs));
   if (input.body) issues.push(...lintNotifications(input.body, "PR body", orgs));
