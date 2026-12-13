@@ -1,0 +1,50 @@
+Local regtest verification log for FND-000969 (TASK-000303 / LSE-001830)
+Node: shrincsnet/bitcoin-dev built from source at commit d8b78453361927175ce9c3c4465bd9294659f26a (PIN-R1-net-node)
+Flags: -regtest -server=1 -listen=0 -testactivationheight=p2mr@5 -acceptnonstdtxn=0
+Deployment check: getdeploymentinfo -> p2mr: {"type": "buried", "active": true, "height": 5}
+All spends target input index 0 of a funded 2-leaf P2MR output (OP_2 <32-byte root>), leaf version 0xc2 (control byte 0xc3, depth 1).
+
+Case 1: 0xc2 <0x01||32B> OP_CHECKSIG OP_NOT with empty sig ("")
+  txid: 8b9a4b2ef21a2a7800766b39d8a609251946241d690ca939990b1a0e2fa61005
+  wtxid: e1728acaf1ea3965233f80de7e9f2c0a52f26d907448b74847b120a0ee687ef1
+  serialized witness bytes: 73 (validation weight budget: 123)
+  sendrawtransaction: REJECTED (-26) mempool-script-verify-flag-failed (Public key of a known type has the wrong size)
+  generateblock:      REJECTED (-25) TestBlockValidity failed: block-script-verify-flag-failed (Public key of a known type has the wrong size)
+  PIN-R1-csm expectation: ACCEPT (OP_CHECKSIG step 3 L70 returns on empty signature before flag/length checks)
+
+Case 2: 0xc2 1-of-2 OP_CHECKSIGADD with valid 49B 0x01 pk1 + unused malformed <0x01||32B> key2
+  txid: 54d63f73c02a6f977758509e1de510005c37ab30d1484b97996795a649c7e012
+  wtxid: 011bc537e8875df4b9dc3e70a1075ccbe7e2f0fde636500b506209561b2835cb
+  serialized witness bytes: 677 (validation weight budget: 727)
+  sendrawtransaction: REJECTED (-26) mempool-script-verify-flag-failed (Public key of a known type has the wrong size)
+  generateblock:      REJECTED (-25) TestBlockValidity failed: block-script-verify-flag-failed (Public key of a known type has the wrong size)
+  PIN-R1-csm expectation: ACCEPT (OP_CHECKSIGADD step 4 L92 returns on empty signature for unused key2)
+
+Case 3 (control): 0xc2 1-of-2 OP_CHECKSIGADD with valid 49B 0x01 pk1 + unused valid 49B 0x01 pk2
+  txid: 6d07cde647a7cb5dd9e038f146aec25c9be6bd09caf18e4612f1a0d73059f3e0
+  serialized witness bytes: 709 (validation weight budget: 759)
+  sendrawtransaction: ACCEPTED (6d07cde647a7cb5dd9e038f146aec25c9be6bd09caf18e4612f1a0d73059f3e0)
+  generateblock:      ACCEPTED block=469f21530e1589e8a03f252754e56efb1cedf36feb36080a10ad600015338382 height=119
+
+Case 4 (control): 0xc2 unknown flag 0x02 single OP_CHECKSIG (within budget: 50 <= 123)
+  txid: 0e18da7f3649cd6a8f39e66eef57afe8cfb588cda3c509382d19023e10b7750a
+  wtxid: 07f545d211a82647bf844850a646c63d85472072d9c5ed8e981ef383ba731b36
+  serialized witness bytes: 73 (validation weight budget: 123)
+  sendrawtransaction: REJECTED (-26) mempool-script-verify-flag-failed (Public key version reserved for soft-fork upgrades)
+  generateblock:      ACCEPTED block=2034d22c8f76a96bbbb570a52d088e5ef0fce5efaaf1c10e8eda6e46bfe150d1 height=121
+
+Case 5: 0xc2 unknown flag 0x02 repeated 4x OP_CHECKSIG (4*50 = 200 > budget 129)
+  txid: a81d46cf4519ddf2a47623fedb4825d3097d8ea31c2dcd67c753a63398770acb
+  wtxid: 0d0ae53daa2db7138ddf5454994dabb7d3c049b6e627348b312a508e7aefedba
+  serialized witness bytes: 79 (validation weight budget: 129)
+  sendrawtransaction: REJECTED (-26) mempool-script-verify-flag-failed (Public key version reserved for soft-fork upgrades)
+  generateblock:      REJECTED (-25) TestBlockValidity failed: block-script-verify-flag-failed (Too much signature validation relative to witness weight)
+  PIN-R1-csm expectation: ACCEPT (reserved flag 0x02 incurs 0 sigops cost per L72, L186, L260-262)
+
+Case 6: 0xc2 unknown flag 0x02 (minimal OP_2) 4x OP_CHECKSIG/OP_CHECKSIGADD (4*50 = 200 > budget 104)
+  txid: 2e23f794fa5c6b57729569723c4a34ff60f2946c041c7affdcc41075fb1e0d20
+  wtxid: 362a39ba68283953038a6bfb204db988a7d2a2d975135d21ea29ce59e6e4570f
+  serialized witness bytes: 54 (validation weight budget: 104)
+  sendrawtransaction: REJECTED (-26) mempool-script-verify-flag-failed (Public key version reserved for soft-fork upgrades)
+  generateblock:      REJECTED (-25) TestBlockValidity failed: block-script-verify-flag-failed (Too much signature validation relative to witness weight)
+  PIN-R1-csm expectation: ACCEPT (reserved flag 0x02 incurs 0 sigops cost per L94, L186, L260-262)
