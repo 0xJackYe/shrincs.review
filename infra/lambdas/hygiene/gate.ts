@@ -50,7 +50,7 @@ export interface GateInput {
   /** Text of added/changed content files (path → text), for content lint. */
   contents: Record<string, string>;
   form?: PrForm;
-  author: { tier: Tier; open_prs: number; maintainer: boolean; open_prs_limit?: number };
+  author: { tier: Tier; open_prs: number; maintainer: boolean; open_prs_limit?: number; unverified?: boolean };
   lease: LeaseVerification;
   approvals: Approval[];
   /** Schema/link issues from `validate` on the merged tree, restricted to changed paths. */
@@ -160,10 +160,19 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
   for (const e of errors) reasons.add(reasonFor(e.rule));
 
   const kind = r.branch?.kind;
+  // An orchestrator proposal is trusted only from the orchestrator bot's own account on a branch of this repository.
+  const orchestratorVerified = kind === "orchestrator" && input.sameRepository === true && Number.isSafeInteger(input.pr.author_id)
+    && input.pr.author_id > 0 && String(input.pr.author_id) === input.orchestratorBotUserId;
   const isRecordPr = !r.platform && kind !== "maintainer";
 
+  if (isRecordPr && input.author.unverified && !input.author.maintainer) {
+    reasons.add("lease-unverified");
+    add.add("hygiene:lease-unverified");
+  }
+
   // Tier and open-PR limits (REQ-212, §7.5).
-  if (isRecordPr && input.author.tier === "T0" && !input.author.maintainer) {
+  // The verified orchestrator bot is not a person in the Task API snapshot, so it has no tier to check.
+  if (isRecordPr && input.author.tier === "T0" && !input.author.maintainer && !orchestratorVerified) {
     reasons.add("tier-t0");
     close ??= "tier-t0";
   }
@@ -195,7 +204,7 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
       reasons.add("no-lease");
       close ??= "no-lease";
     } else remove.add("hygiene:lease-unverified");
-  }
+  } else if (isRecordPr && !input.author.unverified) remove.add("hygiene:lease-unverified"); // set above for a lease-free PR while the author could not be checked
 
   // Issue 1166: a new record's ID must be reserved to this PR's lease or its author. Fails, never closes: the author
   // reserves an ID, renames the record and pushes again.
@@ -210,8 +219,7 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
   }
 
   // Approval gate (REQ-755, REQ-813). Platform PRs rely on CODEOWNERS; we still report the state.
-  if (r.branch?.kind === "orchestrator" && (input.sameRepository !== true || !Number.isSafeInteger(input.pr.author_id)
-    || input.pr.author_id <= 0 || String(input.pr.author_id) !== input.orchestratorBotUserId)) {
+  if (kind === "orchestrator" && !orchestratorVerified) {
     reasons.add("orchestrator-identity");
     notes.push("Orchestrator proposals require a verified orchestrator bot author and a head in this repository.");
   }

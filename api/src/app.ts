@@ -65,18 +65,29 @@ export function createApp(deps: Deps): App {
   importRepo(ctx, "startup", "system:import");
   const limiter = new RateLimiter();
   const cache = new Map<string, { at: number; status: number; body: string }>();
-  const rates = ctx.policy.rates as unknown as Record<string, number>;
+  const getRates = () => ctx.policy.rates as unknown as Record<string, number>;
   const app = new Hono<Env>();
 
   const nowMs = () => ctx.now().getTime();
+  /** Collapse IPv6 addresses to their /64 prefix so one host allocation cannot rotate host bits past per-address limits. */
+  const normalizeAddr = (raw: string): string => {
+    const clean = raw.replace(/^\[|\]$/g, "").split("%")[0] ?? raw;
+    if (!clean.includes(":")) return clean;
+    // An IPv4-mapped address keeps its own key; without this every one of them would share the all-zero /64.
+    const mapped = /^(?:0{0,4}:){0,5}:?ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(clean);
+    if (mapped) return mapped[1] as string;
+    const [head, tail] = clean.split("::");
+    const left = head ? head.split(":").filter(Boolean) : [];
+    const right = tail ? tail.split(":").filter(Boolean) : [];
+    const missing = Math.max(0, 8 - left.length - right.length);
+    const full = [...left, ...Array<string>(missing).fill("0"), ...right].slice(0, 4).map((g) => g.padStart(4, "0").toLowerCase());
+    return `${full.join(":")}::/64`;
+  };
   const addrKey = (c: Context<Env>): string => {
     // Key on the LAST X-Forwarded-For hop: CloudFront appends the real viewer address to it, and every earlier hop is
-    // viewer-controlled. CloudFront overwrites a viewer-supplied CloudFront-Viewer-Address (tested on staging
-    // 2026-12-10: a forged value with the bucket drained still got 429), so that header would also be safe. Keying on
-    // the last XFF hop is defence in depth: it does not depend on the origin request policy or on CloudFront's
-    // header handling, and there is no single header to get wrong.
+    // viewer-controlled. Keying on the last XFF hop is defence in depth (IPv6 normalized to /64).
     const xff = (c.req.header("x-forwarded-for") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-    const raw = xff[xff.length - 1] || "unknown";
+    const raw = normalizeAddr(xff[xff.length - 1] || "unknown");
     return hmacHex(ctx.secrets.addressHashKey, raw).slice(0, 32); // keyed hash only (REQ-1318)
   };
 
@@ -85,7 +96,14 @@ export function createApp(deps: Deps): App {
     await next();
     c.header("X-Request-Id", c.get("requestId"));
     c.header("X-Content-Type-Options", "nosniff");
-    if (c.req.method !== "GET" || c.req.path.startsWith("/api/v1/auth") || c.req.path.startsWith("/auth") || c.req.path.startsWith("/internal")) {
+    const p = c.req.path;
+    const isSensitive = p.startsWith("/api/v1/auth") || p.startsWith("/auth") || p.startsWith("/api/v1/me") || p.startsWith("/internal") || p.startsWith("/api/v1/admin");
+    if (isSensitive) {
+      c.header("Cache-Control", "no-store");
+      c.header("X-Frame-Options", "DENY");
+      c.header("Referrer-Policy", "no-referrer");
+    }
+    if (c.req.method !== "GET" || p.startsWith("/api/v1/auth") || p.startsWith("/auth") || p.startsWith("/internal")) {
       c.header("X-Robots-Tag", "noindex, nofollow"); // REQ-605
     }
   });
@@ -140,12 +158,12 @@ export function createApp(deps: Deps): App {
   }
 
   function publicRead(c: Context<Env>): void {
-    limiter.take(`read:${addrKey(c)}`, rates.public_burst ?? 30, (rates.public_reads_per_minute ?? 120) / 60_000, nowMs(), "public-reads");
+    limiter.take(`read:${addrKey(c)}`, getRates().public_burst ?? 30, (getRates().public_reads_per_minute ?? 120) / 60_000, nowMs(), "public-reads");
   }
 
   /** Unauthenticated routes outside publicRead (OAuth start, HMAC-gated internal calls): per-address bucket. */
   function unauthCall(c: Context<Env>, kind: string): void {
-    const perMin = rates[`${kind}_per_minute_per_address`] ?? 60;
+    const perMin = getRates()[`${kind}_per_minute_per_address`] ?? 60;
     limiter.take(`${kind}:${addrKey(c)}`, perMin, perMin / 60_000, nowMs(), `${kind.replace(/_/g, "-")}-per-address`);
   }
 
@@ -194,18 +212,18 @@ export function createApp(deps: Deps): App {
     if (auth.viaCookie) checkOriginAndCsrf(ctx, auth, c.req.header("origin"), c.req.header("x-csrf-token"));
     if (auth.session.role === "orchestrator") {
       const used = Number(get<{ value: string }>(ctx.db, "SELECT value FROM meta WHERE key = ?", `orch-calls:${auth.session.id}`)?.value ?? 0);
-      if (used >= (rates.orchestrator_mutations_per_run ?? 100)) throw new ApiError("rate-limited", "orchestrator-run-cap", 3600);
+      if (used >= (getRates().orchestrator_mutations_per_run ?? 100)) throw new ApiError("rate-limited", "orchestrator-run-cap", 3600);
       run(ctx.db, "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", `orch-calls:${auth.session.id}`, String(used + 1));
     } else {
       // Keyed by person, never by address (REQ-1318); a throughput profile raises this person's bucket (ADR 0020).
-      const perMin = personLimit(auth.person, "contributor_mutations_per_minute", rates.contributor_mutations_per_minute ?? 30);
+      const perMin = personLimit(auth.person, "contributor_mutations_per_minute", getRates().contributor_mutations_per_minute ?? 30);
       limiter.take(`mut:${auth.person}`, perMin, perMin / 60_000, nowMs(), "contributor-mutations");
     }
     const key = c.req.header("idempotency-key");
     if (!key || key.length < 8 || key.length > 200) throw new ApiError("invalid-input", "Idempotency-Key header required (8-200 chars)");
     const identity = auth.session.role === "orchestrator" ? `run:${auth.session.id}` : `u${auth.person}`;
     const inputHash = sha256(`${c.req.method} ${c.req.path}\n${c.get("raw") ?? ""}`);
-    const windowStart = iso(new Date(nowMs() - (rates.idempotency_window_hours ?? 24) * 3_600_000));
+    const windowStart = iso(new Date(nowMs() - (getRates().idempotency_window_hours ?? 24) * 3_600_000));
     const prev = get<{ input_hash: string; status: number; body: string; at: string }>(ctx.db, "SELECT * FROM idempotency WHERE identity = ? AND key = ?", identity, key);
     if (prev && prev.at >= windowStart) {
       if (prev.input_hash !== inputHash) throw new ApiError("idempotency-conflict");
@@ -309,9 +327,9 @@ export function createApp(deps: Deps): App {
     try {
       // The shared public-read bucket and a dedicated per-address MCP bucket (policy/rates.yaml mcp_*).
       publicRead(c);
-      const perMin = rates.mcp_calls_per_minute_per_address ?? 60;
-      limiter.take(`mcp:${addrKey(c)}`, rates.mcp_burst ?? 20, perMin / 60_000, nowMs(), "mcp-calls-per-address");
-      text = await readBody(c, rates.mcp_body_limit_bytes ?? 131_072);
+      const perMin = getRates().mcp_calls_per_minute_per_address ?? 60;
+      limiter.take(`mcp:${addrKey(c)}`, getRates().mcp_burst ?? 20, perMin / 60_000, nowMs(), "mcp-calls-per-address");
+      text = await readBody(c, getRates().mcp_body_limit_bytes ?? 131_072);
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;
       if (e.retryAfter !== undefined) c.header("Retry-After", String(e.retryAfter));
@@ -328,7 +346,7 @@ export function createApp(deps: Deps): App {
     const res = await handleMcp(ctx, c.req.raw, parsed, {
       person: mcpAuth && mcpAuth.session.role !== "orchestrator" ? mcpAuth.person : null,
       requestId: c.get("requestId"),
-      takeWrite: () => { if (mcpAuth) limiter.take(`mut:${mcpAuth.person}`, rates.contributor_mutations_per_minute ?? 30, (rates.contributor_mutations_per_minute ?? 30) / 60_000, nowMs(), "contributor-mutations"); },
+      takeWrite: () => { if (mcpAuth) limiter.take(`mut:${mcpAuth.person}`, getRates().contributor_mutations_per_minute ?? 30, (getRates().contributor_mutations_per_minute ?? 30) / 60_000, nowMs(), "contributor-mutations"); },
     });
     const out = new Response(res.body, res);
     out.headers.set("Cache-Control", "no-store");
@@ -343,24 +361,30 @@ export function createApp(deps: Deps): App {
   // ---- auth --------------------------------------------------------------------------------------
   app.post("/api/v1/auth/device/start", async (c) => {
     await json(c);
+    const r = getRates();
     const a = addrKey(c);
-    limiter.take(`signin:${a}`, rates.signin_start_per_hour_per_address ?? 30, (rates.signin_start_per_hour_per_address ?? 30) / 3_600_000, nowMs(), "sign-in-start-per-address");
-    limiter.take("signin:global", rates.signin_start_global_per_hour ?? 300, (rates.signin_start_global_per_hour ?? 300) / 3_600_000, nowMs(), "sign-in-start-global");
+    // Check global cap before allocating a per-address bucket.
+    limiter.take("signin:global", r.signin_start_global_per_hour ?? 300, (r.signin_start_global_per_hour ?? 300) / 3_600_000, nowMs(), "sign-in-start-global");
+    limiter.take(`signin:${a}`, r.signin_start_per_hour_per_address ?? 30, (r.signin_start_per_hour_per_address ?? 30) / 3_600_000, nowMs(), "sign-in-start-per-address");
     return c.json(await deviceStart(ctx, c.get("requestId")));
   });
   app.post("/api/v1/auth/device/poll", async (c) => {
     const body = await json(c);
     if (typeof body.poll_token !== "string") throw new ApiError("invalid-input", "poll_token");
+    const a = addrKey(c);
+    limiter.take(`poll:${a}`, 120, 120 / 60_000, nowMs(), "device-poll-per-address");
     const r = await devicePoll(ctx, body.poll_token, c.get("requestId"));
     if (r.body.status === "ok") {
       const person = (r.body.person as { id: number }).id;
-      run(ctx.db, "INSERT INTO signin_addresses (addr_hash, person, at) VALUES (?,?,?)", addrKey(c), person, iso(ctx.now()));
+      run(ctx.db, "INSERT INTO signin_addresses (addr_hash, person, at) VALUES (?,?,?)", a, person, iso(ctx.now()));
     }
     return c.json(r.body, r.status as 200);
   });
   app.post("/api/v1/auth/refresh", async (c) => {
     const body = await json(c);
     if (typeof body.refresh_token !== "string") throw new ApiError("invalid-input", "refresh_token");
+    const a = addrKey(c);
+    limiter.take(`refresh:${a}`, 60, 60 / 60_000, nowMs(), "refresh-per-address");
     return c.json(refreshSession(ctx, body.refresh_token, c.get("requestId")));
   });
   app.post("/api/v1/auth/recheck-tier", (c) => mutate(c, (a) => recheckTier(ctx, a.person, c.get("requestId"))));
@@ -390,6 +414,7 @@ export function createApp(deps: Deps): App {
     return c.redirect(ctx.github.webAuthorizeUrl(state), 302);
   });
   app.get("/auth/github/callback", async (c) => {
+    unauthCall(c, "oauth_callback");
     const state = c.req.query("state") ?? "";
     const code = c.req.query("code") ?? "";
     const cookieState = /(?:^|;\s*)__Host-shrincs_oauth=([^;]+)/.exec(c.req.header("cookie") ?? "")?.[1];
@@ -399,7 +424,8 @@ export function createApp(deps: Deps): App {
     const tok = await ctx.github.exchangeWebCode(code);
     if (!tok) throw new ApiError("unauthenticated", "oauth-code-invalid");
     const r = await signIn(ctx, tok.token, "browser", c.get("requestId"));
-    c.header("Set-Cookie", `__Host-shrincs_session=${String(r.access_token)}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=86400`);
+    c.header("Set-Cookie", `__Host-shrincs_session=${String(r.access_token)}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=86400`, { append: true });
+    c.header("Set-Cookie", "__Host-shrincs_oauth=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0", { append: true });
     return c.json({ session_id: r.session_id, role: r.role, csrf_token: r.csrf_token, person: r.person });
   });
 
@@ -420,7 +446,7 @@ export function createApp(deps: Deps): App {
 
   // ---- leasing -------------------------------------------------------------------------------------
   app.post("/api/v1/leases/next", (c) => mutate(c, (a, b) => {
-    limiter.interval(`next:${a.person}`, personLimit(a.person, "next_task_min_interval_seconds", rates.next_task_min_interval_seconds ?? 10) * 1000, nowMs(), "next-task-interval");
+    limiter.interval(`next:${a.person}`, personLimit(a.person, "next_task_min_interval_seconds", getRates().next_task_min_interval_seconds ?? 10) * 1000, nowMs(), "next-task-interval");
     sweep(ctx);
     return nextTask(ctx, a.person, b, c.get("requestId"));
   }));

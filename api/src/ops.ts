@@ -250,7 +250,7 @@ export function approveRunner(ctx: Ctx, person: number, pr: number, body: Record
   });
 }
 
-const CONTROL_ACTIONS = ["pause", "resume", "mode", "cap", "redact", "flag-cluster", "suspend", "reimport", "throughput", "implementer-reserve", "verify-fixed"] as const;
+const CONTROL_ACTIONS = ["pause", "resume", "mode", "cap", "uncap", "redact", "flag-cluster", "unflag-cluster", "suspend", "unsuspend", "reimport", "throughput", "implementer-reserve", "verify-fixed"] as const;
 
 /** Operator actor names for the host CLI path (ADR 0030), e.g. `operator:ssm`. */
 export const OPERATOR_ACTOR_RE = /^operator:[a-z0-9][a-z0-9-]{0,31}$/;
@@ -306,6 +306,13 @@ export function control(ctx: Ctx, actor: number | string, body: Record<string, u
         audit(scope, null, String(leases), { leases });
         return { action, scope, leases };
       }
+      case "uncap": {
+        const scope = body.scope;
+        if (typeof scope !== "string" || !/^(tier:(T[0-3]|E|M)|person:\d+)$/.test(scope)) throw new ApiError("invalid-input", "scope: tier:<T> | person:<id>");
+        deleteControl(ctx, `cap:${scope}`);
+        audit(scope, "capped", "default");
+        return { action, scope };
+      }
       case "throughput": {
         // Temporary emergency grant (ADR 0020); governance/throughput.yaml is the primary path. `days: 0` clears it.
         const target = body.person;
@@ -331,7 +338,15 @@ export function control(ctx: Ctx, actor: number | string, body: Record<string, u
         const target = body.person;
         if (typeof target !== "number") throw new ApiError("invalid-input", "person");
         run(ctx.db, "UPDATE people SET suspended_reason = ? WHERE id = ?", reason, target);
+        run(ctx.db, "UPDATE sessions SET revoked_at = ? WHERE person = ? AND revoked_at IS NULL", now, target);
         audit(`u${target}`, "active", "suspended");
+        return { action, person: target };
+      }
+      case "unsuspend": {
+        const target = body.person;
+        if (typeof target !== "number") throw new ApiError("invalid-input", "person");
+        run(ctx.db, "UPDATE people SET suspended_reason = NULL WHERE id = ?", target);
+        audit(`u${target}`, "suspended", "active");
         return { action, person: target };
       }
       case "flag-cluster": {
@@ -341,6 +356,13 @@ export function control(ctx: Ctx, actor: number | string, body: Record<string, u
         setControl(ctx, `cluster:${id}`, { members }, reason, by);
         audit(`cluster:${id}`, null, "flagged", { members });
         return { action, cluster: id, members };
+      }
+      case "unflag-cluster": {
+        const id = body.cluster;
+        if (typeof id !== "string" || !/^[a-f0-9]{12}$/.test(id)) throw new ApiError("invalid-input", "cluster");
+        deleteControl(ctx, `cluster:${id}`);
+        audit(`cluster:${id}`, "flagged", "cleared");
+        return { action, cluster: id };
       }
       case "redact": {
         const object = body.object;
@@ -553,14 +575,15 @@ export function consumeQuota(ctx: Ctx, body: Record<string, unknown>, requestId:
     const quotaPerDay = jobQuota(ctx, person);
     const used = () => get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM quota_jobs WHERE person = ? AND day = ? AND allowed = 1", person, day)?.n ?? 0;
     if (prev) return { job_id: jobId, allowed: prev.allowed === 1, reason: prev.reason, remaining: Math.max(0, quotaPerDay - used()), replayed: true };
-    const p = get<{ tier: string }>(ctx.db, "SELECT tier FROM people WHERE id = ?", person);
+    const p = get<{ tier: string; suspended_reason: string | null }>(ctx.db, "SELECT tier, suspended_reason FROM people WHERE id = ?", person);
     const approved = typeof body.pr === "number" && typeof body.head_sha === "string" && !!get(ctx.db, "SELECT 1 AS x FROM runner_approvals WHERE pr = ? AND head_sha = ?", body.pr, body.head_sha);
     let allowed = false;
     let reason = "ok";
     if (approved) {
       allowed = true;
       reason = "maintainer-approved-sha";
-    } else if (!p || (TIER_RANK[p.tier] ?? 0) < 1) reason = "below-entry-bar";
+    } else if (p?.suspended_reason) reason = "suspended";
+    else if (!p || (TIER_RANK[p.tier] ?? 0) < 1) reason = "below-entry-bar";
     else if (used() >= quotaPerDay) reason = "quota-exhausted";
     else allowed = true;
     run(ctx.db, "INSERT INTO quota_jobs (job_id, person, job_type, day, allowed, reason, at) VALUES (?,?,?,?,?,?,?)", jobId, person, jobType, day, allowed ? 1 : 0, reason, iso(ctx.now()));

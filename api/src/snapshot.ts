@@ -376,12 +376,16 @@ ${shareMeta(ctx.config.siteOrigin, `${title} · shrincs.review`, "Unmerged findi
     const r = parseJson<{ category: string; content_sha256: string; reason: string }>(row.redaction, { category: "", content_sha256: "", reason: "" });
     return { status: 200, html: page(`${row.id} (redacted)`, `<h1>${esc(row.id)}: redacted</h1><p>Category: ${esc(r.category)}</p><p>Content SHA-256: <code>${esc(r.content_sha256)}</code></p><p>Reason: ${esc(r.reason)}</p>`) };
   }
+  const safePrUrl = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/.test(row.pr_url);
+  const prCell = safePrUrl
+    ? `<a href="${esc(row.pr_url)}" rel="ugc nofollow noopener">${esc(row.pr_url)}</a>`
+    : `<code>${esc(row.pr_url)}</code>`;
   const main = `<article>
 <p><strong>State:</strong> ${esc(row.state)} (unmerged pull request; not reviewed)</p>
 <h1>[UNVERIFIED CLAIM] ${esc(row.id)}: ${esc(row.title)}</h1>
 <dl><dt>Type</dt><dd>${esc(row.finding_type)}</dd><dt>Claimed severity</dt><dd>[UNVERIFIED CLAIM] claimed ${esc(row.claimed_severity)}</dd>
 <dt>Author</dt><dd><a href="/people/u${row.author}">${esc(row.author_login || `u${row.author}`)}</a></dd><dt>Received</dt><dd>${esc(row.received_at)}</dd>
-<dt>Pull request</dt><dd><a href="${esc(row.pr_url)}" rel="ugc nofollow noopener">${esc(row.pr_url)}</a></dd></dl>
+<dt>Pull request</dt><dd>${prCell}</dd></dl>
 <section><h2>Claim</h2>${renderMarkdown(row.claim)}</section>
 <section><h2>Body</h2>${renderMarkdown(row.body)}</section></article>`;
   return { status: 200, html: page(`[UNVERIFIED CLAIM] ${row.id}`, main) };

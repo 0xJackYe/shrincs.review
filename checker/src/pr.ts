@@ -310,7 +310,17 @@ export function checkTreeEntries(files: PrFile[]): Issue[] {
 }
 
 /** Extra platform paths of REQ-701 that are not in policy/paths.yaml's `platform` list. */
-const EXTRA_PLATFORM = ["proofs/**/lakefile*", "proofs/**/lean-toolchain", "proofs/**/flake.*"];
+const EXTRA_PLATFORM = [
+  "proofs/**/lakefile*", "proofs/**/lake-manifest.json", "proofs/**/lean-toolchain", "proofs/**/flake.*",
+  "proofs/**/_CoqProject", "proofs/**/dune*", "proofs/**/Makefile*", "proofs/**/*.opam",
+];
+
+/** Exact paths an orchestrator proposal PR may create (mirrors orchestrator/executor.ts pathAllowed). */
+const ORCHESTRATOR_PATHS = ["tasks/proposals/**", "leads/proposals/**", "graph/proposals/**", "findings/FND-*/notes/**"];
+
+function isUnsafePath(p: string): boolean {
+  return !p || p.startsWith("/") || p.includes("\\") || p.includes("//") || p.split("/").some((s) => s === "" || s === "." || s === "..");
+}
 
 /** Root files (`/*`) and every platform path need a human maintainer (REQ-701, REQ-753). */
 export function isPlatformPath(path: string, policy: Policy): boolean {
@@ -336,27 +346,31 @@ export function classifyPaths(files: PrFile[], policy: Policy): PathClassificati
 
 /** Path globs for a record PR: a task kind from policy `kinds`, or a lease-free kind from `lease_free`. */
 export function allowedGlobs(kind: string, policy: Policy): string[] | undefined {
+  if (kind === "orchestrator") return ORCHESTRATOR_PATHS;
   const leaseFree = (policy.paths as unknown as { lease_free?: Record<string, string[]> }).lease_free ?? {};
-  return policy.paths.kinds[kind] ?? leaseFree[kind];
+  const kinds = policy.paths.kinds;
+  if (Object.hasOwn(kinds, kind)) return kinds[kind];
+  if (Object.hasOwn(leaseFree, kind)) return leaseFree[kind];
+  return undefined;
 }
 
 /**
  * REQ-563: a record PR touches only the paths its kind allows. Globs are narrowed to the PR's own
- * FND-/REV- IDs when the branch names them. Deleting record files is refused (REQ-341, REQ-1105).
+ * FND-/REV- IDs when the branch names them. Deleting files in record/orchestrator PRs is refused (REQ-341, REQ-1105).
  */
 export function checkPaths(kind: string, files: PrFile[], policy: Policy, ids: { finding?: string; review?: string } = {}): Issue[] {
   const globs = allowedGlobs(kind, policy);
   if (!globs) return [err("files", "paths.kind", `no path rule for kind ${kind}`)];
   const narrowed = globs.map((g) => {
     let s = g;
-    if (ids.finding) s = s.replace("FND-*", ids.finding);
-    if (ids.review) s = s.replace("REV-*", ids.review);
+    if (ids.finding) s = s.replaceAll("FND-*", ids.finding);
+    if (ids.review) s = s.replaceAll("REV-*", ids.review);
     return s;
   });
   const out: Issue[] = [];
   for (const f of files) {
-    if (!narrowed.some((g) => matchGlob(f.path, g))) out.push(err(f.path, "paths.not-allowed", `a ${kind} PR may not touch this path (REQ-563)`));
-    else if (f.status === "removed" && f.path.endsWith(".md")) out.push(err(f.path, "paths.deletion", "record files are never deleted; deprecate or supersede instead"));
+    if (isUnsafePath(f.path) || !narrowed.some((g) => matchGlob(f.path, g))) out.push(err(f.path, "paths.not-allowed", `a ${kind} PR may not touch this path (REQ-563)`));
+    else if (f.status === "removed") out.push(err(f.path, "paths.deletion", "record files are never deleted; deprecate or supersede instead"));
   }
   return out;
 }
@@ -475,11 +489,13 @@ function pathKind(b: BranchInfo, taskKind?: TaskKind): string | undefined {
       return "amendment";
     case "proposal":
       return "proposal";
+    case "orchestrator":
+      return "orchestrator";
     case "deliverable":
     case "finding":
     case "review":
       return taskKind;
     default:
-      return undefined; // orchestrator and maintainer PRs are approval-gated instead of path-restricted
+      return undefined; // maintainer PRs are platform/CODEOWNERS-gated instead of kind-restricted
   }
 }

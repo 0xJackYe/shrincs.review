@@ -8,8 +8,12 @@ const ROOT = resolve(import.meta.dirname, "..", "..");
 const GH = join(ROOT, ".github");
 
 const REQ_701 = [
-  "/*", "/.github/**", "/infra/**", "/api/**", "/site/**", "/orchestrator/**", "/checker/**", "/scripts/**", "/tests/**", "/crosstest/harness/**",
-  "/proofs/**/lakefile*", "/proofs/**/lean-toolchain", "/proofs/**/flake.*", "/protocol/**", "/policy/**", "/governance/**", "/baseline/**", "/ops/**",
+  "/*", "/.github/**", "/infra/**", "/api/**", "/site/**", "/orchestrator/**", "/checker/**", "/scripts/**", "/tests/**",
+  "/crosstest/harness/**",
+  "/proofs/**/lakefile*", "/proofs/**/lake-manifest.json", "/proofs/**/lean-toolchain", "/proofs/**/flake.*",
+  "/proofs/**/_CoqProject", "/proofs/**/dune*", "/proofs/**/Makefile*", "/proofs/**/*.opam",
+  "/protocol/**", "/policy/**", "/governance/**", "/baseline/**", "/ops/**",
+  "/config/**", "/notices/**", "/docs/**", "/decisions/**", "/findings/*/decisions/**",
 ];
 
 /** Logins of the maintainer roster (governance/maintainers.yaml), in file order. */
@@ -45,6 +49,10 @@ describe("CODEOWNERS (REQ-701)", () => {
   });
   it("leaves tasks/, leads/ and content paths to shrincs-gate and the merge queue", () => {
     for (const p of co.keys()) expect(REQ_701, `unexpected CODEOWNERS rule ${p}`).toContain(p);
+  });
+  it("covers every platform path declared in policy/paths.yaml", () => {
+    const paths = parse(readFileSync(join(ROOT, "policy", "paths.yaml"), "utf8")) as { platform: string[] };
+    for (const p of paths.platform) expect(co.has(`/${p}`), `CODEOWNERS missing /${p}`).toBe(true);
   });
 });
 

@@ -20,23 +20,54 @@ export const PRICES: Record<string, { input: number; output: number; cache_read:
   "bedrock:us.anthropic.claude-opus-5-5": { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 },
 };
 
+const MAX_FETCH_BYTES = 2 * 1024 * 1024; // 2 MiB cap to prevent 512 MiB Lambda OOM DoS
+
+async function fetchCappedText(url: string): Promise<string | null> {
+  const r = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(15_000) });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const cl = Number(r.headers.get("content-length") ?? "0");
+  if (Number.isFinite(cl) && cl > MAX_FETCH_BYTES) throw new Error(`response exceeds ${MAX_FETCH_BYTES} bytes`);
+  if (!r.body) return "";
+  const reader = r.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_FETCH_BYTES) throw new Error(`response exceeds ${MAX_FETCH_BYTES} bytes`);
+      chunks.push(value);
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+  return Buffer.concat(chunks, total).toString("utf8");
+}
+
+let cachedClients: { region: string; base: string; bedrock: BedrockRuntimeClient; secrets: CachedSecretStore; api: TaskApiClient } | undefined;
+
+function getClients(region: string, base: string, secretArn: string) {
+  if (!cachedClients || cachedClients.region !== region || cachedClients.base !== base) {
+    const bedrock = new BedrockRuntimeClient({ region, maxAttempts: 1 });
+    const secrets = new CachedSecretStore(new SecretsManagerClient({ region }));
+    const api = new TaskApiClient({ base, secret: () => secrets.getString(secretArn) });
+    cachedClients = { region, base, bedrock, secrets, api };
+  }
+  return cachedClients;
+}
+
 export async function handler(job: AutoReviewJob): Promise<Record<string, unknown>> {
   if (process.env.AUTO_REVIEW === "0") return { skipped: "AUTO_REVIEW=0" };
   for (const k of REQUIRED_ENV) if (!process.env[k]) throw new Error(`missing ${k}`);
   const region = process.env.AWS_REGION as string;
   const model = process.env.AUTO_REVIEW_MODEL || job.model;
-  const bedrock = new BedrockRuntimeClient({ region });
+  const { bedrock, api } = getClients(region, process.env.TASK_API_BASE as string, process.env.INTERNAL_HMAC_SECRET_ARN as string);
   const provider = new BedrockProvider({ converse: async (input) => (await bedrock.send(new ConverseCommand(input))) as ConverseOutput }, model);
-  const secrets = new CachedSecretStore(new SecretsManagerClient({ region }));
-  const api = new TaskApiClient({ base: process.env.TASK_API_BASE as string, secret: () => secrets.getString(process.env.INTERNAL_HMAC_SECRET_ARN as string) });
   return handle(job, {
     provider, price: PRICES[`bedrock:${model}`],
-    fetchText: async (url) => {
-      const r = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-      if (r.status === 404) return null;
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return r.text();
-    },
+    fetchText: fetchCappedText,
     report: async (ev) => {
       await api.postEvent(ev, autoReviewDeliveryKey(job));
     },

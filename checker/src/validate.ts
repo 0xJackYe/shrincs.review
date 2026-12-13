@@ -58,10 +58,22 @@ export function validateContent(repo: RepoContent, policy: Policy, opts: { imple
     }
   }
   // Non-finding reviews/decisions must not sit at the top level for findings (§3 REV-, DEC-).
+  // Authoritative DEC-* decisions may only be authored by roster maintainers (REQ-701 / governance).
+  const maintainerIds = new Set(repo.governance.maintainers.map((m) => m.id));
+  const checkDecisionAuthor = (d: RecordFile<{ authors?: unknown }>) => {
+    const authors = Array.isArray(d.data.authors) ? d.data.authors : [];
+    if (authors.length === 0 || !authors.every((a) => typeof a === "number" && maintainerIds.has(a))) {
+      issues.push(err(d.path, "decision.maintainer-author", "decision records must be authored only by maintainers in governance/maintainers.yaml"));
+    }
+  };
   for (const d of repo.decisions) {
     if (typeof d.data.subject === "string" && d.data.subject.startsWith("FND-")) {
       issues.push(err(d.path, "decision.subject-dir", "finding decisions live in findings/<FND-id>/decisions/"));
     }
+    checkDecisionAuthor(d);
+  }
+  for (const b of repo.findings) {
+    for (const d of b.decisions) checkDecisionAuthor(d);
   }
   // OQ-15 (§3.4.2): high/critical claims by a T1 finder need operator_reviewed: yes. Tiers come from
   // governance eligibility exceptions here (default T1); the gate re-checks with live API tiers.

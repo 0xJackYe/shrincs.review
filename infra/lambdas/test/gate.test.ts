@@ -25,6 +25,7 @@ describe("shrincs-gate", () => {
     const pr = { ...base().pr, branch: "orchestrator/sched/1", title: "orchestrator sched: proposal" };
     for (const event of ["pull_request", "merge_group"] as const) {
       const proposal = base({ event, pr, sameRepository: true, orchestratorBotUserId: "42", lease: { status: "none" },
+        files: [{ path: "tasks/proposals/orchestrator-sched-1.md", status: "added", bytes: 500 }], contents: {},
         approvals: [{ user_id: 43, involved: false, maintainer: true, tier: "T3" }] });
       expect(evaluateGate(proposal, policy).reasons).toEqual(["ok"]);
       expect(evaluateGate({ ...proposal, approvals: [] }, policy).reasons).toContain("approval-required");
@@ -190,6 +191,21 @@ describe("shrincs-gate", () => {
     expect(two.reasons).not.toContain("approval-required");
     const self = evaluateGate({ ...p, approvals: [{ user_id: 42, tier: "T3", maintainer: true, involved: false }] }, policy);
     expect(self.reasons).toContain("approval-required");
+  });
+  it("marks a lease-free PR whose author could not be checked, and clears the mark once the author can be", () => {
+    const p = base({
+      pr: { ...base().pr, branch: "p/new-task", title: "proposal: add a task" },
+      commits: [{ sha: "c".repeat(40), message: "proposal: add a task\n\nAgent: x/y\nTask: none\nSigned-off-by: A <a@b>\n" }],
+      files: [{ path: "tasks/TASK-000200.md", status: "added", bytes: 500 }],
+      contents: {}, lease: { status: "none" },
+    });
+    const unverified = evaluateGate({ ...p, author: { ...p.author, unverified: true } }, policy);
+    expect(unverified.reasons).toContain("lease-unverified");
+    expect(unverified.labels.add).toContain("hygiene:lease-unverified");
+    expect(unverified.close).toBeNull();
+    const verified = evaluateGate(p, policy);
+    expect(verified.reasons).not.toContain("lease-unverified");
+    expect(verified.labels.remove).toContain("hygiene:lease-unverified");
   });
   describe("approvals on tasks/, leads/ and baseline/ by launch switch (owner decision 2026-12-12)", () => {
     const on = structuredClone(policy);

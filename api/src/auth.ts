@@ -111,6 +111,7 @@ export function checkOriginAndCsrf(ctx: Ctx, auth: Auth, origin: string | undefi
  */
 const tokenReplay = new Map<string, { at: number; body: unknown; replays: number }>();
 export const REPLAY_MS = 60_000;
+const MAX_REPLAY = 5_000;
 /** Rotated-out refresh hashes are remembered this long (≥ REFRESH_TTL) for reuse detection. */
 export const RETIRED_KEEP_MS = REFRESH_TTL + DAY;
 
@@ -125,8 +126,13 @@ function replayGet(key: string, now: number): { body: unknown; replays: number }
 }
 
 function replaySet(key: string, now: number, body: unknown): void {
-  for (const [k, v] of tokenReplay) if (now - v.at > REPLAY_MS) tokenReplay.delete(k);
+  if (tokenReplay.has(key)) tokenReplay.delete(key);
   tokenReplay.set(key, { at: now, body, replays: 0 });
+  // Map preserves insertion order; expire oldest entries in O(1) amortized instead of O(N) scan.
+  for (const [k, v] of tokenReplay) {
+    if (now - v.at <= REPLAY_MS && tokenReplay.size <= MAX_REPLAY) break;
+    tokenReplay.delete(k);
+  }
 }
 
 export async function deviceStart(ctx: Ctx, requestId: string): Promise<Record<string, unknown>> {
@@ -146,19 +152,23 @@ export async function devicePoll(ctx: Ctx, pollToken: string, requestId: string)
   const pollHash = sha256(pollToken);
   const replay = replayGet(`poll:${pollHash}`, ctx.now().getTime());
   if (replay) {
-    // Replay only while the tokens it hands back are still the session's current ones. After a refresh the old
-    // refresh token is retired, and handing it out again would make the client's next refresh revoke the session.
+    // Replay at most once, and only while the tokens it hands back are still the session's current ones.
     const b = replay.body as { session_id?: string; access_token?: string; refresh_token?: string };
     const s = b.session_id ? get<SessionRow>(ctx.db, "SELECT * FROM sessions WHERE id = ?", b.session_id) : undefined;
-    if (s && !s.revoked_at && b.refresh_token && b.access_token && s.refresh_hash === sha256(b.refresh_token) && s.access_hash === sha256(b.access_token)) {
+    if (replay.replays === 0 && s && !s.revoked_at && b.refresh_token && b.access_token && s.refresh_hash === sha256(b.refresh_token) && s.access_hash === sha256(b.access_token)) {
+      replay.replays++;
       return { status: 200, body: replay.body as Record<string, unknown> };
     }
+    tokenReplay.delete(`poll:${pollHash}`);
     throw new ApiError("invalid-input", "poll-token-already-exchanged");
   }
   const flow = get<{ device_code: string; interval: number; expires_at: string; done: number }>(ctx.db, "SELECT * FROM device_flows WHERE poll_hash = ?", pollHash);
   if (!flow) throw new ApiError("invalid-input", "unknown-poll-token");
   if (flow.done) throw new ApiError("invalid-input", "poll-token-already-exchanged");
-  if (flow.expires_at <= iso(ctx.now())) return { status: 200, body: { status: "expired" } };
+  if (flow.expires_at <= iso(ctx.now())) {
+    run(ctx.db, "UPDATE device_flows SET done = 1, device_code = '' WHERE poll_hash = ?", pollHash);
+    return { status: 200, body: { status: "expired" } };
+  }
   const r = await ctx.github.pollDeviceFlow(flow.device_code);
   if (r.status === "pending") return { status: 200, body: { status: "pending", interval: flow.interval } };
   if (r.status === "slow_down") {
@@ -166,7 +176,7 @@ export async function devicePoll(ctx: Ctx, pollToken: string, requestId: string)
     return { status: 200, body: { status: "pending", interval: r.interval } };
   }
   if (r.status === "denied" || r.status === "expired") {
-    run(ctx.db, "UPDATE device_flows SET done = 1 WHERE poll_hash = ?", pollHash);
+    run(ctx.db, "UPDATE device_flows SET done = 1, device_code = '' WHERE poll_hash = ?", pollHash);
     return { status: 200, body: { status: r.status } };
   }
   const body = await signIn(ctx, r.token, "device", requestId, pollHash);
@@ -182,6 +192,8 @@ export async function signIn(ctx: Ctx, githubToken: string, channel: Channel, re
   return tx(ctx.db, () => {
     if (pollHash) run(ctx.db, "UPDATE device_flows SET done = 1, device_code = '' WHERE poll_hash = ?", pollHash);
     const { created } = upsertFromViewer(ctx, viewer);
+    const existingPerson = get<{ suspended_reason: string | null }>(ctx.db, "SELECT suspended_reason FROM people WHERE id = ?", viewer.databaseId);
+    if (existingPerson?.suspended_reason) throw new ApiError("unauthenticated", "account-suspended");
     const t = refreshTier(ctx, viewer.databaseId, bar.inputs, requestId);
     const role: Role = channel === "browser" && isMaintainer(ctx, viewer.databaseId) ? "maintainer" : "contributor";
     const tokens = createSession(ctx, viewer.databaseId, role, channel);
@@ -224,6 +236,13 @@ export function refreshSession(ctx: Ctx, refreshToken: string, requestId: string
     if (!replayed) throw new ApiError("unauthenticated", "refresh-token-invalid");
     return replayed as unknown as Record<string, unknown>;
   }
+  // Fast read-only pre-check so invalid/garbage refresh tokens never acquire a SQLite BEGIN IMMEDIATE write lock.
+  const preCurrent = get<{ id: string }>(ctx.db, "SELECT id FROM sessions WHERE refresh_hash = ?", h);
+  if (!preCurrent) {
+    const preRetired = get<{ session: string }>(ctx.db, "SELECT session FROM refresh_retired WHERE hash = ?", h);
+    const prePrev = preRetired ? null : get<{ id: string }>(ctx.db, "SELECT id FROM sessions WHERE prev_refresh_hash = ?", h);
+    if (!preRetired && !prePrev) throw new ApiError("unauthenticated", "refresh-token-invalid");
+  }
   const res = tx(ctx.db, (): Record<string, unknown> | null => {
     const s = get<SessionRow>(ctx.db, "SELECT * FROM sessions WHERE refresh_hash = ?", h);
     if (!s) {
@@ -235,6 +254,9 @@ export function refreshSession(ctx: Ctx, refreshToken: string, requestId: string
       return null;
     }
     if (s.revoked_at || !s.refresh_expires || s.refresh_expires <= iso(now)) throw new ApiError("unauthenticated", "refresh-token-expired");
+    const personRow = get<{ suspended_reason: string | null }>(ctx.db, "SELECT suspended_reason FROM people WHERE id = ?", s.person);
+    // `suspend` revokes the person's sessions itself (ops.ts); this refuses a session that predates that rule.
+    if (personRow?.suspended_reason) throw new ApiError("unauthenticated", "account-suspended");
     const access = `shr_at_${randomToken()}`;
     const refresh = `shr_rt_${randomToken()}`;
     const accessExp = iso(addMs(now, ACCESS_TTL));

@@ -28,10 +28,10 @@ export function checkPinCitations(repo: RepoContent, index: RepoIndex): Issue[] 
       }
       const paths = pin.paths && typeof pin.paths === "object" ? pin.paths : {};
       if (typeof ref.path === "string" && Object.keys(paths).length > 0) {
-        const exact = paths[ref.path];
+        const exact = Object.hasOwn(paths, ref.path) ? paths[ref.path] : undefined;
         // Directory entries (`dir/`, value `unverified`) cover every path below them.
         const dir = Object.keys(paths).find((k) => k.endsWith("/") && ref.path.startsWith(k));
-        const recorded = exact ?? (dir ? paths[dir] : undefined);
+        const recorded = exact ?? (dir && Object.hasOwn(paths, dir) ? paths[dir] : undefined);
         if (recorded === undefined) {
           issues.push(err(n.path, "pin.path-unknown", `${where}: path ${ref.path} is not listed in ${ref.pin}`));
         } else if (recorded === "unverified") {

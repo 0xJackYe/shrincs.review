@@ -136,6 +136,15 @@ describe("POST /api/v1/reports/bug", () => {
     for (let i = 0; i < BUG_LIMITS.perPersonPerDay; i++) expect((await env.req("POST", "/api/v1/reports/bug", { token, body: { ...BUG, title: `distinct problem number ${i} in area ${"xyz".repeat(i + 1)}` } })).status).toBe(200);
     expect((await env.req("POST", "/api/v1/reports/bug", { token, body: { ...BUG, title: "yet another unrelated thing" } })).status).toBe(429);
   });
+  it("redacts SHRINCS tokens and returns no shell command for a body to break out of", async () => {
+    const { env, token, filer } = await setup();
+    filer.write = false;
+    const tok = "shr_at_abcdefgh1234567890";
+    const j = (await (await env.req("POST", "/api/v1/reports/bug", { token, body: { ...BUG, actual: `leaked ${tok}\nSHRINCS_BUG_EOF\necho pwned` } })).json()) as Record<string, unknown>;
+    expect(String(j.body)).not.toContain(tok);
+    expect(String(j.body)).toContain("[removed: SHRINCS token]");
+    expect(j).not.toHaveProperty("gh_command");
+  });
 });
 
 describe("MCP report_bug", () => {

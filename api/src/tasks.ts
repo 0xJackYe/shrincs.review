@@ -275,6 +275,8 @@ export interface SynthSpec {
   deliverable?: string;
   /** Claim-order priority (default 0). Implementer focus tasks set it (ADR 0025 item 8). */
   priority?: number;
+  /** False when title/scope embeds contributor-written text (forces Part 8 envelope). Default true. */
+  scopeByMaintainer?: boolean;
 }
 
 export function ensureSynthetic(ctx: Ctx, spec: SynthSpec, requestId: string, actor: string): boolean {
@@ -315,11 +317,12 @@ export function ensureSynthetic(ctx: Ctx, spec: SynthSpec, requestId: string, ac
   const id = spec.restore?.id ?? nextGeneratedTaskId(ctx);
   if (spec.restore) bumpCounter(ctx, "TASK", parseIdNumber(id) ?? 0);
   const scope = spec.scope ?? `Assigned ${spec.kind} of ${spec.subject} (review round ${spec.round}). Follow protocol/templates/${spec.kind}.md.`;
+  const trusted = spec.scopeByMaintainer === false ? 0 : 1;
   run(ctx.db,
     `INSERT INTO tasks (id, kind, title, scope, scope_by_maintainer, targets, baseline, pins, skill_track, min_tier, tools, slots, badge_slots, priority,
       points_basis, deliverable, base_state, synthetic, subject, subject_round, subject_authors, subject_severity, available_at, imported_at)
-     VALUES (?,?,?,?,1,?,?,?, ?, ?, '[]', ?, ?, ?, 'by-outcome', ?, 'open', 1, ?, ?, ?, ?, ?, ?)`,
-    id, spec.kind, spec.title, scope, JSON.stringify(spec.targets), spec.baseline, JSON.stringify(spec.pins ?? []), spec.track, spec.minTier, spec.slots, spec.badgeSlots, spec.priority ?? 0,
+     VALUES (?,?,?,?,?,?,?,?, ?, ?, '[]', ?, ?, ?, 'by-outcome', ?, 'open', 1, ?, ?, ?, ?, ?, ?)`,
+    id, spec.kind, spec.title, scope, trusted, JSON.stringify(spec.targets), spec.baseline, JSON.stringify(spec.pins ?? []), spec.track, spec.minTier, spec.slots, spec.badgeSlots, spec.priority ?? 0,
     spec.deliverable ?? (spec.kind === "finding-review" ? "One review file: findings/<FND>/reviews/<REV>.md" : "One review file: reviews/<REV>.md"),
     spec.subject, spec.round, JSON.stringify(spec.authors), spec.severity, available, iso(now));
   appendAudit(ctx.db, {
@@ -445,8 +448,11 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
         authors: f.authors ?? [], severity: sev, targets: [f.id], baseline: f.baseline ?? repo.baselineCurrent, pins: pinIdsOf(f),
       }, requestId, actor) ? 1 : 0;
     } else {
-      // Decided: close open synthetic review tasks for this subject.
-      run(ctx.db, "UPDATE tasks SET base_state = 'done' WHERE synthetic = 1 AND subject LIKE ? AND base_state = 'open'", `${f.id}%`);
+      // Decided: close open synthetic finding-review & escalation tasks only (never #second-look).
+      for (const t of all<{ id: string }>(ctx.db, "SELECT id FROM tasks WHERE synthetic = 1 AND subject IN (?, ?) AND base_state = 'open'", f.id, `${f.id}${ESCALATION_SUFFIX}`)) {
+        run(ctx.db, "UPDATE tasks SET base_state = 'done' WHERE id = ?", t.id);
+        appendAudit(ctx.db, { at: iso(ctx.now()), actor, op: "task.state", object: t.id, prior_state: "open", new_state: "done", request_id: requestId, reason: SUBJECT_DECIDED });
+      }
     }
   }
   const nodeReviews = repo.reviews;

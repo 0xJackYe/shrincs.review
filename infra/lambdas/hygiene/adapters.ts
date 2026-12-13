@@ -380,6 +380,13 @@ export function coAuthorIds(commits: CommitInput[], people: Map<number, Snapshot
   return [...out].slice(0, 50);
 }
 
+export class PersonNotFoundError extends Error {
+  constructor(id: number) {
+    super(`person ${id} not in snapshot`);
+    this.name = "PersonNotFoundError";
+  }
+}
+
 export function makeTaskApiPort(api: TaskApiClient, gh: GitHubClient, people: PeopleCache, trusted: TrustedConfig, event: NormalizedEvent): TaskApiPort {
   const maintainers = new Set(trusted.governance.maintainers.map((m) => m.id));
   return {
@@ -393,14 +400,19 @@ export function makeTaskApiPort(api: TaskApiClient, gh: GitHubClient, people: Pe
     },
     async person(id) {
       const p = (await people.get(api)).get(id);
-      if (!p) throw new Error("person not in snapshot"); // handler falls back to "unknown → T1, mark not close"
+      if (!p) throw new PersonNotFoundError(id);
       // The open-PR cap applies only at admission. Queue reconciliation must not depend on Search.
       // After a closed PR (the re-run for the author's waiting PRs) the count is read from the issues listing:
       // the search index may still count the PR that closed a moment ago, and the waiting PR would fail again.
       const open_prs = event.merge_group || event.workflow_run?.event === "merge_group" ? 0
         : event.kind === "pull_request.closed" && LOGIN.test(p.login) ? (await gh.listOpenPrNumbers(p.login)).length
-        : await gh.searchIssuesCount(`repo:${gh.repo} is:pr is:open author:${p.login}`);
-      const open_prs_limit = p.throughput?.limits.open_prs;
+        : await gh.searchIssuesCount(`repo:${gh.repo} is:pr is:open author:${p.login}`).catch(async () => {
+          if (LOGIN.test(p.login)) return (await gh.listOpenPrNumbers(p.login)).length;
+          throw new Error("open-pr count unavailable");
+        });
+      const tp = p.throughput;
+      const tpActive = tp && (!tp.expires || Date.parse(tp.expires) > Date.now());
+      const open_prs_limit = tpActive ? tp.limits.open_prs : undefined;
       return typeof open_prs_limit === "number" ? { tier: p.tier, open_prs, open_prs_limit } : { tier: p.tier, open_prs };
     },
     async approvers(pr, ids, subject) {
