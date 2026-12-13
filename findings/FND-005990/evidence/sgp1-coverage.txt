@@ -1,0 +1,62 @@
+FND-005990 — static evidence for the SGP1 entry-check coverage gap
+Pinned tree: SimsGautam/camus-shrincs-kit @ dd96cef5daa95d13ab43d02e9665b8ed5e986f7d
+All commands were run on that tree; no repository code was executed.
+
+1. Documented test command and test count
+   README.md:160
+     python3 -m unittest tools/shrincs/test_pack_bundle.py tools/shrincs/test_unpack_bundle.py
+   $ grep -c "def test_" tools/shrincs/test_pack_bundle.py tools/shrincs/test_unpack_bundle.py
+     tools/shrincs/test_pack_bundle.py:2
+     tools/shrincs/test_unpack_bundle.py:6
+   => 8 test methods total.
+
+2. The only hostile input to decode_sgp1
+   tools/shrincs/test_unpack_bundle.py:74-76
+     def test_rejects_truncated_sgp1(self):
+         with self.assertRaises(unpack.UnpackError):
+             unpack.decode_sgp1(b'SGP1\x00\x01\x01\x00')
+   $ grep -n "decode_sgp1" tools/shrincs/test_unpack_bundle.py
+     76:            unpack.decode_sgp1(b'SGP1\x00\x01\x01\x00')
+   test_pack_bundle.py uses its own local decoder and imports pack_bundle only:
+   $ grep -n "decode_sgp1\|spec_from_file_location" tools/shrincs/test_pack_bundle.py
+     16:spec = importlib.util.spec_from_file_location('pack_bundle', HERE / 'pack_bundle.py')
+     21:def decode_sgp1(payload: bytes) -> dict[str, bytes]:
+   $ grep -rn "malformed SGP1 entry" .
+     tools/shrincs/unpack_bundle.py:42:                raise UnpackError('malformed SGP1 entry')
+   (no test asserts that message; both negative tests assert only UnpackError)
+
+3. The 8-byte literal never reaches line 41
+   $ python3 - <<'EOF'
+   import struct
+   p = b'SGP1\x00\x01\x01\x00'
+   print(len(p), repr(p[6:10]))
+   try:
+       print(struct.unpack('>BHB', p[6:10]))
+   except Exception as e:
+       print(type(e).__name__, e)
+   EOF
+   8 b'\x01\x00'
+   error unpack requires a buffer of 4 bytes
+   => line 39 raises; lines 41 and 45 are not evaluated; lines 61-62 raise UnpackError.
+
+4. Mutation consequences (control flow from the pinned source)
+   * delete line 41:
+       - kind = 2 falls to the else at lines 59-60 and is appended as a directory;
+       - parent past nodes[] -> IndexError at line 47 (nodes[parent]);
+       - parent that is a file -> TypeError on None + tuple at line 47;
+       - n == 0 -> empty path component accepted.
+     main() catches only (UnpackError, OSError, JSONDecodeError,
+     UnicodeDecodeError) at line 125, so IndexError/TypeError escape.
+   * delete line 45:
+       - name '../../../x.lean' -> parts = ('Candidate', 'Slot', '../../../x.lean');
+       - rel = 'Candidate/Slot/../../../x.lean';
+       - line 93 accepts: startswith('Candidate/Slot/') and endswith('.lean');
+       - lines 111-113 write it relative to --out, outside the output tree.
+     The digest check at lines 101-104 compares against values carried by the
+     same bundle, so it does not stop a hostile archive.
+
+5. Every other test input
+   The remaining 6 unpack tests and 2 pack tests use the committed seed
+   archives. Their entries are kind 0/1 with in-range parents and ordinary
+   names, so line 41 evaluates false and line 45 evaluates false on all of
+   them. Deleting either changes no tested result.
