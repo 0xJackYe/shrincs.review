@@ -1,0 +1,41 @@
+Mutation runs at PIN-R1-net-wallet (shrincsnet/bdk-dev 88a2202a), with
+crates/shrincs/tests/sum_check_isolation.rs (this directory) added.
+
+Build: nixpkgs Rust 1.98.1, inside podman --network none. Commands:
+  cargo test --offline --release --no-fail-fast -p bdk_shrincs
+  cargo test --offline --release --no-fail-fast -p bdk_wallet --lib \
+    --test shrincs --test p2mr --test p2mr_vectors \
+    --test shrincs_regtest --test p2mr_regtest
+The copy of sum_check_isolation.rs that ran also wrote each forged
+vector to a file (the source of vectors.txt); that line is dropped here.
+Crates fetched beforehand on the host;
+miniscript resolves to the pinned rust-miniscript-dev 5365f5e1.
+
+Variants (mutations.diff):
+  orig  unmodified
+  M1    wots_c_map_digest: the sum test (wots.rs L140) replaced by `true`;
+        signer and verifier both lose it
+  M2    wots_c_pubkey_from_sig only: indexes computed without the sum test;
+        the signer still grinds to sum 240
+
+Package bdk_shrincs (crates/shrincs)          orig   M1     M2
+  tests/properties.rs (6 tests)               pass   pass   pass
+  tests/upstream_vectors.rs keygen fingerprint pass  pass   pass
+  tests/upstream_vectors.rs signatures
+    fingerprint (L113)                        pass   FAIL   pass
+  README doctest                              pass   pass   pass
+  NEW sum_check_isolation (5 vectors)         pass   FAIL   FAIL
+                                                     (5/5 accepted in M1 and M2)
+
+Package bdk_wallet
+  lib unit tests (148)                        pass   pass   pass
+  tests/p2mr.rs (11)                          pass   pass   pass
+  tests/p2mr_vectors.rs (1), L238 re-sign     pass   FAIL   pass
+  tests/shrincs.rs (10)                       pass   pass   pass
+  tests/p2mr_regtest.rs, shrincs_regtest.rs   ignored (need a regtest node)
+
+M1 is caught only because the signer then stops grinding at counter 0, so
+re-signed signatures stop matching the committed fingerprint and the node's
+vectors. M2 passes every existing test. The new test's five forged-counter
+signatures are byte-identical across the orig and M2 runs; orig rejects
+them all, M2 accepts them all.

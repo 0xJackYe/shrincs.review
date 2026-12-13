@@ -1,0 +1,31 @@
+# M1: wots_c_map_digest without the sum test (signer and verifier). Apply alone.
+--- a/crates/shrincs/src/wots.rs
++++ b/crates/shrincs/src/wots.rs
+@@ -137,7 +137,7 @@
+     );
+     let mut indexes = [0u32; WOTS_C_CHAIN_COUNT];
+     base_2b(&hashed, CHAIN_BITS, &mut indexes);
+-    if indexes.iter().sum::<u32>() == WOTS_C_CONSTANT_SUM {
++    if true {
+         Some(indexes)
+     } else {
+         None
+
+# M2: wots_c_pubkey_from_sig without the sum test (verifier only). Apply alone.
+--- a/crates/shrincs/src/wots.rs
++++ b/crates/shrincs/src/wots.rs
+@@ -227,7 +227,13 @@
+ ) -> Option<Node> {
+     debug_assert_eq!(signature.len(), WOTS_C_SIGNATURE_SIZE);
+     let counter = u16::from_be_bytes([signature[0], signature[1]]);
+-    let indexes = wots_c_map_digest(h, message_digest, node_height, node_index, counter)?;
++    let hashed = h.h_grind(
++        &Adrs::wots_c_grind(node_height, node_index),
++        message_digest,
++        counter,
++    );
++    let mut indexes = [0u32; WOTS_C_CHAIN_COUNT];
++    base_2b(&hashed, CHAIN_BITS, &mut indexes);
+     let mut tips = [0u8; WOTS_C_CHAINS_SIZE];
+     for (i, index) in indexes.iter().enumerate() {
+         let mut node = [0u8; N];
