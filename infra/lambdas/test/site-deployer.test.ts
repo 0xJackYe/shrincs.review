@@ -986,3 +986,26 @@ describe("main handler with lib fakes", () => {
     expect(lines[0]).toMatchObject({ level: "warn", delivery: "d-9" });
   });
 });
+
+describe("unpack caps and Lambda memory", () => {
+  const MiB = 1024 * 1024;
+  it("leave at least four times the room the site needed on 2026-12-13, when the old caps refused every deploy", () => {
+    // Measured from that day's site.tgz: 69 MB compressed, 505 MiB of files, 20,963 files, largest file 107 MiB.
+    expect(DEFAULT_LIMITS.maxCompressedBytes).toBeGreaterThanOrEqual(4 * 69 * MiB);
+    expect(DEFAULT_LIMITS.maxTotalBytes).toBeGreaterThanOrEqual(4 * 505 * MiB);
+    expect(DEFAULT_LIMITS.maxFiles).toBeGreaterThanOrEqual(4 * 20_963);
+    expect(DEFAULT_LIMITS.maxFileBytes).toBeGreaterThanOrEqual(4 * 107 * MiB);
+  });
+
+  it("stay within what gunzip accepts as an output cap (2^32 bytes, including the 1 MiB of slack)", () => {
+    expect(DEFAULT_LIMITS.maxTotalBytes + MiB).toBeLessThanOrEqual(2 ** 32);
+  });
+
+  it("fit in the deployer's memory: the compressed archive and the whole tar together, with half again to spare", () => {
+    const tf = readFileSync(new URL("../../modules/web-host/main.tf", import.meta.url), "utf8");
+    const block = tf.slice(tf.indexOf('resource "aws_lambda_function" "deployer"'));
+    const mem = Number(/memory_size\s*=\s*(\d+)/.exec(block)?.[1]);
+    expect(mem).toBeGreaterThan(0);
+    expect(mem * MiB).toBeGreaterThanOrEqual(1.5 * (DEFAULT_LIMITS.maxCompressedBytes + DEFAULT_LIMITS.maxTotalBytes + MiB));
+  });
+});

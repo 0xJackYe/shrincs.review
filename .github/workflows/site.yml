@@ -51,6 +51,9 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+    env:
+      # Room to grow: the runner has 16 GB and Node's default heap is about 4 GB; the site passed 500 MiB on 2026-12-13.
+      NODE_OPTIONS: --max-old-space-size=12288
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

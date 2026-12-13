@@ -121,11 +121,15 @@ locals {
     # hygiene has 180 s: an evaluation reads and validates the whole tree, which grew from 419 to 1,319 tasks on
     # 2026-12-13. From 04:00 to 04:30 UTC the median evaluation ended at the 60 s timeout (about 550 timeouts),
     # each one a gate that was never posted. hygiene/queue-attempt.ts holds its reservation longer than this.
-    "webhook-ingest" = { memory = 256, timeout = 30, reserved = var.webhook_reserved_concurrency }
-    hygiene          = { memory = 2048, timeout = 180, reserved = -1 }
-    "merge-queue"    = { memory = 256, timeout = 120, reserved = var.merge_queue_reserved_concurrency }
-    reconciler       = { memory = 256, timeout = 120, reserved = 1 }
-    sweeper          = { memory = 256, timeout = 300, reserved = 1 }
+    # Raised 2026-12-13 (owner: "expand all memory and overhead so our deployments don't choke"): in the previous
+    # 24 h hygiene peaked at 2048/2048 MB and 158/180 s, merge-queue reached its 120 s timeout, webhook-ingest
+    # 26/30 s and sweeper 241/256 MB. Hygiene is the costly one (about 930,000 billed seconds a day), so it gets
+    # 3 GB rather than more.
+    "webhook-ingest" = { memory = 512, timeout = 60, reserved = var.webhook_reserved_concurrency }
+    hygiene          = { memory = 3072, timeout = 300, reserved = -1 }
+    "merge-queue"    = { memory = 512, timeout = 300, reserved = var.merge_queue_reserved_concurrency }
+    reconciler       = { memory = 512, timeout = 300, reserved = 1 }
+    sweeper          = { memory = 1024, timeout = 600, reserved = 1 }
   }
 }
 

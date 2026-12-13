@@ -14,11 +14,15 @@ export interface UntarLimits {
   maxPathLength: number;
 }
 
+// Sized for growth: on 2026-12-13 the site reached 69 MB compressed, 505 MiB unpacked, 20,963 files and one
+// 107 MiB data export, past the first caps (100 MiB, 512 MiB, 64 MiB per file, 20,000 files), and every deploy
+// was refused. The Lambda's memory (infra/modules/web-host, deployer memory_size) must hold the compressed
+// archive plus the whole tar with room to spare; site-deployer.test.ts checks the two stay in step.
 export const DEFAULT_LIMITS: UntarLimits = {
-  maxCompressedBytes: 100 * 1024 * 1024,
-  maxTotalBytes: 512 * 1024 * 1024,
-  maxFileBytes: 64 * 1024 * 1024,
-  maxFiles: 20_000,
+  maxCompressedBytes: 1024 * 1024 * 1024,
+  maxTotalBytes: 3072 * 1024 * 1024, // gunzip's maxOutputLength (this + 1 MiB) may not exceed 2^32 bytes
+  maxFileBytes: 1024 * 1024 * 1024,
+  maxFiles: 250_000,
   maxPathLength: 512,
 };
 
