@@ -494,6 +494,19 @@ describe("ci.yml: record PR routing", () => {
       expect(route({ base: earlier, head: mixed })).toBe("graph=false\nrecords=true\n");
       expect(route({ base, head: mixed })).toBe("");
       expect(route({ base: head, head: mixed }), "unrelated base").toBe("");
+      // Evidence beside a finding is a record addition in a merge group only; a PR that adds it runs the full suite.
+      const evidence = ["findings/FND-000123/finding.md", "findings/FND-000123/evidence/check.py", "findings/FND-000123/evidence/out/run-1.txt"];
+      expect(classify(evidence), "evidence in a PR").toBe("");
+      const withEvidence = git("rev-parse", "HEAD");
+      expect(route({ base, head: withEvidence }), "evidence in a merge group").toBe("graph=false\nrecords=true\n");
+      for (const [path, mode] of [
+        ["findings/FND-000123/evidence/run.sh", "100755"], ["findings/FND-000123/evidence/link", "120000"],
+        ["findings/FND-000123/evidence/a b.txt", "100644"], ["findings/FND-000123/evidence/x.txt\n", "100644"],
+        ["findings/FND-000123/notes.md", "100644"], ["findings/evidence/x.txt", "100644"], ["findings/FND-12/evidence/x.txt", "100644"],
+      ] as const) {
+        classify([path], mode);
+        expect(route({ base, head: git("rev-parse", "HEAD") }), JSON.stringify(path)).toBe("");
+      }
       expect(classify([])).toBe("");
       expect(classify([existing], "100644", false, empty), "edit").toBe("");
       expect(classify([], "100644", true), "deletion").toBe("");

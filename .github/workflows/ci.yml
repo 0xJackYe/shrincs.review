@@ -70,6 +70,11 @@ jobs:
             [[ $change =~ ^:000000\ 100644\ 0+\ [0-9a-f]+\ A$ ]] || exit 0
             if [[ $path =~ ^graph/code/COD-[a-z0-9-]+\.md$ ]]; then
               graph=true
+            elif [[ $GITHUB_EVENT_NAME == merge_group && $path =~ ^findings/FND-[0-9]{6,}/evidence/[A-Za-z0-9._/-]+$ ]]; then
+              # Evidence added beside a finding. Nothing in the suite or the site build reads its content (the site
+              # links to the path), and the PR ran the full suite. Without this, one such entry held the head of the
+              # queue for 4.5 minutes on 2026-12-13 while every other group took 47 s. PRs keep the full suite.
+              :
             elif [[ ! $path =~ ^(graveyard/GRV-[0-9]{6,}|reviews/REV-[0-9]{6,}|findings/coverage/COV-(LSE-)?[0-9]{6,}|findings/FND-[0-9]{6,}/finding|findings/FND-[0-9]{6,}/reviews/REV-[0-9]{6,})\.md$ ]]; then
               exit 0
             fi

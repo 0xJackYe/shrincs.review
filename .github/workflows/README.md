@@ -23,6 +23,10 @@ These PRs run full-tree `validate` with the same implementer context lookup as t
 also run the `graph seed` tests against the live records. All other PRs (including edits, renames, evidence files
 or an unavailable diff) and pushes run `check` and `infra`. Merge groups run `ci-merge-group` and `infra`.
 
+In a merge group the same test decides whether the group skips lint, typecheck, the full suite and the site build.
+There, and only there, regular non-executable files added under `findings/FND-<number>/evidence/` also count as
+record additions: the PR already ran the full suite, and nothing in the suite or the site build reads their content.
+
 Keep the `pull_request` trigger unfiltered: GitHub needs the skipped `ci-merge-group` result for queue admission.
 When changing `ci.yml`, follow [ADR 0036](../../docs/adr/0036-verified-merge-group-ci.md#rollback) and update
 the verifier's `workflowBlob` with `git hash-object .github/workflows/ci.yml`.
