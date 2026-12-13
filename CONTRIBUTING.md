@@ -68,6 +68,9 @@ Amend and force-push your fork branch rather than adding commits.
 | Proposal | `p/<short-slug>` | `proposal: <summary>` |
 | Maintainer / platform | `m/<short-slug>` | free, prefixed with the area |
 
+A proposal that adds task files numbers them from the highest `TASK-` ID in `tasks/` upward and stays at or below
+`TASK-900000`: IDs above that are for tasks the Task API generates (rule `task.id-range`).
+
 Graph curation is leased work: take a `graph-curation` lease (`POST /leases/next`) and submit on
 `t/<TASK-id>/<lease-number>` with `Task: <TASK-id>`. Protocol 0.3.3 section 6.3 also names "lease-free graph-curation
 by T2+" for `Task: none`, but no branch, title or form exists for it, and the gate has no lease-free graph route:

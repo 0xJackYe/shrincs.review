@@ -247,7 +247,7 @@ describe("implementers may not (each proved)", () => {
     await env.signIn(IMPL, `impl${IMPL}`);
     env.ctx.db.prepare("UPDATE people SET tier = 'T2' WHERE id = ?").run(IMPL);
     const p = personRow(env.ctx, IMPL)!;
-    const review = taskRow(env.ctx, "TASK-000004")!; // finding-review of FND-000001
+    const review = taskRow(env.ctx, "TASK-900001")!; // finding-review of FND-000001
     const cap = { tracks: ["crypto", "general"], tools: [], time_budget_minutes: 60, languages: [] };
     const { isConflicted } = await import("../src/people.ts");
     expect(isConflicted(env.ctx, p)).toBe(true);

@@ -48,7 +48,7 @@ describe("leasing", () => {
     const delay = new Date(fr?.available_at ?? 0).getTime() - env.clock.now().getTime();
     expect(delay).toBeGreaterThanOrEqual(2 * MIN);
     expect(delay).toBeLessThanOrEqual(15 * MIN);
-    expect(fr?.id).toBe("TASK-000004"); // counters seeded past repo IDs
+    expect(fr?.id).toBe("TASK-900001"); // generated tasks take IDs above GENERATED_TASK_ID_FLOOR
   });
 
   it("next task: ordering, envelope on all user text, pre-allocated FND, review kinds not claimable", async () => {
@@ -68,7 +68,7 @@ describe("leasing", () => {
     expect(isEnvelope(r2.task.scope)).toBe(true);
     expect(r2.task.scope.content).toContain(`<<<UNTRUSTED_${r2.boundary}>>>`);
     expect(r2.reserved_ids[0]).toMatch(/^FND-\d{6}$/);
-    const rev = await env.req("POST", "/api/v1/leases/claim", { token: t2, body: { agent: AGENT, task: "TASK-000004" } });
+    const rev = await env.req("POST", "/api/v1/leases/claim", { token: t2, body: { agent: AGENT, task: "TASK-900001" } });
     expect(await rev.json()).toMatchObject({ error: "not-eligible", reason: "review-tasks-are-assigned-only" });
   });
 
