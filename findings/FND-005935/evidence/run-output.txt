@@ -1,0 +1,17 @@
+SHRINCS/shrincs-bip at 4a01ad55578d83931ffa4b29f6a8931691725a12, `python3 -m unittest discover -s tests -t .` (the
+Makefile's test target: unit, integration and fuzz) in a container with no network. The change, described in change.txt,
+disables the public key length check of shrincs_verify (impl/shrincs.py lines 1920 to 1921).
+
+whole suite (56 tests):
+  unmodified                          Ran 56 tests in 166.5s  OK
+  public key length check removed     Ran 56 tests in 174.2s  OK
+
+with tests/unit/test_pubkey_length.py added, that file alone:
+  unmodified                          ok
+  public key length check removed     FAIL  AssertionError: True is not false : (0, 49)
+                                      (the stateful signature at counter 0 verifies under its key with one zero byte appended)
+
+Sweep of the eleven early-return guards of shrincs_verify and its helpers against the whole suite, for context:
+  killed 7; survived 4: public key length (claimed), stateful size range (lines 1940-1941, not
+  examined further), leaf index range (equivalent short of a hash break, GRV-002766), root is None (None never
+  equals sf_root).
