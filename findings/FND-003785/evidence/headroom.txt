@@ -1,0 +1,19 @@
+anchor 5a: weight 1447 WU, budget 13,970,000, varops 10,752,192 (matches results.json)
+anchor 5b: weight 6742 WU, budget 66,920,000, varops 55,791,913 (matches results.json)
+  1 x 5a, 1 output: weight   1,447 WU  budget      13,970,000  varops      10,752,192  left     3,217,808
+  2 x 5a, 1 output: weight   2,680 WU  budget      25,800,000  varops      21,521,944  left     4,278,056
+ 50 x 5a, 1 output: weight  61,864 WU  budget     593,640,000  varops     554,819,000  left    38,821,000
+100 x 5a, 1 output: weight 123,514 WU  budget   1,185,140,000  varops   1,144,684,400  left    40,455,600
+150 x 5a, 1 output: weight 185,164 WU  budget   1,776,640,000  varops   1,769,596,200  left     7,043,800
+156 x 5a, 1 output: weight 192,562 WU  budget   1,847,620,000  varops   1,846,618,800  left     1,001,200
+157 x 5a, 1 output: weight 193,795 WU  budget   1,859,450,000  varops   1,859,834,560  left      -384,560
+200 x 5a, 1 output: weight 246,814 WU  budget   2,368,140,000  varops   2,429,543,200  left   -61,403,200
+324 x 5a, 1 output: weight 399,714 WU  budget   3,835,140,000  varops   4,216,467,312  left  -381,327,312
+5a inputs only, 1 outputs: first overrun at 157 inputs, 193,795 WU
+5a inputs only, 2 outputs: first overrun at 158 inputs, 195,200 WU
+5a inputs only, 10 outputs: first overrun at 166 inputs, 206,440 WU
+5b inputs only, 1 output: first overrun at 1285 inputs, 8,388,702 WU (the 400,000 WU cap allows 61)
+one 5a input + 471 keypath inputs, 1 output: first overrun, 109,785 WU
+one 5a input + 513 p2wpkh inputs, 1 output: first overrun, 140,991 WU
+one 5b input + 1601 keypath inputs, 1 output: first overrun, 374,980 WU
+one 5b input + 1741 p2wpkh inputs, 1 output: first overrun, 480,302 WU
