@@ -12,6 +12,7 @@ import { checkCycles, checkLinks, checkRequiredLinks } from "./links.ts";
 import { loadRepo } from "./loader.ts";
 import type { RecordFile, RepoContent } from "./model.ts";
 import { checkBaselineCurrent, checkPinCitations } from "./pins.ts";
+import { GENERATED_TASK_ID_FLOOR } from "./ids.ts";
 import { loadPolicy, type Policy } from "./policy.ts";
 import { nodeKindOf, validateRecord, type RecordKind } from "./schema.ts";
 
@@ -48,6 +49,12 @@ export function validateContent(repo: RepoContent, policy: Policy, opts: { imple
     issues.push(...validateRecord(kind, rec));
     issues.push(...lintContent(rec.body, rec.path, policy.contentLint));
     issues.push(...lintQuotes(rec.body, rec.path, pins, quotes));
+  }
+  for (const t of repo.tasks) {
+    const n = /^TASK-(\d+)$/.exec(String(t.data.id ?? ""));
+    if (n && Number(n[1]) > GENERATED_TASK_ID_FLOOR) {
+      issues.push(err(t.path, "task.id-range", `task IDs above TASK-${GENERATED_TASK_ID_FLOOR} are reserved for tasks the Task API generates`));
+    }
   }
   // Non-finding reviews/decisions must not sit at the top level for findings (§3 REV-, DEC-).
   for (const d of repo.decisions) {

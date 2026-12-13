@@ -28,17 +28,32 @@ export interface ContentFetcher {
   commit(sha: string): Promise<CommitInfo>;
   /** A gzip tarball of the repo at `sha` (GitHub's: one top directory `<owner>-<repo>-<short sha>/`). */
   tarball(sha: string): Promise<Uint8Array>;
+  /** True when `sha` is already contained in `head` (the same commit or an ancestor of it). Optional. */
+  contains?(head: string, sha: string): Promise<boolean>;
 }
 
 /** GitHub REST, unauthenticated or with a read-only token; ETag on the main lookup so the timer costs no rate limit. */
 export class GitHubContentFetcher implements ContentFetcher {
   private etag: string | null = null;
-  constructor(private readonly repo: string, private readonly token: string | null = null, private readonly timeoutMs = 30_000) {}
-  private headers(extra: Record<string, string> = {}): Record<string, string> {
-    return { Accept: "application/vnd.github+json", "User-Agent": "shrincs-review-api", ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}), ...extra };
+  /**
+   * `token`: a fixed token, or a source of short-lived ones (the broker read credential). Without one the requests are
+   * anonymous, and GitHub allows 60 of those an hour per address: on 2026-12-13 a busy merge queue used them up and
+   * every sync failed with HTTP 403.
+   */
+  constructor(private readonly repo: string, private readonly token: string | (() => Promise<string>) | null = null, private readonly timeoutMs = 30_000) {}
+  private async headers(extra: Record<string, string> = {}): Promise<Record<string, string>> {
+    const token = typeof this.token === "function" ? await this.token() : this.token;
+    return { Accept: "application/vnd.github+json", "User-Agent": "shrincs-review-api", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...extra };
+  }
+  /** True when `sha` is already contained in `head` (`head` is the same commit or a descendant). */
+  async contains(head: string, sha: string): Promise<boolean> {
+    const res = await fetch(`https://api.github.com/repos/${this.repo}/compare/${sha}...${head}`, { headers: await this.headers(), signal: AbortSignal.timeout(this.timeoutMs) });
+    if (!res.ok) throw new Error(`compare/${sha}...${head}: HTTP ${res.status}`);
+    const j = (await res.json()) as { status?: string };
+    return j.status === "ahead" || j.status === "identical";
   }
   private async commitAt(ref: string, conditional: boolean): Promise<CommitInfo | null> {
-    const h = this.headers(conditional && this.etag ? { "If-None-Match": this.etag } : {});
+    const h = await this.headers(conditional && this.etag ? { "If-None-Match": this.etag } : {});
     const res = await fetch(`https://api.github.com/repos/${this.repo}/commits/${ref}`, { headers: h, signal: AbortSignal.timeout(this.timeoutMs) });
     if (res.status === 304) return null;
     if (!res.ok) throw new Error(`commits/${ref}: HTTP ${res.status}`);
@@ -55,7 +70,7 @@ export class GitHubContentFetcher implements ContentFetcher {
   }
   async tarball(sha: string): Promise<Uint8Array> {
     // api.github.com redirects to codeload.github.com (both on the egress allow list).
-    const res = await fetch(`https://api.github.com/repos/${this.repo}/tarball/${sha}`, { headers: this.headers(), redirect: "follow", signal: AbortSignal.timeout(4 * this.timeoutMs) });
+    const res = await fetch(`https://api.github.com/repos/${this.repo}/tarball/${sha}`, { headers: await this.headers(), redirect: "follow", signal: AbortSignal.timeout(4 * this.timeoutMs) });
     if (!res.ok) throw new Error(`tarball/${sha}: HTTP ${res.status}`);
     return new Uint8Array(await res.arrayBuffer());
   }
@@ -165,7 +180,15 @@ export class ContentSync {
       if (sha && target.sha !== sha) throw new Error(`commit lookup returned ${target.sha}, expected ${sha}`);
       if (target.sha === this.currentSha) return { status: "unchanged", sha: target.sha };
       if (this.currentDate && target.date && Date.parse(target.date) < Date.parse(this.currentDate)) {
-        return { status: "older", sha: target.sha, current: this.currentSha ?? "" };
+        // An earlier date alone does not make `target` old: merge-queue commits carry the date their group was built,
+        // and a release can be cut from a commit dated after main's head (2026-12-13: syncing stopped for both
+        // reasons). Skip only when the content in use already contains `target`. A fetcher that cannot tell keeps the
+        // date rule.
+        const behind = this.currentSha && this.opts.fetcher.contains ? await this.opts.fetcher.contains(this.currentSha, target.sha) : true;
+        if (behind) {
+          this.log(JSON.stringify({ msg: "content-sync.older", sha: target.sha, current: this.currentSha }));
+          return { status: "older", sha: target.sha, current: this.currentSha ?? "" };
+        }
       }
       const dir = await this.fetchVerified(target.sha);
       const result = this.importAndSwap(dir, target);

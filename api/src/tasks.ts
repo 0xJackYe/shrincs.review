@@ -2,7 +2,7 @@
 import { designationLookup, enqueueFromImport } from "./autoreview.ts";
 import { settleLedger } from "./settle.ts";
 import {
-  FOLLOW_UP_SUBJECT_PREFIX, autoTaskFollowUps, deriveFinding, deriveFollowUps, deriveNodeStatus, followUpPolicy, loadGovernance, loadRepo, type DeriveContext, type RepoContent, type Severity, type Tier,
+  FOLLOW_UP_SUBJECT_PREFIX, GENERATED_TASK_ID_FLOOR, autoTaskFollowUps, deriveFinding, deriveFollowUps, deriveNodeStatus, followUpPolicy, loadGovernance, loadRepo, type DeriveContext, type RepoContent, type Severity, type Tier,
 } from "@shrincs/checker";
 import { appendAudit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
@@ -228,6 +228,9 @@ export function ensureSynthetic(ctx: Ctx, spec: SynthSpec, requestId: string, ac
   const jitter = (jlo + ctx.random() * (jhi - jlo)) * MIN;
   const base = merged ? new Date(merged) : now;
   const available = spec.restore?.available_at ?? iso(addMs(base, jitter));
+  // Generated tasks take IDs above GENERATED_TASK_ID_FLOOR; repo task files stay at or below it (validator rule
+  // task.id-range), so the two can never meet.
+  if (!spec.restore) bumpCounter(ctx, "TASK", GENERATED_TASK_ID_FLOOR);
   const id = spec.restore?.id ?? nextId(ctx, "TASK");
   if (spec.restore) bumpCounter(ctx, "TASK", parseIdNumber(id) ?? 0);
   const scope = spec.scope ?? `Assigned ${spec.kind} of ${spec.subject} (review round ${spec.round}). Follow protocol/templates/${spec.kind}.md.`;
@@ -273,7 +276,12 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
       const stale = (d.baseline !== undefined && d.baseline !== repo.baselineCurrent) || cited.some((p) => !pinIds.has(p));
       const prev = taskRow(ctx, d.id);
       let base = d.retired ? "retired" : d.paused ? "paused" : stale ? "stale-baseline" : "open";
-      if (base === "open" && prev?.base_state === "done") base = "done";
+      // A repo task whose ID the API already gave to a task it generated (a review or follow-up task): proposals pick
+      // IDs ahead of the counter, and batches merged out of order met IDs issued in between (2026-12-13, the import
+      // then failed on tasks_subject and stopped). The repo file wins the ID. The row stops being a generated task,
+      // and synthesize() below makes the generated task again under a fresh ID.
+      const takeover = prev?.synthetic === 1;
+      if (base === "open" && prev?.base_state === "done" && !takeover) base = "done";
       const fields = [
         d.kind, d.title, d.scope, d.scope_author_maintainer ? 1 : 0, JSON.stringify(d.targets ?? []), d.baseline ?? repo.baselineCurrent,
         JSON.stringify(cited), d.skill_track, d.min_tier, JSON.stringify(d.tools_needed ?? []), d.slots, d.priority ?? 0,
@@ -291,7 +299,12 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
           `UPDATE tasks SET kind=?, title=?, scope=?, scope_by_maintainer=?, targets=?, baseline=?, pins=?, skill_track=?, min_tier=?, tools=?, slots=?,
             priority=?, points_basis=?, deliverable=?, base_state=?, path=?, imported_at=? WHERE id = ?`,
           ...fields, d.id);
-        if (prev.base_state !== base) {
+        if (takeover) {
+          run(ctx.db, "UPDATE tasks SET synthetic = 0, subject = NULL, subject_round = NULL, subject_authors = '[]', subject_severity = NULL, badge_slots = 0 WHERE id = ?", d.id);
+          appendAudit(ctx.db, { at: now, actor, op: "task.import", object: d.id, prior_state: prev.base_state, new_state: base, request_id: requestId, reason: "task-id-collision",
+            data: { kind: d.kind, slots: d.slots, path: f.path, replaced: { kind: prev.kind, subject: prev.subject, round: prev.subject_round } } });
+          res.imported++;
+        } else if (prev.base_state !== base) {
           appendAudit(ctx.db, { at: now, actor, op: "task.state", object: d.id, prior_state: prev.base_state, new_state: base, request_id: requestId, reason: "reimport" });
           res.changed++;
         }
