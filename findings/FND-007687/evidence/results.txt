@@ -1,0 +1,10 @@
+=== P2MR PSBT Commitment Verification: bitcoin-dev vs rust-miniscript-dev ===
+0xc2_pqc_depth1          | bitcoin-dev=True  (CONSENSUS_OK(0xc2_PQC)) | miniscript=True  (OK(leaf_version=0xc2))
+0xc4_ecc_depth1          | bitcoin-dev=True  (CONSENSUS_OK(0xc4_ECC)) | miniscript=True  (OK(leaf_version=0xc4))
+0xc0_tapscript_depth1    | bitcoin-dev=True  (CONSENSUS_OK(0xc0_HashCover_Tapscript_or_upgradable)) | miniscript=False (ControlBlockVerificationError(unsupported_leaf_version_0xc0))
+0xc6_upgradable_depth1   | bitcoin-dev=True  (CONSENSUS_OK(0xc6_upgradable)) | miniscript=False (ControlBlockVerificationError(unsupported_leaf_version_0xc6))
+0xc2_depth0              | bitcoin-dev=True  (CONSENSUS_OK(depth_0_upgradable)) | miniscript=False (ControlBlockVerificationError(depth0_or_parity_or_len))
+bad_parity_even_0xc2     | bitcoin-dev=False (SCRIPT_ERR_P2MR_CONTROL_BIT) | miniscript=False (ControlBlockVerificationError(depth0_or_parity_or_len))
+bad_root_0xc2            | bitcoin-dev=False (SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH) | miniscript=False (ControlBlockVerificationError(root_mismatch))
+
+ALL ASSERTIONS PASSED.
