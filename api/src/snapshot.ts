@@ -11,7 +11,7 @@ import type { LeaseRow } from "./leases.ts";
 import { publicPerson, type PersonRow } from "./people.ts";
 import { ANSWERED_RETIRED, ANSWER_REVERTED, allTasksPublic, bumpCounter, closedEscalations, importRepo } from "./tasks.ts";
 import { FOCUS_SUFFIX, QUESTION_OP, QUESTION_SUFFIX, restoreAskTask, restoreSecondLook, snapshotSection } from "./implementers.ts";
-import { questionViews } from "./questions.ts";
+import { QUEUE_OP, REVIEW_OP, questionViews } from "./questions.ts";
 import { SOURCING_CLOSE_REASONS, SOURCING_SUFFIX, restoreSourcingTask } from "./replenish.ts";
 import { canonical, iso, parseIdNumber, parseJson, sha256 } from "./util.ts";
 import { replayPlacement, replayWindow, windowStatus } from "./window.ts";
@@ -344,6 +344,13 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
           run(db, "INSERT OR IGNORE INTO implementer_entries (id, kind, subject, author, version, supersedes, category, body, link, round_task, why, at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             e.object, s("kind"), s("subject"), Number(d.author), Number(d.version ?? 1), s("supersedes"), s("category"), s("body") ?? "", s("link"), s("round_task"), s("why"), e.at);
           bumpCounter(ctx, e.object.split("-")[0] as string, parseIdNumber(e.object) ?? 0);
+          break;
+        case QUEUE_OP: // ADR 0041: the question waits in the review queue
+          run(db, "INSERT OR IGNORE INTO question_reviews (question, decision, queued_at) VALUES (?, 'pending', ?)", e.object, e.at);
+          break;
+        case REVIEW_OP: // ADR 0041: a maintainer approved or rejected it (the approved task comes from task.synthesize)
+          run(db, "UPDATE question_reviews SET decision = ?, reason = ?, note = ?, by = ?, decided_at = ? WHERE question = ?",
+            e.new_state ?? "rejected", s("reason"), s("note"), d.by === undefined || d.by === null ? null : Number(d.by), e.at, e.object);
           break;
                 case "person.profile":
           // Older entries also carried employers/funders/author ties; those are ignored (ADR 0019).

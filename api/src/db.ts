@@ -196,6 +196,13 @@ const MIGRATIONS: string[] = [
    CREATE INDEX tasks_active_available ON tasks(available_at, id) WHERE base_state = 'open' AND backlog = 0;
    CREATE INDEX tasks_backlog_order ON tasks(priority DESC, available_at, id) WHERE base_state = 'open' AND backlog = 1;
    CREATE INDEX tasks_backlog_kind ON tasks(kind) WHERE base_state = 'open' AND backlog = 1;`,
+  // v15: the question review queue (ADR 0041). A row exists only for a question that went through the queue: `pending`
+  // until a maintainer approves it (its task opens) or rejects it. Questions asked directly have no row. Public, and
+  // rebuilt from the audit log (`question.queue`, `question.review`).
+  `CREATE TABLE question_reviews (
+     question TEXT PRIMARY KEY, decision TEXT NOT NULL, reason TEXT, note TEXT, by INTEGER, queued_at TEXT NOT NULL, decided_at TEXT
+   );
+   CREATE INDEX question_reviews_decision ON question_reviews(decision);`,
 ];
 
 export function openDb(path = ":memory:"): Db {

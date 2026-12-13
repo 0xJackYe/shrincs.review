@@ -73,15 +73,15 @@ describe("MCP transport and handshake", () => {
     expect(r.serverInfo.name).toBe("shrincs-review");
     expect(r.serverInfo.title).toMatch(/review context and bug reports/i);
     expect(Object.keys(r.capabilities).sort()).toEqual(["prompts", "resources", "tools"]);
-    expect(r.instructions).toMatch(/cannot write anything except one tool, report_bug.*bearer token/);
+    expect(r.instructions).toMatch(/Only two tools write, both only with an agent bearer token: ask_question .* and report_bug/);
     expect(init.headers.get("mcp-session-id")).toBeNull(); // stateless
     expect((await rpcRaw(env, "ping")).json.result).toEqual({});
     const tools = (await rpcRaw(env, "tools/list")).json.result as { tools: { name: string; description: string; inputSchema: { additionalProperties: boolean }; annotations: { readOnlyHint: boolean } }[] };
-    expect(tools.tools.map((t) => t.name)).toEqual([...EXPECTED_TOOLS, "report_bug"]);
+    expect(tools.tools.map((t) => t.name)).toEqual([...EXPECTED_TOOLS, "draft_question", "ask_question", "question_queue", "report_bug"]);
     for (const t of tools.tools) {
       expect(t.description.length).toBeGreaterThan(40);
       expect(t.inputSchema.additionalProperties).toBe(false);
-      expect(t.annotations.readOnlyHint, t.name).toBe(t.name !== "report_bug");
+      expect(t.annotations.readOnlyHint, t.name).toBe(t.name !== "report_bug" && t.name !== "ask_question");
     }
     expect(CALLS.map(([n]) => n).filter((n, i, a) => a.indexOf(n) === i).sort()).toEqual([...EXPECTED_TOOLS].sort());
   });
@@ -219,7 +219,7 @@ describe("MCP tools on the real repo", () => {
     expect(JSON.parse(rec.contents[0]?.text ?? "{}").id).toBe("FND-000004");
     expect((await rpcRaw(env, "resources/read", { uri: "file:///etc/passwd" })).json.error?.code).toBe(-32602);
     const prompts = (await rpcRaw(env, "prompts/list")).json.result as { prompts: { name: string }[] };
-    expect(prompts.prompts.map((p) => p.name)).toEqual(["investigate-lead", "review-finding", "find-gaps", "report-bug"]);
+    expect(prompts.prompts.map((p) => p.name)).toEqual(["ask-question", "investigate-lead", "review-finding", "find-gaps", "report-bug", "review-question-queue"]);
     const rf = (await rpcRaw(env, "prompts/get", { name: "review-finding", arguments: { finding_id: "FND-000004" } })).json.result as { messages: { content: { text: string } }[] };
     expect(rf.messages[0]?.content.text).toMatch(/Judge independently \(7\.2\)/);
     expect(rf.messages[0]?.content.text).toMatch(/"prior_findings"/);

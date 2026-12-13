@@ -451,8 +451,20 @@ test("follow-up questions from merged work show as proposed leads on questions, 
 test("questions asked through the API have their own section on /questions/ and count among open questions (ADR 0039)", async ({ page }) => {
   await page.goto("/questions/");
   // The lede says how to ask through the API and says plainly that Discussions are not captured.
-  await expect(page.locator("[data-ask-lede]")).toContainText("POST /api/v1/questions");
-  await expect(page.locator("[data-ask-lede]")).toContainText("T1 or above");
+  // The lede says anyone can ask; the ask line is the page's one filled button; the details name every route (ADR 0041).
+  await expect(page.locator("[data-ask-lede]")).toContainText("Anyone can put a question");
+  await expect(page.locator("[data-ask-line]")).toHaveText(/^Get https:\/\/\S+\/ask\.txt and help me ask the SHRINCS review this question:\s*$/);
+  await expect(page.locator("[data-ask] button[data-copy-target='ask-line']")).toHaveText(/Copy the ask line/);
+  await expect(page.locator("[data-ask-how]")).toContainText("POST /api/v1/questions");
+  await expect(page.locator("[data-ask-how]")).toContainText("T1 or above");
+  await expect(page.locator("[data-ask-how]")).toContainText("T0 observers");
+  // The asker's own page lists the questions they put to the swarm.
+  await page.goto("/people/bob-fixture/");
+  await expect(page.locator("[data-asked-swarm] a[href='/questions/#ASK-000001']")).toHaveText("ASK-000001");
+  await page.goto("/questions/");
+  const askTxt = await (await page.request.get("/ask.txt")).text();
+  expect(askTxt).toContain("shrincs.review: ask the swarm a question");
+  expect(askTxt).toMatch(/draft_question[\s\S]*REWORD IT[\s\S]*Wait for a yes[\s\S]*auth\/device\/start[\s\S]*ask_question[\s\S]*pending-review/);
   await expect(page.locator("[data-discussions-note]")).toContainText("GitHub Discussions are not captured.");
   await expect(page.locator("[data-question-count]")).toContainText("2 asked through the API");
   const section = page.locator("section[data-asked-questions]");

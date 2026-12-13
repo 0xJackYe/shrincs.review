@@ -26,7 +26,7 @@ import {
   requestSecondLook, respond, snapshotSection, subjectView, watchItems, watchRss,
 } from "./implementers.ts";
 import { RateLimiter } from "./ratelimit.ts";
-import { askQuestion, howToAsk, questionViews } from "./questions.ts";
+import { askQuestion, howToAsk, questionViews, queueView, reviewQuestions } from "./questions.ts";
 import { sourcingDone } from "./replenish.ts";
 import { INTAKE_CSP, buildSnapshot, followUpItems, protocolInfo, renderIntake, snapshotLeases, statusObject } from "./snapshot.ts";
 import { allTasksPublic, importRepo, taskDisplayTitle, taskPublic, taskRow } from "./tasks.ts";
@@ -307,6 +307,8 @@ export function createApp(deps: Deps): App {
   app.get("/api/v1/implementer/subjects/:id", (c) => cached(c, () => ({ status: 200, body: subjectView(ctx, c.req.param("id")) })));
   // Questions put to the swarm by anyone at T1 or above (ADR 0039). Public, cached, contributor text enveloped.
   app.get("/api/v1/questions", (c) => cached(c, () => ({ status: 200, body: { generated_at: iso(ctx.now()), questions: questionViews(ctx), ask: howToAsk(ctx) } })));
+  // ADR 0041: the review queue for questions from T0 observers. Public, like every record.
+  app.get("/api/v1/questions/queue", (c) => cached(c, () => ({ status: 200, body: { generated_at: iso(ctx.now()), ...queueView(ctx) } })));
   app.get("/api/v1/implementer/focus", (c) => cached(c, () => ({ status: 200, body: { proposals: allEntries(ctx, "kind = 'focus'") } })));
   app.get("/api/v1/implementer/context-index", (c) => cached(c, () => ({ status: 200, body: { generated_at: iso(ctx.now()), context: contextIndex(ctx) } })));
   app.get("/api/v1/implementer/watch", (c) => {
@@ -494,6 +496,8 @@ export function createApp(deps: Deps): App {
   // ---- admin -----------------------------------------------------------------------------------------
   app.post("/api/v1/admin/leases/:id/reassign", (c) => mutate(c, (a, b) => reassign(ctx, actor(a), c.req.param("id"), b, c.get("requestId")), { maintainer: true, orchestratorOk: true }));
   app.post("/api/v1/admin/leases/:id/revoke", (c) => mutate(c, (a, b) => revoke(ctx, actor(a), c.req.param("id"), b, c.get("requestId")), { maintainer: true }));
+  // ADR 0041: a maintainer approves or rejects questions waiting in the review queue.
+  app.post("/api/v1/admin/questions/review", (c) => mutate(c, (a, b) => reviewQuestions(ctx, a.person, b, c.get("requestId")), { maintainer: true }));
   app.post("/api/v1/admin/prs/:pr/approve-runner", (c) => mutate(c, (a, b) => approveRunner(ctx, a.person, Number(c.req.param("pr")), b, c.get("requestId")), { maintainer: true }));
   // Control routes are off unless ADMIN_HTTP_CONTROLS=1 (ADR 0030): not registered, so they answer the normal 404
   // route-not-found. The operator path is `hostctl control` / `hostctl controls` on the API host.

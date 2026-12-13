@@ -38,9 +38,9 @@ describe("launch policy (ADR 0032)", () => {
     expect(t.tiers.T2).toMatchObject({ accepted_outputs: 1, distinct_days: 1, no_reversal_days: 7 });
     expect(t.recheck_per_day).toBe(10);
     const r = POLICY.rates as unknown as Record<string, unknown> & { follow_ups: Record<string, unknown>; implementer_focus: Record<string, unknown> };
-    expect(r.version).toBe("rates-10");
+    expect(r.version).toBe("rates-11");
     expect(r.follow_ups).toMatchObject({ per_pr: 3, per_person_window: 200, window_days: 7, auto_tasks_per_person_per_day: 25 });
-    expect(r.implementer_focus).toMatchObject({ auto_tasks_per_person_per_day: 25 });
+    expect(r.implementer_focus).toMatchObject({ auto_tasks_per_person_per_day: 100000 }); // ADR 0041: no daily cap in practice
     expect(r).toMatchObject({ questions_per_day: 100, pushes_per_hour: 200 });
     // Not part of the decision: request rate limits, sign-in limits, body sizes and the runner job quota.
     expect(r).toMatchObject({
