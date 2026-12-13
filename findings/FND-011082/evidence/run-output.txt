@@ -1,0 +1,25 @@
+All runs: build-and-run.sh (g++ -O1, docker --network none) on a copy of BlockstreamResearch/shrincs-cpp at 7643d9530c568f8671b21b9502e51bd9722b2e8d. tests/tests.cpp is the repository's own test file; GoogleTest is replaced by evidence/gtest-shim.h.
+
+== Repository tests only (EXTRA=-DSHRINCS_L)
+baseline | RESULT passed=6 failed=0
+59 candidate < T -> <= | RESULT passed=6 failed=0
+89 i < 2*s -> <= | RESULT passed=6 failed=0
+246 idx >= s -> > | RESULT passed=6 failed=0
+246 == 1 -> != 1 | RESULT passed=6 failed=0
+366 indices[i] < 2*s -> <= | RESULT passed=6 failed=0
+
+== With evidence/pors_boundary.cpp (EXTRA="-DSHRINCS_L tests/pors_boundary.cpp")
+baseline | RESULT passed=8 failed=0
+59 candidate < T -> <= | FAIL PORSBoundaryTest.IndicesSkipT RESULT passed=7 failed=1
+89 i < 2*s -> <= | FAIL PORSBoundaryTest.RoundTripAtPromotedBoundary RESULT passed=7 failed=1
+246 idx >= s -> > | FAIL PORSBoundaryTest.RoundTripAtPromotedBoundary RESULT passed=7 failed=1
+246 == 1 -> != 1 | FAIL PORSBoundaryTest.RoundTripAtPromotedBoundary RESULT passed=7 failed=1
+366 indices[i] < 2*s -> <= | FAIL PORSBoundaryTest.RoundTripAtPromotedBoundary RESULT passed=7 failed=1
+
+== With evidence/pors_boundary.cpp, default SHRINCS_B32 (StatefulSignVerify fails on the pinned code under B32: FND-005771)
+baseline | FAIL SHRINCSTest.StatefulSignVerify RESULT passed=7 failed=1
+59 candidate < T -> <= | FAIL SHRINCSTest.StatefulSignVerify FAIL PORSBoundaryTest.IndicesSkipT RESULT passed=6 failed=2
+89 i < 2*s -> <= | FAIL SHRINCSTest.StatefulSignVerify FAIL PORSBoundaryTest.RoundTripAtPromotedBoundary RESULT passed=6 failed=2
+246 idx >= s -> > | FAIL SHRINCSTest.StatefulSignVerify FAIL PORSBoundaryTest.RoundTripAtPromotedBoundary RESULT passed=6 failed=2
+246 == 1 -> != 1 | FAIL SHRINCSTest.StatefulSignVerify FAIL PORSBoundaryTest.RoundTripAtPromotedBoundary RESULT passed=6 failed=2
+366 indices[i] < 2*s -> <= | FAIL SHRINCSTest.StatefulSignVerify FAIL PORSBoundaryTest.RoundTripAtPromotedBoundary RESULT passed=6 failed=2
