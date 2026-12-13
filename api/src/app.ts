@@ -19,6 +19,7 @@ import {
   verifyHmac, verifyLease,
 } from "./ops.ts";
 import { approverInvolvement, queueSnapshot, reassignableLeases } from "./internal.ts";
+import { guardrailStats } from "./guardrail.ts";
 import { personRow, syncException, throughput } from "./people.ts";
 import { handleMcp } from "./mcp/server.ts";
 import {
@@ -262,6 +263,8 @@ export function createApp(deps: Deps): App {
   }));
   // Static 15 s-cached queue snapshot (03 §2.3 A abuse limits; ADR 5014).
   app.get("/api/v1/queue", (c) => cached(c, () => ({ status: 200, body: queueSnapshot(ctx) })));
+  // ADR 0043: guardrail releases by task kind and declared model, and the tasks on hold. Public.
+  app.get("/api/v1/guardrails", (c) => cached(c, () => ({ status: 200, body: { generated_at: iso(ctx.now()), ...guardrailStats(ctx) } })));
   app.get("/api/v1/tasks", (c) => cached(c, () => {
     const kind = c.req.query("kind");
     const state = c.req.query("state");

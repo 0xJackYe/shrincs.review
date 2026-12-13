@@ -1,5 +1,6 @@
 // Leasing lifecycle (01 §3.2, §4.5, §5.4–5.7, §5.10, §6.2): eligibility, dispatch, heartbeat, extend, notes,
 // release, expiry sweep, submissions and ID reservation. Every mutation runs in BEGIN IMMEDIATE with its audit entry.
+import { GUARDRAIL_REASON, guardrailHeldTaskIds, heldFromAgent, isGuardrailHeld, settleGuardrailRelease } from "./guardrail.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { MAX_SUBAGENTS, envelope, newBoundary, type AgentDeclaration, type Envelope, type SubagentDeclaration } from "@shrincs/checker";
@@ -477,8 +478,8 @@ export const NO_REOFFER_DEFAULT = ["already-reported", "premise-doubtful", "out-
  */
 function declinedTasks(ctx: Ctx, person: number): Set<string> {
   const v = ctx.policy.dispatch.no_reoffer_release_reasons;
-  const reasons = Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : NO_REOFFER_DEFAULT;
-  if (!reasons.length) return new Set();
+  // A guardrail release (ADR 0043) always counts: the same model would stop on the same task again.
+  const reasons = [...new Set([...(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : NO_REOFFER_DEFAULT), GUARDRAIL_REASON])];
   return new Set(all<{ task: string }>(ctx.db, `SELECT DISTINCT task FROM leases WHERE holder = ? AND state = 'released' AND release_reason IN (${reasons.map(() => "?").join(",")})`, person, ...reasons).map((r) => r.task));
 }
 
@@ -530,7 +531,7 @@ interface Candidate {
 }
 
 /** Eligible open tasks for `p`, best first (REQ-591 order), plus exclusion counts. Takes no lease. */
-function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[]): { eligible: Candidate[]; reasons: Map<string, number> } {
+function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[], guardrailHeld: Set<string> | null = null): { eligible: Candidate[]; reasons: Map<string, number> } {
   const degraded = mode(ctx) === "degraded-no-leases";
   const prob = probation(ctx, p).on;
   const newcomer = (get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'fulfilled'", p.id)?.n ?? 0) === 0;
@@ -557,6 +558,11 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[])
     if (degraded && !review) continue;
     if (declined.has(t.id)) {
       reasons.set("released-before", (reasons.get("released-before") ?? 0) + 1);
+      continue;
+    }
+    // ADR 0043: a task on hold after guardrail releases is not offered to the models the hold covers.
+    if (guardrailHeld?.has(t.id)) {
+      reasons.set("guardrail-held", (reasons.get("guardrail-held") ?? 0) + 1);
       continue;
     }
     const counts = countsMap.get(t.id) ?? ZERO_COUNTS;
@@ -629,7 +635,7 @@ export function nextTask(ctx: Ctx, person: number, body: Record<string, unknown>
   preflight(ctx, p, false);
   checkCooldown(ctx, p);
   if (isConflicted(ctx, p)) throw new ApiError("not-eligible", "conflict");
-  const { eligible, reasons } = rankCandidates(ctx, p, capabilityOf(p, body.profile), declaredFamilies(agent));
+  const { eligible, reasons } = rankCandidates(ctx, p, capabilityOf(p, body.profile), declaredFamilies(agent), heldFromAgent(ctx, agent) ? guardrailHeldTaskIds(ctx) : null);
   if (!eligible.length) {
     const top = [...reasons].sort((a, b) => b[1] - a[1])[0];
     throw new ApiError("no-work", top ? `no eligible task (most common exclusion: ${top[0]})` : undefined);
@@ -672,6 +678,8 @@ export function claimTask(ctx: Ctx, person: number, body: Record<string, unknown
   // debt is looked at. issueLease checks again inside the transaction that inserts the lease.
   const why = t.base_state === "open" ? withheld(ctx, t) : null;
   if (why) throw withheldError(why);
+  // ADR 0043: a task on hold after guardrail releases is not issued to the models the hold covers, by name either.
+  if (heldFromAgent(ctx, agent) && isGuardrailHeld(ctx, t.id)) throw new ApiError("not-eligible", "guardrail-held: another model stopped on this task; it waits for a model the hold does not cover (GET /api/v1/guardrails)");
   if (isFindingKind(ctx, t.kind) && !isDirected(ctx, t) && reviewDebtWithholds(ctx, p, () => openReviewSlotsFor(ctx, p, cap, prob))) {
     throw new ApiError("not-eligible", "review-debt");
   }
@@ -901,6 +909,8 @@ export function release(ctx: Ctx, person: number, id: string, body: Record<strin
     // ADR 0037 amendment (dispatch-3, issues 1178, 1180): an answered question that enough people found already
     // answered is retired, so next-task stops offering it. Active leases on it are not touched.
     if (reason === "already-reported" && settleAnswered(ctx, l.task, requestId, "system:dispatcher") === "retired") out.task_retired = true;
+    // ADR 0043: the holder's model refused the work. No penalty; paid like a null result within the daily cap.
+    if (reason === GUARDRAIL_REASON) out.guardrail = settleGuardrailRelease(ctx, l, requestId);
     return { lease: leasePublic(ctx, leaseRow(ctx, l.id) as LeaseRow), ...out };
   });
 }
