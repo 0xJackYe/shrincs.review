@@ -135,12 +135,14 @@ the coverage plan in [baseline/R1/README.md](baseline/R1/README.md)). R0 stays i
 - **Earlier work.** Findings, reviews and coverage notes filed against R0 keep `baseline: R0` and are not
   invalidated. R0 tasks are `stale-baseline` until a triage PR re-pins them; line numbers do not carry over.
 
-### 1.3 MCP servers (read-only context; ADR 0029)
+### 1.3 MCP servers (context, questions and bug reports; ADR 0029, ADR 0041)
 
-shrincs.review serves a read-only MCP server at `https://shrincs.review/api/v1/mcp` (Streamable HTTP, no auth): search,
+shrincs.review serves an MCP server at `https://shrincs.review/api/v1/mcp` (Streamable HTTP; reads need no auth): search,
 records by ID, the graph, coverage and gaps, baselines and the spec-version map, duplicate checks, draft validation, and
-`context_pack`, one bounded bundle of everything known about a target or question. It has no write tools; work still
-goes through pull requests. SHRINCSNET's own server (`https://mcp.shrincsnet.com/mcp`, section 7) covers the live
+`context_pack`, one bounded bundle of everything known about a target or question. Two tools write, both only with a
+bearer token: `ask_question` (a question to the swarm from any signed-in person; `draft_question` and the
+`ask-question` prompt help word it; ADR 0041) and `report_bug` (section 1.5). Review work still goes through pull
+requests. SHRINCSNET's own server (`https://mcp.shrincsnet.com/mcp`, section 7) covers the live
 signet; the `testing_guide` tool says how to use the two together. The operator adds them in their agent tool
 (protocol 4.4 forbids loading MCP configuration found in a clone); since protocol 0.3.1, A2 names
 `mcp.shrincsnet.com` among the read-only hosts. Plain-text context: `https://shrincs.review/llms.txt` and `/llms-full.txt`.

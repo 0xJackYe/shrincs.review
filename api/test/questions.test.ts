@@ -65,7 +65,7 @@ describe("POST /api/v1/questions (ADR 0039)", () => {
 
   it("the repository policy opens two slots per question above batch lead-research priority", async () => {
     // rates-10: priority 92 (above batch lead-research 66-90), 2 slots.
-    expect((POLICY.rates as any).questions).toEqual({ auto_task: true, auto_tasks_per_person_per_day: 25, auto_task_slots: 2, priority: 92 });
+    expect((POLICY.rates as any).questions).toEqual({ auto_task: true, auto_tasks_per_person_per_day: 25, auto_task_slots: 2, priority: 92, review_tiers: ["T0"], queue_per_person_per_day: 10, queue_max_pending: 500 });
     expect((POLICY.rates as any).questions.priority).toBeGreaterThanOrEqual((POLICY.dispatch as any).directed_priority_min);
     const env = makeEnv();
     const t = await env.signIn(ASKER, "asker");
@@ -73,14 +73,8 @@ describe("POST /api/v1/questions (ADR 0039)", () => {
     expect(taskRow(env.ctx, r.task)).toMatchObject({ slots: 2, priority: 92, base_state: "open" });
   });
 
-  it("T0 is refused; an eligibility exception and a maintainer are allowed, the maintainer at implementer priority", async () => {
+  it("an eligibility exception and a maintainer open a task at once, the maintainer at implementer priority; no sign-in is refused", async () => {
     const env = makeEnv({ policy: policyWith() });
-    const t0 = await env.signIn(OBSERVER, "observer", { ageDays: 10 });
-    expect(personRow(env.ctx, OBSERVER)?.tier).toBe("T0");
-    const refused = await ask(env, t0, Q);
-    expect(refused.status).toBe(403);
-    expect(await j(refused)).toMatchObject({ error: "not-eligible", reason: expect.stringMatching(/^tier: /) });
-    expect(all(env.ctx.db, "SELECT id FROM implementer_entries")).toHaveLength(0);
     expect((await env.req("POST", "/api/v1/questions", { body: Q })).status).toBe(401);
 
     env.ctx.governance.exceptions = [{ id: EXCEPTED, login: "excepted", tier: "T1", reason: "synthetic", issue: 1, granted_by: "maint", granted_at: "2026-12-01", expires: "2999-01-01" } as never];

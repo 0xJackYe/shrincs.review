@@ -4,6 +4,7 @@
 #   sudo shrincs-admin controls
 #   sudo shrincs-admin control pause --reason "<why>" scope=global
 #   sudo shrincs-admin control resume --reason "<why>" scope=global
+#   sudo shrincs-admin control question-review --reason "<why>" maintainer=<id> 'decisions=[{"id":"ASK-000012","decision":"approve"}]'   (ADR 0041)
 #   sudo shrincs-admin auto-review backfill [--kind finding|object] [--dry-run]
 #   sudo shrincs-admin auto-review retry [--object <ID>] [--dry-run]   (requeue auto-review-failed jobs)
 #   sudo shrincs-admin auto-review confirm FND-000123 --reason "<why>"   (high/critical designations)

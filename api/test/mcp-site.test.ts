@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { QUESTION_TOOLS } from "../src/mcp/server.ts";
 import { TOOLS } from "../src/mcp/tools.ts";
 import { REAL_ROOT } from "./helpers.ts";
 
@@ -11,6 +12,9 @@ describe("site MCP context", () => {
     const block = src.slice(src.indexOf("export const MCP_TOOLS"), src.indexOf("];", src.indexOf("export const MCP_TOOLS")));
     const names = [...block.matchAll(/^\s*\["([a-z_]+)",/gm)].map((m) => m[1]);
     expect(names).toEqual(TOOLS.map((t) => t.name));
+    const qStart = src.indexOf("export const MCP_QUESTION_TOOLS");
+    const qNames = [...src.slice(qStart, src.indexOf("];", qStart)).matchAll(/^\s*\["([a-z_]+)",/gm)].map((m) => m[1]);
+    expect(qNames).toEqual(QUESTION_TOOLS.map((t) => t.name));
   });
   it("AGENTS.md and README.md carry the one-line setup for both servers", () => {
     for (const f of ["AGENTS.md", "README.md"]) {

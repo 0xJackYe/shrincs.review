@@ -325,7 +325,12 @@ export const FOCUS_SUFFIX = "#focus";
 export const QUESTION_SUFFIX = "#question";
 
 /** Policy for the tasks a question opens: `policy/rates.yaml` `implementer_focus` or `questions`. Off unless the policy turns it on. */
-export interface AskPolicy { auto_task: boolean; auto_tasks_per_person_per_day: number; auto_task_slots: number; priority: number }
+export interface AskPolicy { auto_task: boolean; auto_tasks_per_person_per_day: number | null; auto_task_slots: number; priority: number }
+
+/** The daily cap of an ask policy; `null` in the policy file means no cap (ADR 0041). */
+export function dailyCap(pol: AskPolicy): number {
+  return pol.auto_tasks_per_person_per_day ?? Number.POSITIVE_INFINITY;
+}
 
 /** What differs between the two ways of putting a question to the swarm. Everything else is shared. */
 export interface AskKind {
@@ -412,18 +417,28 @@ export function storeAsk(ctx: Ctx, k: AskKind, person: number, input: AskInput, 
     link: input.targets.length ? input.targets.join(",") : null, round_task: null, why: input.why ?? null,
   }, requestId, k.prefix);
   if (!open) return { entry: e, task: null };
-  const spec = askSpec(ctx, k, e);
-  ensureSynthetic(ctx, spec, requestId, `u${person}`);
-  const task = (get<{ id: string }>(ctx.db, "SELECT id FROM tasks WHERE synthetic = 1 AND kind = 'lead-research' AND subject = ?", spec.subject) as { id: string }).id;
-  run(ctx.db, "UPDATE implementer_entries SET round_task = ? WHERE id = ?", task, e.id);
+  const task = openAskTask(ctx, k, e, requestId, `u${person}`);
   return { entry: { ...e, round_task: task }, task };
 }
 
 /**
+ * Open the synthetic lead-research task of a stored question that has none yet (a question approved from the review
+ * queue, ADR 0041, or a fresh one). `actor` is who opened it in the audit log. Runs inside the caller's transaction.
+ */
+export function openAskTask(ctx: Ctx, k: AskKind, e: EntryRow, requestId: string, actor: string): string {
+  const spec = askSpec(ctx, k, e);
+  ensureSynthetic(ctx, spec, requestId, actor);
+  const task = (get<{ id: string }>(ctx.db, "SELECT id FROM tasks WHERE synthetic = 1 AND kind = 'lead-research' AND subject = ?", spec.subject) as { id: string }).id;
+  run(ctx.db, "UPDATE implementer_entries SET round_task = ? WHERE id = ?", task, e.id);
+  return task;
+}
+
+/**
  * POST /api/v1/implementer/focus: a focus area or question. With `implementer_focus.auto_task` on (owner decision
- * 2026-12-12) it becomes an open lead-research task at once, with no maintainer or T3 step, up to
- * `auto_tasks_per_person_per_day` per implementer per UTC day; beyond that, or with the switch off, it stays a priority
- * proposed lead that needs the normal promotion (ADR 0016). The implementer cannot claim the task and earns nothing from it.
+ * 2026-12-12) it becomes an open lead-research task at once, with no maintainer or T3 step. The policy's
+ * `auto_tasks_per_person_per_day` caps this per implementer per UTC day; `null` (owner decision 2026-12-13, ADR 0041)
+ * means no cap. Beyond a cap, or with the switch off, it stays a priority proposed lead that needs the normal
+ * promotion (ADR 0016). The implementer cannot claim the task and earns nothing from it.
  */
 export function proposeFocus(ctx: Ctx, person: number, body: Record<string, unknown>, requestId: string): Record<string, unknown> {
   const m = requireImplementer(ctx, person);
@@ -434,7 +449,7 @@ export function proposeFocus(ctx: Ctx, person: number, body: Record<string, unkn
   const subject = typeof body.scope === "string" && m.scope.includes(body.scope) ? body.scope : (m.scope[0] ?? "general");
   const pol = askPolicy(ctx, FOCUS_ASK);
   return tx(ctx.db, () => {
-    const open = pol.auto_task && asksToday(ctx, FOCUS_ASK, person) < pol.auto_tasks_per_person_per_day;
+    const open = pol.auto_task && asksToday(ctx, FOCUS_ASK, person) < dailyCap(pol);
     const { entry: e, task } = storeAsk(ctx, FOCUS_ASK, person, { title, question, targets, subject }, open, requestId);
     if (!task) {
       return {
