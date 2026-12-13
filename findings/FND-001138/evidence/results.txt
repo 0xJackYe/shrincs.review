@@ -1,0 +1,72 @@
+Repo HEAD: d8b78453361927175ce9c3c4465bd9294659f26a
+
+==================== SUITE: -par=2 ====================
+Baseline: height=106 hash=26fb9c9aeb8223602371438c92a3cf287918aaa55c8e2afcd49a7fdcd33a11fd
+  getp2mrtripwireinfo={"active": true, "scriptPubKey": "5220ec009977531e0b287ab348c8e55e15ecfc7e4b8069dd629b1336fa1ffdecc5fa", "address": "bcrt1zasqfja6nrc9js74nfryw2hs4an78ujuqd8wk9xcnxmapll0vchaqfg9l2w", "tripped": false}
+  txouts=110 hash_serialized_3=c176b166889f1fe10958f3d4673e4c969d0b205c87acd1d5c1292c44eda63daa
+  fund_txid=4a15116f85354be273bf2d7aa407eb8f66476b0f2483f8f404bb9bbc93e28a07 mempool_ecc_tx=7b73769c7c9ced3ad264534abec7a5f2380151cc78197dbb6af23a2874c3cbbd
+
+--- Scenario A: Tripwire spend with INVALID P-521 signature (-par=2) ---
+  block=5355849c98b65d3dce2dad02a2c67363b557140131b43a2c5cc9c2232afb9401 txs=['f9e8b1ab20b16178c30bf51d6175ad3f5b345ef631205bcf175f2868ee02ca90']
+  submitblock='block-script-verify-flag-failed (Invalid P-521 Schnorr signature)' false_trip_logged=True
+  tripped=False height=106 txouts=110 utxo_hash_unchanged=True mempool_preserved=True testmempoolaccept_0xc4=True
+  LOG: 2026-12-13T01:45:02Z The P2MR Tripwire is tripped by block 5355849c98b65d3dce2dad02a2c67363b557140131b43a2c5cc9c2232afb9401 at height 107: the ECC leaf version of P2MR is disabled in later blocks
+  LOG: 2026-12-13T01:45:02Z Block validation error: block-script-verify-flag-failed (Invalid P-521 Schnorr signature), input 0 of f9e8b1ab20b16178c30bf51d6175ad3f5b345ef631205bcf175f2868ee02ca90 (wtxid 2208f035974d8d56c926cb340d825a654706de20ddaa268fbd37eb3039fc80e3), spending 4a15116f85354be273bf2d7aa407eb8f66476b0f2483f8f404bb9bbc93e28a07:0
+  LOG: 2026-12-13T01:45:02Z [error] ConnectTip: ConnectBlock 5355849c98b65d3dce2dad02a2c67363b557140131b43a2c5cc9c2232afb9401 failed, block-script-verify-flag-failed (Invalid P-521 Schnorr signature), input 0 of f9e8b1ab20b16178c30bf51d6175ad3f5b345ef631205bcf175f2868ee02ca90 (wtxid 2208f035974d8d56c926cb340d825a654706de20ddaa268fbd37eb3039fc80e3), spending 4a15116f85354be273bf2d7aa407eb8f66476b0f2483f8f404bb9bbc93e28a07:0
+
+--- Scenario B: VALID Tripwire spend + OVERPAID coinbase (+1 sat) (-par=2) ---
+  block=5ae7d221bc9065c5dc5abb64f8fe4c4df824c2b5565e680dfa447cb329b5df16 txs=['f9e8b1ab20b16178c30bf51d6175ad3f5b345ef631205bcf175f2868ee02ca90']
+  submitblock='bad-cb-amount' false_trip_logged=True
+  tripped=False height=106 txouts=110 utxo_hash_unchanged=True mempool_preserved=True testmempoolaccept_0xc4=True
+  LOG: 2026-12-13T01:45:02Z The P2MR Tripwire is tripped by block 5ae7d221bc9065c5dc5abb64f8fe4c4df824c2b5565e680dfa447cb329b5df16 at height 107: the ECC leaf version of P2MR is disabled in later blocks
+  LOG: 2026-12-13T01:45:02Z Block validation error: bad-cb-amount, coinbase pays too much (actual=5000001001 vs limit=5000001000)
+  LOG: 2026-12-13T01:45:02Z [error] ConnectTip: ConnectBlock 5ae7d221bc9065c5dc5abb64f8fe4c4df824c2b5565e680dfa447cb329b5df16 failed, bad-cb-amount, coinbase pays too much (actual=5000001001 vs limit=5000001000)
+
+--- Scenario C: VALID Tripwire spend + LATER tx INVALID P-521 sig (-par=2) ---
+  block=203a2c3d66d185aa65d952fe850c4155c37e143ecc06cd47f371ae6ef7b49564 txs=['f9e8b1ab20b16178c30bf51d6175ad3f5b345ef631205bcf175f2868ee02ca90', '430a48380e58dc9d6c1e3c5ea76f5cde5d6b53272e8bbcb4696d208f087839e3']
+  submitblock='block-script-verify-flag-failed (Invalid P-521 Schnorr signature)' false_trip_logged=True
+  tripped=False height=106 txouts=110 utxo_hash_unchanged=True mempool_preserved=True testmempoolaccept_0xc4=True
+  LOG: 2026-12-13T01:45:02Z The P2MR Tripwire is tripped by block 203a2c3d66d185aa65d952fe850c4155c37e143ecc06cd47f371ae6ef7b49564 at height 107: the ECC leaf version of P2MR is disabled in later blocks
+  LOG: 2026-12-13T01:45:02Z Block validation error: block-script-verify-flag-failed (Invalid P-521 Schnorr signature), input 0 of 430a48380e58dc9d6c1e3c5ea76f5cde5d6b53272e8bbcb4696d208f087839e3 (wtxid dcca8e1d13bf8f9ab1310fb02328e1a6f88bacd2b24a10e742385142df385b94), spending 4a15116f85354be273bf2d7aa407eb8f66476b0f2483f8f404bb9bbc93e28a07:2
+  LOG: 2026-12-13T01:45:02Z [error] ConnectTip: ConnectBlock 203a2c3d66d185aa65d952fe850c4155c37e143ecc06cd47f371ae6ef7b49564 failed, block-script-verify-flag-failed (Invalid P-521 Schnorr signature), input 0 of 430a48380e58dc9d6c1e3c5ea76f5cde5d6b53272e8bbcb4696d208f087839e3 (wtxid dcca8e1d13bf8f9ab1310fb02328e1a6f88bacd2b24a10e742385142df385b94), spending 4a15116f85354be273bf2d7aa407eb8f66476b0f2483f8f404bb9bbc93e28a07:2
+
+--- Scenario D (-par=2): Mine valid 0xc4 ECC spend after rejected blocks ---
+  block=790add5da218758eac667a6f95eb4bfd97aea53055dd9659328c0ef900f52603 tx=fdb4f081cda3fa89a459ae99e8ba02353e242680f8237fac0f3d1c500a31886c submitblock='' height=107 tripped=False
+
+--- Scenario E (-par=2): Positive control (valid Tripwire block) ---
+  block=5a4c3d07b0ca531c1d8aee76973c413dc862852eae15f5672a52f481b69138b0 submitblock=''
+  getp2mrtripwireinfo={"active": true, "scriptPubKey": "5220ec009977531e0b287ab348c8e55e15ecfc7e4b8069dd629b1336fa1ffdecc5fa", "address": "bcrt1zasqfja6nrc9js74nfryw2hs4an78ujuqd8wk9xcnxmapll0vchaqfg9l2w", "tripped": true, "height": 108}
+  txouts=113 mempool_after=[]
+  testmempoolaccept(0xc4)=False reason=mempool-script-verify-flag-failed (The ECC leaf version of P2MR is disabled)
+  LOG: 2026-12-13T01:45:02Z The P2MR Tripwire is tripped by block 5a4c3d07b0ca531c1d8aee76973c413dc862852eae15f5672a52f481b69138b0 at height 108: the ECC leaf version of P2MR is disabled in later blocks
+
+==================== SUITE: -par=1 ====================
+Baseline: height=106 hash=5e875f46ddaabddf251cfee392ce7877f0d242a92035e5622282b7e1b5e851b8
+  getp2mrtripwireinfo={"active": true, "scriptPubKey": "5220ec009977531e0b287ab348c8e55e15ecfc7e4b8069dd629b1336fa1ffdecc5fa", "address": "bcrt1zasqfja6nrc9js74nfryw2hs4an78ujuqd8wk9xcnxmapll0vchaqfg9l2w", "tripped": false}
+  txouts=110 hash_serialized_3=c176b166889f1fe10958f3d4673e4c969d0b205c87acd1d5c1292c44eda63daa
+  fund_txid=4a15116f85354be273bf2d7aa407eb8f66476b0f2483f8f404bb9bbc93e28a07 mempool_ecc_tx=7b73769c7c9ced3ad264534abec7a5f2380151cc78197dbb6af23a2874c3cbbd
+
+--- Scenario A: Tripwire spend with INVALID P-521 signature (-par=1) ---
+  block=2f5f30bc0ba9c7a7861e58f85bf9d37cf0ca61c52784b77cc04067d712fcb240 txs=['f9e8b1ab20b16178c30bf51d6175ad3f5b345ef631205bcf175f2868ee02ca90']
+  submitblock='block-script-verify-flag-failed (Invalid P-521 Schnorr signature)' false_trip_logged=False
+  tripped=False height=106 txouts=110 utxo_hash_unchanged=True mempool_preserved=True testmempoolaccept_0xc4=True
+  LOG: 2026-12-13T01:45:03Z Block validation error: block-script-verify-flag-failed (Invalid P-521 Schnorr signature), input 0 of f9e8b1ab20b16178c30bf51d6175ad3f5b345ef631205bcf175f2868ee02ca90 (wtxid 2208f035974d8d56c926cb340d825a654706de20ddaa268fbd37eb3039fc80e3), spending 4a15116f85354be273bf2d7aa407eb8f66476b0f2483f8f404bb9bbc93e28a07:0
+  LOG: 2026-12-13T01:45:03Z [error] ConnectTip: ConnectBlock 2f5f30bc0ba9c7a7861e58f85bf9d37cf0ca61c52784b77cc04067d712fcb240 failed, block-script-verify-flag-failed (Invalid P-521 Schnorr signature), input 0 of f9e8b1ab20b16178c30bf51d6175ad3f5b345ef631205bcf175f2868ee02ca90 (wtxid 2208f035974d8d56c926cb340d825a654706de20ddaa268fbd37eb3039fc80e3), spending 4a15116f85354be273bf2d7aa407eb8f66476b0f2483f8f404bb9bbc93e28a07:0
+
+--- Scenario B: VALID Tripwire spend + OVERPAID coinbase (+1 sat) (-par=1) ---
+  block=58592ffcec3bfdc6af5773780a4b6e395c6df5e80d7cb5a1ab90b1cf46e19813 txs=['f9e8b1ab20b16178c30bf51d6175ad3f5b345ef631205bcf175f2868ee02ca90']
+  submitblock='bad-cb-amount' false_trip_logged=True
+  tripped=False height=106 txouts=110 utxo_hash_unchanged=True mempool_preserved=True testmempoolaccept_0xc4=True
+  LOG: 2026-12-13T01:45:03Z The P2MR Tripwire is tripped by block 58592ffcec3bfdc6af5773780a4b6e395c6df5e80d7cb5a1ab90b1cf46e19813 at height 107: the ECC leaf version of P2MR is disabled in later blocks
+  LOG: 2026-12-13T01:45:03Z Block validation error: bad-cb-amount, coinbase pays too much (actual=5000001001 vs limit=5000001000)
+  LOG: 2026-12-13T01:45:03Z [error] ConnectTip: ConnectBlock 58592ffcec3bfdc6af5773780a4b6e395c6df5e80d7cb5a1ab90b1cf46e19813 failed, bad-cb-amount, coinbase pays too much (actual=5000001001 vs limit=5000001000)
+
+--- Scenario C: VALID Tripwire spend + LATER tx INVALID P-521 sig (-par=1) ---
+  block=0830cc8e42daa95e3be43d64bd89b6ff30b039a6036076aca7b11c39bf48b264 txs=['f9e8b1ab20b16178c30bf51d6175ad3f5b345ef631205bcf175f2868ee02ca90', '430a48380e58dc9d6c1e3c5ea76f5cde5d6b53272e8bbcb4696d208f087839e3']
+  submitblock='block-script-verify-flag-failed (Invalid P-521 Schnorr signature)' false_trip_logged=False
+  tripped=False height=106 txouts=110 utxo_hash_unchanged=True mempool_preserved=True testmempoolaccept_0xc4=True
+  LOG: 2026-12-13T01:45:03Z Block validation error: block-script-verify-flag-failed (Invalid P-521 Schnorr signature), input 0 of 430a48380e58dc9d6c1e3c5ea76f5cde5d6b53272e8bbcb4696d208f087839e3 (wtxid dcca8e1d13bf8f9ab1310fb02328e1a6f88bacd2b24a10e742385142df385b94), spending 4a15116f85354be273bf2d7aa407eb8f66476b0f2483f8f404bb9bbc93e28a07:2
+  LOG: 2026-12-13T01:45:03Z [error] ConnectTip: ConnectBlock 0830cc8e42daa95e3be43d64bd89b6ff30b039a6036076aca7b11c39bf48b264 failed, block-script-verify-flag-failed (Invalid P-521 Schnorr signature), input 0 of 430a48380e58dc9d6c1e3c5ea76f5cde5d6b53272e8bbcb4696d208f087839e3 (wtxid dcca8e1d13bf8f9ab1310fb02328e1a6f88bacd2b24a10e742385142df385b94), spending 4a15116f85354be273bf2d7aa407eb8f66476b0f2483f8f404bb9bbc93e28a07:2
+
+--- Scenario D (-par=1): Mine valid 0xc4 ECC spend after rejected blocks ---
+  block=0b3679a076a1c275d8fea0bd38112707e6cf0a1e0e6443737ed1083b598abb16 tx=fdb4f081cda3fa89a459ae99e8ba02353e242680f8237fac0f3d1c500a31886c submitblock='' height=107 tripped=False
