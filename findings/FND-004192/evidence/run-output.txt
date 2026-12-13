@@ -1,0 +1,19 @@
+AppliedPQC/shrincs-rs at e4b37e8c7536ae54f616f55d7e5f73970ad18918, `cargo test --offline --release`, container with no network.
+Each change is one hunk of mutations.diff, applied alone to an unmodified copy.
+
+as pinned (24 tests):
+  unmodified                                             passed=24 failed=0
+  verify: context of 256 bytes or more not rejected      passed=24 failed=0
+  stateful path: length check `!=` relaxed to `<`        passed=24 failed=0
+  stateless path: length check `!=` relaxed to `<`       passed=24 failed=0
+
+with tests/negative.rs added (27 tests):
+  unmodified                                             passed=27 failed=0
+  verify: context of 256 bytes or more not rejected      failed: stateful_signature_is_rejected_under_a_256_byte_context
+  stateful path: length check `!=` relaxed to `<`        failed: stateful_signature_with_trailing_bytes_is_rejected
+  stateless path: length check `!=` relaxed to `<`       failed: stateless_signature_with_trailing_bytes_is_rejected
+  (cargo stops at the first failing test binary: 13 passed, 1 failed in each of these three runs)
+
+Also run as pinned, and not distinguishable by any test because each check is made twice:
+  leaf index range check removed in src/lib.rs only      passed=24 failed=0
+  leaf index range check removed in src/fxmss.rs only    passed=24 failed=0

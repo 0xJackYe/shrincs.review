@@ -1,0 +1,32 @@
+# verify: ctx length 256+ no longer rejected
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -345,5 +345,5 @@
+     /// frees 255 as a tag.
+     pub fn verify(message: &[u8], sig: &[u8], ctx: &[u8], pk: &PublicKey) -> bool {
+-        if ctx.len() >= 256 || sig.is_empty() {
++        if sig.is_empty() {
+             return false;
+         }
+
+# fxmss: exact length -> at least
+--- a/src/fxmss.rs
++++ b/src/fxmss.rs
+@@ -124,5 +124,5 @@
+     let leaf_depth = (FXMSS_HEIGHT - leaf_height) as u32;
+     let head = 2 + WOTS_C_CHAINS_SIZE;
+-    if sig.len() != head + (leaf_depth as usize) * N || !index_fits(leaf_index, leaf_depth) {
++    if sig.len() < head + (leaf_depth as usize) * N || !index_fits(leaf_index, leaf_depth) {
+         return None;
+     }
+
+# stateless: exact length -> at least
+--- a/src/stateless.rs
++++ b/src/stateless.rs
+@@ -308,5 +308,5 @@
+     p: &SlhParams,
+ ) -> bool {
+-    if sig.len() != p.signature_size() {
++    if sig.len() < p.signature_size() {
+         return false;
+     }
