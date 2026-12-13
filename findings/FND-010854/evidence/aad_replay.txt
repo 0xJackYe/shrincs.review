@@ -1,0 +1,16 @@
+== shared key, no AAD (all L171 alone specifies) ==
+  key A's record in key B's slot: accepted, counter is now 5 (was 40)
+  -> leaf 5 of key B is already spent, so the signer reuses it
+  key B's own record still opens: True
+
+== shared key, key identity in the AAD ==
+  key A's record in key B's slot: rejected, key B keeps counter 40
+  key B's own record still opens: True
+
+== no AAD, but a per-key encryption key (the other valid fix) ==
+  key A's record in key B's slot: rejected, key B keeps counter 40
+  key B's own record still opens: True
+
+== the same store, bound to an epoch as well as to the key ==
+  pre-restore record in the post-restore store: rejected=True
+  same record under its own epoch: accepted=True
