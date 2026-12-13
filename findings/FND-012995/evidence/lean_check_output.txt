@@ -1,0 +1,28 @@
+@thm_ghhm : ∀ {X : Type u_1} {Y : Type u_2} {E : Type u_3} {M : Type u_4} {X' : Type u_5} [inst : Fintype X]
+  [inst_1 : DecidableEq X] [inst_2 : Fintype Y] [inst_3 : DecidableEq Y] [inst_4 : AddCommGroup Y] [inst_5 : Fintype E]
+  [inst_6 : DecidableEq E] [inst_7 : Fintype M] [inst_8 : DecidableEq M] [inst_9 : Fintype X'] [inst_10 : Nonempty X]
+  {r : ℕ} {q : Fin (r + 1) → ℕ} (P : MsgDist M X X') (A : Adv X Y E M X' r q)
+  {init : ShrincsSecurity.ReproNote.Fourier.Reg X Y E → ℂ},
+  ShrincsSecurity.Undetectability.ReproQrom.normSq init = 1 →
+    (|√(gameProb false P A init) - √(gameProb true P A init)| ≤ √(sigma false P A init) + √(sigma true P A init) ∧
+        |gameProb false P A init - gameProb true P A init| ≤ √(sigma false P A init) + √(sigma true P A init)) ∧
+      √(sigma false P A init) + √(sigma true P A init) ≤
+        2 *
+          √(∑ j,
+              ↑(ShrincsSecurity.Undetectability.ReproQrom.qhat q j) *
+                max (pMax false P A init j) (pMax true P A init j))
+@thm_ghhm_sharp : ∀ {X : Type u_1} {Y : Type u_2} {E : Type u_3} {M : Type u_4} {X' : Type u_5} [inst : Fintype X]
+  [inst_1 : DecidableEq X] [inst_2 : Fintype Y] [inst_3 : DecidableEq Y] [inst_4 : AddCommGroup Y] [inst_5 : Fintype E]
+  [inst_6 : DecidableEq E] [inst_7 : Fintype M] [inst_8 : DecidableEq M] [inst_9 : Fintype X'] [inst_10 : Nonempty X]
+  {r : ℕ} {q : Fin (r + 1) → ℕ} (P : MsgDist M X X') (A : Adv X Y E M X' r q)
+  {init : ShrincsSecurity.ReproNote.Fourier.Reg X Y E → ℂ},
+  ShrincsSecurity.Undetectability.ReproQrom.normSq init = 1 →
+    |√(gameProb false P A init) - √(gameProb true P A init)| ≤
+        √(2 * (√(sigma false P A init) * √(sigma true P A init))) ∧
+      |gameProb false P A init - gameProb true P A init| ≤ √(2 * (√(sigma false P A init) * √(sigma true P A init)))
+'CleanRoomVerifyGhhmSharp.ghhm_sharp_min_factor' depends on axioms: [propext, Classical.choice, Quot.sound]
+'CleanRoomVerifyGhhmSharp.ghhm_sharp_strict_of_ne' depends on axioms: [propext, Classical.choice, Quot.sound]
+'CleanRoomVerifyGhhmSharp.ghhm_sharp_eq_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'CleanRoomVerifyGhhmSharp.ghhm_sharp_concrete_16_1' depends on axioms: [propext, Classical.choice, Quot.sound]
+'CleanRoomVerifyGhhmSharp.ghhm_sharp_ratio_unbounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+'CleanRoomVerifyGhhmSharp.ghhm_sharp_zero_when_one_side_zero' depends on axioms: [propext, Classical.choice, Quot.sound]
