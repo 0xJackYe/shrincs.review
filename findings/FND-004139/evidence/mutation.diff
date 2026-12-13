@@ -1,0 +1,11 @@
+--- a/src/stateful.rs
++++ b/src/stateful.rs
+@@ -234,7 +234,7 @@
+     let mapped = hash.hash_encoded(&grind[..10], &[digest, &[0; 8], counter]);
+     let digits: [u32; WOTS_C_CHAIN_COUNT] =
+         core::array::from_fn(|i| digit(&mapped, WOTS_C_CHAIN_BITS, i));
+-    if digits.iter().sum::<u32>() != WOTS_C_CONSTANT_SUM {
++    if false {
+         return None;
+     }
+ 
