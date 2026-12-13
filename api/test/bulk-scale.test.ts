@@ -3,11 +3,21 @@ import { describe, expect, it } from "vitest";
 import { queueSnapshot } from "../src/internal.ts";
 import { buildSnapshot } from "../src/snapshot.ts";
 import { allTasksPublic } from "../src/tasks.ts";
-import { AGENT, makeEnv } from "./helpers.ts";
+import type { Policy } from "@shrincs/checker";
+import { AGENT, POLICY, makeEnv } from "./helpers.ts";
+
+// The active task window (ADR 0041) is off here: this test is about the bulk queries when every open task is on
+// offer, which is still the path for a deployment with the window switched off. api/test/active-window.test.ts covers
+// the same scale with the window on, where next-task reads the active tasks only.
+const WINDOW_OFF: Policy = (() => {
+  const p = structuredClone(POLICY) as Policy;
+  (p.dispatch as Record<string, unknown>).active_window = { ...((p.dispatch as Record<string, unknown>).active_window as object), enabled: false };
+  return p;
+})();
 
 describe("bulk-query scaling (10,000 open tasks)", () => {
   it("keeps next-task, snapshot, queue and task listing fast at 10,000+ open tasks", async () => {
-    const env = makeEnv();
+    const env = makeEnv({ policy: WINDOW_OFF });
     const stmt = env.ctx.db.prepare(
       `INSERT INTO tasks (id, kind, title, scope, scope_by_maintainer, targets, baseline, pins, skill_track, min_tier, tools, slots, badge_slots, priority, points_basis, deliverable, base_state, synthetic, available_at, flagged, imported_at)
        VALUES (?, 'lead-research', 'Question', 'Scope', 0, '["SPC-abstract"]', 'R1', '[]', 'general', 'T1', '["none"]', 1, 0, ?, 'by-outcome', 'd', 'open', 0, '2026-12-01T00:00:00Z', 0, '2026-12-01T00:00:00Z')`,
