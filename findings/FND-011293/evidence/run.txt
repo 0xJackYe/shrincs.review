@@ -1,0 +1,28 @@
+=== Control: healthy writable store (U1, capacity=2, FallBackToStateless) ===
+  call 1: Stateful(leaf=0) | mem_next=1 | disk_next=1
+  call 2: Stateful(leaf=1) | mem_next=2 | disk_next=2
+  call 3: Stateless(5777B) | mem_next=2 | disk_next=2
+
+=== Scenario 1: read-only dir (0555) on restart, writable .lock (U1, capacity=2, FallBackToStateless) ===
+  open() SUCCEEDED under dir mode 0555: mem_next=0 | disk_next=0
+  call 1: Err(Io: EACCES creating .tmp) | mem_next=1 | disk_next=0
+  call 2: Err(Io: EACCES creating .tmp) | mem_next=2 | disk_next=0
+  call 3: Ok(Stateless(5777B)) | mem_next=2 | disk_next=0
+  after restart open(): mem_next=0 | disk_next=0
+
+=== Scenario 2: transient read-only dir recovered after 1 failure (B3, capacity=8) ===
+  call 1 (dir 0555): Err(Io: EACCES creating .tmp) | mem_next=1 | disk_next=0
+  call 2 (dir 0755): Ok(Stateful(leaf=1)) | mem_next=2 | disk_next=2 (leaf 0 permanently burned)
+
+=== Scenario 3: StoreReplaced / StoreSymlink / StoreHardLinked bypassed into Stateless (U1, capacity=2) ===
+  [StoreReplaced] c1=Err(StoreReplaced)(mem=1,disk=0) ; c2=Err(StoreReplaced)(mem=2,disk=0) ; c3=Ok(Stateless(5777B))(mem=2,disk=0)
+  [StoreSymlink] c1=Err(StoreSymlink)(mem=1,disk=0) ; c2=Err(StoreSymlink)(mem=2,disk=0) ; c3=Ok(Stateless(5777B))(mem=2,disk=0)
+  [StoreHardLinked] c1=Err(StoreHardLinked)(mem=1,disk=0) ; c2=Err(StoreHardLinked)(mem=2,disk=0) ; c3=Ok(Stateless(5777B))(mem=2,disk=0)
+
+=== Scenario 4: ExhaustionPolicy::Error misreports CounterExhausted after EACCES retries (U1, capacity=2) ===
+  call 1: Err(Io: EACCES creating .tmp) | mem_next=1 | disk_next=0
+  call 2: Err(Io: EACCES creating .tmp) | mem_next=2 | disk_next=0
+  call 3: Err(CounterExhausted: counter=2, capacity=2) | mem_next=2 | disk_next=0
+
+=== Scenario 5: boundary check — read-only .lock (0444) rejected at open() ===
+  open() rejected as expected: Err(Io: EACCES on .lock)
