@@ -1,0 +1,23 @@
+=== Part 1: Gate 2 model control cases (from proof/audit/test.sh) ===
+  [control] Parameter with attr            -> rejected=True (1 hits)
+  [control] Axiom with comments            -> rejected=True (1 hits)
+  [control] Timeout+Time Axiom             -> rejected=True (1 hits)
+  [control] Module Type Parameter+Axiom    -> rejected=True (2 hits)
+  [control] Section Hypothesis             -> rejected=True (1 hits)
+
+=== Part 2: Variable / Variables / Context Gate 2 bypasses ===
+  [bypass ] Top-level Variable + Set Warnings            -> rejected=False
+  [bypass ] Top-level Variables + Set Warnings           -> rejected=False
+  [bypass ] Top-level Context + Set Warnings             -> rejected=False
+  [bypass ] Top-level Context typeclass instance         -> rejected=False
+  [bypass ] Set Warnings none + Variable/Context         -> rejected=False
+  [bypass ] Set Warnings -vernacular + Variable/Context  -> rejected=False
+  [bypass ] Module Type Variable + Context               -> rejected=False
+Summary: Controls rejected=5/5; Bypasses rejected=0/7
+
+=== Part 3: Scan of pinned work/audit/libshrincs/proof sources (excluding proof/audit/) ===
+  Scanned non-audit .v files: 82
+  Variable/Variables declarations: 5; Context declarations: 69
+  Set Warnings commands: 0
+  Variable/Context outside open Section: 0
+  Unclosed Section blocks: 0
