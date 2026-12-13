@@ -4,10 +4,11 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { deriveFinding, escalationClosedFromSnapshot, loadRepo, type RecordFile, type RepoContent, type ReviewFrontMatter } from "@shrincs/checker";
 import { bundle, findingData, reviewRec } from "../../checker/test/fixtures.ts";
-import type { Ctx } from "../src/context.ts";
-import { all, get, run } from "../src/db.ts";
-import { buildSnapshot } from "../src/snapshot.ts";
-import { closedEscalations, deriveCtx, escalationClosedLookup, importRepo } from "../src/tasks.ts";
+import { allAudit } from "../src/audit.ts";
+import { makeCtx, type Ctx } from "../src/context.ts";
+import { all, get, openDb, run } from "../src/db.ts";
+import { buildSnapshot, rebuildFromAudit } from "../src/snapshot.ts";
+import { ROUND_SUPERSEDED, closedEscalations, deriveCtx, ensureSynthetic, escalationClosedLookup, importRepo, liveState, taskRow, type TaskRow } from "../src/tasks.ts";
 import { REAL_ROOT, makeEnv } from "./helpers.ts";
 
 const CONTENT = resolve(REAL_ROOT, "tests", "fixtures", "content");
@@ -136,5 +137,69 @@ describe("escalationClosedFromSnapshot", () => {
     expect(closed(F, 2)).toBe(true);
     expect(closed(F, 1)).toBe(false);
     expect(closed("FND-000901", 2)).toBe(false);
+  });
+});
+
+describe("superseded review rounds (issue 1563)", () => {
+  const G = "FND-000910";
+  const reviewTask = (ctx: Ctx, subject: string, round: number) =>
+    get<TaskRow>(ctx.db, "SELECT * FROM tasks WHERE synthetic = 1 AND kind = 'finding-review' AND subject = ? AND subject_round = ?", subject, round);
+  /** Round 1 of a high finding with three of its four slots fulfilled, then the finding amended to round 2. */
+  function advanced(prepare?: (ctx: Ctx) => void) {
+    const env = makeEnv({ root: CONTENT });
+    prepare?.(env.ctx);
+    const high = findingData(G, { authors: [FINDER], claimed_severity: "high", baseline: base.baselineCurrent });
+    importRepo(env.ctx, "imp-r1", "system:import", { ...base, findings: [...base.findings, bundle(high, [])] });
+    const t1 = reviewTask(env.ctx, G, 1)!;
+    expect(t1).toMatchObject({ base_state: "open", min_tier: "T2", slots: 4 });
+    for (let slot = 1; slot <= 3; slot++) lease(env.ctx, t1.id, slot, 8300 + slot, "fulfilled");
+    expect(liveState(env.ctx, taskRow(env.ctx, t1.id)!)).toBe("open"); // one slot is still offered
+    // A second-look round and an escalation task of round 1: their own subjects.
+    ensureSynthetic(env.ctx, {
+      kind: "finding-review", subject: `${G}#second-look`, round: 1, title: "Second look", slots: 2, badgeSlots: 0, minTier: "T2", track: "general",
+      authors: [FINDER], severity: "high", targets: [G], baseline: base.baselineCurrent,
+    }, "sl", "system:test");
+    ensureSynthetic(env.ctx, {
+      kind: "finding-review", subject: `${G}#escalation`, round: 1, title: "Escalation", slots: 2, badgeSlots: 0, minTier: "T2", track: "general",
+      authors: [FINDER], severity: "high", targets: [G], baseline: base.baselineCurrent,
+    }, "esc", "system:test");
+    const round2 = findingData(G, { authors: [FINDER], claimed_severity: "high", baseline: base.baselineCurrent, review_round: 2 });
+    const repo2: RepoContent = { ...base, findings: [...base.findings, bundle(round2, [reviewRec(G, 8401, "valid", "high", { review_round: 2 })])] };
+    importRepo(env.ctx, "imp-r2", "system:import", repo2);
+    return { env, ctx: env.ctx, t1, repo2 };
+  }
+
+  it("retires the open review and escalation tasks of an earlier round, fulfilled slots or not, when the finding is in a later round", () => {
+    const { ctx, t1, repo2 } = advanced();
+    const after = taskRow(ctx, t1.id)!;
+    expect(after.base_state).toBe("retired");
+    expect(liveState(ctx, after)).toBe("retired");
+    expect(reviewTask(ctx, G, 2)!.base_state).toBe("open");
+    expect(reviewTask(ctx, `${G}#escalation`, 1)!.base_state).toBe("retired");
+    expect(reviewTask(ctx, `${G}#second-look`, 1)!.base_state).toBe("open"); // second-look rounds are numbered separately
+    const entries = allAudit(ctx.db).filter((a) => a.op === "task.state" && a.object === t1.id);
+    expect(entries).toEqual([expect.objectContaining({ prior_state: "open", new_state: "retired", reason: ROUND_SUPERSEDED, data: { subject: G, task_subject: G, prior_round: 1, current_round: 2 } })]);
+    // The next import finds nothing more to retire, and no other finding's task was touched.
+    const count = () => allAudit(ctx.db).filter((a) => a.reason === ROUND_SUPERSEDED).length;
+    expect(count()).toBe(2);
+    importRepo(ctx, "imp-r3", "system:import", repo2);
+    expect(count()).toBe(2);
+    expect(all<{ id: string }>(ctx.db, "SELECT id FROM tasks WHERE base_state = 'retired' AND synthetic = 1 AND subject NOT LIKE ?", `${G}%`)).toEqual([]);
+  });
+
+  it("a rebuild replays the entry only onto the task it names: a generated ID that now belongs to another task is left alone", () => {
+    // Generated IDs are not stable across a rebuild. Here the round-1 task takes the ID of a node's review task, which
+    // the first import then makes again under the next ID; the rebuild's import gives the ID back to the node's task.
+    let reused = { id: "", subject: "" };
+    const { env, ctx, t1 } = advanced((c) => {
+      reused = get<{ id: string; subject: string }>(c.db, "SELECT id, subject FROM tasks WHERE synthetic = 1 AND kind = 'object-review' ORDER BY id DESC LIMIT 1")!;
+      run(c.db, "DELETE FROM tasks WHERE id = ?", reused.id);
+      run(c.db, "UPDATE counters SET next = ? WHERE prefix = 'TASKGEN'", Number(reused.id.slice(5)));
+    });
+    expect(t1.id).toBe(reused.id);
+    const fresh = makeCtx({ db: openDb(":memory:"), clock: env.clock, github: env.gh, repoRoot: CONTENT, config: ctx.config, secrets: ctx.secrets, policy: ctx.policy, random: () => 0 });
+    expect(rebuildFromAudit(fresh, allAudit(ctx.db)).ok).toBe(true);
+    expect(taskRow(fresh, t1.id)).toMatchObject({ subject: reused.subject, base_state: "open" });
+    expect(all<{ id: string }>(fresh.db, "SELECT id FROM tasks WHERE synthetic = 1 AND base_state = 'retired'")).toEqual([]);
   });
 });

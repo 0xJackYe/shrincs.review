@@ -64,6 +64,35 @@ describe("task ID ranges", () => {
     expect(at(GENERATED_TASK_ID_FLOOR)).toEqual([]);
     expect(at(GENERATED_TASK_ID_FLOOR + 1)).toHaveLength(1);
   });
+
+  it("TASK reservations never return numbers above the floor, at the floor + 1 boundary and without a prior import (issue 3363)", async () => {
+    const env = makeEnv({ root: CONTENT });
+    importRepo(env.ctx, "r1", "system:import", withNodes);
+    const token = await env.signIn(7101, "reserver2", { ageDays: 4000, contributions: 500 });
+    const top = Math.max(...base.tasks.map((t) => Number(String(t.data.id).slice(5))));
+    const counter = (prefix: string) => get<{ next: number }>(env.ctx.db, "SELECT next FROM counters WHERE prefix = ?", prefix)!.next;
+    const generatedNext = counter("TASKGEN");
+
+    // The boundary: a counter at floor + 1 would hand out floor + 1 itself. It is repaired at the reservation.
+    run(env.ctx.db, "UPDATE counters SET next = ? WHERE prefix = 'TASK'", GENERATED_TASK_ID_FLOOR + 1);
+    const r1 = (await (await env.req("POST", "/api/v1/ids/reserve", { token, body: { prefix: "TASK" } })).json()) as { ids: string[] };
+    expect(r1.ids).toEqual([`TASK-${String(top + 1).padStart(6, "0")}`]);
+    expect(counter("TASKGEN")).toBe(generatedNext); // nothing above the floor was used, so the generated counter stays
+
+    // A counter well past the floor is repaired at the reservation too, with no import in between.
+    run(env.ctx.db, "UPDATE counters SET next = ? WHERE prefix = 'TASK'", GENERATED_TASK_ID_FLOOR + 500);
+    const r2 = (await (await env.req("POST", "/api/v1/ids/reserve", { token, body: { prefix: "TASK" } })).json()) as { ids: string[] };
+    expect(r2.ids).toEqual([`TASK-${String(top + 2).padStart(6, "0")}`]);
+    expect(counter("TASKGEN")).toBeGreaterThanOrEqual(GENERATED_TASK_ID_FLOOR + 500);
+
+    // With the floor ID itself in use, a reservation is refused: it never moves into the generated range.
+    run(env.ctx.db, "INSERT INTO lease_ids (id, lease, prefix, person, at) VALUES (?, NULL, 'TASK', 7101, ?)", `TASK-${GENERATED_TASK_ID_FLOOR}`, AT);
+    run(env.ctx.db, "UPDATE counters SET next = ? WHERE prefix = 'TASK'", GENERATED_TASK_ID_FLOOR + 1);
+    const r3 = await env.req("POST", "/api/v1/ids/reserve", { token, body: { prefix: "TASK" } });
+    expect(r3.status).toBe(403);
+    expect(await r3.json()).toMatchObject({ error: "limit-reached", reason: "task-id-range-exhausted" });
+    expect(counter("TASK")).toBe(GENERATED_TASK_ID_FLOOR + 1);
+  });
 });
 
 describe("repo task with the ID of a generated task", () => {

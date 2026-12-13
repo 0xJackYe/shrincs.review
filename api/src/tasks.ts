@@ -9,7 +9,7 @@ import type { Ctx } from "./context.ts";
 import { all, get, run, tx, type Db } from "./db.ts";
 import { TitleIndex } from "./dedup.ts";
 import { isBadge, isConflicted, isImplementerId, personRow, refreshTier } from "./people.ts";
-import { MIN, addMs, formatId, iso, parseIdNumber, parseJson } from "./util.ts";
+import { ApiError, MIN, addMs, formatId, iso, parseIdNumber, parseJson } from "./util.ts";
 import { isBacklogged, placeNewTask, taskWindow, windowed, withPlacement } from "./window.ts";
 
 export interface TaskRow {
@@ -116,8 +116,16 @@ export function liveState(ctx: Ctx, t: Pick<TaskRow, "id" | "base_state" | "slot
 const GENERATED_COUNTER = "TASKGEN";
 
 export function nextId(ctx: Ctx, prefix: string): string {
-  const row = get<{ next: number }>(ctx.db, "SELECT next FROM counters WHERE prefix = ?", prefix);
+  let row = get<{ next: number }>(ctx.db, "SELECT next FROM counters WHERE prefix = ?", prefix);
+  if (prefix === "TASK" && row && row.next > GENERATED_TASK_ID_FLOOR) {
+    // A `TASK` ID handed out here is for a repo task file and must stay at or below GENERATED_TASK_ID_FLOOR
+    // (validator rule task.id-range, issue 3363). A counter past the floor is repaired now, not at the next import.
+    repairTaskCounters(ctx);
+    row = get<{ next: number }>(ctx.db, "SELECT next FROM counters WHERE prefix = ?", prefix);
+  }
   const n = row?.next ?? 1;
+  // Every ID up to the floor is in use: refuse, never hand out an ID in the generated range.
+  if (prefix === "TASK" && n > GENERATED_TASK_ID_FLOOR) throw new ApiError("limit-reached", "task-id-range-exhausted");
   run(ctx.db, "INSERT INTO counters (prefix, next) VALUES (?, ?) ON CONFLICT(prefix) DO UPDATE SET next = excluded.next", prefix, n + 1);
   return formatId(prefix, n);
 }
@@ -147,7 +155,7 @@ function nextGeneratedTaskId(ctx: Ctx): string {
  * fail the validator's task.id-range rule. The generated counter takes over from there, and the `TASK` counter goes
  * back to one past the highest ID in use at or below the floor (task rows and reserved IDs).
  */
-function repairTaskCounters(ctx: Ctx): void {
+export function repairTaskCounters(ctx: Ctx): void {
   const num = (id: string): number => parseIdNumber(id) ?? 0;
   const used = [
     ...all<{ id: string }>(ctx.db, "SELECT id FROM tasks WHERE id LIKE 'TASK-%'").map((r) => num(r.id)),
@@ -156,8 +164,9 @@ function repairTaskCounters(ctx: Ctx): void {
   const topGenerated = Math.max(0, ...used.filter((n) => n > GENERATED_TASK_ID_FLOOR));
   if (topGenerated > 0) bumpCounter(ctx, GENERATED_COUNTER, topGenerated);
   const next = get<{ next: number }>(ctx.db, "SELECT next FROM counters WHERE prefix = 'TASK'")?.next;
-  if (next !== undefined && next - 1 > GENERATED_TASK_ID_FLOOR) {
-    bumpCounter(ctx, GENERATED_COUNTER, next - 1);
+  // `next` itself is the ID the next reservation gets, so floor + 1 is already out of range (issue 3363).
+  if (next !== undefined && next > GENERATED_TASK_ID_FLOOR) {
+    if (next - 1 > GENERATED_TASK_ID_FLOOR) bumpCounter(ctx, GENERATED_COUNTER, next - 1);
     run(ctx.db, "UPDATE counters SET next = ? WHERE prefix = 'TASK'", Math.max(0, ...used.filter((n) => n <= GENERATED_TASK_ID_FLOOR)) + 1);
   }
 }
@@ -497,6 +506,14 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
   let n = 0;
   const dctx = deriveCtx(ctx);
   const q = ctx.policy.quorum;
+  // One query for every finding (not one per finding): the open review and escalation tasks, by subject.
+  const openRounds = new Map<string, { id: string; subject_round: number }[]>();
+  for (const t of all<{ id: string; subject: string; subject_round: number }>(ctx.db,
+    "SELECT id, subject, subject_round FROM tasks WHERE synthetic = 1 AND kind = 'finding-review' AND base_state = 'open' AND subject_round IS NOT NULL ORDER BY id")) {
+    const list = openRounds.get(t.subject);
+    if (list) list.push(t);
+    else openRounds.set(t.subject, [t]);
+  }
   for (const b of repo.findings) {
     const f = b.finding.data;
     for (const r of b.reviews) recordReviewHistory(ctx, r.data.authors?.[0], f.authors ?? [], f.id, r.data.created, "repo");
@@ -504,6 +521,9 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
     markMatched(ctx, f.id, out.state === "accepted" ? "support" : out.state === "refuted" ? "refute" : out.state === "duplicate" ? "duplicate" : null,
       out.reviews.filter((r) => r.counted).map((r) => ({ reviewer: r.reviewer, verdict: r.verdict })));
     const sev = f.claimed_severity as Severity;
+    // A finding that moved to a later review round: its open tasks of earlier rounds are retired, so no new reviewer
+    // is sent to a round whose reviews no longer count (issue 1563).
+    if (out.review_round > 1) retireSupersededFindingRounds(ctx, f.id, out.review_round, openRounds, requestId, actor);
     const reviewPriority = typeof ctx.policy.dispatch.review_priority === "number" ? ctx.policy.dispatch.review_priority : 60;
     if (out.state === "in-review" || out.state === "reopened") {
       n += ensureSynthetic(ctx, {
@@ -587,6 +607,27 @@ function pinIdsOf(data: { pins?: unknown }): string[] {
 /** Audit reason of a review task the import closed because its subject no longer needs reviews. */
 export const SUBJECT_DECIDED = "subject-decided";
 const SUBJECT_UNDECIDED = "subject-undecided";
+/** Audit reason of a finding-review or escalation task retired because its finding moved to a later review round (issue 1563). */
+export const ROUND_SUPERSEDED = "round-superseded";
+
+/**
+ * Retire the open `finding-review` and escalation tasks of `findingId` whose round is before `currentRound`
+ * (issue 1563). `open` holds the open tasks by subject, read once per import. Second-look tasks are not touched:
+ * their subject has its own suffix and their rounds are numbered separately. Only `base_state` moves; leases stay
+ * as they are, and an active one is told to stop at its next heartbeat.
+ */
+function retireSupersededFindingRounds(ctx: Ctx, findingId: string, currentRound: number, open: Map<string, { id: string; subject_round: number }[]>, requestId: string, actor: string): void {
+  for (const subject of [findingId, `${findingId}${ESCALATION_SUFFIX}`]) {
+    for (const t of open.get(subject) ?? []) {
+      if (t.subject_round >= currentRound) continue;
+      run(ctx.db, "UPDATE tasks SET base_state = 'retired' WHERE id = ?", t.id);
+      appendAudit(ctx.db, {
+        at: iso(ctx.now()), actor, op: "task.state", object: t.id, prior_state: "open", new_state: "retired", request_id: requestId,
+        reason: ROUND_SUPERSEDED, data: { subject: findingId, task_subject: subject, prior_round: t.subject_round, current_round: currentRound },
+      });
+    }
+  }
+}
 /** The synthetic review kinds whose subject is a graph node, a deliverable or a graveyard record (round 1, subject = its ID). */
 const OBJECT_REVIEW_KINDS = "('object-review', 'statement-check')";
 

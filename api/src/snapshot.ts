@@ -9,7 +9,7 @@ import { mode, pauses } from "./controls.ts";
 import { all, run, tx } from "./db.ts";
 import type { LeaseRow } from "./leases.ts";
 import { publicPerson, type PersonRow } from "./people.ts";
-import { ANSWERED_RETIRED, ANSWER_REVERTED, allTasksPublic, bumpCounter, closedEscalations, importRepo } from "./tasks.ts";
+import { ANSWERED_RETIRED, ANSWER_REVERTED, ESCALATION_SUFFIX, ROUND_SUPERSEDED, allTasksPublic, bumpCounter, closedEscalations, importRepo, repairTaskCounters } from "./tasks.ts";
 import { FOCUS_SUFFIX, QUESTION_OP, QUESTION_SUFFIX, restoreAskTask, restoreSecondLook, snapshotSection } from "./implementers.ts";
 import { QUEUE_OP, REVIEW_OP, questionViews } from "./questions.ts";
 import { SOURCING_CLOSE_REASONS, SOURCING_SUFFIX, restoreSourcingTask } from "./replenish.ts";
@@ -366,6 +366,14 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
           // Only the moves that depend on lease history the rebuild's import cannot see (ADR 0037 amendment,
           // dispatch-3): an answered question retired, or reopened when its answer left main.
           // The same holds for a question-sourcing task the API closed (ADR 0040).
+          if (e.reason === ROUND_SUPERSEDED) {
+            // A review round retired when its finding moved to a later round (issue 1563). The rebuild's import gives
+            // generated tasks new IDs, so the entry's ID alone may name another task here: the subject and round
+            // must match too. When the import made no task for the old round, nothing is updated.
+            run(db, "UPDATE tasks SET base_state = ? WHERE id = ? AND synthetic = 1 AND kind = 'finding-review' AND subject IN (?, ?) AND subject_round = ?",
+              e.new_state, e.object, s("subject"), `${s("subject")}${ESCALATION_SUFFIX}`, Number(d.prior_round));
+            break;
+          }
           if (e.reason !== ANSWERED_RETIRED && e.reason !== ANSWER_REVERTED && !SOURCING_CLOSE_REASONS.includes(e.reason ?? "")) continue;
           run(db, "UPDATE tasks SET base_state = ? WHERE id = ?", e.new_state, e.object);
           break;
@@ -385,6 +393,8 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
       if (n === null) continue;
       bumpCounter(ctx, id.split("-")[0] as string, n); // a generated task's ID moves the generated counter, not TASK
     }
+    // The replayed IDs can leave the `TASK` counter past the generated-range floor: put it back in range (issue 3363).
+    repairTaskCounters(ctx);
   });
   return { ok: true, replayed };
 }
