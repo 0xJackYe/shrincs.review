@@ -1,0 +1,463 @@
+FND-010387 — static evidence that MuxLeaf::parse_script's opcode comparator is unexercised
+Pinned tree: shrincsnet/rust-miniscript-dev @ 5365f5e14b8cd98ed564e226441faf93ed03565c (PIN-R1-net-miniscript)
+Read-only inspection; no crate test or build was run.
+
+1. Pin
+   $ git rev-parse HEAD
+5365f5e14b8cd98ed564e226441faf93ed03565c
+
+2. The comparator
+   $ nl -ba src/descriptor/mux.rs | sed -n '425,468p'
+   425	impl MuxLeaf<XOnlyPublicKey> {
+   426	    /// Parses a leaf script of version `0xc2` which follows one of the two templates with only
+   427	    /// SHRINCS and BIP 340 keys. Returns `None` for any other script.
+   428	    pub fn parse_script(script: &Script) -> Option<Self> {
+   429	        let mut instructions = script.instructions_minimal();
+   430	        let mut keys = Vec::new();
+   431	        loop {
+   432	            let key = match instructions.next()?.ok()? {
+   433	                Instruction::PushBytes(bytes) if !keys.is_empty() => {
+   434	                    match MuxKey::from_bytes(bytes.as_bytes()) {
+   435	                        Some(key) => key,
+   436	                        // Not a key: this must be the threshold.
+   437	                        None => {
+   438	                            let k = script::read_scriptint(bytes.as_bytes()).ok()?;
+   439	                            return Self::parse_tail(k, keys, instructions);
+   440	                        }
+   441	                    }
+   442	                }
+   443	                Instruction::PushBytes(bytes) => MuxKey::from_bytes(bytes.as_bytes())?,
+   444	                Instruction::Op(op) if !keys.is_empty() => {
+   445	                    let k = Instruction::Op(op).script_num()?;
+   446	                    return Self::parse_tail(k, keys, instructions);
+   447	                }
+   448	                Instruction::Op(..) => return None,
+   449	            };
+   450	            let expected = if keys.is_empty() {
+   451	                OP_CHECKSIG
+   452	            } else {
+   453	                OP_CHECKSIGADD
+   454	            };
+   455	            if instructions.next()?.ok()?.opcode()? != expected {
+   456	                return None;
+   457	            }
+   458	            keys.push(key);
+   459	            if instructions.as_script().is_empty() {
+   460	                // `<KEY> OP_CHECKSIG` only: a pk_mux leaf.
+   461	                return if keys.len() == 1 {
+   462	                    Some(Self::single(keys.remove(0)))
+   463	                } else {
+   464	                    None
+   465	                };
+   466	            }
+   467	        }
+   468	    }
+
+3. The encoder it must agree with
+   $ nl -ba src/descriptor/mux.rs | sed -n '363,379p'
+   363	impl<Pk: MiniscriptKey + ToPublicKey> MuxLeaf<Pk> {
+   364	    /// Encodes the leaf script.
+   365	    pub fn encode(&self) -> ScriptBuf {
+   366	        let mut builder = script::Builder::new();
+   367	        for (i, key) in self.keys.iter().enumerate() {
+   368	            let push = PushBytesBuf::try_from(key.to_bytes()).expect("flagged keys are short");
+   369	            builder = builder.push_slice(push).push_opcode(if i == 0 {
+   370	                OP_CHECKSIG
+   371	            } else {
+   372	                OP_CHECKSIGADD
+   373	            });
+   374	        }
+   375	        if let Some(k) = self.k {
+   376	            builder = builder.push_int(k as i64).push_opcode(OP_NUMEQUAL);
+   377	        }
+   378	        builder.into_script()
+   379	    }
+
+4. Documented template
+   $ nl -ba src/descriptor/mux.rs | sed -n '12,21p'
+    12	//! * `0x02`: BIP 340 Schnorr, with 32-byte x-only public keys.
+    13	//!
+    14	//! Miniscript's type system is defined for leaf version `0xc0` only, so leaves of version `0xc2`
+    15	//! are not general miniscripts. Instead, a [`MuxLeaf`] is one of two fixed templates:
+    16	//!
+    17	//! * `pk_mux(KEY)`: `<KEY> OP_CHECKSIG`;
+    18	//! * `multi_mux(k,KEY_1,...,KEY_n)`:
+    19	//!   `<KEY_1> OP_CHECKSIG <KEY_2> OP_CHECKSIGADD ... <KEY_n> OP_CHECKSIGADD <k> OP_NUMEQUAL`.
+    20	//!
+    21	//! where each `KEY` is either an ordinary descriptor key expression (a BIP 340 key, flag `0x02`) or
+
+5. Documented suite
+   $ nl -ba justfile | sed -n '32,40p'
+    32	# Quick and dirty CI useful for pre-push checks.
+    33	sane: fmt-check lint
+    34	  cargo test --quiet --all-targets --no-default-features --features > /dev/null || exit 1
+    35	  cargo test --quiet --all-targets > /dev/null || exit 1
+    36	  cargo test --quiet --all-targets --all-features > /dev/null || exit 1
+    37	
+    38	  # doctests don't get run from workspace root with `cargo test`.
+    39	  cargo test --quiet --doc || exit 1
+    40	
+
+   $ ls tests/
+bip-174.rs
+
+
+6. Every test that reaches parse_script, and why the false arm is never taken
+   $ grep -rn '#\[test\]' src/descriptor/mux.rs
+584:    #[test]
+627:    #[test]
+657:    #[test]
+708:    #[test]
+766:    #[test]
+795:    #[test]
+
+   $ nl -ba src/descriptor/mux.rs | sed -n '584,625p'
+   584	    #[test]
+   585	    fn leaf_string_round_trip_and_script() {
+   586	        let s = format!("pk_mux(shrincs({}))", shrincs(0xab));
+   587	        let leaf = MuxLeaf::<XOnlyPublicKey>::from_str(&s).unwrap();
+   588	        assert_eq!(leaf.to_string(), s);
+   589	        assert!(leaf.is_single());
+   590	        let script = leaf.encode();
+   591	        // <0x01 || 48-byte key> OP_CHECKSIG
+   592	        assert_eq!(script.len(), 1 + 49 + 1);
+   593	        assert_eq!(script.as_bytes()[0], 49);
+   594	        assert_eq!(script.as_bytes()[1], MUX_FLAG_SHRINCS);
+   595	        assert_eq!(&script.as_bytes()[2..50], &[0xab; 48]);
+   596	        assert_eq!(script.as_bytes()[50], OP_CHECKSIG.to_u8());
+   597	        assert_eq!(script.len(), leaf.script_size());
+   598	        assert_eq!(MuxLeaf::parse_script(&script), Some(leaf));
+   599	
+   600	        let s = format!("pk_mux({})", K1);
+   601	        let leaf = MuxLeaf::<XOnlyPublicKey>::from_str(&s).unwrap();
+   602	        assert_eq!(leaf.to_string(), s);
+   603	        let script = leaf.encode();
+   604	        assert_eq!(script.as_bytes()[..2], [33, MUX_FLAG_BIP340]);
+   605	        assert_eq!(script.len(), leaf.script_size());
+   606	        assert_eq!(MuxLeaf::parse_script(&script), Some(leaf));
+   607	
+   608	        for k in [1usize, 2, 3] {
+   609	            let s = format!("multi_mux({},{},shrincs({}),{})", k, K1, shrincs(7), K2);
+   610	            let leaf = MuxLeaf::<XOnlyPublicKey>::from_str(&s).unwrap();
+   611	            assert_eq!(leaf.to_string(), s);
+   612	            assert_eq!(leaf.k(), k);
+   613	            let script = leaf.encode();
+   614	            assert_eq!(script.len(), leaf.script_size());
+   615	            assert_eq!(*script.as_bytes().last().unwrap(), OP_NUMEQUAL.to_u8());
+   616	            assert_eq!(MuxLeaf::parse_script(&script), Some(leaf));
+   617	        }
+   618	        // A threshold above 16 is pushed as data.
+   619	        let keys: Vec<_> = (0..20u8)
+   620	            .map(|i| MuxKey::<XOnlyPublicKey>::Shrincs(ShrincsPk([i; 48])))
+   621	            .collect();
+   622	        let leaf = MuxLeaf::multi(17, keys).unwrap();
+   623	        assert_eq!(leaf.encode().len(), leaf.script_size());
+   624	        assert_eq!(MuxLeaf::parse_script(&leaf.encode()), Some(leaf));
+   625	    }
+
+   $ nl -ba src/descriptor/mux.rs | sed -n '627,655p'
+   627	    #[test]
+   628	    fn invalid_leaves() {
+   629	        type Leaf = MuxLeaf<XOnlyPublicKey>;
+   630	        Leaf::from_str("pk_mux()").unwrap_err();
+   631	        Leaf::from_str(&format!("pk_mux({},{})", K1, K2)).unwrap_err();
+   632	        Leaf::from_str(&format!("pk_mux(shrincs({}))", "ab".repeat(47))).unwrap_err();
+   633	        Leaf::from_str(&format!("pk_mux(shrincs({}))", "zz".repeat(48))).unwrap_err();
+   634	        Leaf::from_str(&format!("multi_mux(0,{})", K1)).unwrap_err();
+   635	        Leaf::from_str(&format!("multi_mux(2,{})", K1)).unwrap_err();
+   636	        Leaf::from_str(&format!("multi_mux(1,{},{})", K1, K1)).unwrap_err();
+   637	        Leaf::from_str(&format!("multi_mux(1,shrincs({0}),shrincs({0}))", shrincs(1))).unwrap_err();
+   638	
+   639	        // Scripts which are not one of the templates.
+   640	        let good = Leaf::from_str(&format!("multi_mux(1,{},{})", K1, K2))
+   641	            .unwrap()
+   642	            .encode();
+   643	        let mut bytes = good.to_bytes();
+   644	        assert!(Leaf::parse_script(Script::from_bytes(&bytes[..bytes.len() - 1])).is_none());
+   645	        bytes.push(OP_CHECKSIG.to_u8());
+   646	        assert!(Leaf::parse_script(Script::from_bytes(&bytes)).is_none());
+   647	        // An unknown scheme flag.
+   648	        let mut bytes = Leaf::from_str(&format!("pk_mux({})", K1))
+   649	            .unwrap()
+   650	            .encode()
+   651	            .to_bytes();
+   652	        bytes[1] = 0x03;
+   653	        assert!(Leaf::parse_script(Script::from_bytes(&bytes)).is_none());
+   654	        assert!(Leaf::parse_script(Script::from_bytes(&[])).is_none());
+   655	    }
+
+   $ nl -ba src/descriptor/mux.rs | sed -n '795,834p'
+   795	    #[test]
+   796	    fn psbt_update_and_finalize() {
+   797	        let pq = ShrincsPk([5; 48]);
+   798	        let s = format!(
+   799	            "tr({}/0/*,{{pk({}/1/*),multi_mux(2,{}/2/*,shrincs({}))}})",
+   800	            XPUB, XPUB, XPUB, pq
+   801	        );
+   802	        let desc = Descriptor::<DescriptorPublicKey>::from_str(&s).unwrap();
+   803	        assert!(desc.has_wildcard());
+   804	        let definite: Descriptor<DefiniteDescriptorKey> = desc.at_derivation_index(3).unwrap();
+   805	        let spk = definite.script_pubkey();
+   806	        assert!(spk.is_p2tr());
+   807	        // Different indexes give different scripts even though the SHRINCS key is fixed.
+   808	        assert_ne!(spk, desc.at_derivation_index(4).unwrap().script_pubkey());
+   809	
+   810	        let mut psbt = Psbt::from_unsigned_tx(Transaction {
+   811	            version: bitcoin::transaction::Version::TWO,
+   812	            lock_time: bitcoin::absolute::LockTime::ZERO,
+   813	            input: vec![TxIn { previous_output: OutPoint::null(), ..Default::default() }],
+   814	            output: vec![TxOut { value: Amount::from_sat(1000), script_pubkey: spk.clone() }],
+   815	        })
+   816	        .unwrap();
+   817	        psbt.inputs[0].witness_utxo =
+   818	            Some(TxOut { value: Amount::from_sat(2000), script_pubkey: spk });
+   819	        psbt.inputs[0]
+   820	            .update_with_descriptor_unchecked(&definite)
+   821	            .unwrap();
+   822	
+   823	        let input = &psbt.inputs[0];
+   824	        assert_eq!(input.tap_scripts.len(), 2);
+   825	        let (mux_script, mux_ver) = input
+   826	            .tap_scripts
+   827	            .values()
+   828	            .find(|(_, ver)| ver.to_consensus() == TAPROOT_LEAF_MUX)
+   829	            .cloned()
+   830	            .unwrap();
+   831	        let mux = MuxLeaf::parse_script(&mux_script).unwrap();
+   832	        let leaf_hash = TapLeafHash::from_script(&mux_script, mux_ver);
+   833	        assert_eq!(mux.leaf_hash(), leaf_hash);
+   834	        // The origin of the mux leaf's BIP 340 key is recorded, without the 0xc2 leaf hash.
+
+   $ grep -rn 'parse_script' src/ | grep -v 'fn parse_script'
+src/descriptor/mr.rs:1186:        assert_eq!(MrLeaf::parse_script(&script, MrLeafVersion::Pqc), Some(leaf));
+src/descriptor/mr.rs:1187:        assert_eq!(MrLeaf::parse_script(&script, MrLeafVersion::Ecc), None);
+src/descriptor/mr.rs:1198:        assert_eq!(MrLeaf::parse_script(&script, MrLeafVersion::Pqc), Some(leaf));
+src/descriptor/mr.rs:1207:        assert_eq!(MrLeaf::parse_script(&script, MrLeafVersion::Ecc), Some(leaf));
+src/descriptor/mr.rs:1209:        assert_eq!(MrLeaf::parse_script(&script, MrLeafVersion::Pqc), None);
+src/descriptor/mr.rs:1223:        assert_eq!(MrLeaf::parse_script(&script, MrLeafVersion::Pqc), Some(leaf));
+src/descriptor/mr.rs:1447:        assert_eq!(MrLeaf::parse_script(&script, MrLeafVersion::Pqc), Some(leaf));
+src/descriptor/mr.rs:1448:        assert_eq!(MrLeaf::parse_script(&script, MrLeafVersion::Ecc), None);
+src/descriptor/mr.rs:1474:        assert_eq!(MrLeaf::parse_script(&script, MrLeafVersion::Ecc), Some(leaf));
+src/descriptor/mr.rs:1475:        assert_eq!(MrLeaf::parse_script(&script, MrLeafVersion::Pqc), None);
+src/descriptor/mr.rs:1510:        assert_eq!(MrLeaf::parse_script(&script, MrLeafVersion::Pqc), Some(leaf.clone()));
+src/descriptor/mr.rs:1527:        assert_eq!(MrLeaf::parse_script(&script, MrLeafVersion::Ecc), Some(leaf.clone()));
+src/descriptor/mr.rs:1658:            assert_eq!(MrLeaf::parse_script(&info.script, version).as_ref(), Some(info.leaf));
+src/descriptor/mux.rs:598:        assert_eq!(MuxLeaf::parse_script(&script), Some(leaf));
+src/descriptor/mux.rs:606:        assert_eq!(MuxLeaf::parse_script(&script), Some(leaf));
+src/descriptor/mux.rs:616:            assert_eq!(MuxLeaf::parse_script(&script), Some(leaf));
+src/descriptor/mux.rs:624:        assert_eq!(MuxLeaf::parse_script(&leaf.encode()), Some(leaf));
+src/descriptor/mux.rs:644:        assert!(Leaf::parse_script(Script::from_bytes(&bytes[..bytes.len() - 1])).is_none());
+src/descriptor/mux.rs:646:        assert!(Leaf::parse_script(Script::from_bytes(&bytes)).is_none());
+src/descriptor/mux.rs:653:        assert!(Leaf::parse_script(Script::from_bytes(&bytes)).is_none());
+src/descriptor/mux.rs:654:        assert!(Leaf::parse_script(Script::from_bytes(&[])).is_none());
+src/descriptor/mux.rs:831:        let mux = MuxLeaf::parse_script(&mux_script).unwrap();
+src/psbt/finalizer.rs:70:                let leaf = match crate::descriptor::MuxLeaf::parse_script(script) {
+src/psbt/finalizer.rs:389:        let leaf = match mr::MrLeaf::parse_script(script, version) {
+
+
+7. The consequence in the PSBT finalizer
+   $ nl -ba src/psbt/finalizer.rs | sed -n '62,86p'
+    62	    // Next script spends
+    63	    let (mut min_wit, mut min_wit_len) = (None, None);
+    64	    if let Some(block_map) =
+    65	        <PsbtInputSatisfier as Satisfier<XOnlyPublicKey>>::lookup_tap_control_block_map(sat)
+    66	    {
+    67	        for (control_block, (script, ver)) in block_map {
+    68	            if *ver == crate::descriptor::mux::mux_leaf_version() {
+    69	                // A leaf of version 0xc2: one of the two CHECKSIG multiplexer templates.
+    70	                let leaf = match crate::descriptor::MuxLeaf::parse_script(script) {
+    71	                    Some(leaf) => leaf,
+    72	                    None => continue, // try another script
+    73	                };
+    74	                let mut wit = match leaf.satisfy(sat) {
+    75	                    Some(wit) => wit,
+    76	                    None => continue,
+    77	                };
+    78	                wit.push(script.to_bytes());
+    79	                wit.push(control_block.serialize());
+    80	                let wit_len = Some(witness_size(&wit));
+    81	                if min_wit_len.is_none() || wit_len < min_wit_len {
+    82	                    min_wit = Some(wit);
+    83	                    min_wit_len = wit_len;
+    84	                }
+    85	                continue;
+    86	            }
+
+   $ nl -ba src/psbt/finalizer.rs | sed -n '118,124p'
+   118	            }
+   119	        }
+   120	        min_wit.ok_or(InputError::CouldNotSatisfyTr)
+   121	    } else {
+   122	        // No control blocks found
+   123	        Err(InputError::CouldNotSatisfyTr)
+   124	    }
+
+   $ nl -ba src/psbt/finalizer.rs | sed -n '347,367p'
+   347	fn mux_spend_commitment_check<C: secp256k1::Verification>(
+   348	    secp: &Secp256k1<C>,
+   349	    spk: &Script,
+   350	    witness: &Witness,
+   351	) -> Option<bool> {
+   352	    let mut items: Vec<&[u8]> = witness.iter().collect();
+   353	    // Drop the annex, if any.
+   354	    if items.len() >= 2 && items.last()?.first() == Some(&bitcoin::taproot::TAPROOT_ANNEX_PREFIX) {
+   355	        items.pop();
+   356	    }
+   357	    if items.len() < 2 {
+   358	        return None;
+   359	    }
+   360	    let control_block = bitcoin::taproot::ControlBlock::decode(items[items.len() - 1]).ok()?;
+   361	    if control_block.leaf_version != crate::descriptor::mux::mux_leaf_version() {
+   362	        return None;
+   363	    }
+   364	    let script = Script::from_bytes(items[items.len() - 2]);
+   365	    let output_key = XOnlyPublicKey::from_slice(&spk.as_bytes()[2..]).ok()?;
+   366	    Some(control_block.verify_taproot_commitment(secp, output_key, script))
+   367	}
+
+   $ nl -ba src/psbt/finalizer.rs | sed -n '440,467p'
+   440	    // The interpreter evaluates miniscripts, and a leaf of version 0xc2 is not one: its
+   441	    // signatures use other schemes and another `key_version`. For such a spend only the taproot
+   442	    // commitment is checked here; verifying the signatures is left to the caller.
+   443	    // The same goes for a P2MR output, whose keys are not secp256k1 keys at all.
+   444	    if script_sig.is_empty() {
+   445	        if let Some(valid) = mr_spend_commitment_check(&spk, witness) {
+   446	            return if valid {
+   447	                Ok(())
+   448	            } else {
+   449	                Err(Error::InputError(
+   450	                    InputError::Interpreter(interpreter::Error::ControlBlockVerificationError),
+   451	                    index,
+   452	                ))
+   453	            };
+   454	        }
+   455	    }
+   456	    if spk.is_p2tr() && script_sig.is_empty() {
+   457	        if let Some(valid) = mux_spend_commitment_check(secp, &spk, witness) {
+   458	            return if valid {
+   459	                Ok(())
+   460	            } else {
+   461	                Err(Error::InputError(
+   462	                    InputError::Interpreter(interpreter::Error::ControlBlockVerificationError),
+   463	                    index,
+   464	                ))
+   465	            };
+   466	        }
+   467	    }
+
+   $ nl -ba src/psbt/finalizer.rs | sed -n '583,604p'
+   583	    let (witness, script_sig) = finalize_input_helper(psbt, index, secp, allow_mall)?;
+   584	
+   585	    // Now mutate the psbt input. Note that we cannot error after this point.
+   586	    // If the input is mutated, it means that the finalization succeeded.
+   587	    {
+   588	        let original = mem::take(&mut psbt.inputs[index]);
+   589	        let input = &mut psbt.inputs[index];
+   590	        input.non_witness_utxo = original.non_witness_utxo;
+   591	        input.witness_utxo = original.witness_utxo;
+   592	        input.final_script_sig = if script_sig.is_empty() {
+   593	            None
+   594	        } else {
+   595	            Some(script_sig)
+   596	        };
+   597	        input.final_script_witness = if witness.is_empty() {
+   598	            None
+   599	        } else {
+   600	            Some(witness)
+   601	        };
+   602	    }
+   603	
+   604	    Ok(())
+
+   $ nl -ba src/descriptor/mux.rs | sed -n '386,400p'
+   386	    /// Builds the witness stack items which satisfy the script (excluding the script and control
+   387	    /// block), using the signatures `satisfier` has for the leaf. If more than `k` signatures are
+   388	    /// available the smallest ones are used. Returns `None` if fewer than `k` are available.
+   389	    pub fn satisfy<S: Satisfier<Pk>>(&self, satisfier: &S) -> Option<Vec<Vec<u8>>> {
+   390	        let leaf_hash = self.leaf_hash();
+   391	        let mut sigs: Vec<Option<Vec<u8>>> = self
+   392	            .keys
+   393	            .iter()
+   394	            .map(|key| match key {
+   395	                MuxKey::Schnorr(pk) => satisfier
+   396	                    .lookup_tap_leaf_script_sig(pk, &leaf_hash)
+   397	                    .map(|sig| sig.to_vec()),
+   398	                MuxKey::Shrincs(pk) => satisfier.lookup_shrincs_sig(pk, &leaf_hash),
+   399	            })
+   400	            .collect();
+
+
+8. Counterexample
+   K1 = c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5
+        (the crate's own test constant at mux.rs L576)
+
+   canonical pk_mux(K1): 21 02 c604...9ee5 ac        (35 bytes)
+   malformed script:     21 02 c604...9ee5 ba        (last byte CHECKSIGADD)
+
+   Pinned: L450-453 select expected = OP_CHECKSIG; L455 reads 0xba, 0xba != 0xac,
+           L456 returns None.
+   Mutant (replace L455-457 with `instructions.next()?.ok()?;`): the byte is
+           consumed unchecked, keys.len() == 1 and the script is exhausted, so
+           L459-462 return Some(MuxLeaf::single(K1)). encode() then produces the
+           canonical ...ac script, which differs from the input.
+
+   Multi-key variant: <K1> ac <K2> ac 51 87 (threshold 1) is refused at L455-457
+   pinned, and parsed as Some(multi_mux(1,[K1,K2])) mutated.
+
+9. Why the mutation is invisible to every reaching test
+   - mux.rs L584 leaf_string_round_trip_and_script parses only encode() outputs
+     (L598, L606, L616, L624), where every key is followed by the opcode the
+     encoder wrote at L369-373; L455 is true each time.
+   - mux.rs L627 invalid_leaves supplies five non-template scripts, and each is
+     refused before the comparator's false arm:
+       L644 removes the final OP_NUMEQUAL, so parse_tail's next()? is None (L475);
+       L645 appends OP_CHECKSIG after OP_NUMEQUAL, caught by parse_tail's trailing
+            next().is_some() (L475);
+       L652 sets the key flag to 0x03, so MuxKey::from_bytes fails at L443;
+       L654 is empty, so the first next()? is None at L432.
+   - mux.rs L795 psbt_update_and_finalize parses the canonical script that
+     update_with_descriptor_unchecked wrote (L831).
+   The three remaining mux tests (L657, L708, L766) never call parse_script.
+   Outside these, parse_script is called only from finalizer.rs L70 and L389,
+   and no finalizer or plan test inserts a 0xc2 entry with a non-template script:
+   the only 0xc2 PSBT fixture is mux.rs L795-888, and plan.rs inserts only
+   LeafVersion::TapScript. tests/bip-174.rs contains no mux, parse_script or
+   0xc2 reference.
+   grep -rn '#\[test\]' src returns 151 markers; mux.rs has 6, at L584, L627,
+   L657, L708, L766 and L795.
+
+10. Mutation consequence through the finalizer
+   Build a PSBT input with:
+     - witness_utxo.script_pubkey = TaprootBuilder::add_leaf_with_ver(1,
+       malformed_script, mux_leaf_version()).finalize(NUMS) output;
+     - tap_scripts[control_block] = (malformed_script, LeafVersion(0xc2));
+     - tap_script_sigs[(K1, TapLeafHash::from_script(canonical_script, 0xc2))]
+       = a 64-byte placeholder signature (the library does not verify 0xc2 leaf
+       signatures; finalizer.rs L440-443).
+   Pinned: finalizer.rs L70 parse_script returns None, L72 continues, min_wit
+   stays None and L120 returns CouldNotSatisfyTr; finalize fails.
+   Mutated: parse_script returns Some(pk_mux(K1)); satisfy (mux.rs L389-400)
+   looks the signature up under the canonical leaf hash and returns [sig]; L78-79
+   push the malformed script and the control block; interpreter_inp_check at
+   L456-467 sees a p2tr, empty script_sig and a control block that commits to the
+   malformed script, and mux_spend_commitment_check (L347-367) returns true, so
+   the input is finalized at L583-601. The stored witness is [sig,
+   malformed_script, control_block], which script execution rejects (the witness
+   supplies one 64-byte item to a template whose first opcode is
+   OP_CHECKSIGADD). finalize therefore reports success for an unspendable input.
+
+11. Duplicate screen
+   Open PR #4978 (FND-004844) claims the two checks at mux.rs L461
+   (keys with no threshold) and L264 (MUX_MAX_KEYS); its counterexample is
+   '<K1> OP_CHECKSIG <K2> OP_CHECKSIGADD' read as a single-key leaf, which is the
+   parse_tail/keys-empty path, not the comparator.
+   Open PR #4969 (FND-004834) claims four checks in mr.rs (L693, L707, L528) and
+   ShrincsPk::from_slice (mux.rs L91); it is the MrLeaf twin, not this function.
+   FND-002794 is multi_mux duplicate keys; FND-005974 is the finalizer ignoring
+   control_block.leaf_version; FND-005540 is the finalizer's 0xc2 shortcut taking
+   any leaf version or a one-item witness. None names mux.rs L450-457.
+   Graveyard: no record for MuxLeaf::parse_script.
+   Open-PR corpus (1,394 records): parse_script/CHECKSIGADD matches are #4978,
+   #4969, #3743 (duplicate keys), #6695 (explorer labelling), #3426 (TASK-003436
+   probes inserting OP_NOP/OP_DROP/OP_RETURN and truncating bytes, never
+   substituting OP_CHECKSIGADD for OP_CHECKSIG), and unrelated lead records.
