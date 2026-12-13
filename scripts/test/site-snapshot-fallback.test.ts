@@ -1,6 +1,7 @@
 // Site build API snapshot choice (ADR 5097): fresh, else the last good published snapshot, else fail.
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -82,6 +83,32 @@ describe("snapshot shape check", () => {
 });
 
 describe("resolveSnapshot", () => {
+  it("runs before install with the same retry delays and failure annotation, without resolving packages", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "snapshot-bootstrap-"));
+    try {
+      for (const path of [
+        "scripts/ops/site-snapshot-source.ts", "checker/src/model.ts",
+        ...["handler", "attestation", "der", "untar"].map((name) => `infra/lambdas/site-deployer/${name}.ts`),
+      ]) cpSync(join(import.meta.dirname, "../..", path), join(dir, path));
+      const args = input({ lastGood: noLastGood });
+      const installed = deps([new Error("HTTP 503")]);
+      const decision = await resolveSnapshot(args, installed);
+      const bootstrap = spawnSync("bun", ["--no-install", "-e", `
+        import { resolveSnapshot } from "./scripts/ops/site-snapshot-source.ts";
+        const sleeps = [];
+        const decision = await resolveSnapshot(${JSON.stringify(args)}, {
+          now: () => ${now}, sleep: async ms => sleeps.push(ms),
+          fetchText: async () => { throw new Error("HTTP 503") },
+        });
+        console.log(JSON.stringify({ decision, sleeps }));
+      `], { cwd: dir, encoding: "utf8" });
+      expect(bootstrap.status, bootstrap.stderr).toBe(0);
+      expect(JSON.parse(bootstrap.stdout)).toEqual({ decision, sleeps: [5000, 10000] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("fresh ok: builds with the fetched snapshot, no annotation", async () => {
     const d = deps([JSON.stringify(fresh)]);
     const r = await resolveSnapshot(input(), d);

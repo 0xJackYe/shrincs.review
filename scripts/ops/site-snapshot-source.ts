@@ -116,7 +116,7 @@ export interface ResolveInput {
 
 export interface ResolveDeps {
   now(): number;
-  fetchText(url: string): Promise<string>;
+  fetchText(url: string, signal?: AbortSignal): Promise<string>;
   sleep(ms: number): Promise<void>;
 }
 
@@ -132,8 +132,11 @@ export interface Decision {
 const oneLine = (s: string) => s.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 const EMPTY_HINT = "SITE_ALLOW_EMPTY_SNAPSHOT=true is only for the very first build of an empty project";
 
-/** Retry stale responses, retaining the best valid fallback across all attempts. */
-export async function resolveSnapshot(input: ResolveInput, deps: ResolveDeps): Promise<Decision> {
+type ResponseData = { text: string } | { problem: string };
+/** Each yielded number is the delay before the next GET. Both runners use this same retry and fallback policy. */
+export type SnapshotPlan = Generator<number, Decision, ResponseData>;
+
+function* snapshotPlan(input: ResolveInput, nowMs: () => number): SnapshotPlan {
   const fail = (msg: string): Decision => ({ source: "fail", annotations: [`::error title=API snapshot::${oneLine(msg)}`] });
   const empty = (msg: string, level: "notice" | "warning"): Decision => ({ source: "empty", annotations: [`::${level} title=API snapshot::${oneLine(msg)}`] });
 
@@ -146,7 +149,7 @@ export async function resolveSnapshot(input: ResolveInput, deps: ResolveDeps): P
 
   const lg = input.lastGood;
   const ctx: ShapeContext = { contentHasTasks: input.contentHasTasks };
-  const fallbackProblems = lg.ok ? snapshotProblems(lg.value, ctx, deps.now()) : [];
+  const fallbackProblems = lg.ok ? snapshotProblems(lg.value, ctx, nowMs()) : [];
   let fallback: { source: "last-good" | "stale-api"; text: string; generatedAt: string; origin: string } | undefined;
   if (lg.ok && !fallbackProblems.length && Array.isArray(lg.value.tasks) && Array.isArray(lg.value.people)) {
     ctx.previous = { tasks: lg.value.tasks.length, people: lg.value.people.length };
@@ -155,31 +158,32 @@ export async function resolveSnapshot(input: ResolveInput, deps: ResolveDeps): P
 
   let freshProblem = "";
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
-    try {
-      const text = await deps.fetchText(input.url);
-      let value: unknown;
-      try {
-        value = JSON.parse(text);
-      } catch {
-        throw new Error("response is not JSON");
-      }
-      const now = deps.now();
-      const problems = snapshotProblems(value, ctx, now);
-      if (problems.length) {
-        freshProblem = `invalid snapshot: ${problems.join("; ")}`;
-      } else {
-        const generatedAt = (value as { generated_at: string }).generated_at;
-        const at = Date.parse(generatedAt);
-        if (now - at <= 5 * 60_000) return { source: "fresh", text, generatedAt, annotations: [] };
-        freshProblem = `snapshot generated ${generatedAt} is over five minutes old`;
-        if (!fallback || at > Date.parse(fallback.generatedAt)) {
-          fallback = { source: "stale-api", text, generatedAt, origin: "the API" };
-        }
-      }
-    } catch (e) {
-      freshProblem = (e as Error).message;
+    const response = yield (attempt - 1) * 5000;
+    if ("problem" in response) {
+      freshProblem = response.problem;
+      continue;
     }
-    if (attempt < ATTEMPTS) await deps.sleep(attempt * 5000);
+    const { text } = response;
+    let value: unknown;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      freshProblem = "response is not JSON";
+      continue;
+    }
+    const now = nowMs();
+    const problems = snapshotProblems(value, ctx, now);
+    if (problems.length) {
+      freshProblem = `invalid snapshot: ${problems.join("; ")}`;
+      continue;
+    }
+    const generatedAt = (value as { generated_at: string }).generated_at;
+    const at = Date.parse(generatedAt);
+    if (now - at <= 5 * 60_000) return { source: "fresh", text, generatedAt, annotations: [] };
+    freshProblem = `snapshot generated ${generatedAt} is over five minutes old`;
+    if (!fallback || at > Date.parse(fallback.generatedAt)) {
+      fallback = { source: "stale-api", text, generatedAt, origin: "the API" };
+    }
   }
   freshProblem = `${input.url}: ${freshProblem}`;
 
@@ -195,14 +199,39 @@ export async function resolveSnapshot(input: ResolveInput, deps: ResolveDeps): P
   return fail(`${freshProblem}. Not publishing a site without API data; the live site stays as it is. ${EMPTY_HINT}.`);
 }
 
+/** site.yml resolves before install. Never let Bun auto-install a dependency outside the frozen lockfile. */
+export async function resolveSnapshot(input: ResolveInput, deps: ResolveDeps): Promise<Decision> {
+  const plan = snapshotPlan(input, () => deps.now());
+  if (existsSync(join(import.meta.dirname, "../../node_modules/effect/package.json"))) {
+    const { runSnapshotPlan } = await import("./site-snapshot-effect.ts");
+    return runSnapshotPlan(plan, input.url, deps);
+  }
+  let step = plan.next();
+  while (!step.done) {
+    if (step.value) await deps.sleep(step.value);
+    let response: ResponseData;
+    try {
+      response = { text: await deps.fetchText(input.url) };
+    } catch (cause) {
+      response = { problem: (cause as Error).message };
+    }
+    step = plan.next(response);
+  }
+  return step.value;
+}
+
 export function contentHasTasks(root: string): boolean {
   const dir = join(root, "tasks");
   return existsSync(dir) && readdirSync(dir).some((f) => /^TASK-\d+\.md$/.test(f));
 }
 
-async function fetchText(url: string): Promise<string> {
-  const res = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(30_000), headers: { accept: "application/json" } });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+async function fetchText(url: string, signal?: AbortSignal): Promise<string> {
+  const timeout = AbortSignal.timeout(30_000);
+  const res = await fetch(url, { redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout, headers: { accept: "application/json" } });
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`HTTP ${res.status}`);
+  }
   return await res.text();
 }
 
