@@ -4,7 +4,7 @@ import { acceptanceInstant, nodeAcceptedAt } from "../src/derive.ts";
 import type { Designation } from "../src/auto-review.ts";
 import type { CommonFrontMatter, GraveyardFrontMatter, RecordFile, RepoContent, ReviewFrontMatter } from "../src/model.ts";
 import { OBJECT_POINT_EVENTS, OBJECT_REVIEW_MATCHED_EVENT, acceptedObjects, objectPoints as allObjectPoints, type PointsPolicy } from "../src/points.ts";
-import { common, conRec, ctx, emptyRepo, policy, rec, reviewRec, spcRec } from "./fixtures.ts";
+import { common, conRec, ctx, decisionRec, emptyRepo, policy, rec, reviewRec, spcRec } from "./fixtures.ts";
 
 // The cap tests were sized for a 10-point daily cap; they keep checking the mechanism with that number (the value in
 // force is 5000 since ADR 0037, pinned in points.test.ts).
@@ -132,7 +132,7 @@ describe("deliverables (REQ-908)", () => {
     const nul = grv("GRV-000001", "null-result");
     const fr = grv("GRV-000002", "failed-refutation", { authors: [1, 2] });
     const other = grv("GRV-000003", "abandoned-approach");
-    const draft = grv("GRV-000004", "null-result");
+    const draft = grv("GRV-000004", "failed-refutation");
     const exp = node("explainer/modules/EXP-01-a.md", "EXP-01-a", "explainer", { authors: [3] });
     const repo: RepoContent = emptyRepo({
       graveyard: [nul, fr, other, draft], nodes: [exp],
@@ -144,6 +144,28 @@ describe("deliverables (REQ-908)", () => {
       [2, "failed-refutation-accepted", "GRV-000002", 100],
       [3, "explainer-approved", "EXP-01-a", pp.explainer_module],
     ]);
+  });
+  it("auto-accepts and pays merged null-result graveyard records when null_result_object_reviews_required is 0 (#3980)", () => {
+    const nul = grv("GRV-000010", "null-result", { authors: [1, 2] });
+    const base = ctx();
+    const withRequired = (n: number) => ({ ...base, policy: { ...base.policy, quorum: { ...base.policy.quorum, deliverables: { ...base.policy.quorum.deliverables, null_result_object_reviews_required: n } } } });
+    // (a) 0 required reviews and 0 reviews -> accepted on merge and pays null_result_accepted (split among authors).
+    expect(of(objectPoints(emptyRepo({ graveyard: [nul] }), withRequired(0), pp))).toEqual([
+      [1, "null-result-accepted", "GRV-000010", 50],
+      [2, "null-result-accepted", "GRV-000010", 50],
+    ]);
+    // (b) Non-zero null_result_object_reviews_required preserves quorum: 0 or 1 review pays nothing; 2 reviews pay.
+    expect(objectPoints(emptyRepo({ graveyard: [nul] }), withRequired(2), pp)).toEqual([]);
+    expect(objectPoints(emptyRepo({ graveyard: [nul], reviews: [objReview("GRV-000010", 8)] }), withRequired(2), pp)).toEqual([]);
+    expect(of(objectPoints(emptyRepo({ graveyard: [nul], reviews: two("GRV-000010") }), withRequired(2), pp))).toEqual([
+      [1, "null-result-accepted", "GRV-000010", 50],
+      [2, "null-result-accepted", "GRV-000010", 50],
+    ]);
+    // (c) A disputing review, rejecting/redacting decision, or deprecation prevents payout even when required is 0.
+    expect(objectPoints(emptyRepo({ graveyard: [nul], reviews: [objReview("GRV-000010", 8, "invalid")] }), withRequired(0), pp)).toEqual([]);
+    expect(objectPoints(emptyRepo({ graveyard: [nul], reviews: [objReview("GRV-000010", 8, "invalid"), objReview("GRV-000010", 9, "invalid")] }), withRequired(0), pp)).toEqual([]);
+    expect(objectPoints(emptyRepo({ graveyard: [nul], decisions: [decisionRec("GRV-000010", { kind: "contested-adjudication", outcome: "rejected" })] }), withRequired(0), pp)).toEqual([]);
+    expect(objectPoints(emptyRepo({ graveyard: [grv("GRV-000010", "null-result", { deprecated: true })] }), withRequired(0), pp)).toEqual([]);
   });
   it("pays vector sets and adapters the amount their lease locked, clamped to the range; deliverables are not capped", () => {
     const tvs = Array.from({ length: 4 }, (_, i) => node(`crosstest/vectors/TVS-00000${i + 1}.md`, `TVS-00000${i + 1}`, "test-vector-set"));

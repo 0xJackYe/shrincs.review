@@ -450,6 +450,8 @@ export function nodeStatus(id: string): NodeStatus | null {
       { path: n.path, data: n.data as unknown as CommonFrontMatter, body: n.body },
       allReviews.filter((r) => r.data.subject === id),
       deriveCtx,
+      undefined,
+      repo.decisions,
     );
   } catch {
     return n.data.deprecated ? "deprecated" : "draft";
