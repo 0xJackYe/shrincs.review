@@ -1,0 +1,22 @@
+== https://github.com/shrincsnet/rust-miniscript-dev.git at 5365f5e14b8cd98ed564e226441faf93ed03565c
+-- references to sighash_msg:
+(none)
+-- references to PsbtSighashMsg:
+(none)
+-- definitions of fn p2mr_sighash / fn mux_sighash:
+(none)
+== https://github.com/shrincsnet/bdk-dev.git at 88a2202a87c4cce92db474c5c0c4997ada2d4cab
+-- references to sighash_msg:
+(none)
+-- references to PsbtSighashMsg:
+(none)
+-- definitions of fn p2mr_sighash / fn mux_sighash:
+src/p2mr/mod.rs:175
+src/shrincs/sighash.rs:49
+== rust-miniscript-dev src/psbt/mod.rs: hunks changed since the p2mr branch's merge base 8f54b5e3
+ -271,0 +272,18 
+ -1119,2 +1137,2 
+ -1123 +1141 
+ -1126 +1144 
+ -1134,0 +1153,25 
+ -1206,0 +1250,11 
