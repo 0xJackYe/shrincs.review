@@ -127,7 +127,7 @@ locals {
     # 3 GB rather than more.
     "webhook-ingest" = { memory = 512, timeout = 60, reserved = var.webhook_reserved_concurrency }
     hygiene          = { memory = 3072, timeout = 300, reserved = -1 }
-    "merge-queue"    = { memory = 512, timeout = 300, reserved = 1 }
+    "merge-queue"    = { memory = 512, timeout = 300, reserved = 2 } # 2 since a maintainer set it by hand, 2026-12-13 07:56Z
     reconciler       = { memory = 512, timeout = 300, reserved = 1 }
     sweeper          = { memory = 1024, timeout = 600, reserved = 1 }
   }
