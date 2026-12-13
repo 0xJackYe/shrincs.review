@@ -31,7 +31,22 @@ export function parseFrontMatter(text: string, path = "<input>"): Parsed {
     throw new FrontMatterError(path, `invalid YAML: ${(e as Error).message}`);
   }
   if (data === null || typeof data !== "object" || Array.isArray(data)) throw new FrontMatterError(path, "front matter is not a mapping");
+  flattenStrings(data);
   const afterFence = normalized.indexOf("\n", end + 1);
   const body = afterFence < 0 ? "" : normalized.slice(afterFence + 1);
   return { data: data as Record<string, unknown>, body };
+}
+
+const NEVER = /\uFFFF\uFFFF\uFFFF/;
+
+/**
+ * The YAML parser builds a quoted or folded value piece by piece, and the engine keeps such a string as a tree of its
+ * pieces until something reads it as a whole. With every record loaded (21,290 on 2026-12-13, 47 million characters
+ * of front matter) those trees held 1.1 GB of the 1.46 GB the loaded tree took; the same strings stored flat take
+ * 0.34 GB. A regular-expression search makes the engine store the string flat. The value does not change.
+ */
+function flattenStrings(v: unknown): void {
+  if (typeof v === "string") NEVER.test(v);
+  else if (Array.isArray(v)) for (const x of v) flattenStrings(x);
+  else if (v && typeof v === "object") for (const x of Object.values(v)) flattenStrings(x);
 }
