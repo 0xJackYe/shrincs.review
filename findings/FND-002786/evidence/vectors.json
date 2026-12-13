@@ -1,0 +1,106 @@
+[
+  {
+    "case": "fresh",
+    "packet": "000000000000000000000000000000000000000000000000000000000000000000",
+    "key": 0,
+    "status": "ok",
+    "slot": 0,
+    "successor": "000000000000000000000000000000000000000000000000000000000000000001"
+  },
+  {
+    "case": "highest position",
+    "packet": "000000000000000000000000000000000000000000000000000000000000000000",
+    "key": 31,
+    "status": "ok",
+    "slot": 0,
+    "successor": "000120e30c8c1bb25c9d2219ea196c17ded3d775b231bbd28005b131fa90d11f01"
+  },
+  {
+    "case": "last use",
+    "packet": "0000000000000000000000000000000000000000000000000000000000000000ff",
+    "key": 0,
+    "status": "ok",
+    "slot": 255,
+    "successor": "000000000000000000000000000000000000000000000000000000000000000100"
+  },
+  {
+    "case": "already exhausted",
+    "packet": "000000000000000000000000000000000000000000000000000000000000000100",
+    "key": 0,
+    "status": "exhausted",
+    "slot": null,
+    "successor": null
+  },
+  {
+    "case": "one left at position 17",
+    "packet": "012203ef98a7ce0ef9bf3c04038583f5a1209bc3874936fd438e72f73cb9680eff",
+    "key": 17,
+    "status": "ok",
+    "slot": 255,
+    "successor": "012203ef98a7ce0ef9bf3c04038583f6b2ab4d27e3ed8e5285b6e32c8b61f02000"
+  },
+  {
+    "case": "all exhausted",
+    "packet": "012203ef98a7ce0ef9bf3c04038583f6b2ab4d27e3ed8e5285b6e32c8b61f02000",
+    "key": 31,
+    "status": "exhausted",
+    "slot": null,
+    "successor": null
+  },
+  {
+    "case": "needs the 257th bit",
+    "packet": "010000000000000000000000000000000000000000000000000000000000000000",
+    "key": 12,
+    "status": "ok",
+    "slot": 177,
+    "successor": "0100000000000000000000000000000000000000010c42ddf21b9f19efdc420c01"
+  },
+  {
+    "case": "mixed",
+    "packet": "00942e3df225be4676c4d2e55d58be4deae3174673835e6b38fce418bb22f29af3",
+    "key": 9,
+    "status": "ok",
+    "slot": 37,
+    "successor": "00942e3df225be4676c4d2e55d58be4deae3174673835e6c42213897397716a3f4"
+  },
+  {
+    "case": "first unused rank",
+    "packet": "012203ef98a7ce0ef9bf3c04038583f6b2ab4d27e3ed8e5285b6e32c8b61f02001",
+    "key": 0,
+    "status": "invalid",
+    "slot": null,
+    "successor": null
+  },
+  {
+    "case": "invalid before exhaustion",
+    "packet": "012203ef98a7ce0ef9bf3c04038583f6b2ab4d27e3ed8e5285b6e32c8b61f02101",
+    "key": 0,
+    "status": "invalid",
+    "slot": null,
+    "successor": null
+  },
+  {
+    "case": "invalid position",
+    "packet": "000000000000000000000000000000000000000000000000000000000000000000",
+    "key": 32,
+    "status": "invalid",
+    "slot": null,
+    "successor": null
+  },
+  {
+    "case": "short",
+    "packet": "0000000000000000000000000000000000000000000000000000000000000000",
+    "key": 0,
+    "status": "invalid",
+    "slot": null,
+    "successor": null
+  },
+  {
+    "case": "overlong",
+    "packet": "00000000000000000000000000000000000000000000000000000000000000000000",
+    "key": 0,
+    "status": "invalid",
+    "slot": null,
+    "successor": null
+  }
+]
