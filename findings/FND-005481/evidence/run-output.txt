@@ -1,0 +1,17 @@
+shrincsnet/rust-miniscript-dev at 5365f5e14b8cd98ed564e226441faf93ed03565c, `cargo test --offline --release` in a
+container with no network. Cargo.lock regenerated offline. Each change is one hunk of mutations.diff, applied alone.
+
+as pinned (144 tests):
+  unmodified                                                     passed=144 failed=0
+  verify_p2mr_commitment: is_p2mr check removed (mr.rs line 857)  passed=144 failed=0
+  key_from_tree: shrincs() argument count check removed (mux.rs line 491)  passed=144 failed=0
+
+with tests/p2mr_output_and_mux_key.rs added, that file alone (2 tests):
+  unmodified                       passed=2 failed=0
+  is_p2mr check removed            failed: an_output_that_is_not_p2mr_is_refused
+                                   accepted Script(OP_PUSHNUM_1 OP_PUSHBYTES_32 05c52473...419133)
+                                   (a witness v1 output with the P2MR root as its program)
+  argument count check removed     failed: shrincs_takes_exactly_one_key
+                                   accepted pk_mux(shrincs(abab...ab,abab...ab)) (the code then reads only the first key)
+
+pk_mux(shrincs()) is refused by the expression parser with or without the argument count check, so it is not claimed.

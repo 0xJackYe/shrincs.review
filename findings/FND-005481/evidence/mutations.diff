@@ -1,0 +1,21 @@
+# src/descriptor/mr.rs: if !is_p2mr(script_pubkey)
+--- a/src/descriptor/mr.rs
++++ b/src/descriptor/mr.rs
+@@ -855,5 +855,5 @@
+     control_block: &[u8],
+ ) -> Option<(MrLeafVersion, TapLeafHash)> {
+-    if !is_p2mr(script_pubkey) {
++    if false {
+         return None;
+     }
+
+# src/descriptor/mux.rs: if tree.args.len() != 1
+--- a/src/descriptor/mux.rs
++++ b/src/descriptor/mux.rs
+@@ -489,5 +489,5 @@
+     fn key_from_tree(tree: &expression::Tree) -> Result<MuxKey<Pk>, Error> {
+         if tree.name == "shrincs" {
+-            if tree.args.len() != 1 {
++            if false {
+                 return Err(Error::Unexpected("shrincs() takes exactly one key".to_string()));
+             }
