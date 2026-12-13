@@ -1,0 +1,27 @@
+Command: python3 findings/FND-006890/evidence/verify_mpc_channel_oom.py
+
+=== Single-message memory bounds in spawn_link (net.rs L19-21, L215, L253) ===
+  streams= 1: assembled=  1 GiB, parts.concat() peak=  1 GiB  (fits 16 GiB)
+  streams= 2: assembled=  2 GiB, parts.concat() peak=  4 GiB  (fits 16 GiB)
+  streams= 4: assembled=  4 GiB, parts.concat() peak=  8 GiB  (fits 16 GiB)
+  streams= 8: assembled=  8 GiB, parts.concat() peak= 16 GiB  (fits 16 GiB)
+  streams=16: assembled= 16 GiB, parts.concat() peak= 32 GiB  (EXCEEDS 16 GiB)
+  streams=32: assembled= 32 GiB, parts.concat() peak= 64 GiB  (EXCEEDS 16 GiB)
+  streams=64: assembled= 64 GiB, parts.concat() peak=128 GiB  (EXCEEDS 16 GiB)
+
+=== Time to exhaust 16 GiB RAM via unbounded mpsc::channel() queue ===
+   0.5 Gbps (   62.5 MB/s):  274.9 s to queue 16 GiB (<= 160 s keygen: False, <= 158 s sign_sl: False)
+   1.0 Gbps (  125.0 MB/s):  137.4 s to queue 16 GiB (<= 160 s keygen: True, <= 158 s sign_sl: True)
+   2.5 Gbps (  312.5 MB/s):   55.0 s to queue 16 GiB (<= 160 s keygen: True, <= 158 s sign_sl: True)
+  10.0 Gbps ( 1250.0 MB/s):   13.7 s to queue 16 GiB (<= 160 s keygen: True, <= 158 s sign_sl: True)
+  25.0 Gbps ( 3125.0 MB/s):    5.5 s to queue 16 GiB (<= 160 s keygen: True, <= 158 s sign_sl: True)
+
+=== CONTROL / HTTP / vote-frame amplification ratios ===
+  HTTP MAX_HEAD (http.rs L13):                       131,072 B (128 KiB)
+  CONTROL single frame cap (net.rs L21 + lib.rs L70):1,073,741,824 B (1 GiB) = 8,192x MAX_HEAD
+  Agreement::next per-peer buffer (agreement.rs L49):2,147,483,648 B (2 GiB)
+  verify_inner/open_agreed_inner vote expected size: 8 B (1 u64); accepted without len==1 check: up to 68,719,476,736 B (64 GiB)
+
+=== Clean-room in-process pipe unbounded-queue simulation (consumer paused) ===
+  {'streams': 4, 'frames_sent_per_stream': 32, 'queued_messages_unread': 32, 'queued_bytes_unread': 4194304}
+ALL ASSERTIONS PASSED
