@@ -1,0 +1,21 @@
+All runs: build-and-run.sh (g++ -O1, docker --network none) on a copy of BlockstreamResearch/shrincs-cpp at 7643d9530c568f8671b21b9502e51bd9722b2e8d, SHRINCS-L. tests/tests.cpp is the repository's own test file; GoogleTest is replaced by evidence/gtest-shim.h.
+
+== Repository tests only (EXTRA=-DSHRINCS_L)
+baseline | RESULT passed=6 failed=0
+src/shrincs.cpp:123: if (q > HSF) [(?<=\s)>(?=\s)->'>='] | RESULT passed=6 failed=0
+src/shrincs.cpp:328: bool is_all_zeros = std::all_of(pors_sig + offset_back, pors [(?<=\s)==(?=\s)->'!='] | RESULT passed=6 failed=0
+src/uxmss.cpp:45: unsigned char* auth = new unsigned char[(q > HSF ? q - 1 : q [(?<=\s)>(?=\s)->'>='] | RESULT passed=6 failed=0
+src/uxmss.cpp:51: if (q <= HSF) [(?<=\s)<=(?=\s)->'<'] | RESULT passed=6 failed=0
+src/uxmss.cpp:55: tmp = wots_pk_gen(sk_seed, hash_ctx, adrs, HSF + 1, true); [ \+ 1\b->''] | RESULT passed=6 failed=0
+src/uxmss.cpp:91: if (q <= HSF) [(?<=\s)<=(?=\s)->'<'] | RESULT passed=6 failed=0
+src/uxmss.cpp:139: if (q > HSF) [(?<=\s)>(?=\s)->'>='] | RESULT passed=6 failed=0
+
+== With evidence/sf_edges.cpp (EXTRA="-DSHRINCS_L tests/sf_edges.cpp"); baseline: RESULT passed=8 failed=0
+src/shrincs.cpp:123: if (q > HSF) [(?<=\s)>(?=\s)->'>='] | FAIL SFEdgeTest.SignAndVerifyAroundHSF RESULT passed=7 failed=1
+src/shrincs.cpp:328: bool is_all_zeros = std::all_of(pors_sig + offset_back, pors [(?<=\s)==(?=\s)->'!='] | FAIL SFEdgeTest.StatelessPaddingMustBeZero RESULT passed=7 failed=1
+src/uxmss.cpp:45: unsigned char* auth = new unsigned char[(q > HSF ? q - 1 : q [(?<=\s)>(?=\s)->'>='] |
+src/uxmss.cpp:51: if (q <= HSF) [(?<=\s)<=(?=\s)->'<'] | FAIL SFEdgeTest.SignAndVerifyAroundHSF RESULT passed=7 failed=1
+src/uxmss.cpp:55: tmp = wots_pk_gen(sk_seed, hash_ctx, adrs, HSF + 1, true); [ \+ 1\b->''] | FAIL SFEdgeTest.SignAndVerifyAroundHSF RESULT passed=7 failed=1
+src/uxmss.cpp:91: if (q <= HSF) [(?<=\s)<=(?=\s)->'<'] | FAIL SFEdgeTest.SignAndVerifyAroundHSF RESULT passed=7 failed=1
+src/uxmss.cpp:139: if (q > HSF) [(?<=\s)>(?=\s)->'>='] | FAIL SFEdgeTest.SignAndVerifyAroundHSF RESULT passed=7 failed=1
+(an empty result means the test binary crashed: no RESULT line was printed)
