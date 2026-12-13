@@ -62,11 +62,12 @@ merge-queue endpoint.
   `consider()` reads the gate again and applies the existing eligibility checks, with enqueue pinned to the
   checked SHA. Misses can be picked up by the scheduled scan. Destroyed groups do not trigger scans or a new gate.
 - GitHub computes `mergeable` in the background, after the first read and again whenever `main` moves. PRs
-  that read as unknown get one second look in the same run, after a 2-second wait, with the same checks,
+  that read as unknown are looked at again in the same run after 2, 4 and 6 seconds (amended 2026-12-13: one
+  2-second wait missed most PRs once `main` moved every few seconds), each time with the same checks,
   call budget and enqueue cap. Still unknown: they wait for the next run.
 - The schedule is the backstop for what the webhooks miss: every 5 minutes (`merge_queue_schedule`). The
   retry wait after a removal stays 15 minutes of real time and does not follow the schedule.
-- A scan first lists every open PR on `main` with one GraphQL query per 50 PRs (`PAGE_SIZE`), oldest first:
+- A scan first lists every open PR on `main` with one GraphQL query per 100 PRs (`PAGE_SIZE`, 50 until 2026-12-13), oldest first:
   draft, base, labels, head SHA, `mergeable`, queue entry, the last two removals, and every `shrincs-gate` run
   on the head commit. The listing only leaves PRs out, and only where the rules above would skip them too:
   draft, other base, a hold label, no passing `shrincs-gate` run from any App on the head, already queued, the
@@ -76,8 +77,10 @@ merge-queue endpoint.
   (more than 10 suites or 10 runs, or the token may not read checks through GraphQL: the query is repeated
   without them and `merge-queue.listing-without-gate` is logged), that PR is not left out for its gate.
 - The PRs the listing leaves in are walked in creation order. One PR takes at most 8 calls: 3 to find
-  `mergeable` unknown, 5 to go all the way to the enqueue. With the default 120-call budget a scan is sure to
-  finish 14 of them (the window). While they all fit, the start moves by one PR per scan, so a PR that uses up
+  `mergeable` unknown, 5 to go all the way to the enqueue. A PR that needs the later looks takes 3 more for
+  each (14 at most); the window does not count those, so a scan with many such PRs can end `truncated`. With
+  the default 300-call budget (120 until 2026-12-13) and 2,400 open PRs, 24 calls go to the listing and a scan
+  is sure to finish 34 of them (the window). While they all fit, the start moves by one PR per scan, so a PR that uses up
   the HTTP budget (file pages, retries) cannot hide the ones after it. When they do not fit, the start moves
   by one window per scan: every one is looked at within ceil(candidates / window) scans, however many PRs are
   open. The rotation keeps no state; it assumes one scan per `merge_queue_schedule` interval.
