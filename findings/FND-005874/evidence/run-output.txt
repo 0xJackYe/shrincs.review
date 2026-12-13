@@ -1,0 +1,15 @@
+XuJiandong/shrincs-rs at f597f7990635e626f0d550fd2ef45decfc6fb2c6, `cargo test --offline --release`, container with no
+network. Optional WebAssembly dependencies removed from the copy's manifest (offline-manifest.diff); Cargo.lock
+regenerated offline. mutation.diff removes the minimum length check of verify_stateful (src/shrincs.rs line 464).
+
+cargo test --release (the command CI runs, 10 tests):
+  unmodified                     passed=10 failed=0
+  minimum length check removed   passed=10 failed=0
+cargo test --release --features kat-tests --test kat (6 tests):
+  unmodified                     passed=6 failed=0
+  minimum length check removed   passed=6 failed=0
+cargo test --release --test stateful_framing, with tests/stateful_framing.rs added (1 test):
+  unmodified                     passed=1 failed=0
+  minimum length check removed   failed: signatures_below_the_minimum_length_are_refused
+      panicked at src/shrincs.rs:469:18: range end index 16 out of range for slice of length 0
+      (verify::<SHRINCS_L> on an empty signature)

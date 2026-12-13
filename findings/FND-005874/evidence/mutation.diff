@@ -1,0 +1,11 @@
+--- a/src/shrincs.rs
++++ b/src/shrincs.rs
+@@ -461,7 +461,7 @@
+ 
+ /// Verify a stateful signature. `no_std`-safe. Returns `false` on any error.
+ pub fn verify_stateful<P: Params>(message: &[u8], sig: &[u8], pk: &PublicKey) -> bool {
+-    if sig.len() < P::N + P::WOTS_SIGN_LEN {
++    if false {
+         return false;
+     }
+ 
