@@ -1,0 +1,32 @@
+# mux: witness shorter than 2 items not refused
+--- a/src/shrincs/verify.rs
++++ b/src/shrincs/verify.rs
+@@ -137,5 +137,5 @@
+ 
+     let items: Vec<&[u8]> = txin.witness.iter().collect();
+-    if items.len() < 2 {
++    if items.is_empty() {
+         return Err(VerifyError::NotMuxSpend);
+     }
+
+# mux: stack size != -> <
+--- a/src/shrincs/verify.rs
++++ b/src/shrincs/verify.rs
+@@ -157,5 +157,5 @@
+     // The script consumes one element per key and must leave exactly one true element.
+     let stack = &items[..items.len() - 2];
+-    if stack.len() != leaf.keys().len() {
++    if stack.len() < leaf.keys().len() {
+         return Err(VerifyError::WrongStackSize {
+             expected: leaf.keys().len(),
+
+# mux: signature count != -> <
+--- a/src/shrincs/verify.rs
++++ b/src/shrincs/verify.rs
+@@ -233,5 +233,5 @@
+ 
+     let found = signed.iter().filter(|s| **s).count();
+-    if found != leaf.k() {
++    if found < leaf.k() {
+         return Err(VerifyError::WrongSignatureCount {
+             expected: leaf.k(),
