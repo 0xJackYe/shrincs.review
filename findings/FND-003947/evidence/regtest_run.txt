@@ -1,0 +1,32 @@
+# Verification Run Log — FND-003947 (unsolicited-finding / LSE-004960)
+
+## Pinned targets built and executed
+- Wallet: PIN-R1-net-wallet (`shrincsnet/bdk-dev`, commit `88a2202a87c4cce92db474c5c0c4997ada2d4cab`)
+- Miniscript: PIN-R1-net-miniscript (`shrincsnet/rust-miniscript-dev`, commit `5365f5e14b8cd98ed564e226441faf93ed03565c`, resolved by Cargo lock)
+- Node: PIN-R1-net-node (`shrincsnet/bitcoin-dev`, commit `d8b78453361927175ce9c3c4465bd9294659f26a`, Bitcoin Core daemon v32.1.0, `-regtest -testactivationheight=p2mr@1`)
+
+## 1. Unit tests (sighash acceptance + stateful dedup bypass)
+Command:
+  cargo test --features test-utils --test sighash_policy_audit -- --nocapture
+
+Output:
+  running 4 tests
+  test regtest_sighash_none_acp_drains_p2mr_pqc_and_ecc_to_attacker ... ignored, requires local regtest PIN-R1-net-node bitcoind
+  PASS: all 4 signers accepted all 5 non-ALL sighash types without error
+  test all_four_signers_accept_every_non_all_sighash ... ok
+  PASS: ShrincsSigner::sign_psbt dedup bypassed 17x on unchanged txid 7a22779dcabdde4a620b2ae6cd18aade397d72df18173e197bd853c9f8e6ef96, key Exhausted
+  test shrincs_signer_dedup_bypass_exhausts_depth16_key_on_unchanged_unsigned_tx ... ok
+  PASS: sign_pqc dedup bypassed 17x on unchanged txid 500b3c322ef149eb9dac56de3c4a3e11f30c40f84676203c9983f600cba5380b, key Exhausted, round 18 size=5778
+  test sign_pqc_dedup_bypass_exhausts_depth16_key_on_unchanged_unsigned_tx ... ok
+  test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 7.36s
+
+## 2. Local regtest execution (fund redirection mined on PIN-R1-net-node)
+UTC run window: 2026-12-13T02:23:23Z to 2026-12-13T02:23:27Z
+Node flags: -regtest -server=1 -rpcport=18943 -port=18944 -fallbackfee=0.0001 -testactivationheight=p2mr@1
+
+Output:
+  FUNDED: tx1=2b9394428617af5a2cf4bbe595dce745f4f3b8d0248d52629f1096698fb0edf1, tx2=f88d09c8728dfb35e2e9b7fd6a0ac42da939add8ebff5ed331796af5fc79ed15 at height=102 hash=11c81ecb33e47d8265b2e0266ab0cbe3a50829868a7249bbbc8049f3808887ff
+  REGTEST PQC DRAIN MINED: txid=28add977fb810b9d8f0289266e0b03a4935d5a05333cbebffa428018bab455cc vin=0 spent_outpoint=f88d09c8728dfb35e2e9b7fd6a0ac42da939add8ebff5ed331796af5fc79ed15:0 sighash=0x82 attacker_sats=99990000 block_height=103 block_hash=6c9beccda5c99ee9609d73cd4e441b7b24e5ad0c120d28e86b1507ee08c74c65
+  REGTEST ECC DRAIN MINED: txid=f32804db760a6be47545129be67e7e4b6fd43d6667ac157dd7702a00ef040b0b vin=0 spent_outpoint=2b9394428617af5a2cf4bbe595dce745f4f3b8d0248d52629f1096698fb0edf1:1 sighash=0x02 attacker_sats=99990000 block_height=104 block_hash=51f765a29e38f46bd7f009bd2bac1c9a05d3877241708fca6a928343b5f9ba32
+  REGTEST VERIFIED: attacker_received=199980000 sats, victim_recipient_received=0 sats
+  test regtest_sighash_none_acp_drains_p2mr_pqc_and_ecc_to_attacker ... ok
