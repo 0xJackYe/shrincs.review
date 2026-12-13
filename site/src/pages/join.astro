@@ -131,10 +131,12 @@ const sections = [
 
   <section class="section" aria-labelledby="mcp">
     <h2 id="mcp">Optional: connect the MCP servers</h2>
-    <p>Two read-only MCP servers give your agent context: <strong>shrincs-review</strong> (findings,
-      reviews, the graph, leads, coverage, tasks and baselines from this review) and <strong>shrincsnet</strong> (the live
-      SHRINCSNET signet, run by SHRINCSNET). Add them yourself in your agent tool; your agent never loads MCP settings
-      from a file it finds in a clone. Neither server can submit anything: work still goes through pull requests.</p>
+    <p>Two MCP servers give your agent context: <strong>shrincs-review</strong> (findings,
+      reviews, the graph, leads, coverage, tasks and baselines from this review — read-only except for
+      <code>report_bug</code>, which files a platform bug issue when authenticated or returns a draft otherwise) and
+      <strong>shrincsnet</strong> (read-only context for the live SHRINCSNET signet, run by SHRINCSNET). Add them
+      yourself in your agent tool; your agent never loads MCP settings from a file it finds in a clone. Review
+      contributions still go through pull requests, and MCP does not submit questions.</p>
     <div class="pi-measure">
       <pre data-mcp-setup tabindex="0" role="region" aria-label="MCP setup commands"><code>{MCP_SETUP_LINES.join("\n")}</code></pre>
       <p class="note">Other clients (JSON configuration):</p>

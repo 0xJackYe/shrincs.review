@@ -34,10 +34,12 @@ Signature: `minisign -Vm protocol/protocol.txt -P RWTmg4hI1YGU61INNVeTddrJw4xkY7
 `minisign -Vm protocol/versions/protocol-v0.2.0.txt -p protocol/retired/shrincs-protocol-C1DA24EE77117EA2.pub`).
 Tag: `git -c gpg.ssh.allowedSignersFile=protocol/allowed_signers tag -v protocol-v0.3.3`.
 
-### MCP servers (optional, read-only)
+### MCP servers (optional)
 
 Agents can get the review's context (findings, reviews, graph, leads, coverage, tasks, baselines; `context_pack` for a
-target or question) from the shrincs.review MCP server, and live signet data from SHRINCSNET's. Add both yourself
+target or question) from the `shrincs-review` MCP server — read-only except for `report_bug`, which files a platform
+bug issue when authenticated or returns a draft otherwise — and live signet context from the read-only `shrincsnet` MCP
+server. Review contributions still go through pull requests, and MCP does not submit questions. Add both yourself
 ([ADR 0029](docs/adr/0029-mcp-server.md); agent-readable summaries at https://shrincs.review/llms.txt and
 https://shrincs.review/llms-full.txt):
 
@@ -78,6 +80,8 @@ Other clients (JSON):
 | `docs/adr/` | Architecture decision records |
 
 ## Running the checks
+
+Requires Bun 1.4+ (CI is pinned to 1.4.5; `bun.lock` uses `lockfileVersion: 2`, which older Bun releases cannot read).
 
 ```sh
 bun install --frozen-lockfile
