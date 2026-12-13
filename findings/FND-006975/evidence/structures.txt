@@ -1,0 +1,60 @@
+Control flow of fuzz/diff_fuzz.py at yuvadm/shrincs fa5eb85a
+(blob a74583b964bce40033fee6f2ac9fa29542fc1723). Read from the file.
+The script was not executed.
+
+Order in main(), default --valid 20 and --adversarial 300:
+1. Import impl.shrincs from the bip_repo argument.
+2. Build or take the verify_oracle binary and start it (line 213).
+3. Valid-round loop. Round r uses structures[r mod len(structures)].
+4. shrincs_keygen(seed, bytes([shape, depth])); assert the result is not an Err (line 232).
+5. Only then: oracle keygen (line 235), sign, and check_agreement.
+6. After all valid rounds: indicator lengths (line 289) and adversarial cases (line 316).
+7. finally closes the oracle. An exception at step 4 still runs step 7, then propagates.
+
+Structure list, in order (shape name, shape byte, depth byte):
+
+ 0  unbalanced  0    0
+ 1  unbalanced  0    1
+ 2  unbalanced  0    2
+ 3  unbalanced  0    7
+ 4  unbalanced  0    8
+ 5  unbalanced  0    9
+ 6  unbalanced  0   16
+ 7  unbalanced  0   63
+ 8  unbalanced  0   64
+ 9  unbalanced  0   65
+10  unbalanced  0  128
+11  unbalanced  0  255
+12  balanced    1    0
+13  balanced    1    1
+14  balanced    1    2
+15  balanced    1    3
+16  balanced    1    4
+17  balanced    1    5
+
+Round 0 is row 0.
+
+shrincs_keygen at impl/shrincs.py blob 414ed01cf03ab909cc4c3e1e248b890a33d9b04b
+lines 1714-1719 returns Err(InvalidFxmssStructure()) when:
+- the shape byte is neither 0 nor 1, or
+- the depth byte is 0, or
+- the shape byte is 1 and the depth byte is greater than 64.
+
+Applied to the 18 rows: rows 0 and 12 fail the depth check. The other 16 pass
+all three checks. No row has a shape byte above 1. No balanced row has depth
+above 5.
+
+At draft commit f6ec72b the same function (lines 1634-1640 of that copy) does
+not test the depth byte for zero. It rejects an unknown shape and a balanced
+depth above 64 only. Row 0 would pass that older check.
+
+WOTS-TW checksum length, both formulas, parameters read from the file
+(chain bits 4). First-part chain count is ceil(128/4) = 32. Checksum maximum
+is 32 * 15 = 480.
+Older: ceil(bit_length(480) / 4) = ceil(9/4) = 3.
+Newer: 1 + the count of n in 1..31 with 2^(4*n) <= 480. That is n = 1 and
+n = 2, so 1 + 2 = 3.
+Same integer. This is arithmetic on the constants, not a run of the module.
+
+The GitHub compare of f6ec72b...4a01ad55 reports the two vector fingerprint
+files as renames with zero changed lines.
