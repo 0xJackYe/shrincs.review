@@ -1,0 +1,192 @@
+FND-011730 — static evidence that the 64-byte key refusal inside SphincsPlusCVerifier::verify_signature is unexercised
+Pinned tree: QuipNetwork/hashsigs-rs @ 2aee878ffbe50e43779f0f5b1e2a0af7388a8eee (PIN-R1-famC-quip; the pin lists no paths)
+Read-only inspection; no cargo build, test or lint was run.
+
+1. Pin and pinned blobs
+   $ git rev-parse HEAD
+2aee878ffbe50e43779f0f5b1e2a0af7388a8eee
+   $ git hash-object src/sphincs_plus_c/verifier.rs
+45d8ed1fecfbef6970f04b2b8436a439adc0239b
+   $ git hash-object .gitlab/ci/test.yml
+a662e9b23dc54bbb9b4297e6047d121949aa5851
+
+2. The guard and its contract
+   $ nl -ba src/sphincs_plus_c/verifier.rs | sed -n '53,71p'
+    53	    /// Verify a decoded SPHINCS+C signature over a 32-byte hash.
+    54	    ///
+    55	    /// `key` is `pk_seed || hypertree_root` (exactly 64 bytes). Named
+    56	    /// `verify_signature` (not `verify`) so it does not shadow the opaque-bytes
+    57	    /// [`VerifierInterface::verify`](crate::verifier::VerifierInterface::verify).
+    58	    pub fn verify_signature(
+    59	        &self,
+    60	        key: &[u8],
+    61	        hash: &[u8; HASH_LEN],
+    62	        signature: &Signature,
+    63	    ) -> bool {
+    64	        if key.len() != 64 {
+    65	            return false;
+    66	        }
+    67	        let Some(pk) = PublicKey::from_slices(&key[..32], &key[32..64]) else {
+    68	            return false;
+    69	        };
+    70	        sphincs_plus_c::verify_hash::<SelectedProfile, NUM_CHAINS>(&pk, hash, signature)
+    71	    }
+
+   The method is public and its own doc says key is exactly 64 bytes; the guard at
+   L64-66 is the only thing that enforces that contract before L67 slices the key.
+
+3. Documented suite
+   $ nl -ba .gitlab/ci/test.yml | sed -n '1,22p'
+     1	build-test:
+     2	  stage: test
+     3	  image: rust:1.100.0
+     4	  extends: .rust-cache
+     5	  rules:
+     6	    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+     7	    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+     8	  before_script:
+     9	    - rustup target add wasm32-unknown-unknown
+    10	  script:
+    11	    - cargo test --locked --features wasm-bindings
+    12	    # The sha2 profile shares every crypto constant with the default 256s
+    13	    # profile, so its suite costs about the same to test. It gets a full test
+    14	    # run rather than a check: it is the only profile whose scheme hashes are
+    15	    # SHA-256, and its committed vectors anchor the Solidity sha2 verifier.
+    16	    - cargo test --locked --features profile-256s-sha2
+    17	    # All six profiles compile into one build; this is the only job that
+    18	    # proves they coexist, including profiles::tests::profiles_that_differ_only_by_suite_coexist.
+    19	    - cargo test --locked --all-features
+    20	    # Default-profile wasm build (no profile-* feature). ts-conformance rebuilds
+    21	    # only when packaging via npm run build → build-wasm.sh.
+    22	    - cargo build --locked --release --target wasm32-unknown-unknown --features wasm-bindings
+
+   cargo test (default profile-256s) compiles and runs the #[cfg(test)] module in
+   src/sphincs_plus_c/verifier.rs; its tests are gated off only for the 128s
+   profiles, not for the default 256s build.
+
+4. The existing wrong-length test aims one layer up, at the trait verify
+   $ nl -ba src/sphincs_plus_c/verifier.rs | sed -n '89,111p;192,211p'
+    89	impl crate::verifier::VerifierInterface for SphincsPlusCVerifier {
+    90	    /// `key` is the 64-byte `pkSeed || hypertreeRoot`; `signature` is the
+    91	    /// stateless signature envelope (`abi.encode(SPHINCSPlusC.Signature)`).
+    92	    fn verify(
+    93	        &self,
+    94	        key: &[u8],
+    95	        hash: &[u8; 32],
+    96	        signature: &[u8],
+    97	    ) -> crate::verifier::VerifyOutcome {
+    98	        use crate::verifier::VerifyOutcome;
+    99	        if key.len() != 64 {
+   100	            return VerifyOutcome::Invalid;
+   101	        }
+   102	        let Some(decoded) = Signature::from_bytes::<SelectedProfile>(signature) else {
+   103	            return VerifyOutcome::Malformed;
+   104	        };
+   105	        if self.verify_signature(key, hash, &decoded) {
+   106	            VerifyOutcome::Valid
+   107	        } else {
+   108	            VerifyOutcome::Invalid
+   109	        }
+   110	    }
+   111	}
+   192	    #[cfg(not(any(
+   193	        shrincs_default_profile_128s_q18,
+   194	        shrincs_default_profile_128s_q20,
+   195	        shrincs_default_profile_128s_q18_sha2,
+   196	        shrincs_default_profile_128s_q20_sha2
+   197	    )))]
+   198	    #[test]
+   199	    fn verify_rejects_wrong_length_key() {
+   200	        let hash = [0x43u8; HASH_LEN];
+   201	        let (key, envelope) = signed_stateless_envelope(b"verify-envelope wrong key", hash);
+   202	
+   203	        let short_key = &key[..63];
+   204	        let outcome = SphincsPlusCVerifier::new().verify(short_key, &hash, &envelope);
+   205	        assert_eq!(outcome, VerifyOutcome::Invalid);
+   206	
+   207	        let long_key = [&key[..], &[0u8]].concat();
+   208	        let outcome = SphincsPlusCVerifier::new().verify(&long_key, &hash, &envelope);
+   209	        assert_eq!(outcome, VerifyOutcome::Invalid);
+   210	    }
+   211	
+
+   verify() at L92-110 has its own key.len() != 64 check at L99-101 and returns
+   VerifyOutcome::Invalid before L105 calls verify_signature. Both the short_key
+   (L203) and long_key (L207) assertions therefore exercise the outer guard only.
+
+5. Call-site census: every caller passes exactly 64 bytes
+   $ grep -rn 'verify_signature' src tests solana
+src/shrincs/verifier.rs:303:        if SphincsPlusCVerifier::new().verify_signature(
+src/sphincs_plus_c/mod.rs:298:            .verify_signature(&key, &message, &sig,));
+src/sphincs_plus_c/verifier.rs:56:    /// `verify_signature` (not `verify`) so it does not shadow the opaque-bytes
+src/sphincs_plus_c/verifier.rs:58:    pub fn verify_signature(
+src/sphincs_plus_c/verifier.rs:105:        if self.verify_signature(key, hash, &decoded) {
+solana/src/processor.rs:316:    let is_valid = SphincsPlusCVerifier::new().verify_signature(&key, &hash, &signature);
+
+   Callers:
+     src/sphincs_plus_c/verifier.rs L105  trait verify -> already length-checked at L99
+     src/sphincs_plus_c/mod.rs L294-298     key: [0u8; 64] literal
+     src/shrincs/verifier.rs L303-307      delegate_key: [u8; 64] from dispatch.rs
+     solana/src/processor.rs L316          key: [u8; 64] by value
+   No test and no in-repo caller passes a 63- or 65-byte key to verify_signature.
+
+6. Other wrong-length key tests are for other verifiers
+   $ grep -rn 'short_key' src/shrincs/verifier.rs tests/envelope_vectors.rs
+src/shrincs/verifier.rs:480:        let mut short_key = commitment_of(&public_key);
+src/shrincs/verifier.rs:481:        short_key.pop();
+src/shrincs/verifier.rs:482:        let outcome = ShrincsVerifier::new().verify(&short_key, &hash, &envelope);
+src/shrincs/verifier.rs:649:        let mut short_key = commitment_of(&public_key);
+src/shrincs/verifier.rs:650:        short_key.pop();
+src/shrincs/verifier.rs:652:            ShrincsVerifier::new().verify_stateless_signature(&short_key, &hash, &envelope);
+tests/envelope_vectors.rs:71:    let mut short_key = oracle.current_shrincs_public_key.to_vec();
+tests/envelope_vectors.rs:72:    short_key.pop();
+tests/envelope_vectors.rs:74:        ShrincsVerifier::new().verify(&short_key, &hash, &envelope_bytes),
+tests/envelope_vectors.rs:118:    let mut short_key = oracle.current_shrincs_public_key.to_vec();
+
+   They pop a byte from the 32-byte SHRINCS commitment (ShrincsVerifier), a different
+   key type and a different guard.
+
+7. Counterexample, pinned vs mutant
+   Take the (key, envelope) pair build by the suite's own signed_stateless_envelope
+   at verifier.rs L146-162: a genuine 64-byte key and a signature that verifies.
+
+   Pinned:
+     SphincsPlusCVerifier::new().verify_signature(&key[..63], &hash, &sig) == false   (L64-66)
+     SphincsPlusCVerifier::new().verify_signature(&[key, 0u8].concat(), &hash, &sig) == false
+
+   Mutant (delete L64-66, one condition):
+     short key:  L67 evaluates &key[..32] and &key[32..64] on a 63-byte slice.
+                 &key[32..64] runs first in argument order? It is `&key[..32]`
+                 first; that is in bounds for 63 bytes, then &key[32..64] asks for
+                 end 64 > 63 and panics with "range end index 64 out of range
+                 for slice of length 63" (Rust slice bounds are checked in
+                 release builds, not just debug).
+     long key:   &key[..32] and &key[32..64] are in bounds on a 65-byte slice, so
+                 the extra trailing byte is silently ignored and a genuine
+                 signature returns true where the pin returns false. Two distinct
+                 byte strings (64 and 65 bytes) then verify, so the key encoding
+                 is no longer injective for callers that accept &[u8].
+
+   The 63-byte input is the exact `short_key` the suite already builds at L203 and
+   the 65-byte input is the exact `long_key` at L207; the gap is that both are
+   handed to verify() (L204, L208), which rejects them at L99-101 before
+   verify_signature is ever entered.
+
+8. Duplicate screen
+   Findings/graveyard (git grep over upstream/main -- findings graveyard):
+     verify_signature      -> no hit
+     wrong_length_key      -> no hit
+     SphincsPlusCVerifier  -> no hit
+     sphincs_plus_c/verifier -> no hit
+     "64-byte key"         -> FND-003911 / FND-004438 (AppliedPQC HMAC key panics),
+                              FND-005739 review (Python splicing of the same flat
+                              key), COV-LSE-000050/000189 prose. None concerns
+                              this guard.
+   Open-PR corpus (1,394 records): verify_signature 0, wrong_length_key 0,
+   SphincsPlusCVerifier 0, sphincs_plus_c 3 (reviews of FND-005033 and FND-005739),
+   "64-byte key" 5 (FND-005739 review and unrelated lead-research).
+   Nearest family-C records: FND-005033 (Python/TS wrappers), FND-005042
+   (VerifyStatelessAction accepts rotation sigs), FND-005739 (Python API field
+   splicing), FND-005729 (max_signatures rotation cap). None reports the
+   verifier's own key-length refusal or claims it is untested.
+
