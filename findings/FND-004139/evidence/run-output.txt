@@ -1,0 +1,18 @@
+yuvadm/shrincs at fa5eb85a664562efc74a50a99b69e4cdf71819ca, `cargo test --offline --release`, container with no network.
+One line per run: status, what was changed, tests passed / failed, failing tests.
+
+as pinned:
+  unmodified                                   passed=20 failed=0
+  sum comparison removed (mutation.diff)       passed=20 failed=0
+
+with tests/offsum.rs and tests/offsum.csv added:
+  unmodified                                   passed=21 failed=0
+  sum comparison removed (mutation.diff)       passed=17 failed=1  signatures_whose_digits_miss_the_constant_sum_are_rejected
+  (cargo stops at the first failing test binary, so later binaries were not run)
+
+offsum.csv, reference verifier (impl/shrincs.py at 4a01ad5) verdict per row:
+  digit sum 240: accepted
+  digit sum 239: rejected
+  digit sum 241: rejected
+  digit sum 225: rejected
+  digit sum 255: rejected
