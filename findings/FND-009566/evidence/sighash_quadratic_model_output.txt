@@ -1,0 +1,21 @@
+== Part 1: bytes hashed per input and per transaction (one transaction, N witness-v2 inputs, one 10-byte output)
+  N =      1: shared hash input        93 bytes (= 83 N + 10); once per transaction           93 bytes; once per input               93 bytes; weight       344
+  N =    100: shared hash input      8310 bytes (= 83 N + 10); once per transaction         8310 bytes; once per input           831000 bytes; weight     26282
+  N =   1000: shared hash input     83010 bytes (= 83 N + 10); once per transaction        83010 bytes; once per input         83010000 bytes; weight    262090
+  N =  10303: shared hash input    855159 bytes (= 83 N + 10); once per transaction       855159 bytes; once per input       8810703177 bytes; weight   2699476
+== Part 2: both ways give the same digests; time grows with N or with N squared (this machine, hashlib)
+  N =   500: same digests True | once per transaction 0.0025 s | once per input 0.027 s | GB hashed once per input 0.021
+  N =  1000: same digests True | once per transaction 0.0048 s | once per input 0.120 s | GB hashed once per input 0.083
+  N =  2000: same digests True | once per transaction 0.0102 s | once per input 0.438 s | GB hashed once per input 0.332
+  N =  4000: same digests True | once per transaction 0.0195 s | once per input 1.611 s | GB hashed once per input 1.328
+  N =  8000: same digests True | once per transaction 0.0630 s | once per input 5.739 s | GB hashed once per input 5.312
+== Part 3: the largest block shapes under the 4,000,000 weight limit
+  no proof carrier: N = 15262 inputs, weight 3998734; once per input hashes 19.33 GB in 16.0 s (1.21 GB/s); once per transaction 0.0960 s; same digests True
+  with a 453781-byte proof carrier in one witness: N = 13530 inputs; once per input 15.19 GB, about 12.6 s at the measured rate
+  with a 600000-byte proof carrier in one witness: N = 12972 inputs; once per input 13.97 GB, about 11.6 s at the measured rate
+  the documented block: 10,303 transactions with one input each: once per input = once per transaction = 958179 bytes in total
+== Part 4: inputs that are not witness-v2 still feed the shared hashes; their spent scripts come from the prevout table
+  other inputs spend    34-byte scripts: worst split 15250 witness-v2 inputs +    19 other inputs; weight 3998725; once per input 19.3 GB, about 16 s at the measured rate; once per transaction 0.001 GB
+  other inputs spend   520-byte scripts: worst split  8400 witness-v2 inputs + 10896 other inputs; weight 3998730; once per input 58.1 GB, about 48 s at the measured rate; once per transaction 0.007 GB
+  other inputs spend 10000-byte scripts: worst split  7650 witness-v2 inputs + 12087 other inputs; weight 3998745; once per input 934.2 GB, about 773 s at the measured rate; once per transaction 0.122 GB
+  measured on that shape: 200 of 7650 inputs took 13.6 s, so all inputs about 521 s (8.7 min)
