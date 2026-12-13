@@ -2,14 +2,14 @@
 import { allDesignations, replayAutoReview } from "./autoreview.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { deriveFollowUps, effectiveKeyring, followUpViews, minisignVerifyKeyring, protocolDate, renderMarkdown, type ApiSnapshot, type SnapshotFollowUp, type SnapshotIntake, type SnapshotLease, type SnapshotLedgerEntry } from "@shrincs/checker";
+import { deriveFollowUps, effectiveKeyring, followUpViews, minisignVerifyKeyring, protocolDate, renderMarkdown, type ApiSnapshot, type SnapshotFollowUp, type SnapshotIntake, type SnapshotLease, type SnapshotLedgerEntry, type Tier } from "@shrincs/checker";
 import { allAudit, auditTail, suppressed, verifyChain, type AuditEntry } from "./audit.ts";
 import type { Ctx } from "./context.ts";
 import { mode, pauses } from "./controls.ts";
 import { all, run, tx } from "./db.ts";
 import { leasePublic, type LeaseRow } from "./leases.ts";
 import { publicPerson, type PersonRow } from "./people.ts";
-import { ANSWERED_RETIRED, ANSWER_REVERTED, bumpCounter, closedEscalations, importRepo, taskPublic, type TaskRow } from "./tasks.ts";
+import { ANSWERED_RETIRED, ANSWER_REVERTED, ROUND_SUPERSEDED, bumpCounter, closedEscalations, importRepo, repairTaskCounters, taskPublic, type TaskRow } from "./tasks.ts";
 import { FOCUS_SUFFIX, QUESTION_OP, QUESTION_SUFFIX, restoreAskTask, restoreSecondLook, snapshotSection } from "./implementers.ts";
 import { questionViews } from "./questions.ts";
 import { canonical, iso, parseIdNumber, parseJson, sha256 } from "./util.ts";
@@ -119,7 +119,12 @@ export function buildSnapshot(ctx: Ctx, auditTailSize = 500): ApiSnapshot {
     status: statusObject(ctx),
     tasks: all<TaskRow>(ctx.db, "SELECT * FROM tasks ORDER BY id").map((t) => {
       const p = taskPublic(ctx, t);
-      return { id: p.id, state: p.state as ApiSnapshot["tasks"][number]["state"], slots: p.slots, active: p.active, fulfilled: p.fulfilled, holders: p.holders, flagged: p.flagged };
+      return {
+        id: p.id, title: p.title, kind: p.kind, skill_track: p.skill_track, min_tier: p.min_tier as Tier,
+        targets: p.targets, priority: p.priority, synthetic: p.synthetic, subject: p.subject,
+        state: p.state as ApiSnapshot["tasks"][number]["state"], slots: p.slots, active: p.active, fulfilled: p.fulfilled,
+        holders: p.holders, flagged: p.flagged,
+      };
     }),
     leases: snapshotLeases(ctx, "state = 'active' OR ended_at >= '" + iso(new Date(ctx.now().getTime() - 7 * 86_400_000)) + "'"),
     audit: auditTail(ctx.db, auditTailSize),
@@ -304,8 +309,8 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
           break;
         case "task.state":
           // Only the moves that depend on lease history the rebuild's import cannot see (ADR 0037 amendment,
-          // dispatch-3): an answered question retired, or reopened when its answer left main.
-          if (e.reason !== ANSWERED_RETIRED && e.reason !== ANSWER_REVERTED) continue;
+          // dispatch-3): an answered question retired, reopened when its answer left main, or a superseded review round.
+          if (e.reason !== ANSWERED_RETIRED && e.reason !== ANSWER_REVERTED && e.reason !== ROUND_SUPERSEDED) continue;
           run(db, "UPDATE tasks SET base_state = ? WHERE id = ?", e.new_state, e.object);
           break;
         default:
@@ -323,6 +328,7 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
       if (n === null) continue;
       bumpCounter(ctx, id.split("-")[0] as string, n); // a generated task's ID moves the generated counter, not TASK
     }
+    repairTaskCounters(ctx);
   });
   return { ok: true, replayed };
 }

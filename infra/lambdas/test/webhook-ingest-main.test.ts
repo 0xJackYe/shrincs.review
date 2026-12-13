@@ -140,12 +140,13 @@ describe("webhook-ingest main", () => {
     expect(cs.check.pull_requests).toEqual([12]);
   });
 
-  it("carries the gate's external_id to merge-queue: a fork check has no PR numbers", async () => {
+  it("carries the gate's external_id to merge-queue and clears failing_since via pr.checks on passing shrincs-gate (issue #4539)", async () => {
     const w = world();
     await w.h(event("check_run", { action: "completed", repository, check_run: { name: "shrincs-gate", head_sha: "c".repeat(40), status: "completed", conclusion: "success", external_id: "pr:603", app: { slug: "shrincs-review-bot" }, pull_requests: [] } }, "d-gate"));
     const sent = w.invoker.calls.find((c) => c.name === env.MERGE_QUEUE_FUNCTION_NAME)!.payload as { kind: string; check: Record<string, unknown> };
     expect(sent.kind).toBe("check_run.completed");
     expect(sent.check).toMatchObject({ head_sha: "c".repeat(40), conclusion: "success", app_slug: "shrincs-review-bot", external_id: "pr:603", pull_requests: [] });
+    expect(w.received).toEqual([{ delivery: "d-gate", body: { type: "pr.checks", pr: 603, conclusion: "success", repo: REPO } }]);
   });
 
   it("drops failed and synthetic group gates before merge-queue but preserves unrelated consumers", async () => {

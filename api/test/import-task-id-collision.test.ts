@@ -64,6 +64,30 @@ describe("task ID ranges", () => {
     expect(at(GENERATED_TASK_ID_FLOOR)).toEqual([]);
     expect(at(GENERATED_TASK_ID_FLOOR + 1)).toHaveLength(1);
   });
+
+  it("TASK reservations never return numbers above 900000, including the 900001 boundary and without a prior import (issue #3363)", async () => {
+    const env = makeEnv({ root: CONTENT });
+    importRepo(env.ctx, "r1", "system:import", withNodes);
+    const token = await env.signIn(7101, "reserver2", { ageDays: 4000, contributions: 500 });
+    const top = Math.max(...base.tasks.map((t) => Number(String(t.data.id).slice(5))));
+
+    // Boundary off-by-one: counter sitting at GENERATED_TASK_ID_FLOOR + 1 (900001) is repaired on reservation.
+    run(env.ctx.db, "UPDATE counters SET next = ? WHERE prefix = 'TASK'", GENERATED_TASK_ID_FLOOR + 1);
+    const r1 = (await (await env.req("POST", "/api/v1/ids/reserve", { token, body: { prefix: "TASK" } })).json()) as { ids: string[] };
+    expect(r1.ids).toEqual([`TASK-${String(top + 1).padStart(6, "0")}`]);
+
+    // Counter sitting well past the floor (900500) is repaired immediately on reservation without waiting for an import.
+    run(env.ctx.db, "UPDATE counters SET next = ? WHERE prefix = 'TASK'", GENERATED_TASK_ID_FLOOR + 500);
+    const r2 = (await (await env.req("POST", "/api/v1/ids/reserve", { token, body: { prefix: "TASK" } })).json()) as { ids: string[] };
+    expect(r2.ids).toEqual([`TASK-${String(top + 2).padStart(6, "0")}`]);
+
+    // If TASK-900000 is already occupied, reserving refuses instead of bleeding into 900001+.
+    run(env.ctx.db, "INSERT INTO lease_ids (id, lease, prefix, person, at) VALUES (?, NULL, 'TASK', 7101, ?)", `TASK-${GENERATED_TASK_ID_FLOOR}`, AT);
+    run(env.ctx.db, "UPDATE counters SET next = ? WHERE prefix = 'TASK'", GENERATED_TASK_ID_FLOOR + 1);
+    const r3 = await env.req("POST", "/api/v1/ids/reserve", { token, body: { prefix: "TASK" } });
+    expect(r3.status).toBe(403);
+    expect(await r3.json()).toMatchObject({ error: "limit-reached", reason: "task-id-range-exhausted" });
+  });
 });
 
 describe("repo task with the ID of a generated task", () => {

@@ -27,6 +27,14 @@ export interface SnapshotLease {
 
 export interface SnapshotTaskLive {
   id: string;
+  title?: string;
+  kind?: string;
+  skill_track?: string;
+  min_tier?: Tier;
+  targets?: string[];
+  priority?: number;
+  synthetic?: boolean;
+  subject?: string | null;
   state: TaskState;
   slots: number;
   active: number;

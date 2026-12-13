@@ -1,8 +1,9 @@
 // The task board's view model (site/src/lib/board.ts): the column cap, the "Show all" target and the empty stub
 // (UX audit: the board was about 48,500px tall; KICKOFF19 section 5).
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { TASK_STATES } from "@shrincs/checker";
-import { COLUMN_CAP, boardColumns, boardTotals, columnCap, facetHref, facetRows, slotText } from "../src/lib/board.ts";
+import { COLUMN_CAP, boardColumns, boardTotals, columnCap, facetHref, facetRows, liveTaskRow, slotText } from "../src/lib/board.ts";
 
 type Row = { id: string; state: (typeof TASK_STATES)[number]; kind: string; track: string; slots: number; active: number; fulfilled: number };
 const row = (n: number, over: Partial<Row> = {}): Row => ({
@@ -107,5 +108,69 @@ describe("totals and slot text", () => {
   it("says so when a task has no slot limit (0 in the task API)", () => {
     expect(slotText({ slots: 0, active: 3, fulfilled: 0 })).toBe("3 leased, no slot limit");
     expect(slotText({ slots: 0, active: 1, fulfilled: 2 })).toBe("1 leased, 2 fulfilled, no slot limit");
+  });
+});
+
+describe("liveTaskRow (issue #6058)", () => {
+  it("preserves title, kind, track, min_tier, targets and priority for API-generated tasks", () => {
+    const row = liveTaskRow({
+      id: "TASK-900966",
+      title: "Review FND-000100 (round 1)",
+      kind: "finding-review",
+      skill_track: "general",
+      min_tier: "T2",
+      targets: ["FND-000100"],
+      priority: 50,
+      synthetic: true,
+      subject: "FND-000100",
+      state: "open",
+      slots: 4,
+      active: 1,
+      fulfilled: 0,
+      holders: [{ id: 42, login: "alice", lease: "LSE-000100" }],
+    });
+    expect(row).toMatchObject({
+      id: "TASK-900966",
+      title: "Review FND-000100 (round 1)",
+      kind: "finding-review",
+      track: "general",
+      min_tier: "T2",
+      targets: ["FND-000100"],
+      priority: 50,
+      live: true,
+    });
+  });
+
+  it("omits min_tier instead of falsely defaulting to T1 when an older snapshot leaves metadata absent", () => {
+    const row = liveTaskRow({
+      id: "TASK-900966",
+      state: "open",
+      slots: 4,
+      active: 0,
+      fulfilled: 0,
+      holders: [],
+    });
+    expect(row.min_tier).toBe("");
+    expect(row.title).toBe("TASK-900966");
+    expect(row.kind).toBe("unknown");
+  });
+});
+
+describe("phone tap-target CSS for /shrincs/ definition terms (issue #2725)", () => {
+  it("gives compact monospace dt links enough vertical padding to reach >= 44px without rounding down to 43px", () => {
+    const globalCss = readFileSync(new URL("../src/styles/global.css", import.meta.url), "utf8");
+    const shrincsCss = readFileSync(new URL("../src/styles/shrincs.css", import.meta.url), "utf8");
+    const kvRule = /\.kv\s+:is\(dt,\s*dd\)\s+a\s*\{\s*padding-block:\s*calc\((\d+(?:\.\d+)?)px\s*-\s*(\d+(?:\.\d+)?)em\);\s*\}/.exec(globalCss);
+    const pinRule = /\.primer\s+\.primer-pins\s+dt\s+a\s*\{\s*padding-block:\s*calc\((\d+(?:\.\d+)?)px\s*-\s*(\d+(?:\.\d+)?)em\);\s*\}/.exec(shrincsCss);
+    expect(kvRule, "global.css .kv :is(dt, dd) a padding-block").not.toBeNull();
+    expect(pinRule, "shrincs.css .primer .primer-pins dt a padding-block").not.toBeNull();
+    for (const m of [kvRule!, pinRule!]) {
+      const basePx = Number(m[1]);
+      const emCoeff = Number(m[2]);
+      // Even a compact 14.5px monospace glyph box (16px tall, or 1.0em = 14.5px floor) must reach >= 44px.
+      const padding = basePx - emCoeff * 14.5;
+      expect(14.5 + 2 * padding).toBeGreaterThanOrEqual(44);
+      expect(16 + 2 * padding).toBeGreaterThanOrEqual(44);
+    }
   });
 });

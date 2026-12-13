@@ -2,6 +2,7 @@
 // GitHub access uses an installation token from `broker-hygiene` (BROKER_FUNCTION_NAME); Task API calls are HMAC-signed.
 // Discussions: the current handler creates none, so the DISCUSSION_QUEUE_URL token bucket is not used yet (ADR 5025);
 // SQS records reaching this function are logged and acknowledged.
+import type { Tier } from "../../../checker/src/model.ts";
 import { LambdaInvoker } from "../lib/aws/lambda.ts";
 import { S3ObjectStore } from "../lib/aws/s3.ts";
 import { CachedSecretStore } from "../lib/aws/secrets.ts";
@@ -101,7 +102,12 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
           reconcileQueueEligibility: checkpoint ? (pr, revoke) => reconcileQueueEligibility(gh, pr, checkpoint, revoke) : undefined,
           github: makeGithubPort(gh, trees, trusted, event),
           api: makeTaskApiPort(api, gh, people, trusted, event, ports.sleep),
-          validateTree: (pr, paths, groupSha) => validateMergeTree(gh, trees, trusted, pr, paths, { groupSha, sleep: ports.sleep }),
+          validateTree: async (pr, paths, groupSha, authorTiers) => {
+            const tiers = new Map<number, Tier>();
+            for (const [id, p] of await people.get(api).catch(() => new Map())) tiers.set(id, p.tier);
+            if (authorTiers) for (const [id, t] of authorTiers) tiers.set(id, t);
+            return validateMergeTree(gh, trees, trusted, pr, paths, { groupSha, sleep: ports.sleep, tiers: tiers.size > 0 ? tiers : undefined });
+          },
           repoUrl: `https://github.com/${cfg.CONTENT_REPO}`,
         };
       };

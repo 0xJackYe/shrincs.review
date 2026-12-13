@@ -369,6 +369,47 @@ describe("3. retiring an answered question", () => {
     onMain(env, base, []);
     expect(row(env, id).base_state).toBe("done");
   });
+
+  it("holds back a lead-research task from /leases/next once >= 2 distinct people release it as already-reported even without a linked answer on that task (issue #5301)", async () => {
+    const env = makeEnv();
+    emptyQueue(env);
+    task(env, { id: "TASK-009895", priority: 90, slots: 6 });
+    const [a, b, c] = [await contributor(env, 9_400_231), await contributor(env, 9_400_232), await contributor(env, 9_400_233)];
+
+    // Same person releasing twice counts as one distinct person -> still offered to others.
+    const la1 = (await nextTask(env, a)).lease.id as string;
+    await release(env, a, la1, "already-reported");
+    const la2 = await claim(env, a, "TASK-009895");
+    await release(env, a, la2, "already-reported");
+    const lb = await nextTask(env, b);
+    expect(lb.task.id).toBe("TASK-009895");
+
+    // Second distinct person releases as already-reported -> held back from /leases/next for everyone else.
+    await release(env, b, lb.lease.id, "already-reported");
+    const none = await nextTask(env, c);
+    expect(none).toMatchObject({ error: "no-work" });
+    expect(none.reason).toContain("already-reported");
+    // Direct claim by name still works.
+    expect(await claim(env, c, "TASK-009895")).toMatch(/^LSE-/);
+  });
+
+  it("respects a higher dispatch.answered_retire_after threshold when holding back unlinked already-reported tasks (issue #5301)", async () => {
+    const env = makeEnv({ policy: policyWith({ answered_retire_after: 3 }) });
+    emptyQueue(env);
+    task(env, { id: "TASK-009896", priority: 90, slots: 6 });
+    const [a, b, c, d] = [await contributor(env, 9_400_241), await contributor(env, 9_400_242), await contributor(env, 9_400_243), await contributor(env, 9_400_244)];
+    for (const t of [a, b]) {
+      const r = await nextTask(env, t);
+      expect(r.task.id).toBe("TASK-009896");
+      await release(env, t, r.lease.id, "already-reported");
+    }
+    // 2 < 3: still offered to the third contributor.
+    const rc = await nextTask(env, c);
+    expect(rc.task.id).toBe("TASK-009896");
+    await release(env, c, rc.lease.id, "already-reported");
+    // 3 >= 3: now held back from the fourth contributor.
+    expect(await nextTask(env, d)).toMatchObject({ error: "no-work" });
+  });
 });
 
 describe("4. record IDs: the API reserves each once and tells the gate whose they are (issue 1166)", () => {

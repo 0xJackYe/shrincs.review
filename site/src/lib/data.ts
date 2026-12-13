@@ -12,6 +12,7 @@ import {
   type TaskState, type Tier,
 } from "@shrincs/checker";
 import { API_SNAPSHOT, CONTENT_ROOT, REPO_ROOT, config } from "./config.ts";
+import { liveTaskRow } from "./board.ts";
 import { subjectsOf, type SubjectKey } from "./subject.ts";
 
 // ---------------------------------------------------------------- raw inputs
@@ -496,10 +497,7 @@ export const tasks: TaskRow[] = repo.tasks
     // Tasks known only to the API (for example `proposed` ones in open PRs, or synthesised review slots).
     snapshot.tasks
       .filter((t) => !repo.tasks.some((r) => r.data.id === t.id))
-      .map((t): TaskRow => ({
-        id: t.id, title: t.id, kind: t.id.startsWith("FND-") ? "finding-review" : "unknown", track: "general", min_tier: "T1", slots: t.slots,
-        active: t.active, fulfilled: t.fulfilled, state: t.state, holders: t.holders ?? [], targets: t.id.startsWith("FND-") ? [t.id] : [], priority: 0, live: true,
-      })),
+      .map(liveTaskRow),
   )
   .sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id));
 for (const t of snapshot.tasks) for (const h of t.holders ?? []) person(h.id);

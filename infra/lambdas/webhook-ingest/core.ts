@@ -183,9 +183,15 @@ export function routesFor(eventName: string, action: string | null, p: Json): Ro
       return ["hygiene", "jobs"];
     case "push":
       return typeof p.ref === "string" && p.ref === `refs/heads/${p.repository?.default_branch ?? "main"}` ? ["api", "jobs"] : [];
+    case "check_run": {
+      const r: Route[] = ["hygiene"];
+      // A passing shrincs-gate check clears `failing_since` on the Task API attention list (issue #4539),
+      // including re-runs triggered by reviews, labels or another PR closing (open-PR limit recheck).
+      if (action === "completed" && str(p.check_run?.name) === "shrincs-gate" && str(p.check_run?.conclusion) === "success") r.push("api");
+      return r;
+    }
     case "pull_request_review":
     case "check_suite":
-    case "check_run":
     case "workflow_run":
     case "issues":
     case "discussion":
@@ -238,6 +244,11 @@ export function sideRoutesFor(eventName: string, action: string | null, p: Json,
 export function toApiEvent(ev: NormalizedEvent): Record<string, unknown> | null {
   if (ev.pr && ev.kind === "pull_request.closed") return ev.pr.merged ? { type: "pr.merged", pr: ev.pr.number } : { type: "pr.closed", pr: ev.pr.number };
   if (ev.push) return { type: "push", ref: ev.push.ref, after: ev.push.after };
+  if (ev.check && ev.kind === "check_run.completed" && ev.check.name === "shrincs-gate" && ev.check.conclusion === "success") {
+    const ext = /^pr:(\d+)$/.exec(ev.check.external_id ?? "");
+    const pr = ext ? Number(ext[1]) : (ev.check.external_id !== "merge-group" && ev.check.pull_requests.length === 1 ? ev.check.pull_requests[0] : undefined);
+    if (pr && Number.isInteger(pr) && pr > 0) return { type: "pr.checks", pr, conclusion: "success" };
+  }
   return null;
 }
 

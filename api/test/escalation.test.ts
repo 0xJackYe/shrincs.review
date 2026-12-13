@@ -7,7 +7,8 @@ import { bundle, findingData, reviewRec } from "../../checker/test/fixtures.ts";
 import type { Ctx } from "../src/context.ts";
 import { all, get, run } from "../src/db.ts";
 import { buildSnapshot } from "../src/snapshot.ts";
-import { closedEscalations, deriveCtx, escalationClosedLookup, importRepo } from "../src/tasks.ts";
+import { ROUND_SUPERSEDED, closedEscalations, deriveCtx, escalationClosedLookup, importRepo, liveState, taskRow, type TaskRow } from "../src/tasks.ts";
+import { allAudit } from "../src/audit.ts";
 import { REAL_ROOT, makeEnv } from "./helpers.ts";
 
 const CONTENT = resolve(REAL_ROOT, "tests", "fixtures", "content");
@@ -136,5 +137,46 @@ describe("escalationClosedFromSnapshot", () => {
     expect(closed(F, 2)).toBe(true);
     expect(closed(F, 1)).toBe(false);
     expect(closed("FND-000901", 2)).toBe(false);
+  });
+});
+
+describe("superseded review rounds and snapshot metadata (issues #1563, #6058)", () => {
+  it("retires an older-round open finding-review task (even with fulfilled slots) when a newer round is active (issue #1563)", () => {
+    const env = makeEnv({ root: CONTENT });
+    const fHigh = findingData("FND-000910", { authors: [FINDER], claimed_severity: "high", baseline: base.baselineCurrent });
+    // Round 1: finding opens in-review, synthesizes a T2 finding-review task (4 slots), 3 fulfilled.
+    const r1Repo: RepoContent = { ...base, findings: [...base.findings, bundle(fHigh, [])] };
+    importRepo(env.ctx, "imp-r1", "system:import", r1Repo);
+    const t1 = get<TaskRow>(env.ctx.db, "SELECT * FROM tasks WHERE synthetic = 1 AND kind = 'finding-review' AND subject = ? AND subject_round = 1", "FND-000910")!;
+    expect(t1).toMatchObject({ base_state: "open", min_tier: "T2", slots: 4 });
+    // Snapshot exports full metadata (title, kind, skill_track, min_tier) for generated tasks (issue #6058).
+    const snapTask = buildSnapshot(env.ctx).tasks.find((t) => t.id === t1.id);
+    expect(snapTask).toMatchObject({
+      id: t1.id,
+      title: "Review FND-000910 (round 1)",
+      kind: "finding-review",
+      skill_track: "general",
+      min_tier: "T2",
+      targets: ["FND-000910"],
+      synthetic: true,
+    });
+    // Fulfill 3 of 4 slots on round 1 so 1 spare slot remains open.
+    for (let s = 1; s <= 3; s++) lease(env.ctx, t1.id, s, 8300 + s, "fulfilled");
+    expect(liveState(env.ctx, taskRow(env.ctx, t1.id)!)).toBe("open");
+
+    // Finding is amended to review_round 2 and a round-2 review merges on main.
+    const fHighR2 = findingData("FND-000910", { authors: [FINDER], claimed_severity: "high", baseline: base.baselineCurrent, review_round: 2 });
+    const r2Review = reviewRec("FND-000910", 8401, "valid", "high", { review_round: 2 });
+    const r2Repo: RepoContent = { ...base, findings: [...base.findings, bundle(fHighR2, [r2Review])] };
+    importRepo(env.ctx, "imp-r2", "system:import", r2Repo);
+
+    // Round 1 task is now retired (no longer open/dispatchable); round 2 task is open.
+    const t1After = taskRow(env.ctx, t1.id)!;
+    expect(t1After.base_state).toBe("retired");
+    expect(liveState(env.ctx, t1After)).toBe("retired");
+    const t2 = get<TaskRow>(env.ctx.db, "SELECT * FROM tasks WHERE synthetic = 1 AND kind = 'finding-review' AND subject = ? AND subject_round = 2", "FND-000910")!;
+    expect(t2.base_state).toBe("open");
+    const audit = allAudit(env.ctx.db).filter((a) => a.op === "task.state" && a.object === t1.id);
+    expect(audit).toEqual([expect.objectContaining({ prior_state: "open", new_state: "retired", reason: ROUND_SUPERSEDED })]);
   });
 });

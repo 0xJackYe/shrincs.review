@@ -88,8 +88,9 @@ export interface HygieneDeps {
   /**
    * `validate` on the merged tree, restricted to changed paths (plus tree-wide follow-up rules). The merged tree is
    * `mergeGroupSha` for a merge group, else the PR's current test merge; it throws while GitHub has none yet.
+   * `tiers` carries live effective tiers from the Task API so computed T2/T3 authors pass OQ-15 (issue #2890).
    */
-  validateTree(pr: PrDetails, paths: string[], mergeGroupSha?: string): Promise<Issue[]>;
+  validateTree(pr: PrDetails, paths: string[], mergeGroupSha?: string, tiers?: ReadonlyMap<number, Tier>): Promise<Issue[]>;
   repoUrl: string; // https://github.com/<CONTENT_REPO>, from configuration (ADR 0001)
   /** Clock for the re-evaluation deadline (tests); defaults to Date.now. */
   nowMs?: () => number;
@@ -225,7 +226,8 @@ export async function evaluatePr(deps: HygieneDeps, event: "pull_request" | "mer
   }
   // After the contents: a review PR may name its lease only in the review record it adds.
   const lease = await verify(deps, pr, contents);
-  const treeIssues = await deps.validateTree(pr, changed.map((f) => f.path), mergeGroupSha);
+  const tiers = authorUnverified ? undefined : new Map<number, Tier>([[pr.author_id, maintainer ? "T3" : author.tier]]);
+  const treeIssues = await deps.validateTree(pr, changed.map((f) => f.path), mergeGroupSha, tiers);
   const body = pr.body ?? "";
   const decision = evaluateGate({
     event,
@@ -400,9 +402,11 @@ async function handlePrGate(deps: HygieneDeps, number: number, kind: string): Pr
     res.closed.push(pr.number);
   }
   // Record the PR with the Task API (REQ-1211 intake only once submission-gate passed; never for closed PRs).
-  if (!decision.close && /^pull_request\.(?:opened|reopened|synchronize|edited)$/.test(kind)) {
+  // Skip when the live PR is already closed so a delayed webhook never resurrects it as failing-pr (issue #4539).
+  if (!decision.close && (pr.state === undefined || pr.state === "open") && /^pull_request\.(?:opened|reopened|synchronize|edited)$/.test(kind)) {
     const ev = await intakeEvent(deps, pr, decision);
     if (kind === "pull_request.synchronize") ev.type = "pr.synchronized";
+    if (kind === "pull_request.reopened") ev.reopened = true;
     try {
       await deps.api.postEvent(ev);
       if (ev.submission_gate === "passed") res.intake.push(decision.intake!.finding_id);

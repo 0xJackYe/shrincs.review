@@ -49,7 +49,7 @@ const heading = (state: string) => (state.charAt(0).toUpperCase() + state.slice(
             {facet !== "state" && <td><StateLabel state={t.state} /></td>}
             {facet !== "kind" && <td class="nowrap">{t.kind}</td>}
             {facet !== "track" && <td class="nowrap">{t.track}</td>}
-            <td>{t.min_tier}</td>
+            <td>{t.min_tier || <span class="muted">Unknown</span>}</td>
             <td><span class="nowrap" data-slots>{slotText(t)}</span><strong data-state-change></strong></td>
             <td data-holders>{t.holders.length > 0 ? t.holders.map((h, i) => <>{i > 0 && ", "}<Person id={h.id} /></>) : <span class="muted">Nobody</span>}</td>
             <td>{t.data?.created ? <Time iso={String(t.data.created)} /> : <span class="muted">Not recorded</span>}</td>
@@ -72,7 +72,7 @@ const heading = (state: string) => (state.charAt(0).toUpperCase() + state.slice(
               <li class="bd-card" data-task={t.id} data-group={t.state}>
                 <p class="bd-card-top"><Ref id={t.id} /> <span class="bd-card-slots" data-slots>{slotText(t)}</span></p>
                 <p class="bd-card-title">{t.title}</p>
-                <p class="bd-card-meta">{t.kind} · {t.track} · min {t.min_tier}<span data-holders>{t.holders.length > 0 && <> · held by {t.holders.map((h, i) => <>{i > 0 && ", "}<Person id={h.id} /></>)}</>}</span><strong data-state-change></strong></p>
+                <p class="bd-card-meta">{t.kind} · {t.track}{t.min_tier && <> · min {t.min_tier}</>}<span data-holders>{t.holders.length > 0 && <> · held by {t.holders.map((h, i) => <>{i > 0 && ", "}<Person id={h.id} /></>)}</>}</span><strong data-state-change></strong></p>
               </li>
             ))}
           </ul>

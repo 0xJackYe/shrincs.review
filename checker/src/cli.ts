@@ -9,6 +9,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ImplementerContextIndex } from "./implementer-context.ts";
+import type { Tier } from "./model.ts";
 import { deriveAll, defaultContext } from "./derive.ts";
 import { lintNotifications } from "./lint-notify.ts";
 import { loadRepo } from "./loader.ts";
@@ -28,7 +29,13 @@ if (cmd === "validate") {
   const implementerContext = icArg
     ? ((JSON.parse(readFileSync(icArg.slice("--implementer-context=".length), "utf8")) as { context?: ImplementerContextIndex }).context ?? {})
     : undefined;
-  const { repo, issues } = validateRepo(root, { implementerContext });
+  const snapArg = args.find((a) => a.startsWith("--snapshot="));
+  let tiers: Map<number, Tier> | undefined;
+  if (snapArg) {
+    const people = (JSON.parse(readFileSync(snapArg.slice("--snapshot=".length), "utf8")) as { people?: { id: number; tier: Tier }[] }).people ?? [];
+    tiers = new Map(people.map((p) => [p.id, p.tier]));
+  }
+  const { repo, issues } = validateRepo(root, { implementerContext, tiers });
   const errors = issues.filter((i) => i.level === "error");
   const warnings = issues.filter((i) => i.level === "flag");
   if (flags.has("--json")) {

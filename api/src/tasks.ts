@@ -8,7 +8,7 @@ import { appendAudit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
 import { all, get, run, tx } from "./db.ts";
 import { isBadge, isConflicted, isImplementerId, personRow, refreshTier } from "./people.ts";
-import { MIN, addMs, formatId, iso, parseIdNumber, parseJson } from "./util.ts";
+import { ApiError, MIN, addMs, formatId, iso, parseIdNumber, parseJson } from "./util.ts";
 
 export interface TaskRow {
   id: string;
@@ -92,8 +92,16 @@ export function liveState(ctx: Ctx, t: Pick<TaskRow, "id" | "base_state" | "slot
 const GENERATED_COUNTER = "TASKGEN";
 
 export function nextId(ctx: Ctx, prefix: string): string {
-  const row = get<{ next: number }>(ctx.db, "SELECT next FROM counters WHERE prefix = ?", prefix);
+  let row = get<{ next: number }>(ctx.db, "SELECT next FROM counters WHERE prefix = ?", prefix);
+  if (prefix === "TASK" && row && row.next > GENERATED_TASK_ID_FLOOR) {
+    // Keep contributor TASK reservations strictly within the repo-task range (<= GENERATED_TASK_ID_FLOOR, issue #3363).
+    repairTaskCounters(ctx);
+    row = get<{ next: number }>(ctx.db, "SELECT next FROM counters WHERE prefix = ?", prefix);
+  }
   const n = row?.next ?? 1;
+  if (prefix === "TASK" && n > GENERATED_TASK_ID_FLOOR) {
+    throw new ApiError("limit-reached", "task-id-range-exhausted");
+  }
   run(ctx.db, "INSERT INTO counters (prefix, next) VALUES (?, ?) ON CONFLICT(prefix) DO UPDATE SET next = excluded.next", prefix, n + 1);
   return formatId(prefix, n);
 }
@@ -123,7 +131,7 @@ function nextGeneratedTaskId(ctx: Ctx): string {
  * fail the validator's task.id-range rule. The generated counter takes over from there, and the `TASK` counter goes
  * back to one past the highest ID in use at or below the floor (task rows and reserved IDs).
  */
-function repairTaskCounters(ctx: Ctx): void {
+export function repairTaskCounters(ctx: Ctx): void {
   const num = (id: string): number => parseIdNumber(id) ?? 0;
   const used = [
     ...all<{ id: string }>(ctx.db, "SELECT id FROM tasks WHERE id LIKE 'TASK-%'").map((r) => num(r.id)),
@@ -132,8 +140,8 @@ function repairTaskCounters(ctx: Ctx): void {
   const topGenerated = Math.max(0, ...used.filter((n) => n > GENERATED_TASK_ID_FLOOR));
   if (topGenerated > 0) bumpCounter(ctx, GENERATED_COUNTER, topGenerated);
   const next = get<{ next: number }>(ctx.db, "SELECT next FROM counters WHERE prefix = 'TASK'")?.next;
-  if (next !== undefined && next - 1 > GENERATED_TASK_ID_FLOOR) {
-    bumpCounter(ctx, GENERATED_COUNTER, next - 1);
+  if (next !== undefined && next > GENERATED_TASK_ID_FLOOR) {
+    if (next - 1 > GENERATED_TASK_ID_FLOOR) bumpCounter(ctx, GENERATED_COUNTER, next - 1);
     run(ctx.db, "UPDATE counters SET next = ? WHERE prefix = 'TASK'", Math.max(0, ...used.filter((n) => n <= GENERATED_TASK_ID_FLOOR)) + 1);
   }
 }
@@ -329,6 +337,9 @@ export function ensureSynthetic(ctx: Ctx, spec: SynthSpec, requestId: string, ac
     at: iso(now), actor, op: "task.synthesize", object: id, prior_state: null, new_state: "open", request_id: requestId,
     reason: `${spec.kind} for ${spec.subject} round ${spec.round}`, data: { kind: spec.kind, subject: spec.subject, round: spec.round, slots: spec.slots, available_at: available },
   });
+  if (spec.kind === "finding-review" && spec.round > 1) {
+    retireSupersededFindingRounds(ctx, spec.subject.split("#")[0] as string, spec.round, requestId, actor);
+  }
   return true;
 }
 
@@ -434,6 +445,8 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
     markMatched(ctx, f.id, out.state === "accepted" ? "support" : out.state === "refuted" ? "refute" : out.state === "duplicate" ? "duplicate" : null,
       out.reviews.filter((r) => r.counted).map((r) => ({ reviewer: r.reviewer, verdict: r.verdict })));
     const sev = f.claimed_severity as Severity;
+    // Retire any open finding-review or escalation tasks from earlier rounds so new reviewers are never dispatched to a superseded round (issue #1563).
+    if (out.review_round > 1) retireSupersededFindingRounds(ctx, f.id, out.review_round, requestId, actor);
     if (out.state === "in-review" || out.state === "reopened") {
       n += ensureSynthetic(ctx, {
         kind: "finding-review", subject: f.id, round: out.review_round, title: `Review ${f.id} (round ${out.review_round})`,
@@ -515,7 +528,26 @@ function pinIdsOf(data: { pins?: unknown }): string[] {
 
 /** Audit reason of a review task the import closed because its subject no longer needs reviews. */
 export const SUBJECT_DECIDED = "subject-decided";
+/** Audit reason of a finding-review task retired because the finding advanced to a newer review round (issue #1563). */
+export const ROUND_SUPERSEDED = "round-superseded";
 const SUBJECT_UNDECIDED = "subject-undecided";
+
+/**
+ * Retire open synthetic `finding-review` (and escalation) tasks from earlier rounds of `findingId` once the finding
+ * is in `currentRound` (issue #1563). Second-look tasks have a distinct subject suffix and are not touched.
+ */
+function retireSupersededFindingRounds(ctx: Ctx, findingId: string, currentRound: number, requestId: string, actor: string): void {
+  const now = iso(ctx.now());
+  for (const t of all<{ id: string; subject_round: number }>(ctx.db,
+    "SELECT id, subject_round FROM tasks WHERE synthetic = 1 AND kind = 'finding-review' AND subject IN (?, ?) AND subject_round < ? AND base_state = 'open'",
+    findingId, `${findingId}${ESCALATION_SUFFIX}`, currentRound)) {
+    run(ctx.db, "UPDATE tasks SET base_state = 'retired' WHERE id = ?", t.id);
+    appendAudit(ctx.db, {
+      at: now, actor, op: "task.state", object: t.id, prior_state: "open", new_state: "retired",
+      request_id: requestId, reason: ROUND_SUPERSEDED, data: { subject: findingId, prior_round: t.subject_round, current_round: currentRound },
+    });
+  }
+}
 /** The synthetic review kinds whose subject is a graph node, a deliverable or a graveyard record (round 1, subject = its ID). */
 const OBJECT_REVIEW_KINDS = "('object-review', 'statement-check')";
 
@@ -687,6 +719,29 @@ function retireAfter(ctx: Ctx): number {
   if (raw === undefined || raw === null) return ANSWERED_RETIRE_AFTER_DEFAULT;
   const n = Number(raw);
   return Number.isInteger(n) && n >= 0 ? n : ANSWERED_RETIRE_AFTER_DEFAULT;
+}
+
+/**
+ * Threshold of distinct `already-reported` releases that holds an answerable question task (`lead-research`) back
+ * from `/leases/next` even when no merged record cites this task directly (e.g. answered by a different record on
+ * `main` or an open PR, issue #5301). When `dispatch.answered_retire_after` is 0 (immediate retire on direct merge),
+ * falls back to `ANSWERED_RETIRE_AFTER_DEFAULT` (2).
+ */
+export function alreadyReportedThreshold(ctx: Ctx): number {
+  const n = retireAfter(ctx);
+  return n > 0 ? n : ANSWERED_RETIRE_AFTER_DEFAULT;
+}
+
+/**
+ * Whether an answerable question task (`lead-research`) has been released as `already-reported` by enough distinct
+ * people to hold it back from `/leases/next` (issue #5301). Direct claims by name still work.
+ */
+export function alreadyReportedSuppressed(ctx: Ctx, t: Pick<TaskRow, "id" | "kind">): boolean {
+  if (!ANSWERABLE_KINDS.includes(t.kind)) return false;
+  const n = get<{ n: number }>(ctx.db,
+    "SELECT COUNT(DISTINCT holder) AS n FROM leases WHERE task = ? AND state = 'released' AND release_reason = 'already-reported'",
+    t.id)?.n ?? 0;
+  return n >= alreadyReportedThreshold(ctx);
 }
 
 /**

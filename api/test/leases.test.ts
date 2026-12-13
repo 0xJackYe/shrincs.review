@@ -332,6 +332,33 @@ describe("leasing", () => {
     expect(await r.json()).toMatchObject({ error: "attention-required" });
   });
 
+  it("closed PRs and subsequently passing PRs do not stay stuck as failing-pr, even with out-of-order events (issue #4539)", async () => {
+    const env = makeEnv({ policy: LEGACY_POLICY });
+    const a = await contributor(env, 291, "att2");
+    const failing = async () => ((await (await env.req("GET", "/api/v1/me/attention", { token: a })).json()) as { blocking_obligations: { kind: string; object: string }[] }).blocking_obligations.filter((i) => i.kind === "failing-pr");
+
+    // 1. Failing PR closed, then a delayed pr.synchronized / pr.opened / pr.checks(failure) arrives late: stays cleared.
+    await env.internal("/internal/events", { type: "pr.opened", pr: 501, author: 291, checks: "failing" });
+    expect(await failing()).toHaveLength(1);
+    await env.internal("/internal/events", { type: "pr.closed", pr: 501 });
+    expect(await failing()).toEqual([]);
+    await env.internal("/internal/events", { type: "pr.synchronized", pr: 501, author: 291, checks: "failing" });
+    await env.internal("/internal/events", { type: "pr.opened", pr: 501, author: 291, checks: "failing" });
+    await env.internal("/internal/events", { type: "pr.checks", pr: 501, conclusion: "failure" });
+    expect(await failing()).toEqual([]);
+
+    // 2. pr.closed arrives BEFORE hygiene's pr.opened (tombstone): delayed pr.opened does not create a stuck failing-pr.
+    await env.internal("/internal/events", { type: "pr.closed", pr: 502 });
+    await env.internal("/internal/events", { type: "pr.opened", pr: 502, author: 291, checks: "failing" });
+    expect(await failing()).toEqual([]);
+
+    // 3. Explicit reopen (reopened: true) DOES reopen a closed PR, and passing pr.checks clears failing_since.
+    await env.internal("/internal/events", { type: "pr.opened", pr: 502, author: 291, checks: "failing", reopened: true });
+    expect((await failing()).map((x) => x.object)).toEqual(["PR#502"]);
+    await env.internal("/internal/events", { type: "pr.checks", pr: 502, conclusion: "success" });
+    expect(await failing()).toEqual([]);
+  });
+
   it("pause and degraded-no-leases modes (REQ-533, REQ-1312)", async () => {
     const env = makeEnv({ policy: LEGACY_POLICY });
     env.clock.advance(16 * MIN);

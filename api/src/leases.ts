@@ -11,7 +11,7 @@ import { lintText } from "./lint.ts";
 import {
   effectiveTier, isBadge, isConflicted, limits, personRow, probation, requirePerson, syncException, throughput, type Capability, type PersonRow,
 } from "./people.ts";
-import { UNBOUNDED, UNSOLICITED, answerOf, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, slotCounts, taskDisplayTitle, taskRow, type TaskRow } from "./tasks.ts";
+import { UNBOUNDED, UNSOLICITED, alreadyReportedSuppressed, answerOf, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, slotCounts, taskDisplayTitle, taskRow, type TaskRow } from "./tasks.ts";
 import { ApiError, DAY, HOUR, MIN, SEV_RANK, TIER_RANK, addMs, canonical, iso, isStringArray, parseJson, sha256 } from "./util.ts";
 
 export interface LeaseRow {
@@ -491,6 +491,10 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[])
     if (degraded && !review) continue;
     if (declined.has(t.id)) {
       reasons.set("released-before", (reasons.get("released-before") ?? 0) + 1);
+      continue;
+    }
+    if (alreadyReportedSuppressed(ctx, t)) {
+      reasons.set("already-reported", (reasons.get("already-reported") ?? 0) + 1);
       continue;
     }
     const counts = slotCounts(ctx, t.id);

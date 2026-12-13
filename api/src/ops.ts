@@ -444,15 +444,33 @@ export function handleEvent(ctx: Ctx, ev: Record<string, unknown>, requestId: st
   };
   switch (type) {
     case "pr.opened":
-    case "pr.synchronized": {
+    case "pr.synchronized":
+    case "pr.reopened": {
       const pr = num(ev.pr, "pr");
       const author = num(ev.author, "author");
       const lease = typeof ev.lease === "string" ? ev.lease : null;
       const failing = ev.checks === "failing";
+      const reopened = type === "pr.reopened" || ev.reopened === true;
       return tx(ctx.db, () => {
+        // Out-of-order pr.opened/pr.synchronized arriving after pr.closed/pr.merged must not reopen the PR or
+        // stick it back on the author's failing-pr attention list (issue #4539). Only an explicit reopen flips
+        // a closed PR back to open (never a merged one).
         run(ctx.db, `INSERT INTO prs (pr, author, state, failing_since, lease, updated_at) VALUES (?,?, 'open', ?, ?, ?)
-          ON CONFLICT(pr) DO UPDATE SET state = 'open', lease = excluded.lease, updated_at = excluded.updated_at,
-          failing_since = CASE WHEN ? = 1 THEN COALESCE(prs.failing_since, excluded.updated_at) ELSE NULL END`, pr, author, failing ? now : null, lease, now, failing ? 1 : 0);
+          ON CONFLICT(pr) DO UPDATE SET
+            author = CASE WHEN prs.author = 0 THEN excluded.author ELSE prs.author END,
+            state = CASE
+              WHEN prs.state = 'merged' THEN 'merged'
+              WHEN prs.state = 'closed' AND ? = 0 THEN 'closed'
+              ELSE 'open'
+            END,
+            lease = COALESCE(excluded.lease, prs.lease),
+            updated_at = excluded.updated_at,
+            failing_since = CASE
+              WHEN prs.state = 'merged' OR (prs.state = 'closed' AND ? = 0) THEN NULL
+              WHEN ? = 1 THEN COALESCE(prs.failing_since, excluded.updated_at)
+              ELSE NULL
+            END`,
+          pr, author, failing ? now : null, lease, now, reopened ? 1 : 0, reopened ? 1 : 0, failing ? 1 : 0);
         const out: Record<string, unknown> = { pr, recorded: true };
         const f = ev.finding as FindingPayload | undefined;
         if (f && ev.submission_gate === "passed") {
@@ -484,7 +502,16 @@ export function handleEvent(ctx: Ctx, ev: Record<string, unknown>, requestId: st
     case "pr.merged": {
       const pr = num(ev.pr, "pr");
       return tx(ctx.db, () => {
-        run(ctx.db, "UPDATE prs SET state = ?, failing_since = NULL, updated_at = ? WHERE pr = ?", type === "pr.merged" ? "merged" : "closed", now, pr);
+        if (type === "pr.closed") {
+          // Record a closed tombstone even if pr.closed arrives before hygiene's pr.opened (issue #4539).
+          const author = typeof ev.author === "number" && Number.isInteger(ev.author) ? ev.author : 0;
+          const lease = typeof ev.lease === "string" ? ev.lease : null;
+          run(ctx.db, `INSERT INTO prs (pr, author, state, failing_since, lease, updated_at) VALUES (?, ?, 'closed', NULL, ?, ?)
+            ON CONFLICT(pr) DO UPDATE SET state = 'closed', failing_since = NULL, lease = COALESCE(prs.lease, excluded.lease), updated_at = excluded.updated_at`,
+            pr, author, lease, now);
+        } else {
+          run(ctx.db, "UPDATE prs SET state = 'merged', failing_since = NULL, updated_at = ? WHERE pr = ?", now, pr);
+        }
         const row = get<{ id: string; state: string }>(ctx.db, "SELECT id, state FROM intake WHERE pr = ?", pr);
         if (row && row.state !== "redacted") {
           const next = type === "pr.merged" ? "merged" : "withdrawn";
@@ -505,7 +532,7 @@ export function handleEvent(ctx: Ctx, ev: Record<string, unknown>, requestId: st
     }
     case "pr.checks": {
       const pr = num(ev.pr, "pr");
-      run(ctx.db, "UPDATE prs SET failing_since = CASE WHEN ? = 'failure' THEN COALESCE(failing_since, ?) ELSE NULL END, updated_at = ? WHERE pr = ?", String(ev.conclusion), now, now, pr);
+      run(ctx.db, "UPDATE prs SET failing_since = CASE WHEN state = 'open' AND ? = 'failure' THEN COALESCE(failing_since, ?) ELSE NULL END, updated_at = ? WHERE pr = ?", String(ev.conclusion), now, now, pr);
       return { pr };
     }
     case "lease.link": {

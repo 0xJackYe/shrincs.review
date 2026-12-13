@@ -368,8 +368,8 @@
     .kv dt { padding: 10px 0 0; border-bottom: 0; }
     .kv dd { padding: 2px 0 10px; }
     /* A link inside a label or a value is a 44px target: vertical padding on an inline box enlarges the target and
-       leaves the line where it is (22px - 0.575em above and below makes 44px for a glyph box 1.15em tall). */
-    .kv :is(dt, dd) a { padding-block: calc(22px - 0.575em); }
+       leaves the line where it is (22.5px - 0.5em above and below keeps even compact monospace glyphs >= 44px). */
+    .kv :is(dt, dd) a { padding-block: calc(22.5px - 0.5em); }
   }
 
   /* ---- Page furniture --------------------------------------------------------------------------------------- */
