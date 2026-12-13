@@ -1,0 +1,21 @@
+# src/shrincs.cpp: if (!state.valid)
+--- a/src/shrincs.cpp
++++ b/src/shrincs.cpp
+@@ -97,5 +97,5 @@
+     unsigned char* shrincs_sign_stateful(const std::vector<unsigned char> message, SecretKey& sk, State& state)
+     {
+-        if (!state.valid) {
++        if (false) {
+             throw std::runtime_error("Invalid state");
+         }
+
+# src/shrincs.cpp: if (auth_len % N != 0)
+--- a/src/shrincs.cpp
++++ b/src/shrincs.cpp
+@@ -220,5 +220,5 @@
+         uint32_t auth_len = sig_len - N - WOTS_SIGN_LEN;
+ 
+-        if (auth_len % N != 0) 
++        if (false) 
+         {
+             return false;

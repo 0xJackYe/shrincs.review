@@ -1,0 +1,25 @@
+BlockstreamResearch/shrincs-cpp at 7643d9530c568f8671b21b9502e51bd9722b2e8d. GoogleTest is not available offline, so
+tests/tests.cpp was built against gtest-shim.h, a stand-in for the three macros it uses (TEST, EXPECT_TRUE, EXPECT_EQ)
+and its main. Built as the Makefile's test target does (all of src/*.cpp plus tests/tests.cpp, -std=c++17, -lssl
+-lcrypto) by build-and-run.sh in a container with no network, with -DSHRINCS_L in place of the Makefile's
+-DSHRINCS_B32: tests.cpp uses SHRINCS-L constants (HSF = 189) and its stateful test fails under B32, which is the
+subject of the open FND-005771. Each change is one hunk of mutations.diff, applied alone.
+
+tests/tests.cpp (6 tests), SHRINCS-L:
+  unmodified                                      passed=6 failed=0
+  sign_stateful: valid-state check removed (l.99)  passed=6 failed=0
+  verify_stateful: auth_len % N check removed (l.222) passed=6 failed=0
+
+tests/tests.cpp plus negative.cpp (8 tests), SHRINCS-L:
+  unmodified                          passed=8 failed=0
+  valid-state check removed           failed: SHRINCSNegative.StatefulSigningRefusesARestoredState
+                                      (sign_stateful returns a signature for the restored state and q becomes 1)
+  auth_len % N check removed          failed: SHRINCSNegative.TrailingBytesAfterAStatefulSignatureAreRefused
+                                      (verify returns true for all 15 lengths with 1 to 15 extra bytes)
+
+Whole sweep of early returns and throws in src/*.cpp against tests.cpp (SHRINCS-L), for context:
+  survived: pors_fp.cpp uint32_arr_have (duplicates are about 15 in 9.2 million per message for SHRINCS-L; not
+            claimed), shrincs.cpp RAND_bytes failure (not testable), shrincs.cpp !state.valid, shrincs.cpp
+            auth_len % N, shrincs.cpp q_raw range (not examined further; not claimed)
+  killed:   pors_fp.cpp A_len_out == M_MAX, pors_fp.cpp found.load(), shrincs.cpp q > HSF + 1,
+            shrincs.cpp sig_len <= MAX_SF_SIZE, wots_c.cpp found.load(), xmss.cpp target_height == 0
