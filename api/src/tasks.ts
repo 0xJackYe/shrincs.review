@@ -4,11 +4,12 @@ import { settleLedger } from "./settle.ts";
 import {
   FOLLOW_UP_SUBJECT_PREFIX, GENERATED_TASK_ID_FLOOR, LEAD_AUTO_ID, autoTaskFollowUps, deriveFinding, deriveFollowUps, deriveNodeStatus, followUpPolicy, loadGovernance, loadRepo, type DeriveContext, type RepoContent, type Severity, type Tier, type CommonFrontMatter, type RecordFile,
 } from "@shrincs/checker";
-import { appendAudit } from "./audit.ts";
+import { appendAudit, suppressed } from "./audit.ts";
 import type { Ctx } from "./context.ts";
 import { all, get, run, tx } from "./db.ts";
 import { isBadge, isConflicted, isImplementerId, personRow, refreshTier } from "./people.ts";
 import { MIN, addMs, formatId, iso, parseIdNumber, parseJson } from "./util.ts";
+import { isBacklogged, placeNewTask, taskWindow, windowed, withPlacement } from "./window.ts";
 
 export interface TaskRow {
   id: string;
@@ -37,6 +38,8 @@ export interface TaskRow {
   flagged: number;
   path: string | null;
   imported_at: string;
+  /** Active task window (ADR 0042): 1 while an open task waits in the backlog and is not on offer; 0 otherwise. */
+  backlog: number;
 }
 
 export const UNSOLICITED = "unsolicited-finding";
@@ -352,16 +355,19 @@ export function ensureSynthetic(ctx: Ctx, spec: SynthSpec, requestId: string, ac
   if (spec.restore) bumpCounter(ctx, "TASK", parseIdNumber(id) ?? 0);
   const scope = spec.scope ?? `Assigned ${spec.kind} of ${spec.subject} (review round ${spec.round}). Follow protocol/templates/${spec.kind}.md.`;
   const trusted = spec.scopeByMaintainer === false ? 0 : 1;
+  // Active task window (ADR 0042): a generated question enters the backlog when the active set is full.
+  const backlog = placeNewTask(ctx, { kind: spec.kind, synthetic: 1, subject: spec.subject, slots: spec.slots });
   run(ctx.db,
     `INSERT INTO tasks (id, kind, title, scope, scope_by_maintainer, targets, baseline, pins, skill_track, min_tier, tools, slots, badge_slots, priority,
-      points_basis, deliverable, base_state, synthetic, subject, subject_round, subject_authors, subject_severity, available_at, imported_at)
-     VALUES (?,?,?,?,?,?,?,?, ?, ?, '[]', ?, ?, ?, 'by-outcome', ?, 'open', 1, ?, ?, ?, ?, ?, ?)`,
+      points_basis, deliverable, base_state, synthetic, subject, subject_round, subject_authors, subject_severity, available_at, imported_at, backlog)
+     VALUES (?,?,?,?,?,?,?,?, ?, ?, '[]', ?, ?, ?, 'by-outcome', ?, 'open', 1, ?, ?, ?, ?, ?, ?, ?)`,
     id, spec.kind, spec.title, scope, trusted, JSON.stringify(spec.targets), spec.baseline, JSON.stringify(spec.pins ?? []), spec.track, spec.minTier, spec.slots, spec.badgeSlots, spec.priority ?? 0,
     spec.deliverable ?? (spec.kind === "finding-review" ? "One review file: findings/<FND>/reviews/<REV>.md" : "One review file: reviews/<REV>.md"),
-    spec.subject, spec.round, JSON.stringify(spec.authors), spec.severity, available, iso(now));
+    spec.subject, spec.round, JSON.stringify(spec.authors), spec.severity, available, iso(now), backlog);
   appendAudit(ctx.db, {
     at: iso(now), actor, op: "task.synthesize", object: id, prior_state: null, new_state: "open", request_id: requestId,
-    reason: `${spec.kind} for ${spec.subject} round ${spec.round}`, data: { kind: spec.kind, subject: spec.subject, round: spec.round, slots: spec.slots, available_at: available, ...(spec.audit ?? {}) },
+    reason: `${spec.kind} for ${spec.subject} round ${spec.round}`,
+    data: { kind: spec.kind, subject: spec.subject, round: spec.round, slots: spec.slots, available_at: available, ...(spec.audit ?? {}), ...(backlog ? { backlog: true } : {}) },
   });
   return true;
 }
@@ -384,7 +390,8 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
   const res: ImportResult = { imported: 0, changed: 0, retired: 0, synthesized: 0, ledger_posted: 0 };
   const now = iso(ctx.now());
   const pinIds = new Set(repo.pins.map((p) => p.data.id));
-  tx(ctx.db, () => {
+  // One count of the room in the active task window for the whole import (ADR 0042).
+  withPlacement(ctx, () => tx(ctx.db, () => {
     seedCounters(ctx, repo);
     const existingTasks = new Map(all<TaskRow>(ctx.db, "SELECT * FROM tasks").map((t) => [t.id, t]));
     const seen = new Set<string>();
@@ -413,11 +420,16 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
         String(d.points_basis), d.deliverable ?? "", base, f.path, now,
       ] as const;
       if (!prev) {
+        // Active task window (ADR 0042): a new task of a windowed kind is active while the active set has room and
+        // enters the backlog otherwise. A task that is not open takes no room: it waits in the backlog if it opens
+        // later. Tasks already here are not moved.
+        const fresh = { kind: d.kind, synthetic: 0, slots: d.slots };
+        const backlog = base === "open" ? placeNewTask(ctx, fresh) : windowed(taskWindow(ctx), fresh) && !suppressed.has(ctx.db) ? 1 : 0;
         run(ctx.db,
           `INSERT INTO tasks (kind, title, scope, scope_by_maintainer, targets, baseline, pins, skill_track, min_tier, tools, slots, priority, points_basis,
-            deliverable, base_state, path, imported_at, id, available_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-          ...fields, d.id, now);
-        appendAudit(ctx.db, { at: now, actor, op: "task.import", object: d.id, prior_state: null, new_state: base, request_id: requestId, data: { kind: d.kind, slots: d.slots, path: f.path } });
+            deliverable, base_state, path, imported_at, id, available_at, backlog) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          ...fields, d.id, now, backlog);
+        appendAudit(ctx.db, { at: now, actor, op: "task.import", object: d.id, prior_state: null, new_state: base, request_id: requestId, data: { kind: d.kind, slots: d.slots, path: f.path, ...(backlog ? { backlog: true } : {}) } });
         res.imported++;
       } else {
         const unchanged =
@@ -466,7 +478,7 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
     res.synthesized += synthesize(ctx, repo, requestId, actor);
     repairInPlaceTakeovers(ctx, now, actor, requestId);
     settleAnsweredTasks(ctx, requestId, actor);
-  });
+  }));
   if (opts.settle !== false) res.ledger_posted = settleLedger(ctx, repo, requestId);
   if (ctx.autoReview) tx(ctx.db, () => enqueueFromImport(ctx, repo, requestId));
   tx(ctx.db, () => refreshAllTiers(ctx, requestId));
@@ -961,11 +973,15 @@ export function taskPublic(
   const counts = pre?.counts ?? slotCounts(ctx, t.id);
   const holders = pre?.holders ?? all<{ holder: number; id: string; login: string | null }>(ctx.db,
     "SELECT l.holder, l.id, p.login FROM leases l LEFT JOIN people p ON p.id = l.holder WHERE l.task = ? AND l.state = 'active' ORDER BY l.slot", t.id);
+  // Active task window (ADR 0042): an open task waiting in the backlog is shown as `backlog`, not `open`: it cannot be
+  // claimed yet. Never while the window is off.
+  const waiting = isBacklogged(ctx, t);
   return {
     id: t.id,
     kind: t.kind,
     title: taskDisplayTitle(t),
-    state: liveState(ctx, t, counts),
+    state: waiting ? "backlog" : liveState(ctx, t, counts),
+    ...(waiting ? { backlog: true } : {}),
     slots: t.slots,
     active: counts.active,
     fulfilled: counts.fulfilled,
@@ -985,8 +1001,11 @@ export function taskPublic(
   };
 }
 
-/** Bulk `taskPublic` across all tasks (3 aggregate queries instead of 3*N). */
-export function allTasksPublic(ctx: Ctx) {
+/**
+ * Bulk `taskPublic` across all tasks (3 aggregate queries instead of 3*N). `opts.backlog: false` leaves out the open
+ * tasks waiting in the backlog of the active task window (ADR 0042); the query drops them, so none is built.
+ */
+export function allTasksPublic(ctx: Ctx, opts: { backlog?: boolean } = {}) {
   const countsMap = allSlotCounts(ctx);
   const mergedMap = allMergedSlots(ctx);
   const holdersMap = new Map<string, { holder: number; id: string; login: string | null }[]>();
@@ -997,7 +1016,10 @@ export function allTasksPublic(ctx: Ctx) {
     arr.push(h);
   }
   const zero: SlotCounts = { active: 0, fulfilled: 0, merged: 0 };
-  return all<TaskRow>(ctx.db, "SELECT * FROM tasks ORDER BY id").map((t) => {
+  const rows = opts.backlog === false && taskWindow(ctx).enabled
+    ? all<TaskRow>(ctx.db, "SELECT * FROM tasks WHERE NOT (base_state = 'open' AND backlog = 1) ORDER BY id")
+    : all<TaskRow>(ctx.db, "SELECT * FROM tasks ORDER BY id");
+  return rows.map((t) => {
     const base = countsMap.get(t.id);
     const counts: SlotCounts = base ? { ...base, merged: mergedMap.get(t.id) ?? 0 } : zero;
     return taskPublic(ctx, t, { counts, holders: holdersMap.get(t.id) ?? [] });

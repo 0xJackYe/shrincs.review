@@ -78,7 +78,7 @@ const NOT_OFFERED = "(policy/dispatch.yaml single_answer_kinds)";
 
 describe("the repository policy (dispatch-5)", () => {
   it("covers lead-research and no kind that needs several independent people", () => {
-    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-6", single_answer_kinds: ["lead-research"] });
+    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-7", single_answer_kinds: ["lead-research"] });
     const kinds = POLICY.dispatch.single_answer_kinds as string[];
     for (const k of [...POLICY.leases.review_kinds, "area-review", "reproduce", "crosstest-vectors", "unsolicited-finding"]) expect(kinds).not.toContain(k);
   });
