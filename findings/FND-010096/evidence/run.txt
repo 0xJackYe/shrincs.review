@@ -1,0 +1,22 @@
+=== Part 1: Steps 1-4 of ASK-000006 (two OS processes) ===
+Step 1-2: created B at w.lock (ino=478993979, lock_ino=478993978) and A1 at w (store_ino=478993980, lock_ino=478993979)
+Control (before B.reserve()): process-2 open(w) -> ERR:StoreLocked
+Step 3: B.reserve() -> counter=0; w.lock inode changed 478993979 -> 478993981 (A1 still locks unlinked 478993979)
+Step 4 (while A1 still open): process-2 open(w) -> OK(next=0, store_ino=478993980, lock_ino=478993981) [SUCCEEDED instead of StoreLocked]
+
+=== Part 2a: Exact L205-to-L222 TOCTOU race across two OS processes ===
+A1.reserve() -> OK(0), A2.reserve() -> OK(0) [DUPLICATE_COUNTER=True]
+Follow-up reserve(): A1 -> ('ERR', 'StoreReplaced'), A2 -> ('OK', 1)
+
+=== Part 2b: Uncoordinated multi-process loop race (60 trials x 5 reserves) ===
+Trials with duplicate counter returned by both live handles: 48/60
+Duplicate counter histogram: {0: 48}
+Detailed outcome breakdown:
+  32/60: DUPLICATE([0]) errs=['Io(ENOENT)', 'StoreReplaced']
+  15/60: DUPLICATE([0]) errs=['Io(EEXIST)']
+   5/60: NO_DUP errs=['StoreReplaced']
+   4/60: NO_DUP errs=['Io(ENOENT)']
+   1/60: NO_DUP errs=['Io(ENOENT)', 'StoreReplaced']
+   1/60: DUPLICATE([0]) errs=['Io(ENOENT)']
+   1/60: NO_DUP errs=['Io(EEXIST)']
+   1/60: NO_DUP errs=['StoreHardLinked']
