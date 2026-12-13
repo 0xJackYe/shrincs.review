@@ -1,0 +1,140 @@
+[
+  {
+    "name": "Case 1: 0x07 k=n=65 stateless (standard PASS)",
+    "ktype": "0x07",
+    "k": 65,
+    "stateless": true,
+    "address": "bcrt1z3yueau364d67vatmpe2896n34cq8akd07f7gsesphv9vcqv0h66q3dcmqx",
+    "wu_sl": 398295,
+    "wu_sf0": 58410,
+    "script_bytes": 9753,
+    "sig_bytes": 5974,
+    "base_bytes": 94,
+    "total_bytes": 398392,
+    "tx_weight": 398674,
+    "txid": "68a75be3f3b0e412714cb7f7c6e9e448e1c6678c9974e970b3330744b2676b85",
+    "tma": {
+      "txid": "68a75be3f3b0e412714cb7f7c6e9e448e1c6678c9974e970b3330744b2676b85",
+      "wtxid": "99e201e9cb0a7b47a030ffe13fe2e4a15d0484b7e92806273a1ba49fd9705557",
+      "allowed": true,
+      "vsize_adjusted": 99669,
+      "vsize": 99669,
+      "vsize_bip141": 99669,
+      "fees": {
+        "base": 0.002,
+        "effective-feerate": 2.006e-05,
+        "effective-includes": [
+          "99e201e9cb0a7b47a030ffe13fe2e4a15d0484b7e92806273a1ba49fd9705557"
+        ]
+      }
+    },
+    "block_res": "ACCEPTED_MEMPOOL",
+    "block_height": 107,
+    "block_weight": 399606,
+    "block_hash": "4fda5f0c95f24e61a0124ace9c523cbaceda2eb437fed8e4df19a70f6289d4d2"
+  },
+  {
+    "name": "Case 2: 0x07 k=n=66 stateless (std FAIL tx-size, block PASS)",
+    "ktype": "0x07",
+    "k": 66,
+    "stateless": true,
+    "address": "bcrt1zlxnucfr7tvwgxsjg3nws8sgeqvseruez0rzd8fqnw88njjsjjf9s3zyj3k",
+    "wu_sl": 404422,
+    "wu_sf0": 59308,
+    "script_bytes": 9903,
+    "sig_bytes": 5974,
+    "base_bytes": 94,
+    "total_bytes": 404519,
+    "tx_weight": 404801,
+    "txid": "89fe16c1f08c4c339de11a30f28ab6a948bf8d074deca95c8c2d0a4ee98b97e6",
+    "tma": {
+      "txid": "89fe16c1f08c4c339de11a30f28ab6a948bf8d074deca95c8c2d0a4ee98b97e6",
+      "wtxid": "3ed3b61867886a5e293742962b450c75f7421afaca14ec43b1adb4ac80de84d6",
+      "allowed": false,
+      "reject-reason": "tx-size",
+      "reject-details": "tx-size"
+    },
+    "block_res": "ACCEPTED_BLOCK",
+    "block_height": 109,
+    "block_weight": 405601,
+    "block_hash": "1e73d6871a375c13b6e566586de3f03591fbafd6d170c8006dacbdcd5c51081a"
+  },
+  {
+    "name": "Case 3: 0x07 k=n=446 stateful q=0 (std FAIL tx-size, block PASS)",
+    "ktype": "0x07",
+    "k": 446,
+    "stateless": false,
+    "address": "bcrt1zfdre8dtmqadpa5szn5nrj7p27juwa4pv6ufwm96m24axgx0tqxjsmt6fxu",
+    "wu_sl": 2732687,
+    "wu_sf0": 400553,
+    "script_bytes": 66904,
+    "sig_bytes": 745,
+    "base_bytes": 94,
+    "total_bytes": 400650,
+    "tx_weight": 400932,
+    "txid": "cb06a80558ceba14f14e1f7a815eca7f920b5ec713c75f463653a683419cd1be",
+    "tma": {
+      "txid": "cb06a80558ceba14f14e1f7a815eca7f920b5ec713c75f463653a683419cd1be",
+      "wtxid": "10d1a65bc1db247c7f66b12f10ad2f042a5736be2ff42aed0147de96672cc204",
+      "allowed": false,
+      "reject-reason": "tx-size",
+      "reject-details": "tx-size"
+    },
+    "block_res": "ACCEPTED_BLOCK",
+    "block_height": 111,
+    "block_weight": 401732,
+    "block_hash": "5b1982085fde24865269f91ec16532bad6c062ee143a2bb7c4694bbfd4e1e977"
+  },
+  {
+    "name": "Case 4: 0x01 k=n=685 stateless (std FAIL tx-size, block PASS)",
+    "ktype": "0x01",
+    "k": 685,
+    "stateless": true,
+    "address": "bcrt1zadq6en495jspzmgxazp56p65ugk9a2tn4agyeffw0a3ce9mpdf2suh629t",
+    "wu_sl": 3994963,
+    "wu_sf0": 413098,
+    "script_bytes": 34939,
+    "sig_bytes": 5778,
+    "base_bytes": 94,
+    "total_bytes": 3995060,
+    "tx_weight": 3995342,
+    "txid": "504f1de11da2f2d2ca5ba070002278e7ab79a469146662ca04fdea2600857f10",
+    "tma": {
+      "txid": "504f1de11da2f2d2ca5ba070002278e7ab79a469146662ca04fdea2600857f10",
+      "wtxid": "c3d56a4091966ff81e3ff3559b5a44d0a931545dbcd9f6fc875774b321bcbbe3",
+      "allowed": false,
+      "reject-reason": "tx-size",
+      "reject-details": "tx-size"
+    },
+    "block_res": "ACCEPTED_BLOCK",
+    "block_height": 113,
+    "block_weight": 3996142,
+    "block_hash": "46e18adf27b2772fbf55f1544c55a36848c23c87955e0665c38fc82ae55a99ec"
+  },
+  {
+    "name": "Case 5: 0x01 k=n=686 stateless (std FAIL tx-size, CONSENSUS FAIL bad-blk-weight)",
+    "ktype": "0x01",
+    "k": 686,
+    "stateless": true,
+    "address": "bcrt1z6g066sfqyan4dftvhy497pj6qldwznskvu5889ys5pugn3ellzqq44suf4",
+    "wu_sl": 4000795,
+    "wu_sf0": 413701,
+    "script_bytes": 34990,
+    "sig_bytes": 5778,
+    "base_bytes": 94,
+    "total_bytes": 4000892,
+    "tx_weight": 4001174,
+    "txid": "f5a2e7fa998658957721ea1f0f8f8e7038f20be4ea33f0fc5625cb0a173636f2",
+    "tma": {
+      "txid": "f5a2e7fa998658957721ea1f0f8f8e7038f20be4ea33f0fc5625cb0a173636f2",
+      "wtxid": "df23116c2611418bf7bb8adbccf6bfae23f282180b23eec421475666cd82ba37",
+      "allowed": false,
+      "reject-reason": "tx-size",
+      "reject-details": "tx-size"
+    },
+    "block_res": "REJECTED:bad-blk-weight",
+    "block_height": 115,
+    "block_weight": 4001974,
+    "block_hash": "025988db86bee518431186518426639667af5f26c8f99b3c6d3c185bf2681736"
+  }
+]

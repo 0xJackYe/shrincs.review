@@ -1,0 +1,65 @@
+SHRINCS_MIN_SIGNATURE_SIZE = 548
+SHRINCS_MAX_STATEFUL       = 4619
+SHRINCS_MAX_SIGNATURE_SIZE = 5777
+MR_MAX_KEYS                = 999
+
+=== PART 1: k = n, depth = 1 ===
+
+--- 0x07 hybrid(S,P,X) ---
+  stateless (5777B)       : >400k(tx)=Some((66, 404422, 404801))  >400k(wit)=Some((66, 404422))  >4M(wit)=Some((653, 4000976))  at k=n=999: 6120918 WU (1.53x blk)
+  max-stateful (4619B)    : >400k(tx)=Some((81, 402529, 402908))  >400k(wit)=Some((81, 402529))  >4M(wit)=Some((805, 4000090))  at k=n=999: 4964076 WU (1.24x blk)
+  min-stateful q=0 (548B) : >400k(tx)=Some((445, 399655, 400034))  >400k(wit)=Some((446, 400553))  >4M(wit)=None  at k=n=999: 897147 WU (0.22x blk)
+
+--- 0x03 hybrid(S,P) ---
+  stateless (5777B)       : >400k(tx)=Some((67, 404117, 404496))  >400k(wit)=Some((67, 404117))  >4M(wit)=Some((664, 4004629))  at k=n=999: 6025014 WU (1.51x blk)
+  max-stateful (4619B)    : >400k(tx)=Some((82, 399626, 400005))  >400k(wit)=Some((83, 404499))  >4M(wit)=Some((821, 4000778))  at k=n=999: 4868172 WU (1.22x blk)
+  min-stateful q=0 (548B) : >400k(tx)=Some((499, 400241, 400620))  >400k(wit)=Some((499, 400241))  >4M(wit)=None  at k=n=999: 801243 WU (0.20x blk)
+
+--- 0x01 shrincs(S) ---
+  stateless (5777B)       : >400k(tx)=Some((69, 402448, 402827))  >400k(wit)=Some((69, 402448))  >4M(wit)=Some((686, 4000795))  at k=n=999: 5826211 WU (1.46x blk)
+  max-stateful (4619B)    : >400k(tx)=Some((86, 402004, 402383))  >400k(wit)=Some((86, 402004))  >4M(wit)=Some((856, 4000987))  at k=n=999: 4669369 WU (1.17x blk)
+  min-stateful q=0 (548B) : >400k(tx)=Some((663, 399832, 400211))  >400k(wit)=Some((664, 400435))  >4M(wit)=None  at k=n=999: 602440 WU (0.15x blk)
+
+--- 0xc4 p521(P,X) ---
+  stateless (5777B)       : >400k(tx)=None  >400k(wit)=None  >4M(wit)=None  at k=n=999: 298746 WU (0.07x blk)
+  max-stateful (4619B)    : >400k(tx)=None  >400k(wit)=None  >4M(wit)=None  at k=n=999: 298746 WU (0.07x blk)
+  min-stateful q=0 (548B) : >400k(tx)=None  >400k(wit)=None  >4M(wit)=None  at k=n=999: 298746 WU (0.07x blk)
+
+--- 0xc4 p521(P) ---
+  stateless (5777B)       : >400k(tx)=None  >400k(wit)=None  >4M(wit)=None  at k=n=999: 201843 WU (0.05x blk)
+  max-stateful (4619B)    : >400k(tx)=None  >400k(wit)=None  >4M(wit)=None  at k=n=999: 201843 WU (0.05x blk)
+  min-stateful q=0 (548B) : >400k(tx)=None  >400k(wit)=None  >4M(wit)=None  at k=n=999: 201843 WU (0.05x blk)
+
+=== PART 2: n = 999 (max script), varying k, depth = 1 ===
+
+--- 0x07 hybrid(S,P,X) (n=999) ---
+  stateless (5777B)       : >400k(tx)=Some((42, 401885, 402264))  >400k(wit)=Some((42, 401885))  >4M(wit)=Some((645, 4005414))
+  max-stateful (4619B)    : >400k(tx)=Some((52, 401429, 401808))  >400k(wit)=Some((52, 401429))  >4M(wit)=Some((799, 4000476))
+  min-stateful q=0 (548B) : >400k(tx)=Some((333, 399645, 400024))  >400k(wit)=Some((334, 400392))  >4M(wit)=None
+
+--- 0x03 hybrid(S,P) (n=999) ---
+  stateless (5777B)       : >400k(tx)=Some((48, 402701, 403080))  >400k(wit)=Some((48, 402701))  >4M(wit)=Some((657, 4003110))
+  max-stateful (4619B)    : >400k(tx)=Some((60, 404165, 404544))  >400k(wit)=Some((60, 404165))  >4M(wit)=Some((817, 4002944))
+  min-stateful q=0 (548B) : >400k(tx)=Some((411, 399639, 400018))  >400k(wit)=Some((412, 400322))  >4M(wit)=None
+
+--- 0x01 shrincs(S) (n=999) ---
+  stateless (5777B)       : >400k(tx)=Some((61, 404570, 404949))  >400k(wit)=Some((61, 404570))  >4M(wit)=Some((684, 4005511))
+  max-stateful (4619B)    : >400k(tx)=Some((76, 403262, 403641))  >400k(wit)=Some((76, 403262))  >4M(wit)=Some((855, 4003801))
+  min-stateful q=0 (548B) : >400k(tx)=Some((631, 399672, 400051))  >400k(wit)=Some((632, 400223))  >4M(wit)=None
+
+=== PART 3: Full Descriptor::from_str + sanity_check + address verification ===
+  0x07 hybrid(S,P,X) k=65 n=65 d=1: sanity_check=Ok, script=9753B, wit_sl=398295 WU, wit_sf0=58410 WU, addr=bcrt1zclvnmlkhw6uzy2a7f9q9wrvvgf7jq8w057pma0shhlfwztr8nz2qp7yfxf
+  0x07 hybrid(S,P,X) k=66 n=66 d=1: sanity_check=Ok, script=9903B, wit_sl=404422 WU, wit_sf0=59308 WU, addr=bcrt1zj7l9566l0q37dmz0zj8wq8umftd9njmrxd8n5j7253vjdqgz39ps68657x
+  0x07 hybrid(S,P,X) k=65 n=65 d=128: sanity_check=Ok, script=9753B, wit_sl=402361 WU, wit_sf0=62476 WU, addr=bcrt1z8xaleqfuq76v7f22flx9cezd5d780lhqha97u43m37c74qcud8psk5ljlw
+  0x07 hybrid(S,P,X) k=445 n=445 d=1: sanity_check=Ok, script=66754B, wit_sl=2726560 WU, wit_sf0=399655 WU, addr=bcrt1z9e7dechnjgf0ypy9a2lcu3qr5gmvktrcvfmw24zyh3x9zau9u2qqarnevn
+  0x07 hybrid(S,P,X) k=446 n=446 d=1: sanity_check=Ok, script=66904B, wit_sl=2732687 WU, wit_sf0=400553 WU, addr=bcrt1z0z7htfsqzhmd3whyxmz89ypzft7a2knmyfjky2nvjz2ek5j2fyls4fm8vy
+  0x07 hybrid(S,P,X) k=652 n=652 d=1: sanity_check=Ok, script=97804B, wit_sl=3994849 WU, wit_sf0=585541 WU, addr=bcrt1zsuz2lnr9dhkjynsygxkmf66rzdpjz2vhhnljaxhhp8fcjnjq4u2st4gj4y
+  0x07 hybrid(S,P,X) k=653 n=653 d=1: sanity_check=Ok, script=97954B, wit_sl=4000976 WU, wit_sf0=586439 WU, addr=bcrt1zws5t30ccsat4ck3vnew47xlyv0r7taa9e3kft2vraksq642t2q6sfleycj
+  0x07 hybrid(S,P,X) k=999 n=999 d=1: sanity_check=Ok, script=149854B, wit_sl=6120918 WU, wit_sf0=897147 WU, addr=bcrt1z7azqf564schkge7mddym3l4a599muyf3kv3vkkfme0x9ljyel6es4979c5
+  0x07 hybrid(S,P,X) k=999 n=999 d=128: sanity_check=Ok, script=149854B, wit_sl=6124984 WU, wit_sf0=901213 WU, addr=bcrt1zzam7zsn5fwzh4qx63czsl3n2pm7wxg2k9jmjtp28u076q7nuwzzsuqye55
+  0x01 shrincs(S) k=68 n=68 d=1: sanity_check=Ok, script=3471B, wit_sl=396616 WU, wit_sf0=41044 WU, addr=bcrt1zsfq0y0jzslndvcj0s6glvnlpck6te52aljx64l0txtyfhtlraysq06ejkm
+  0x01 shrincs(S) k=69 n=69 d=1: sanity_check=Ok, script=3522B, wit_sl=402448 WU, wit_sf0=41647 WU, addr=bcrt1z3y07ks3pc62j43rlnm7tktgl9trmt3pteps9zjj003udc03vknfsxk42wc
+  0x01 shrincs(S) k=685 n=685 d=1: sanity_check=Ok, script=34939B, wit_sl=3994963 WU, wit_sf0=413098 WU, addr=bcrt1zmuzjm478vuhqxx8smqjv7ggf4srfsms5tx8kag40wev2xh65kjgsa3qlzu
+  0x01 shrincs(S) k=686 n=686 d=1: sanity_check=Ok, script=34990B, wit_sl=4000795 WU, wit_sf0=413701 WU, addr=bcrt1z65rh0xhxqmsunmstv9zdmw4l9uew3rl5ryll5es0y2a9xjy8hwes99psyp
+  0x01 shrincs(S) k=999 n=999 d=1: sanity_check=Ok, script=50953B, wit_sl=5826211 WU, wit_sf0=602440 WU, addr=bcrt1zdsckylhu5zpv5re55duhgl9a47pg944hwy4kzy8p6t0w0f6j3lzsx7dw9t
+  0xc4 p521(P,X) k=999 n=999 d=128: sanity_check=Ok, script=100903B, wit_sl=302812 WU, wit_sf0=302812 WU, addr=bcrt1z2ffe4ul5lsjxt6ww22ec7q7agpn8quuelenryrun7jxr68tetxyspfygxg
