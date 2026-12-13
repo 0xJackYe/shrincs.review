@@ -1,0 +1,18 @@
+Seven one-token changes to impl/shrincs.py of SHRINCS/shrincs-bip at 4a01ad5
+(blob 414ed01cf03ab909cc4c3e1e248b890a33d9b04b). run.py applies each to a
+fresh copy, one at a time, after checking the line holds the text it changes.
+
+In fors_node (signer only):
+F1  line 1443: the leaf test node_height == 0 becomes !=.
+F2  line 1456: the right child index lchild_index + 1 becomes lchild_index.
+
+In fors_pubkey_from_sig (used by the signer and the verifier):
+F3  line 1533: the per-tree signature stride loses its + 1
+    (16 * SPHX_FORS_HEIGHT instead of 16 * (SPHX_FORS_HEIGHT + 1)).
+F4  line 1541: the parent address height j + 1 becomes j.
+F5  line 1541: the parent address index tree_index >> (j + 1) becomes >> j.
+F6  line 1544: the sibling offset 16 * (j + 1) becomes 16 * j.
+F7  line 1547: the left/right test == 1 becomes != 1.
+
+Not claimed: line 1451 (child height without - 1); the repository suite
+already fails under it.

@@ -1,0 +1,24 @@
+pinned
+  repository suite: Ran 56 tests in 171.966s OK
+  attached tests:   Ran 2 tests in 1.270s OK []
+F1 line 1443, == to !=
+  repository suite: Ran 56 tests in 156.989s OK
+  attached tests:   Ran 2 tests in 0.002s FAILED (failures=2) ['FAIL: test_height_one_node_by_hand', 'FAIL: test_roots_from_signature_match_tree_roots']
+F2 line 1456, drop + 1
+  repository suite: Ran 56 tests in 175.157s OK
+  attached tests:   Ran 2 tests in 1.344s FAILED (failures=2) ['FAIL: test_height_one_node_by_hand', 'FAIL: test_roots_from_signature_match_tree_roots']
+F3 line 1533, drop + 1
+  repository suite: Ran 56 tests in 177.501s OK
+  attached tests:   Ran 2 tests in 1.306s FAILED (failures=1) ['FAIL: test_roots_from_signature_match_tree_roots']
+F4 line 1541, first j + 1 to j
+  repository suite: Ran 56 tests in 174.672s OK
+  attached tests:   Ran 2 tests in 1.283s FAILED (failures=1) ['FAIL: test_roots_from_signature_match_tree_roots']
+F5 line 1541, second j + 1 to j
+  repository suite: Ran 56 tests in 167.614s OK
+  attached tests:   Ran 2 tests in 1.278s FAILED (failures=1) ['FAIL: test_roots_from_signature_match_tree_roots']
+F6 line 1544, j + 1 to j
+  repository suite: Ran 56 tests in 170.199s OK
+  attached tests:   Ran 2 tests in 1.292s FAILED (failures=1) ['FAIL: test_roots_from_signature_match_tree_roots']
+F7 line 1547, == to !=
+  repository suite: Ran 56 tests in 172.760s OK
+  attached tests:   Ran 2 tests in 1.247s FAILED (failures=1) ['FAIL: test_roots_from_signature_match_tree_roots']
