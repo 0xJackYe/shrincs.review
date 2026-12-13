@@ -1,0 +1,55 @@
+# Mutation 1: src/pors_fp.rs:93: if (candidate as usize) < P::T && !uint32_arr_have(&indices,
+--- a/src/pors_fp.rs
++++ b/src/pors_fp.rs
+@@ -91,5 +91,5 @@
+             }
+             let candidate = extract_bits(&block, (i * P::B) as u32, P::B as u32);
+-            if (candidate as usize) < P::T && !uint32_arr_have(&indices, candidate) {
++            if (candidate as usize) <= P::T && !uint32_arr_have(&indices, candidate) {
+                 indices.push(candidate);
+                 indices_amount += 1;
+
+# Mutation 2: src/pors_fp.rs:127: if i < 2 * s {
+--- a/src/pors_fp.rs
++++ b/src/pors_fp.rs
+@@ -125,5 +125,5 @@
+ 
+     for &i in indices {
+-        if i < 2 * s {
++        if i <= 2 * s {
+             i_list.push((0, i));
+         } else {
+
+# Mutation 3: src/pors_fp.rs:409: } else if target_height == 1 && idx >= s {
+--- a/src/pors_fp.rs
++++ b/src/pors_fp.rs
+@@ -407,5 +407,5 @@
+     if target_height == 0 {
+         return leaf_node::<P>(sk_seed, hash_ctx, adrs, idx);
+-    } else if target_height == 1 && idx >= s {
++    } else if target_height == 1 && idx > s {
+         return leaf_node::<P>(sk_seed, hash_ctx, adrs, s + idx);
+     }
+
+# Mutation 4: src/pors_fp.rs:409: } else if target_height == 1 && idx >= s {
+--- a/src/pors_fp.rs
++++ b/src/pors_fp.rs
+@@ -407,5 +407,5 @@
+     if target_height == 0 {
+         return leaf_node::<P>(sk_seed, hash_ctx, adrs, idx);
+-    } else if target_height == 1 && idx >= s {
++    } else if target_height != 1 && idx >= s {
+         return leaf_node::<P>(sk_seed, hash_ctx, adrs, s + idx);
+     }
+
+# Mutation 5: src/pors_fp.rs:675: if k < 2 * s {
+--- a/src/pors_fp.rs
++++ b/src/pors_fp.rs
+@@ -673,5 +673,5 @@
+         sha256_finalize(&ctx, &mut val);
+ 
+-        if k < 2 * s {
++        if k <= 2 * s {
+             i_list.push(Node2 { idx: k, val });
+         } else {
+
