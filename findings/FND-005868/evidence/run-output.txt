@@ -1,0 +1,14 @@
+shrincsnet/bdk-dev at 88a2202a87c4cce92db474c5c0c4997ada2d4cab, `cargo test --offline --release` (whole workspace
+package bdk_wallet), container with no network. miniscript points at a local copy of shrincsnet/rust-miniscript-dev at
+5365f5e (the pinned revision); Cargo.lock regenerated offline. mutation.diff removes the taproot commitment check of
+verify_mux_input (src/shrincs/verify.rs line 151).
+
+as pinned (420 tests):
+  unmodified                     passed=420 failed=0
+  commitment check removed       passed=420 failed=0
+
+with tests/mux_control_block.rs added, that file alone (1 test):
+  unmodified                     passed=1 failed=0
+  commitment check removed       failed: a_control_block_that_does_not_commit_to_the_output_is_rejected
+                                 control block byte 0 changed: Ok(())
+                                 (the finalized spend with the output key parity bit flipped verifies)

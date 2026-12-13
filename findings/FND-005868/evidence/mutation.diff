@@ -1,0 +1,11 @@
+--- a/src/shrincs/verify.rs
++++ b/src/shrincs/verify.rs
+@@ -148,7 +148,7 @@
+         return Err(VerifyError::NotMuxSpend);
+     }
+     let script = Script::from_bytes(items[items.len() - 2]);
+-    if !control_block.verify_taproot_commitment(secp, output_key, script) {
++    if false {
+         return Err(VerifyError::InvalidCommitment);
+     }
+     let leaf = MuxLeaf::parse_script(script).ok_or(VerifyError::UnsupportedScript)?;
