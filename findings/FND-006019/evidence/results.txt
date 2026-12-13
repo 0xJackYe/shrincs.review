@@ -1,0 +1,22 @@
+=== weight_calc.py ===
+BLOCK OP_TOALTSTACK/FROMALTSTACK: tx_wu=3999000, S=1,999,301 B, N=1,999,302, copy=3.9972 TB (1922.7x tapscript 520B)
+BLOCK OP_IFDUP (all-zero)       : tx_wu=3999000, S=1,999,301 B, N=1,999,302, copy+scan=7.9944 TB (1922.7x copy + 1922.7x scan vs tapscript 520B)
+BLOCK OP_0 OP_ROLL              : tx_wu=3999000, S=1,999,301 B, pairs=999,651, copy=3.9972 TB
+BLOCK OP_2ROT (6 items)         : tx_wu=3999000, 6x333,214 B, N=1,999,289, copy=2.6648 TB (320.6x tapscript 520B)
+BASELINES (block): tapscript_alt=2.079 GB, tapscript_2rot=8.311 GB, p2mr_0xc2_ifdup=47.904 GB, p2mr_0xc2_2rot=95.102 GB
+STD MEMPOOL (400k WU, 5778 B): OP_2ROT=8.434 GB (66.0x 80B=0.128 GB), OP_IFDUP=4.551 GB (71.2x 80B=0.064 GB)
+
+=== bench_evalscript_ops (Apple Silicon arm64, clang++ -O2 -std=c++20) ===
+1% block (20,000 ops, S=1,999,301B / 6x333,214B):
+  OP_IFDUP (all-zero)            : 11.431s (full block ext: 1142.7s / ~19.0 min)
+  OP_TOALTSTACK/FROMALTSTACK copy:  0.545s (full block ext:   54.5s) vs move: 0.000059s (full block ext: 0.0059s)
+  OP_0 OP_ROLL copy              :  0.523s (full block ext:   52.2s) vs move: 0.000048s (full block ext: 0.0048s)
+  OP_2ROT copy                   :  0.347s (full block ext:   34.7s) vs move: 0.000191s (full block ext: 0.0191s)
+Full-block baselines:
+  520B  OP_IFDUP (3.998M ops)    : 0.675s (HashCover 1,693x slower)
+  520B  altstack (3.998M ops)    : 0.091s (HashCover   599x slower)
+  6000B OP_IFDUP (3.992M ops)    : 6.458s (HashCover   177x slower; P2MR 0xc2 itself 9.6x slower than 520B)
+Full standard mempool tx (400k WU, invalid OP_0 tail -> zero fee):
+  5778B OP_IFDUP (393.7k ops)    : 0.626s (80B baseline: 0.0136s -> 46.0x slower)
+  5778B OP_2ROT  (364.8k ops)    : 0.122s (80B baseline: 0.0206s ->  5.9x slower)
+  5778B altstack (393.7k ops)    : 0.0287s (80B baseline: 0.0056s -> 5.1x slower)
