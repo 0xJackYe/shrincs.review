@@ -1,0 +1,22 @@
+set  case  shrincs-c ctr, order     shrincs-cpp ctr, order   shrincs-rs ctr, order    same bytes: c=cpp c=rs
+B32     0    162062 little-endian    162062 little-endian     26934 big-endian     True  False
+B32     1     28521 little-endian     28521 little-endian     56203 big-endian     True  False
+B32     2     12291 little-endian     12291 little-endian      6462 big-endian     True  False
+B32     3     96041 little-endian     96041 little-endian     29980 big-endian     True  False
+B32     4     35975 little-endian     35975 little-endian    129781 big-endian     True  False
+B32     5     68224 little-endian     68224 little-endian     20130 big-endian     True  False
+B32     6     59745 little-endian     59745 little-endian     25378 big-endian     True  False
+B32     7     58983 little-endian     58983 little-endian     63505 big-endian     True  False
+B32     8    284030 little-endian    284030 little-endian     77747 big-endian     True  False
+B32     9     66661 little-endian     66661 little-endian     73463 big-endian     True  False
+B32    10     36459 little-endian     36459 little-endian      7274 big-endian     True  False
+B32    11    177202 little-endian    177202 little-endian     22004 big-endian     True  False
+B       0    669262 little-endian    669262 little-endian   3299080 big-endian     True  False
+B       1   3504586 little-endian   3504586 little-endian   1541106 big-endian     True  False
+B       2    195988 little-endian    195988 little-endian   3956784 big-endian     True  False
+L       0    617722 little-endian    617722 little-endian   3043572 big-endian     True  False
+L       1   1410260 little-endian   1410260 little-endian    535535 big-endian     True  False
+L       2   2727064 little-endian   2727064 little-endian   1826806 big-endian     True  False
+B32: 12 cases; shrincs-c = shrincs-cpp in 12; shrincs-c = shrincs-rs in 0; all nine signer/verifier pairs accept in 12
+B: 3 cases; shrincs-c = shrincs-cpp in 3; shrincs-c = shrincs-rs in 0; all nine signer/verifier pairs accept in 3
+L: 3 cases; shrincs-c = shrincs-cpp in 3; shrincs-c = shrincs-rs in 0; all nine signer/verifier pairs accept in 3
