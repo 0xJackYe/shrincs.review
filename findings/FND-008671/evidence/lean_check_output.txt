@@ -1,0 +1,56 @@
+# Clean-room Lean 4 kernel verification of FND-008671
+# Pin: PIN-R1-sa-lean-1 (kevaundray/SHRINCS-Security-Analysis @ 70b8733c0252f4f1df34dd5baac0a09eeeb37034)
+# Toolchain: leanprover/lean4:v4.36.0
+# Lean binary: Lean (version 4.36.0, aarch64-unknown-linux-gnu, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)
+# Command: (cd lean && lake env lean /path/to/verify_dspr_vacuous.lean)
+
+@slSum_le_slSum : ∀ {dspr : ℝ → ℝ},
+  (∀ (q : ℝ), dspr q ≤ dsprRow q) → ∀ (c : SlCharge) (B : ℝ) (ξ : ℕ), slSum dspr c B ξ ≤ slSum dsprRow c B ξ
+@slSum_le_slBound : ∀ {dspr : ℝ → ℝ},
+  (∀ (q : ℝ), dspr q ≤ dsprRow q) →
+    ∀ (ξ : ℕ), slSum dspr (SlCharge.uniform (Vsl ShrincsSecurity.Scheme.shrincs)) 0 ξ ≤ slBound ξ
+@fullSum_le_fullBound : ∀ {dspr : ℝ → ℝ},
+  (∀ (q : ℝ), dspr q ≤ dsprRow q) →
+    ∀ {eds : ℝ},
+      eds ≤ epsDs →
+        ∀ (L ξ : ℕ),
+          fullSum dspr eds (SfCharge.uniform (Vsf ShrincsSecurity.Scheme.shrincs))
+              (SlCharge.uniform (Vsl ShrincsSecurity.Scheme.shrincs)) L ξ ≤
+            fullBound L ξ
+@slSumSharp_le_slSumSharp : ∀ {dspr : ℝ → ℝ},
+  (∀ (q : ℝ), dspr q ≤ dsprRow q) → ∀ (c : SlCharge) (B : ℝ) (ξ : ℕ), slSumSharp dspr c B ξ ≤ slSumSharp dsprRow c B ξ
+@slSumSharp_le_slBoundSharp : ∀ {dspr : ℝ → ℝ},
+  (∀ (q : ℝ), dspr q ≤ dsprRow q) →
+    ∀ (ξ : ℕ), slSumSharp dspr (SlCharge.uniform (Vsl ShrincsSecurity.Scheme.shrincs)) 0 ξ ≤ slBoundSharp ξ
+@fullSumSharp_le_fullBoundSharp : ∀ {dspr : ℝ → ℝ},
+  (∀ (q : ℝ), dspr q ≤ dsprRow q) →
+    ∀ {eds : ℝ},
+      eds ≤ epsDs →
+        ∀ (L ξ : ℕ),
+          fullSumSharp dspr eds (SfCharge.uniform (Vsf ShrincsSecurity.Scheme.shrincs))
+              (SlCharge.uniform (Vsl ShrincsSecurity.Scheme.shrincs)) L ξ ≤
+            fullBoundSharp L ξ
+@slSumQ_le_slSumQ : ∀ {dspr : ℝ → ℝ},
+  (∀ (q : ℝ), dspr q ≤ dsprRowQ q) →
+    ∀ (rw : Rows) (c : SlCharge) (ei : Form) (ξ : ℕ), slSumQ rw dspr c ei ξ ≤ slSumQ rw dsprRowQ c ei ξ
+@fullSumQ_le_fullSumQ : ∀ {dspr : ℝ → ℝ},
+  (∀ (q : ℝ), dspr q ≤ dsprRowQ q) →
+    ∀ {eds : ℝ},
+      eds ≤ epsDs →
+        ∀ (rw : Rows) (cs : SfCharge) (cl : SlCharge) (ei er eh : Form) (L ξ : ℕ),
+          fullSumQ rw dspr eds cs cl ei er eh L ξ ≤ fullSumQ rw dsprRowQ epsDs cs cl ei er eh L ξ
+'VerifyDsprVacuous.dsprRow_neg_one_lt_zero' depends on axioms: [propext, Classical.choice, Quot.sound]
+'VerifyDsprVacuous.no_bounded_below_satisfies_classical_dspr_hyp' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'VerifyDsprVacuous.no_nonneg_satisfies_classical_dspr_hyp' depends on axioms: [propext, Classical.choice, Quot.sound]
+'VerifyDsprVacuous.zero_fails_classical_dspr_hyp' depends on axioms: [propext, Classical.choice, Quot.sound]
+'VerifyDsprVacuous.zero_le_dsprRow_of_nonneg' depends on axioms: [propext, Classical.choice, Quot.sound]
+'VerifyDsprVacuous.dsprRowQ_neg_one_eq_zero' depends on axioms: [propext, Classical.choice, Quot.sound]
+'VerifyDsprVacuous.no_pos_at_neg_one_satisfies_quantum_dspr_hyp' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'VerifyDsprVacuous.sq_bound_le_dsprRowQ_of_nonneg' depends on axioms: [propext, Classical.choice, Quot.sound]
+'VerifyDsprVacuous.sq_bound_fails_quantum_dspr_hyp' depends on axioms: [propext, Classical.choice, Quot.sound]
+
+EXIT_CODE=0
