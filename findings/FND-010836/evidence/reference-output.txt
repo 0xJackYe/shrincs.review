@@ -1,0 +1,18 @@
+public key 56dd86edfa19b466f80209a937397949e41dbd170bb51b9e72997a340fbd3a131479515b22e2419d50d411dab647da51
+A: stopped with an error at input 2; inputs 0 and 1 keep their signatures
+
+The finished transaction
+  input 0: by A, 548 bytes, leaf index 1 height 254, message bc264d597840a862..., shrincs_verify = True
+  input 1: by A, 564 bytes, leaf index 1 height 253, message 31a66529b42f7c5a..., shrincs_verify = True
+  input 2: by B, 548 bytes, leaf index 1 height 254, message 9f15d5ed811ad13e..., shrincs_verify = True
+  input 3: by B, 564 bytes, leaf index 1 height 253, message 553f5e099742f3c9..., shrincs_verify = True
+
+Leaves that signed two different messages in this one transaction
+  leaf index 1 height 254: inputs [0, 2], sum of the lower index per chain 163 of 240, expected H_grind calls to forge with this leaf 2^42.20
+  leaf index 1 height 253: inputs [1, 3], sum of the lower index per chain 170 of 240, expected H_grind calls to forge with this leaf 2^44.69
+  cheapest of the 2 leaves: 2^42.20
+
+Checks: constant-sum index sets 5181241160064611531897369560287267312 = 2^121.96 of 2^128
+2,000 random pairs of constant-sum index sets: median 2^38.70 (merged records report about 2^38.5 for two signatures on one leaf)
+cheapest of 2 such leaves: median 2^36.14; of 4: median 2^34.47
+three signatures on one leaf: median 2^24.33; four: median 2^18.40

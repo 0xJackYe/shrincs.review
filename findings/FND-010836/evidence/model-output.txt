@@ -1,0 +1,36 @@
+cases run: 15090; model vs closed form mismatches: 0
+with the proposed check, leaves reused in carried cases, summed: 0
+with the proposed check, times it fired although the copy equals A's final store: 0
+
+Worst case for one retry by one copy (unbalanced depth 16, counter 0, one key per input)
+k = inputs; cell = leaves reused overall / of those, both signatures inside the final
+transaction; (j, t) = inputs A signed, A's reservations already in the copy
+ k  carried PSBT          unsigned PSBT again     rebuilt transaction   
+ 1  none                  none                    1/0 at (1, 0)         
+ 2  1/1 at (1, 0)         1/0 at (2, 1)           2/0 at (2, 0)         
+ 3  1/1 at (1, 0)         2/0 at (3, 1)           3/0 at (3, 0)         
+ 4  2/2 at (2, 0)         3/0 at (4, 1)           4/0 at (4, 0)         
+ 5  2/2 at (2, 0)         4/0 at (5, 1)           5/0 at (5, 0)         
+ 6  3/3 at (3, 0)         5/0 at (6, 1)           6/0 at (6, 0)         
+ 7  3/3 at (3, 0)         6/0 at (7, 1)           7/0 at (7, 0)         
+ 8  4/4 at (4, 0)         7/0 at (8, 1)           8/0 at (8, 0)         
+
+One consistent store (no copy), proposed check switched on
+runs: 176; leaves reused: 0; times the check fired: 0
+
+The example wallet's case: 4 coins at one address, unbalanced depth 16, fresh key.
+A signs inputs 0 and 1, fails at input 2; B has a copy of the store from before the job
+and is handed A's PSBT.
+  input 0: signed by A, counter 0, leaf (index, height) = (1, 254)
+  input 1: signed by A, counter 1, leaf (index, height) = (1, 253)
+  input 2: signed by B, counter 0, leaf (index, height) = (1, 254)
+  input 3: signed by B, counter 1, leaf (index, height) = (1, 253)
+  leaves that signed two different messages inside this one transaction: 2
+
+Several copies, 4 inputs (leaves that signed two or more messages / most messages on one leaf)
+  A signs 2, one copy from before the job gets A's PSBT: 2 / 2
+  A signs 2, three such copies get A's PSBT: 2 / 2
+  A signs 4, copies lagging by 0 and 1 get the unsigned PSBT: 3 / 2
+  A signs 4, copies lagging by 1, 2 and 3 get the unsigned PSBT: 5 / 4
+  A signs 4, one copy from before the job signs a rebuilt transaction: 4 / 2
+  A signs 4, three such copies each sign their own rebuilt transaction: 4 / 4
