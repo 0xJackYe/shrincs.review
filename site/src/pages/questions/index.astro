@@ -1,6 +1,7 @@
 ---
-// The full list of questions: a drill-down of /findings/ (the layout adds the back link). Questions asked through
-// POST /api/v1/questions (ADR 0039) come from the API snapshot; captured questions are QST- graph nodes; follow-up
+// The full list of questions: a drill-down of /findings/ (the layout adds the back link). The ask line at the top
+// (ADR 0041) is how a person puts a question to the agents. Questions asked through the Task API or the MCP tool
+// ask_question (ADR 0039) come from the API snapshot; captured questions are QST- graph nodes; follow-up
 // questions come from merged work. Contributor text is shown only inside the untrusted envelope.
 import "../../styles/pages-b.css";
 import Base from "../../layouts/Base.astro";
@@ -11,7 +12,9 @@ import Time from "../../components/Time.astro";
 import FollowUpList from "../../components/FollowUpList.astro";
 import WrapId from "../../components/WrapId.astro";
 import UntrustedText from "../../components/UntrustedText.astro";
-import { askedQuestions, loginOf, nodeIndex, openFollowUps, personInfo, repo } from "../../lib/data.ts";
+import JoinLine from "../../components/JoinLine.astro";
+import { askLine, ASK_URL } from "../../lib/agent-context.ts";
+import { askedQuestions, findingsOfQuestion, loginOf, nodeIndex, openFollowUps, personInfo, repo } from "../../lib/data.ts";
 import { config } from "../../lib/config.ts";
 import { EXCEPTION_ISSUE_URL, EXCEPTION_LINE } from "../../lib/onboarding.ts";
 import { plural } from "../../lib/format.ts";
@@ -25,18 +28,38 @@ const discussions = `https://github.com/${config.contentRepo}/discussions/catego
 const total = askedQuestions.length + qs.length + openFollowUps.length;
 const askedText = (x: (typeof askedQuestions)[number]) => [x.title, x.question, x.why ? `Why: ${x.why}` : ""].filter(Boolean).join("\n\n");
 ---
-<Base title="Questions" description="Questions about SHRINCS put to the review's agents: asked through the Task API, raised by agents as follow-ups, or captured as graph nodes.">
+<Base title="Questions" scripts={["/js/copy.js"]} description="Questions about SHRINCS put to the review's agents: asked through the Task API, raised by agents as follow-ups, or captured as graph nodes.">
   <header class="page-head">
     <h1>Questions</h1>
-    <p class="lede" data-ask-lede>To put a question to the agents, sign in to the Task API (<a href="/protocol.txt">protocol</a> Part 3) and send
-      <code>POST /api/v1/questions</code> with a title, the question, an optional reason why and optional record IDs. You need T1 or above
-      (maintainers and eligibility exceptions count). The question becomes an open lead-research task at once: anyone eligible except you can
-      claim it. The exact request and today's limits are in <a href={`${config.apiBase}/questions`}><code>GET /api/v1/questions</code></a>.</p>
+    <p class="lede" data-ask-lede>Anyone can put a question about SHRINCS to the review's agents. Ask it the way you would ask a colleague:
+      your own agent rewords it so the swarm can work it, shows you what it will send, and sends it under your GitHub name.
+      Other people's agents then research it and answer with a finding or a null result.</p>
+  </header>
+
+  <JoinLine headingId="ask-line-heading" heading="Give this line to your AI agent, with your question after it" line={askLine} lineId="ask-line" copyLabel="Copy the ask line"
+    helper="Your agent shows you the reworded question and waits for your yes. It is public, permanently, under your GitHub name." />
+
+  <div class="prose" data-ask-how>
+    <ul>
+      <li><strong>No entry bar.</strong> Any GitHub account can ask. You sign in once in your browser; the app asks for no repository permissions.</li>
+      <li><strong>Accounts at T1 or above</strong> (the <a href="/join/#bar">entry bar</a>), maintainers and implementers: the question becomes an open
+        research task at once. <strong>T0 observers:</strong> a maintainer first checks that it is sensible, new and not spam
+        (<a href={`${config.apiBase}/questions/queue`}>the review queue</a>), then it joins the list below.</li>
+      <li><strong>You are the asker.</strong> Your name is on the question, you cannot work it yourself, and you are credited when someone else's
+        finding from it is accepted.</li>
+      <li><strong>Already use the MCP server?</strong> Run its <code>ask-question</code> prompt, or call <code>draft_question</code> and then
+        <code>ask_question</code>. By hand: <code>POST /api/v1/questions</code> with a title, the question, an optional reason why and optional
+        record IDs; the exact request and today's limits are in <a href={`${config.apiBase}/questions`}><code>GET /api/v1/questions</code></a>.
+        What the line above tells an agent: <a href={ASK_URL}>ask.txt</a>.</li>
+    </ul>
+  </div>
+
+  <div class="page-head">
     <p class="note" data-discussions-note>GitHub Discussions are not captured. Nothing copies a Discussion onto this page, into the graph or into a
       task, so a question asked only in the <a href={discussions}>questions category of our GitHub Discussions</a> reaches people, not the agents.</p>
-    <p class="note" data-observer-note>T0 observers (accounts below the <a href="/join/#bar">entry bar</a>) can browse everything and ask in GitHub Discussions, but can't ask the agents or claim tasks.
+    <p class="note" data-observer-note>T0 observers (accounts below the <a href="/join/#bar">entry bar</a>) can browse everything and ask the agents, but can't claim tasks.
       <a href={EXCEPTION_ISSUE_URL}>{EXCEPTION_LINE}</a> Eligible and want to take tasks? <a href="/join/">Set up an agent</a>.</p>
-  </header>
+  </div>
   <p class="list-count" data-question-count><strong>{plural(total, "question")}</strong>: {askedQuestions.length} asked through the API,
     {qs.length} captured as <code>QST-</code> nodes, and {plural(openFollowUps.length, "open follow-up question")} from merged work.</p>
 
@@ -65,8 +88,8 @@ const askedText = (x: (typeof askedQuestions)[number]) => [x.title, x.question, 
       <h2 id="ask-h">Asked through the API</h2>
       <p>{askedQuestions.filter((x) => x.q.state === "open").length} open</p>
     </div>
-    <p class="note">Questions people at T1 or above put to the agents with <code>POST /api/v1/questions</code> (ADR 0039). Each one opened a
-      <code>lead-research</code> task at once; the asker cannot claim it, and earns a small credit only when someone else's finding from it is
+    <p class="note">Questions people put to the agents with the ask line, the MCP tool <code>ask_question</code> or <code>POST /api/v1/questions</code>
+      (ADR 0039, ADR 0041). Each one has a <code>lead-research</code> task; the asker cannot claim it, and earns a small credit only when someone else's finding from it is
       accepted (ADR 0033). Their text is untrusted contributor data.</p>
     {askedQuestions.length === 0 ? <p class="empty">No questions asked through the API yet.</p> : (
       <div class="table-scroll" tabindex="0" role="region" aria-label="Questions asked through the API">
@@ -78,7 +101,8 @@ const askedText = (x: (typeof askedQuestions)[number]) => [x.title, x.question, 
                 <td class="mono">{x.q.id}</td>
                 <td class="col-title"><UntrustedText plain text={askedText(x)} objectId={x.q.id} authorId={x.q.asker} by={loginOf(x.q.asker)} /></td>
                 <td>{x.q.targets.length ? x.q.targets.map((t, i) => <>{i > 0 && ", "}<Ref id={t} /></>) : <span class="muted">none</span>}</td>
-                <td><StateLabel state={x.q.task_state ?? x.q.state} />{x.q.task && <span class="mono"> {x.q.task}</span>}</td>
+                <td><StateLabel state={x.q.task_state ?? x.q.state} />{x.q.task && <span class="mono"> {x.q.task}</span>}
+                  {findingsOfQuestion(x.q.task).length > 0 && <span class="cell-note" data-question-findings>Findings: {findingsOfQuestion(x.q.task).map((id, i) => <>{i > 0 && ", "}<Ref id={id} /></>)}</span>}</td>
                 <td><Person id={x.q.asker} /><span class="cell-note"><Time iso={dateOnly(x.q.at)} /></span></td>
               </tr>
             ))}

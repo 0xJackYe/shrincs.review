@@ -385,6 +385,11 @@ export const askedQuestions = ((snapshot as { questions?: SnapshotQuestion[] }).
 for (const x of askedQuestions) noteLogin(x.q.asker, x.q.asker_login);
 /** Questions whose task is not done or retired yet. */
 export const openAskedQuestions = askedQuestions.filter((x) => x.q.state === "open");
+/** The asked question behind a task ID: a finding written under that task answers it and names its asker (ADR 0041). */
+export const askedByTask = new Map(askedQuestions.filter((x) => x.q.task).map((x) => [x.q.task as string, x]));
+/** IDs of the merged findings written under a question's task, oldest first. */
+export const findingsOfQuestion = (task: string | null): string[] =>
+  task ? repo.findings.filter((b) => b.finding.data.task === task).map((b) => b.finding.data.id).sort() : [];
 
 /** Canonical page for an ID, or null when it has none on this site. */
 export function hrefFor(id: string): string | null {

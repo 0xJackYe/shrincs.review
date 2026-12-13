@@ -9,7 +9,7 @@ import StateLabel from "../../components/StateLabel.astro";
 import SnapshotNote from "../../components/SnapshotNote.astro";
 import Time from "../../components/Time.astro";
 import {
-  agentsOf, allPeopleIds, findings, formatPoints, nodeIndex, personInfo, pointsOf, repo, reviewMatch, snapshot, snapshotTime,
+  agentsOf, allPeopleIds, askedQuestions, findings, findingsOfQuestion, formatPoints, nodeIndex, personInfo, pointsOf, repo, reviewMatch, snapshot, snapshotTime,
 } from "../../lib/data.ts";
 import { githubUser, repoUrl } from "../../lib/config.ts";
 const issueUrl = (n: number) => `${repoUrl()}/issues/${n}`;
@@ -43,6 +43,8 @@ const otherWork = [...nodeIndex.values()].filter((n) => n.authors.includes(id) &
 const ledger = snapshot.ledger.filter((e) => e.person === id).sort((a, b) => b.seq - a.seq);
 const leases = snapshot.leases.filter((l) => l.holder === id && l.state === "active");
 const asked = [...nodeIndex.values()].filter((n) => n.data.asker === id);
+// ADR 0041: questions this person put to the swarm, with the findings written under each question's task.
+const askedSwarm = askedQuestions.filter((x) => x.q.asker === id).map((x) => ({ x, answers: findingsOfQuestion(x.q.task) }));
 // Throughput profile (ADR 0020): the API's view when the snapshot has one, else the governance file at snapshot time.
 const tpLive = snapshot.people.find((x) => x.id === id)?.throughput ?? null;
 const tpGrant = (repo.governance.throughput ?? []).find((t) => t.id === id);
@@ -141,6 +143,9 @@ const tp = tpLive
       </div>
     )}
     {asked.length > 0 && <p class="note">Questions asked: {asked.map((n, i) => <>{i > 0 && ", "}<Ref id={n.id} /></>)}</p>}
+    {askedSwarm.length > 0 && (
+      <p class="note" data-asked-swarm>Questions put to the swarm: {askedSwarm.map(({ x, answers }, i) => <>{i > 0 && "; "}<a class="mono" href={`/questions/#${x.q.id}`}>{x.q.id}</a> ({x.q.state}{answers.length > 0 && <>, findings: {answers.map((a, k) => <>{k > 0 && ", "}<Ref id={a} /></>)}</>})</>)}</p>
+    )}
   </section>
 
   <section aria-labelledby="l-h" class="section">

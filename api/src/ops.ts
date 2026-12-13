@@ -11,6 +11,7 @@ import { inGrace, leasePublic, leaseRow, linkSubmission, type LeaseRow } from ".
 import { standing } from "./onboarding.ts";
 import { effectiveTier, isBadge, isMaintainer, limits, personRow, publicImplementer, refreshTier, requirePerson, syncException, throughput, tierException } from "./people.ts";
 import { closedAsDecided, importRepo, recordReviewHistory, retiredAsAnswered, settleAnswered } from "./tasks.ts";
+import { reviewQuestions } from "./questions.ts";
 import { offerFor, operatorAudit, operatorAuditEntries, pendingRoster, reservations, reserve, verifyFixed } from "./implementers.ts";
 import { EMERGENCY_MAX_DAYS } from "./throughput.ts";
 import { ApiError, DAY, HOUR, TIER_RANK, aliased, canonical, hmacHex, iso, isStringArray, parseJson, randomToken, sha256, utcDay } from "./util.ts";
@@ -250,7 +251,7 @@ export function approveRunner(ctx: Ctx, person: number, pr: number, body: Record
   });
 }
 
-const CONTROL_ACTIONS = ["pause", "resume", "mode", "cap", "uncap", "redact", "flag-cluster", "unflag-cluster", "suspend", "unsuspend", "reimport", "throughput", "implementer-reserve", "verify-fixed"] as const;
+const CONTROL_ACTIONS = ["pause", "resume", "mode", "cap", "uncap", "redact", "flag-cluster", "unflag-cluster", "suspend", "unsuspend", "reimport", "throughput", "implementer-reserve", "verify-fixed", "question-review"] as const;
 
 /** Operator actor names for the host CLI path (ADR 0030), e.g. `operator:ssm`. */
 export const OPERATOR_ACTOR_RE = /^operator:[a-z0-9][a-z0-9-]{0,31}$/;
@@ -258,8 +259,9 @@ export const OPERATOR_ACTOR_RE = /^operator:[a-z0-9][a-z0-9-]{0,31}$/;
 /**
  * The control actions behind POST /api/v1/admin/control. `actor` is the signed-in maintainer's person id (HTTP path)
  * or an operator actor name such as `operator:ssm` (host CLI path, `hostctl control`; ADR 0030). Same validation on
- * both paths. `verify-fixed` writes an implementer entry authored by a maintainer: on the operator path the body
- * names that maintainer in `maintainer` (a person id on the maintainer roster).
+ * both paths. `verify-fixed` writes an implementer entry authored by a maintainer and `question-review` (ADR 0041)
+ * decides queued questions in a maintainer's name: on the operator path the body names that maintainer in
+ * `maintainer` (a person id on the maintainer roster).
  */
 export function control(ctx: Ctx, actor: number | string, body: Record<string, unknown>, requestId: string): Record<string, unknown> {
   if (typeof actor === "string" && !OPERATOR_ACTOR_RE.test(actor)) throw new ApiError("invalid-input", "actor: operator:<name>");
@@ -275,6 +277,12 @@ export function control(ctx: Ctx, actor: number | string, body: Record<string, u
     const author = typeof actor === "number" ? actor : body.maintainer;
     if (typeof author !== "number" || !Number.isInteger(author) || !isMaintainer(ctx, author)) throw new ApiError("invalid-input", "maintainer: person id of a maintainer (operator path)");
     return verifyFixed(ctx, author, body, reason, requestId);
+  }
+  // ADR 0041: approve or reject questions waiting in the review queue. Same rule for the acting maintainer.
+  if (action === "question-review") {
+    const author = typeof actor === "number" ? actor : body.maintainer;
+    if (typeof author !== "number" || !Number.isInteger(author) || !isMaintainer(ctx, author)) throw new ApiError("invalid-input", "maintainer: person id of a maintainer (operator path)");
+    return { action, ...reviewQuestions(ctx, author, body, requestId) };
   }
   return tx(ctx.db, () => {
     const audit = (object: string, prior: string | null, next: string | null, data?: Record<string, unknown>) =>

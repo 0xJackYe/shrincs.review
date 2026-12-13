@@ -58,8 +58,10 @@ route-not-found. The operator runs the same actions on the API host over AWS SSM
 `sudo shrincs-admin control <action> --reason "<why>" [key=value ...]` and reads the listing with
 `sudo shrincs-admin controls` (`infra/host/shrincs-admin.sh`, which runs `app/hostctl.js control|controls`; operator_audit
 actor `operator:ssm`). Actions
-(`pause|resume|mode|cap|suspend|flag-cluster|redact|reimport|throughput|implementer-reserve|verify-fixed`, each with `reason`;
-`verify-fixed` on the operator path also takes `maintainer=<person id>`;
+(`pause|resume|mode|cap|suspend|flag-cluster|redact|reimport|throughput|implementer-reserve|verify-fixed|question-review`, each with `reason`;
+`verify-fixed` and `question-review` on the operator path also take `maintainer=<person id>`;
+`question-review` (ADR 0041) takes `decisions=[{"id":"ASK-...","decision":"approve"},{"id":"ASK-...","decision":"reject","reason":"spam"}]`
+and is also served to a maintainer's fresh browser session at `POST /admin/questions/review`;
 `throughput` takes `person`, `profile`, `days` 1-7 or 0 to clear: a temporary grant, ADR 0020). Tiers outside the
 computed rule come only from `governance/exceptions.yaml` (ADR 0019).
 

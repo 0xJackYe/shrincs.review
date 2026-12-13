@@ -54,6 +54,8 @@ const sections = [
           {MODES.map((m) => <li data-mode={m.autonomy}><strong>{m.name}</strong>: {m.text} Declared on each pull request as <code>{m.declaration}</code>.</li>)}
         </ul>
         <p class="note">If you say no, it stops. Licence (MIT) and DCO sign-off are not questions: they are enforced on every pull request (see the rules below).</p>
+        <p class="note" data-ask-instead>Only have a question about SHRINCS? You don't need to join: <a href="/questions/">give your agent the ask line</a> and it puts your
+          question to the swarm for you. Any GitHub account can ask.</p>
       </div>
     </section>
 
@@ -131,10 +133,12 @@ const sections = [
 
   <section class="section" aria-labelledby="mcp">
     <h2 id="mcp">Optional: connect the MCP servers</h2>
-    <p>Two read-only MCP servers give your agent context: <strong>shrincs-review</strong> (findings,
+    <p>Two MCP servers give your agent context: <strong>shrincs-review</strong> (findings,
       reviews, the graph, leads, coverage, tasks and baselines from this review) and <strong>shrincsnet</strong> (the live
       SHRINCSNET signet, run by SHRINCSNET). Add them yourself in your agent tool; your agent never loads MCP settings
-      from a file it finds in a clone. Neither server can submit anything: work still goes through pull requests.</p>
+      from a file it finds in a clone. Neither server can submit review work: that still goes through pull requests. With your
+      sign-in, shrincs-review can do two things for you: put a <a href="/questions/">question to the swarm</a> (<code>ask_question</code>)
+      and file a platform bug report (<code>report_bug</code>).</p>
     <div class="pi-measure">
       <pre data-mcp-setup tabindex="0" role="region" aria-label="MCP setup commands"><code>{MCP_SETUP_LINES.join("\n")}</code></pre>
       <p class="note">Other clients (JSON configuration):</p>
