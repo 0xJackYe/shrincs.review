@@ -50,6 +50,33 @@ describe("TaskApiClient", () => {
     expect(down.f.requests.length).toBe(1);
   });
 
+  it("aborts a stalled body before replaying the original signed bytes", async () => {
+    const sends: RequestInit[] = [];
+    let secrets = 0;
+    let cancelled = false;
+    const api = new TaskApiClient({
+      base: "https://api.shrincs.test", secret: async () => { secrets++; return KEY; },
+      timeoutMs: 40, sleep: async () => {}, retries: 1,
+      fetch: async (_, init) => {
+        sends.push(init!);
+        if (sends.length === 1) return new Response(new ReadableStream({ cancel() { cancelled = true; } }));
+        return jsonResponse({ reason: "duplicate-delivery" }, 409);
+      },
+    });
+    expect(await api.postEvent({ text: "é\n", value: 2 })).toMatchObject({ duplicate: true });
+    expect(secrets).toBe(1);
+    expect(sends).toHaveLength(2);
+    expect(sends[0]?.signal?.aborted).toBe(true);
+    expect(cancelled).toBe(true);
+    expect(sends[1]).toMatchObject({ body: sends[0]!.body, headers: sends[0]!.headers, redirect: "manual" });
+  });
+
+  it("does not infer replay safety from a caller flag on an unknown POST", async () => {
+    const { api, f } = client(() => jsonResponse({}, 503));
+    await expect(api.call("POST", "/internal/new", { idempotent: true })).rejects.toMatchObject({ status: 503 });
+    expect(f.requests).toHaveLength(1);
+  });
+
   it("consumes quota with a job-derived delivery id and replays on duplicate", async () => {
     const seen: string[] = [];
     let first = true;
