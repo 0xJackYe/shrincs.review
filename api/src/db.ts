@@ -157,6 +157,31 @@ const MIGRATIONS: string[] = [
   // v10: questions to the swarm from any eligible person (ADR 0039). They are stored as `kind = 'question'` rows of
   // implementer_entries (same add-only storage and audit as implementer focus); `why` is their optional third field.
   `ALTER TABLE implementer_entries ADD COLUMN why TEXT;`,
+  // v11: security & scale indexes covering unindexed auth/audit/dispatch/ops lookups (audit.request_id DoS,
+  // sessions.prev_refresh_hash scan, ledger.person, tasks.subject, active leases, sweep GC tables).
+  `CREATE INDEX audit_request_id_seq ON audit(request_id, seq);
+   CREATE INDEX audit_op_seq ON audit(op, seq);
+   CREATE INDEX audit_object_op_seq ON audit(object, op, seq);
+   CREATE INDEX sessions_prev_refresh ON sessions(prev_refresh_hash) WHERE prev_refresh_hash IS NOT NULL;
+   CREATE INDEX sessions_person_active ON sessions(person, created_at) WHERE revoked_at IS NULL;
+   CREATE INDEX ledger_person_seq ON ledger(person, seq);
+   CREATE INDEX ledger_reverses ON ledger(reverses) WHERE reverses IS NOT NULL;
+   CREATE INDEX tasks_open_available ON tasks(available_at, id) WHERE base_state = 'open';
+   CREATE INDEX tasks_subject_only ON tasks(subject, subject_round) WHERE subject IS NOT NULL;
+   CREATE INDEX leases_active ON leases(id, expires_at, hard_deadline, holder) WHERE state = 'active';
+   CREATE INDEX leases_ended_at ON leases(ended_at) WHERE ended_at IS NOT NULL;
+   CREATE INDEX leases_holder_state_ended ON leases(holder, state, ended_at);
+   CREATE INDEX prs_open_author ON prs(author) WHERE state = 'open' AND failing_since IS NOT NULL;
+   CREATE INDEX submissions_pr_at ON submissions(pr, at);
+   CREATE INDEX lease_ids_person_id ON lease_ids(person, id);
+   CREATE INDEX idempotency_at ON idempotency(at);
+   CREATE INDEX deliveries_at ON deliveries(at);
+   CREATE INDEX signin_addresses_at ON signin_addresses(at);
+   CREATE INDEX device_flows_expires_at ON device_flows(expires_at);
+   CREATE INDEX quota_jobs_person_day ON quota_jobs(person, day, allowed);
+   CREATE INDEX intake_pr ON intake(pr);
+   CREATE INDEX auto_review_jobs_day ON auto_review_jobs(day) WHERE day IS NOT NULL;
+   CREATE INDEX auto_review_jobs_month ON auto_review_jobs(month) WHERE month IS NOT NULL;`,
 ];
 
 export function openDb(path = ":memory:"): Db {
@@ -185,15 +210,22 @@ export function migrate(db: Db): void {
 
 const depth = new WeakMap<Db, number>();
 
-/** Run fn inside BEGIN IMMEDIATE (nested calls join the outer transaction). */
+/** Run fn inside BEGIN IMMEDIATE (nested calls use SQLite SAVEPOINTs so caught inner errors roll back cleanly). */
 export function tx<T>(db: Db, fn: () => T): T {
   const d = depth.get(db) ?? 0;
   if (d > 0) {
+    const sp = `sp_${d}`;
+    db.exec(`SAVEPOINT ${sp}`);
     depth.set(db, d + 1);
     try {
-      return fn();
+      const out = fn();
+      db.exec(`RELEASE SAVEPOINT ${sp}`);
+      return out;
+    } catch (e) {
+      try { db.exec(`ROLLBACK TO SAVEPOINT ${sp}`); db.exec(`RELEASE SAVEPOINT ${sp}`); } catch { /* outer tx failed */ }
+      throw e;
     } finally {
-      depth.set(db, (depth.get(db) ?? 1) - 1);
+      depth.set(db, d);
     }
   }
   db.exec("BEGIN IMMEDIATE");
@@ -203,7 +235,7 @@ export function tx<T>(db: Db, fn: () => T): T {
     db.exec("COMMIT");
     return out;
   } catch (e) {
-    db.exec("ROLLBACK");
+    try { db.exec("ROLLBACK"); } catch { /* preserve original commit/handler error */ }
     throw e;
   } finally {
     depth.set(db, 0);

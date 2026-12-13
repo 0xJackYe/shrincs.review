@@ -31,7 +31,7 @@ function toAllowed(rule: LinkTypeRule, src: NodeType, dst: NodeType): boolean {
   return rule.to.some((g) => {
     if (g === "any") return true;
     if (g === "same") return dst === src;
-    if (g === "same-family") return (FAMILIES[src] ?? [src]).includes(dst);
+    if (g === "same-family") return ((Object.hasOwn(FAMILIES, src) ? FAMILIES[src] : undefined) ?? [src]).includes(dst);
     return g === dst;
   });
 }
@@ -63,7 +63,7 @@ export function checkLinks(index: RepoIndex, policy: Policy): LinkCheckResult {
   for (const node of index.nodes.values()) {
     node.links.forEach((l, i) => {
       const where = `links[${i}] (${String(l.type)} → ${String(l.target)})`;
-      const rule = typeof l.type === "string" ? types[l.type] : undefined;
+      const rule = typeof l.type === "string" && Object.hasOwn(types, l.type) ? types[l.type] : undefined;
       if (!rule) {
         issues.push(err(node.path, "link.unknown-type", `${where}: unknown link type`));
         return;

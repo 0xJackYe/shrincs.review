@@ -53,13 +53,21 @@ export const AGENT = object(
 
 export const LINK = object({ type: req(str), target: req(str), note: opt(str) }, { closed: true });
 
+const SAFE_PIN_PATH: V = (v, c, f) => {
+  line(v, c, f);
+  maxLen(256)(v, c, f);
+  if (typeof v === "string" && (v.startsWith("/") || v.includes("\\") || v.split("/").includes("..") || v.includes("<<<"))) {
+    c.out.push(err(c.path, `${f}.path`, `${f} must be a single-line relative repository path without traversal or envelope markers`));
+  }
+};
+
 export const PIN_REF = object(
   {
     pin: req(pattern(PIN_ID, "a PIN-R<n>-<key> ID")),
-    path: req(str),
+    path: req(SAFE_PIN_PATH),
     blob: opt(HEX),
     lines: opt(pattern(/^\d+(?:-\d+)?$/, "a line or line range such as 10-20")),
-    symbol: opt(str),
+    symbol: opt(line),
     permalink: opt(URL),
   },
   { closed: true },
@@ -69,10 +77,10 @@ export const PIN_REF = object(
 const PIN_REF_LOOSE = object(
   {
     pin: req(pattern(PIN_ID, "a PIN-R<n>-<key> ID")),
-    path: opt(str),
+    path: opt(SAFE_PIN_PATH),
     blob: opt(HEX),
     lines: opt(pattern(/^\d+(?:-\d+)?$/, "a line or line range such as 10-20")),
-    symbol: opt(str),
+    symbol: opt(line),
     permalink: opt(URL),
   },
   { closed: true },

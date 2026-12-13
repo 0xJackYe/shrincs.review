@@ -50,7 +50,7 @@ export interface GateInput {
   /** Text of added/changed content files (path → text), for content lint. */
   contents: Record<string, string>;
   form?: PrForm;
-  author: { tier: Tier; open_prs: number; maintainer: boolean; open_prs_limit?: number };
+  author: { tier: Tier; open_prs: number; maintainer: boolean; open_prs_limit?: number; unverified?: boolean };
   lease: LeaseVerification;
   approvals: Approval[];
   /** Schema/link issues from `validate` on the merged tree, restricted to changed paths. */
@@ -160,7 +160,17 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
   for (const e of errors) reasons.add(reasonFor(e.rule));
 
   const kind = r.branch?.kind;
+  if (kind === "orchestrator" && !input.orchestrator) {
+    errors.push({ path: "branch", rule: "pr.orchestrator-untrusted", message: "orchestrator/* branches are reserved for the same-repo orchestrator bot", level: "error" });
+    reasons.add("naming");
+    close ??= "naming";
+  }
   const isRecordPr = !r.platform && kind !== "maintainer";
+
+  if (isRecordPr && input.author.unverified && !input.author.maintainer) {
+    reasons.add("lease-unverified");
+    add.add("hygiene:lease-unverified");
+  }
 
   // Tier and open-PR limits (REQ-212, §7.5).
   if (isRecordPr && input.author.tier === "T0" && !input.author.maintainer) {

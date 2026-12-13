@@ -360,6 +360,7 @@ function askSpec(ctx: Ctx, k: AskKind, e: Pick<EntryRow, "id" | "author" | "body
     restore, kind: "lead-research", subject: `${e.id}${k.suffix}`, round: 1, title: `${k.titlePrefix}: ${title}`.slice(0, 200), slots: pol.auto_task_slots, badgeSlots: 0,
     minTier: "T1", track: "general", authors: [e.author], severity: null, targets: e.link ? e.link.split(",") : [], baseline: ctx.repo?.baselineCurrent ?? "R1",
     priority: k.priority ? k.priority(ctx, e.author) : pol.priority, scope: k.scope(e.id),
+    scopeByMaintainer: isMaintainer(ctx, e.author),
     deliverable: "A finding (findings/<FND>/finding.md) or a null result (graveyard/GRV-<id>.md) answering the question",
   };
 }

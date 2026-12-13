@@ -172,9 +172,12 @@ export function buildAutoReviewPrompt(job: AutoReviewJob, excerpts: CitationExce
   parts.push("## Cited excerpts (fetched at the pinned commits)");
   if (excerpts.length === 0) parts.push("(the record cites no pinned excerpts)");
   for (const e of excerpts) {
-    const head = `### ${e.pin} ${e.repo}@${e.commit} ${e.path}${e.lines ? `#L${e.lines}` : ""} - ${e.found ? "found" : `NOT FOUND${e.note ? `: ${e.note}` : ""}`}`;
-    const env = envelope(e.text, `${e.pin}:${e.path}`, null);
-    parts.push(`${head}\n${e.found ? env.content : ""}`);
+    const safePath = e.path.replace(/[\r\n]/g, " ").slice(0, 256);
+    const meta = `path: ${safePath}${e.lines ? ` (lines ${e.lines})` : ""}${!e.found && e.note ? `\nstatus: NOT FOUND (${e.note})` : ""}`;
+    const body = e.found ? `${meta}\n\n${e.text}` : meta;
+    const head = `### ${e.pin} ${e.repo}@${e.commit} - ${e.found ? "found" : "NOT FOUND"}`;
+    const env = envelope(body, `${e.pin}`, null);
+    parts.push(`${head}\n${env.content}`);
   }
   parts.push("\n## Nearest existing findings (for duplicate detection)");
   if (job.neighbours.length === 0) parts.push("(none)");

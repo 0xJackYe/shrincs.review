@@ -23,15 +23,16 @@ export interface AuditInput {
 }
 
 /** Keys that must never be written to the public log (REQ-612). */
-const FORBIDDEN_KEYS = /^(access_token|refresh_token|token|device_code|poll_token|email|address|ip|addr|github_token|csrf_token)$/i;
+const FORBIDDEN_KEYS = /^(?:access_token|refresh_token|token|device_code|poll_token|email|address|ip|addr|github_token|csrf_token|cookie|set_cookie|authorization|session_id|password|passphrase|secret|api_key|private_key|hmac_key)$/i;
 
-function scrub(v: unknown): unknown {
+function scrub(v: unknown, depth = 0): unknown {
+  if (depth > 32) return "[truncated]";
   if (v === null || typeof v !== "object") return v;
-  if (Array.isArray(v)) return v.map(scrub);
+  if (Array.isArray(v)) return v.map((x) => scrub(x, depth + 1));
   const out: Record<string, unknown> = {};
   for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
     if (FORBIDDEN_KEYS.test(k)) continue;
-    out[k] = scrub(val);
+    out[k] = scrub(val, depth + 1);
   }
   return out;
 }

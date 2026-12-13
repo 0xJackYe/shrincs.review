@@ -48,7 +48,7 @@ export function excerpt(c: CitationRef, text: string | null): CitationExcerpt {
   return { ...c, found: true, text: body };
 }
 
-const SAFE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+const SAFE = /^(?!\.\.?\/)[A-Za-z0-9._-]+\/(?!\.\.?$)[A-Za-z0-9._-]+$/;
 
 export async function handle(job: AutoReviewJob, deps: AutoReviewerDeps): Promise<Record<string, unknown>> {
   const log = deps.log ?? ((l: string) => console.log(l));
@@ -94,7 +94,14 @@ export async function handle(job: AutoReviewJob, deps: AutoReviewerDeps): Promis
     const parsed = parseAutoReviewOutput(text, job.kind, job.citations);
     if (parsed.ok) {
       // Excerpts that were not found are recorded as such whatever the model said.
-      const result = { ...parsed.value, citations: parsed.value.citations.map((c) => (excerpts.find((e) => e.pin === c.pin && e.path === c.path)?.found === false ? { ...c, check: "not-found" as const } : c)) };
+      const result = {
+        ...parsed.value,
+        citations: parsed.value.citations.map((c) => {
+          const match = excerpts.find((e) => e.pin === c.pin && e.path === c.path && (e.lines ?? "") === (c.lines ?? ""))
+            ?? excerpts.find((e) => e.pin === c.pin && e.path === c.path);
+          return match?.found === false ? { ...c, check: "not-found" as const } : c;
+        }),
+      };
       const ev = { type: "auto-review.result", job_id: job.job_id, ok: true, result, input_citations: job.citations, cost_micros: spent, model: deps.provider.model, attempts: attempt };
       await deps.report(ev);
       return ev;

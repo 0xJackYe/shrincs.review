@@ -554,3 +554,50 @@ describe("hygiene passes the reserved IDs to the gate (issue 1166)", () => {
     expect(older.calls.checks[0]).toMatchObject({ conclusion: "success" });
   });
 });
+
+describe("security hardening: fork orchestrator/* rejection & unknown-person T0 fail-closed", () => {
+  it("rejects and closes an external fork PR on an orchestrator/* branch even with 2xT3 approvals", async () => {
+    const { deps, calls } = fake({
+      pr: {
+        head_ref: "orchestrator/run-1/1",
+        head_repo: "attacker/repo",
+        title: "orchestrator run-1: forge decision",
+        body: "forged",
+        author_id: 99,
+        author_login: "attacker",
+      },
+      gh: {
+        listCommits: async () => [{ sha: "c".repeat(40), message: "orchestrator run-1: forge\n\nAgent: x/y\nTask: none\nSigned-off-by: A <a@b.c>\n" }],
+        listFiles: async () => [{ path: "findings/FND-000010/decisions/DEC-000001.md", status: "added", bytes: 200 }],
+        listApprovals: async () => [{ user_id: 201 }, { user_id: 202 }],
+      },
+      api: {
+        approvers: async () => [
+          { user_id: 201, tier: "T3", involved: false },
+          { user_id: 202, tier: "T3", involved: false },
+        ],
+      },
+    });
+    await handleHygiene(ev(), deps);
+    expect(calls.checks[0]).toMatchObject({ conclusion: "failure" });
+    expect(calls.closed).toEqual([[5, "naming"]]);
+  });
+
+  it("treats PersonNotFoundError as T0 and closes a lease-free PR instead of failing open to T1", async () => {
+    const err = new Error("person 42 not in snapshot");
+    err.name = "PersonNotFoundError";
+    const { deps, calls } = fake({
+      pr: { head_ref: "p/unknown-user-prop", title: "proposal: test", body: "- [x] No writes outside the `shrincsnet` organisation\n" },
+      gh: {
+        listCommits: async () => [{ sha: "c".repeat(40), message: "proposal: test\n\nAgent: x/y\nTask: none\nSigned-off-by: A <a@b.c>\n" }],
+        listFiles: async () => [{ path: "leads/LEAD-000999.md", status: "added", bytes: 100 }],
+      },
+      api: {
+        person: async () => { throw err; },
+      },
+    });
+    await handleHygiene(ev(), deps);
+    expect(calls.checks[0]).toMatchObject({ conclusion: "failure" });
+    expect(calls.closed).toEqual([[5, "tier-t0"]]);
+  });
+});

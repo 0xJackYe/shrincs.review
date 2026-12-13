@@ -17,6 +17,8 @@ export interface PrDetails {
   number: number;
   head_sha: string;
   head_ref: string;
+  /** `owner/repo` of the PR head branch (null if deleted fork); used to distinguish same-repo orchestrator PRs from forks. */
+  head_repo?: string | null;
   title: string;
   body: string | null;
   author_id: number;
@@ -194,11 +196,18 @@ export async function evaluatePr(deps: HygieneDeps, event: "pull_request" | "mer
   const [commits, files, rawApprovals] = await Promise.all([gh.listCommits(number), gh.listFiles(number), gh.listApprovals(number)]);
   const maintainer = await gh.isMaintainer(pr.author_id);
   let author: { tier: Tier; open_prs: number; open_prs_limit?: number };
+  let authorUnverified = false;
   try {
     author = await deps.api.person(pr.author_id);
-  } catch {
-    // Unknown tier when the API is down: treat as T1 so the PR is marked (lease-unverified) rather than closed.
-    author = { tier: "T1", open_prs: 0 };
+  } catch (e) {
+    if (e instanceof Error && e.name === "PersonNotFoundError") {
+      // Account absent from the API snapshot has not passed T1 sign-in: fail closed as T0.
+      author = { tier: "T0", open_prs: 0 };
+    } else {
+      // API or GitHub search unreachable: fail closed as unverified (mark, never silently grant open_prs=0).
+      author = { tier: "T1", open_prs: 0 };
+      authorUnverified = true;
+    }
   }
   const ids = rawApprovals.map((a) => a.user_id);
   let approvals: Approval[] = [];
@@ -218,12 +227,17 @@ export async function evaluatePr(deps: HygieneDeps, event: "pull_request" | "mer
   const lease = await verify(deps, pr, contents);
   const treeIssues = await deps.validateTree(pr, changed.map((f) => f.path), mergeGroupSha);
   const body = pr.body ?? "";
+  const contentRepo = deps.repoUrl.replace(/^https?:\/\/github\.com\//i, "").replace(/\/$/, "");
+  const trustedOrchestrator =
+    pr.head_ref.startsWith("orchestrator/") &&
+    pr.head_repo?.toLowerCase() === contentRepo.toLowerCase() &&
+    (pr.author_login === "shrincs-review-orchestrator[bot]" || maintainer);
   const decision = evaluateGate({
     event,
     pr: { number, head_sha: pr.head_sha, branch: pr.head_ref, title: pr.title, body, author_id: pr.author_id, author_login: pr.author_login },
     commits, files, filesIncomplete: pr.changed_files === undefined || files.length < pr.changed_files,
-    contents, form: parsePrForm(body), author: { ...author, maintainer }, lease, approvals, treeIssues,
-    orchestrator: pr.head_ref.startsWith("orchestrator/"),
+    contents, form: parsePrForm(body), author: { ...author, maintainer, unverified: authorUnverified }, lease, approvals, treeIssues,
+    orchestrator: trustedOrchestrator,
   }, deps.policy);
   return { pr, decision };
 }

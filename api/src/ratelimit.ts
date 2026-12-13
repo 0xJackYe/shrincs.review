@@ -10,6 +10,8 @@ interface Bucket {
 
 /** Sweep idle buckets every this many writes, so the map tracks recent traffic instead of growing to a threshold. */
 const SWEEP_EVERY = 1_000;
+/** Hard upper bound on resident buckets to prevent memory exhaustion under distributed/IPv6 floods. */
+const MAX_BUCKETS = 50_000;
 
 export class RateLimiter {
   private buckets = new Map<string, Bucket>();
@@ -36,8 +38,17 @@ export class RateLimiter {
   }
 
   private put(key: string, b: Bucket, nowMs: number): void {
+    if (this.buckets.has(key)) this.buckets.delete(key); // refresh LRU recency
     this.buckets.set(key, b);
     if (++this.writes % SWEEP_EVERY === 0) this.gc(nowMs);
+    if (this.buckets.size > MAX_BUCKETS) {
+      this.gc(nowMs);
+      while (this.buckets.size > MAX_BUCKETS) {
+        const oldest = this.buckets.keys().next().value;
+        if (oldest === undefined) break;
+        this.buckets.delete(oldest);
+      }
+    }
   }
 
   private gc(nowMs: number): void {
