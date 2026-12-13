@@ -5,14 +5,14 @@ import { join } from "node:path";
 import { MAX_SUBAGENTS, envelope, newBoundary, type AgentDeclaration, type Envelope, type SubagentDeclaration } from "@shrincs/checker";
 import { appendAudit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
-import { clusters, isPaused, mode } from "./controls.ts";
+import { clusters, isPaused, mode, pausedScopes } from "./controls.ts";
 import { all, get, run, tx } from "./db.ts";
 import { isSourcing, replenish, sourcingProgress, sourcingRefusal } from "./replenish.ts";
 import { lintText } from "./lint.ts";
 import {
   effectiveTier, isBadge, isConflicted, limits, personRow, probation, requirePerson, syncException, throughput, type Capability, type PersonRow,
 } from "./people.ts";
-import { UNBOUNDED, UNSOLICITED, answerOf, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, slotCounts, taskDisplayTitle, taskRow, type TaskRow } from "./tasks.ts";
+import { UNBOUNDED, UNSOLICITED, allSlotCounts, answerOf, answeredOrPendingTaskIds, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, taskDisplayTitle, taskRow, type SlotCounts, type TaskRow } from "./tasks.ts";
 import { ApiError, DAY, HOUR, MIN, SEV_RANK, TIER_RANK, addMs, canonical, iso, isStringArray, parseJson, sha256 } from "./util.ts";
 
 export interface LeaseRow {
@@ -247,7 +247,14 @@ export function toolKey(name: string): string {
   return s.replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-export function eligibleFor(ctx: Ctx, p: PersonRow, t: TaskRow, cap: Capability, opts: { probation: boolean; conflicted: boolean }): Eligibility {
+export interface EligibilityPreload {
+  holderActiveOrFulfilled: Set<string>;
+  holderAny: Set<string>;
+  badgeHeld: boolean;
+  clusterList: number[][];
+}
+
+export function eligibleFor(ctx: Ctx, p: PersonRow, t: TaskRow, cap: Capability, opts: { probation: boolean; conflicted: boolean; preload?: EligibilityPreload }): Eligibility {
   const tier = effectiveTier(ctx, p);
   // Launch switch (ADR 0032): every kind and slot is open to T1+; the task keeps its min_tier for later.
   const need = ctx.policy.tiers.launch_open_tiers === true ? Math.min(1, TIER_RANK[t.min_tier] ?? 1) : (TIER_RANK[t.min_tier] ?? 1);
@@ -266,9 +273,12 @@ export function eligibleFor(ctx: Ctx, p: PersonRow, t: TaskRow, cap: Capability,
   // Question sourcing (ADR 0040): one person holds few sourcing leases at once and per day (`dispatch.replenish`).
   const sourcing = sourcingRefusal(ctx, p.id, t);
   if (sourcing) return { ok: false, reason: sourcing };
-  const prior = get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM leases WHERE task = ? AND holder = ? AND (state IN ('active','fulfilled') OR ? = 1)", t.id, p.id, isReviewKind(ctx, t.kind) ? 1 : 0)?.n ?? 0;
-  if (prior > 0) return { ok: false, reason: "independence:already-holds-slot" };
-  if (isReviewKind(ctx, t.kind)) {
+  const review = isReviewKind(ctx, t.kind);
+  const prior = opts.preload
+    ? (review ? opts.preload.holderAny.has(t.id) : opts.preload.holderActiveOrFulfilled.has(t.id))
+    : (get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM leases WHERE task = ? AND holder = ? AND (state IN ('active','fulfilled') OR ? = 1)", t.id, p.id, review ? 1 : 0)?.n ?? 0) > 0;
+  if (prior) return { ok: false, reason: "independence:already-holds-slot" };
+  if (review) {
     const authors = parseJson<number[]>(t.subject_authors, []);
     if (authors.includes(p.id)) return { ok: false, reason: "independence:own-work" };
     // A second look needs new reviewers (ADR 0025): nobody who already reviewed this finding, in any round.
@@ -287,10 +297,10 @@ export function eligibleFor(ctx: Ctx, p: PersonRow, t: TaskRow, cap: Capability,
         if (n >= cap30) return { ok: false, reason: "independence:reviewed-author-cap-30d" };
       }
     }
-    for (const members of clusters(ctx)) {
+    for (const members of opts.preload?.clusterList ?? clusters(ctx)) {
       if (members.includes(p.id) && authors.some((a) => members.includes(a))) return { ok: false, reason: "independence:flagged-cluster" };
     }
-    if (t.badge_slots > 0 && !isBadge(ctx, p.id)) {
+    if (t.badge_slots > 0 && !(opts.preload ? opts.preload.badgeHeld : isBadge(ctx, p.id))) {
       const freeNonBadge = freeSlots(ctx, t).filter((s) => s > t.badge_slots).length;
       if (freeNonBadge === 0) return { ok: false, reason: "badge-slot-reserved" };
     }
@@ -455,18 +465,36 @@ function declinedTasks(ctx: Ctx, person: number): Set<string> {
   return new Set(all<{ task: string }>(ctx.db, `SELECT DISTINCT task FROM leases WHERE holder = ? AND state = 'released' AND release_reason IN (${reasons.map(() => "?").join(",")})`, person, ...reasons).map((r) => r.task));
 }
 
+function preloadEligibility(ctx: Ctx, personId: number): EligibilityPreload {
+  const holderActiveOrFulfilled = new Set<string>();
+  const holderAny = new Set<string>();
+  for (const r of all<{ task: string; state: string }>(ctx.db, "SELECT task, state FROM leases WHERE holder = ?", personId)) {
+    holderAny.add(r.task);
+    if (r.state === "active" || r.state === "fulfilled") holderActiveOrFulfilled.add(r.task);
+  }
+  return { holderActiveOrFulfilled, holderAny, badgeHeld: isBadge(ctx, personId), clusterList: clusters(ctx) };
+}
+
 /** Open, unpaused tasks the dispatcher can hand out now (the standing unsolicited-finding task is claimed by name). */
 function dispatchableTasks(ctx: Ctx): TaskRow[] {
+  const ps = pausedScopes(ctx);
+  if (ps.global) return [];
   return all<TaskRow>(ctx.db, "SELECT * FROM tasks WHERE base_state = 'open' AND available_at <= ? AND id != ?", iso(ctx.now()), UNSOLICITED)
-    .filter((t) => !isPaused(ctx, t.kind, t.id));
+    .filter((t) => !ps.kinds.has(t.kind) && !ps.tasks.has(t.id));
 }
+
+const ZERO_COUNTS: SlotCounts = { active: 0, fulfilled: 0 };
 
 /** Free slots on the review tasks `p` is eligible for: the same set next-task ranks (`rankCandidates`). */
 function openReviewSlotsFor(ctx: Ctx, p: PersonRow, cap: Capability, prob: boolean): number {
+  const countsMap = allSlotCounts(ctx);
+  const preload = preloadEligibility(ctx, p.id);
   let n = 0;
   for (const t of dispatchableTasks(ctx)) {
-    if (!isReviewKind(ctx, t.kind) || liveState(ctx, t, slotCounts(ctx, t.id)) !== "open") continue;
-    if (eligibleFor(ctx, p, t, cap, { probation: prob, conflicted: false }).ok) n += freeSlots(ctx, t).length;
+    if (!isReviewKind(ctx, t.kind)) continue;
+    const counts = countsMap.get(t.id) ?? ZERO_COUNTS;
+    if (t.slots !== UNBOUNDED && counts.active + counts.fulfilled >= t.slots) continue;
+    if (eligibleFor(ctx, p, t, cap, { probation: prob, conflicted: false, preload }).ok) n += freeSlots(ctx, t).length;
   }
   return n;
 }
@@ -481,6 +509,7 @@ interface Candidate {
    *  non-review tasks prefer fewer fulfilled slots so untouched questions are offered first. */
   done: number;
   review: boolean;
+  directed: boolean;
 }
 
 /** Eligible open tasks for `p`, best first (REQ-591 order), plus exclusion counts. Takes no lease. */
@@ -491,6 +520,18 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[])
   const newcomerTrack = String(ctx.policy.dispatch.newcomer_first_track ?? "general");
   const reasons = new Map<string, number>();
   const declined = declinedTasks(ctx, p.id);
+  const countsMap = allSlotCounts(ctx);
+  const preload = preloadEligibility(ctx, p.id);
+  const { answered, pending } = answeredOrPendingTaskIds(ctx);
+  const launchOpen = ctx.policy.tiers.launch_open_tiers === true;
+  const directedMin = typeof ctx.policy.dispatch.directed_priority_min === "number" ? ctx.policy.dispatch.directed_priority_min : null;
+  const directedKinds = Array.isArray(ctx.policy.dispatch.directed_kinds) ? ctx.policy.dispatch.directed_kinds : null;
+  const agentsByTask = new Map<string, AgentDeclaration[]>();
+  for (const r of all<{ task: string; agent: string }>(ctx.db, "SELECT task, agent FROM leases WHERE state IN ('active','fulfilled')")) {
+    let arr = agentsByTask.get(r.task);
+    if (!arr) { arr = []; agentsByTask.set(r.task, arr); }
+    arr.push(parseJson<AgentDeclaration>(r.agent, { model: "" } as AgentDeclaration));
+  }
   let eligible: Candidate[] = [];
   for (const t of dispatchableTasks(ctx)) {
     const review = isReviewKind(ctx, t.kind);
@@ -499,25 +540,26 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[])
       reasons.set("released-before", (reasons.get("released-before") ?? 0) + 1);
       continue;
     }
-    const counts = slotCounts(ctx, t.id);
-    if (liveState(ctx, t, counts) !== "open") continue;
-    const e = eligibleFor(ctx, p, t, cap, { probation: prob, conflicted: false });
+    const counts = countsMap.get(t.id) ?? ZERO_COUNTS;
+    if (t.slots !== UNBOUNDED && counts.active + counts.fulfilled >= t.slots) continue;
+    const e = eligibleFor(ctx, p, t, cap, { probation: prob, conflicted: false, preload });
     if (!e.ok) {
       reasons.set(e.reason as string, (reasons.get(e.reason as string) ?? 0) + 1);
       continue;
     }
     const highReview = review && t.kind === "finding-review" && (SEV_RANK[t.subject_severity ?? ""] ?? 0) >= 3;
+    const directed = launchOpen && directedMin !== null && t.priority >= directedMin && (!directedKinds || directedKinds.includes(t.kind)) && !answered.has(t.id) && !pending.has(t.id);
     // Classes: 0 high/critical finding review, 1 directed question, 2 other review, 3 newcomer track, 4 the rest.
-    const cls = highReview ? 0 : isDirected(ctx, t) ? 1 : review ? 2 : newcomer && t.skill_track === newcomerTrack ? 3 : 4;
-    const onTask = all<{ agent: string }>(ctx.db, "SELECT agent FROM leases WHERE task = ? AND state IN ('active','fulfilled')", t.id).map((r) => parseJson<AgentDeclaration>(r.agent, { model: "" } as AgentDeclaration));
+    const cls = highReview ? 0 : directed ? 1 : review ? 2 : newcomer && t.skill_track === newcomerTrack ? 3 : 4;
+    const onTask = agentsByTask.get(t.id) ?? [];
     const load = review ? counts.active : counts.active + counts.fulfilled;
-    eligible.push({ t, cls, ratio: t.slots ? load / t.slots : 0, priority: t.priority, sameFamily: familyClash(fams, onTask), done: t.slots ? counts.fulfilled / t.slots : 0, review });
+    eligible.push({ t, cls, ratio: t.slots ? load / t.slots : 0, priority: t.priority, sameFamily: familyClash(fams, onTask), done: t.slots ? counts.fulfilled / t.slots : 0, review, directed });
   }
   // Review debt (REQ-546): finding-producing kinds blocked until debt is paid, unless waived. The eligible review
   // candidates are exactly the set `openReviewSlotsFor` counts for a claim. Directed questions are never withheld.
-  if (reviewDebtWithholds(ctx, p, () => eligible.filter((c) => isReviewKind(ctx, c.t.kind)).reduce((s, c) => s + freeSlots(ctx, c.t).length, 0))) {
+  if (reviewDebtWithholds(ctx, p, () => eligible.filter((c) => c.review).reduce((s, c) => s + freeSlots(ctx, c.t).length, 0))) {
     const before = eligible.length;
-    eligible = eligible.filter((c) => !isFindingKind(ctx, c.t.kind) || isDirected(ctx, c.t));
+    eligible = eligible.filter((c) => !isFindingKind(ctx, c.t.kind) || c.directed);
     if (before !== eligible.length) reasons.set("review-debt", before - eligible.length);
   }
   eligible.sort((a, b) =>

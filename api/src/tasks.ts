@@ -59,6 +59,16 @@ export function slotCounts(ctx: Ctx, taskId: string): SlotCounts {
   return { active: r?.a ?? 0, fulfilled: r?.f ?? 0 };
 }
 
+/** Bulk `slotCounts` for every task with an active or fulfilled lease (1 query instead of N). */
+export function allSlotCounts(ctx: Ctx): Map<string, SlotCounts> {
+  const map = new Map<string, SlotCounts>();
+  for (const r of all<{ task: string; a: number; f: number }>(ctx.db,
+    "SELECT task, SUM(CASE WHEN state = 'active' THEN 1 ELSE 0 END) AS a, SUM(CASE WHEN state = 'fulfilled' THEN 1 ELSE 0 END) AS f FROM leases WHERE state IN ('active','fulfilled') GROUP BY task")) {
+    map.set(r.task, { active: r.a ?? 0, fulfilled: r.f ?? 0 });
+  }
+  return map;
+}
+
 /** Shared by the board and single-task queries; `l` is the lease being counted. */
 export const MERGED_LEASE_SQL = `l.state = 'fulfilled'
   AND EXISTS (SELECT 1 FROM submissions s JOIN prs p ON p.pr = s.pr WHERE s.lease = l.id AND s.closing = 1 AND p.state = 'merged')
@@ -72,6 +82,16 @@ export const MERGED_LEASE_SQL = `l.state = 'fulfilled'
 export function mergedSlots(ctx: Ctx, taskId: string): number {
   return get<{ n: number }>(ctx.db,
     `SELECT COUNT(*) AS n FROM leases l WHERE l.task = ? AND ${MERGED_LEASE_SQL}`, taskId)?.n ?? 0;
+}
+
+/** Bulk `mergedSlots` for every task with at least one merged fulfilled lease (1 query instead of N). */
+export function allMergedSlots(ctx: Ctx): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const r of all<{ task: string; n: number }>(ctx.db,
+    `SELECT l.task, COUNT(*) AS n FROM leases l WHERE ${MERGED_LEASE_SQL} GROUP BY l.task`)) {
+    map.set(r.task, r.n);
+  }
+  return map;
 }
 
 /**
@@ -679,6 +699,36 @@ export function hasPendingAnswer(ctx: Ctx, t: Pick<TaskRow, "id" | "kind">): boo
   );
 }
 
+/**
+ * Bulk lookup equivalent to `answerOf(ctx, t) !== null` and `hasPendingAnswer(ctx, t)` across all answerable tasks
+ * (2 queries + in-memory repo index instead of 3*N queries in hot dispatch and import loops).
+ */
+export function answeredOrPendingTaskIds(ctx: Ctx): { answered: Set<string>; pending: Set<string> } {
+  const answered = new Set<string>();
+  const pending = new Set<string>();
+  const idx = ctx.repo ? answerIndex(ctx.repo) : null;
+  if (idx) {
+    for (const tid of idx.byTask.keys()) answered.add(tid);
+    if (idx.byLease.size > 0) {
+      for (const r of all<{ id: string; task: string }>(ctx.db, "SELECT id, task FROM leases")) {
+        if (idx.byLease.has(r.id)) answered.add(r.task);
+      }
+    }
+  }
+  for (const r of all<{ task: string; pstate: string; closing: number; finding_id: string | null }>(
+    ctx.db,
+    `SELECT l.task, COALESCE(p.state, 'open') AS pstate, s.closing, s.finding_id
+     FROM submissions s
+     JOIN leases l ON l.id = s.lease
+     LEFT JOIN prs p ON p.pr = s.pr
+     WHERE COALESCE(p.state, 'open') IN ('open', 'merged')`,
+  )) {
+    if (r.pstate === "merged" && r.closing === 1) answered.add(r.task);
+    else if (r.pstate === "open" && (r.closing === 1 || r.finding_id !== null)) pending.add(r.task);
+  }
+  return { answered, pending };
+}
+
 /** Whether the task's last recorded state change is its retirement as answered (so a revert of the answer reopens it). */
 export function retiredAsAnswered(ctx: Ctx, taskId: string): boolean {
   return get<{ reason: string | null }>(ctx.db, "SELECT reason FROM audit WHERE object = ? AND op = 'task.state' ORDER BY seq DESC LIMIT 1", taskId)?.reason === ANSWERED_RETIRED;
@@ -749,10 +799,18 @@ export function settleAnswered(ctx: Ctx, taskId: string, requestId: string, acto
  * `task.unanswered`; the latest `task.answered` bounds the answer time), then retire or reopen it.
  */
 function settleAnsweredTasks(ctx: Ctx, requestId: string, actor: string): void {
+  const { answered } = answeredOrPendingTaskIds(ctx);
+  const lastOp = new Map<string, string>();
+  for (const r of all<{ object: string; op: string }>(ctx.db,
+    "SELECT object, op FROM audit WHERE op IN ('task.answered', 'task.unanswered') ORDER BY seq")) {
+    lastOp.set(r.object, r.op);
+  }
   const kinds = ANSWERABLE_KINDS.map(() => "?").join(",");
   for (const t of all<TaskRow>(ctx.db, `SELECT * FROM tasks WHERE kind IN (${kinds}) AND base_state IN ('open', 'done') ORDER BY id`, ...ANSWERABLE_KINDS)) {
-    const ans = answerOf(ctx, t);
-    const last = get<{ op: string }>(ctx.db, "SELECT op FROM audit WHERE object = ? AND op IN ('task.answered', 'task.unanswered') ORDER BY seq DESC LIMIT 1", t.id)?.op;
+    const last = lastOp.get(t.id);
+    const hasAns = answered.has(t.id);
+    if (!hasAns && last !== "task.answered" && t.base_state === "open") continue;
+    const ans = hasAns ? answerOf(ctx, t) : null;
     if (ans && last !== "task.answered") {
       appendAudit(ctx.db, { at: iso(ctx.now()), actor, op: "task.answered", object: t.id, new_state: "answered", request_id: requestId, data: { answers: ans.records, leases: ans.leases } });
     } else if (!ans && last === "task.answered") {
@@ -812,9 +870,13 @@ export function taskDisplayTitle(t: TaskRow): string {
   return t.title;
 }
 
-export function taskPublic(ctx: Ctx, t: TaskRow) {
-  const counts = slotCounts(ctx, t.id);
-  const holders = all<{ holder: number; id: string; login: string | null }>(ctx.db,
+export function taskPublic(
+  ctx: Ctx,
+  t: TaskRow,
+  pre?: { counts: SlotCounts; holders: { holder: number; id: string; login: string | null }[] },
+) {
+  const counts = pre?.counts ?? slotCounts(ctx, t.id);
+  const holders = pre?.holders ?? all<{ holder: number; id: string; login: string | null }>(ctx.db,
     "SELECT l.holder, l.id, p.login FROM leases l LEFT JOIN people p ON p.id = l.holder WHERE l.task = ? AND l.state = 'active' ORDER BY l.slot", t.id);
   return {
     id: t.id,
@@ -838,4 +900,23 @@ export function taskPublic(ctx: Ctx, t: TaskRow) {
     available_at: t.available_at,
     path: t.path,
   };
+}
+
+/** Bulk `taskPublic` across all tasks (3 aggregate queries instead of 3*N). */
+export function allTasksPublic(ctx: Ctx) {
+  const countsMap = allSlotCounts(ctx);
+  const mergedMap = allMergedSlots(ctx);
+  const holdersMap = new Map<string, { holder: number; id: string; login: string | null }[]>();
+  for (const h of all<{ task: string; holder: number; id: string; login: string | null }>(ctx.db,
+    "SELECT l.task, l.holder, l.id, p.login FROM leases l LEFT JOIN people p ON p.id = l.holder WHERE l.state = 'active' ORDER BY l.task, l.slot")) {
+    let arr = holdersMap.get(h.task);
+    if (!arr) { arr = []; holdersMap.set(h.task, arr); }
+    arr.push(h);
+  }
+  const zero: SlotCounts = { active: 0, fulfilled: 0, merged: 0 };
+  return all<TaskRow>(ctx.db, "SELECT * FROM tasks ORDER BY id").map((t) => {
+    const base = countsMap.get(t.id);
+    const counts: SlotCounts = base ? { ...base, merged: mergedMap.get(t.id) ?? 0 } : zero;
+    return taskPublic(ctx, t, { counts, holders: holdersMap.get(t.id) ?? [] });
+  });
 }

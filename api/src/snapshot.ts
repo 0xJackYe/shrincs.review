@@ -7,9 +7,9 @@ import { allAudit, auditTail, suppressed, verifyChain, type AuditEntry } from ".
 import type { Ctx } from "./context.ts";
 import { mode, pauses } from "./controls.ts";
 import { all, run, tx } from "./db.ts";
-import { leasePublic, type LeaseRow } from "./leases.ts";
+import type { LeaseRow } from "./leases.ts";
 import { publicPerson, type PersonRow } from "./people.ts";
-import { ANSWERED_RETIRED, ANSWER_REVERTED, bumpCounter, closedEscalations, importRepo, taskPublic, type TaskRow } from "./tasks.ts";
+import { ANSWERED_RETIRED, ANSWER_REVERTED, allTasksPublic, bumpCounter, closedEscalations, importRepo } from "./tasks.ts";
 import { FOCUS_SUFFIX, QUESTION_OP, QUESTION_SUFFIX, restoreAskTask, restoreSecondLook, snapshotSection } from "./implementers.ts";
 import { questionViews } from "./questions.ts";
 import { SOURCING_CLOSE_REASONS, SOURCING_SUFFIX, restoreSourcingTask } from "./replenish.ts";
@@ -91,10 +91,38 @@ export function statusObject(ctx: Ctx): ApiSnapshot["status"] {
 }
 
 export function snapshotLeases(ctx: Ctx, where = "state = 'active'"): SnapshotLease[] {
-  return all<LeaseRow>(ctx.db, `SELECT * FROM leases WHERE ${where} ORDER BY id`).map((l) => {
-    const pub = leasePublic(ctx, l) as unknown as SnapshotLease;
-    pub.notes = all<{ type: string; at: string; content: string }>(ctx.db, "SELECT type, at, content FROM notes WHERE lease = ? ORDER BY seq", l.id);
-    return pub;
+  const rows = all<LeaseRow>(ctx.db, `SELECT * FROM leases WHERE ${where} ORDER BY id`);
+  if (rows.length === 0) return [];
+  const idsByLease = new Map<string, string[]>();
+  for (const r of all<{ lease: string; id: string }>(ctx.db, "SELECT lease, id FROM lease_ids WHERE lease IS NOT NULL ORDER BY lease, id")) {
+    let arr = idsByLease.get(r.lease);
+    if (!arr) { arr = []; idsByLease.set(r.lease, arr); }
+    arr.push(r.id);
+  }
+  const subsByLease = new Map<string, string[]>();
+  for (const r of all<{ lease: string; pr_url: string }>(ctx.db, "SELECT lease, pr_url FROM submissions ORDER BY lease, at")) {
+    let arr = subsByLease.get(r.lease);
+    if (!arr) { arr = []; subsByLease.set(r.lease, arr); }
+    arr.push(r.pr_url);
+  }
+  const loginByPerson = new Map<number, string>();
+  for (const r of all<{ id: number; login: string }>(ctx.db, "SELECT id, login FROM people")) loginByPerson.set(r.id, r.login);
+  const notesByLease = new Map<string, { type: string; at: string; content: string }[]>();
+  for (const r of all<{ lease: string; type: string; at: string; content: string }>(ctx.db, "SELECT lease, type, at, content FROM notes ORDER BY lease, seq")) {
+    let arr = notesByLease.get(r.lease);
+    if (!arr) { arr = []; notesByLease.set(r.lease, arr); }
+    arr.push({ type: r.type, at: r.at, content: r.content });
+  }
+  return rows.map((l) => {
+    const out: Record<string, unknown> = {
+      id: l.id, task: l.task, slot: l.slot, holder: l.holder, holder_login: loginByPerson.get(l.holder) ?? "", kind: l.kind,
+      agent_declared: parseJson(l.agent, {}), issued_at: l.issued_at, last_heartbeat_at: l.last_heartbeat_at,
+      expires_at: l.expires_at, hard_deadline: l.hard_deadline, extensions_used: l.extensions_used, points_locked: l.points_locked,
+      state: l.state, release_reason: l.release_reason, reserved_ids: idsByLease.get(l.id) ?? [], submissions: subsByLease.get(l.id) ?? [],
+      notes: notesByLease.get(l.id) ?? [],
+    };
+    if (l.public_reason) out.public_reason = l.public_reason;
+    return out as unknown as SnapshotLease;
   });
 }
 
@@ -118,10 +146,9 @@ export function buildSnapshot(ctx: Ctx, auditTailSize = 500): ApiSnapshot {
     schema: "shrincs-api-snapshot/1",
     generated_at: now,
     status: statusObject(ctx),
-    tasks: all<TaskRow>(ctx.db, "SELECT * FROM tasks ORDER BY id").map((t) => {
-      const p = taskPublic(ctx, t);
-      return { id: p.id, state: p.state as ApiSnapshot["tasks"][number]["state"], slots: p.slots, active: p.active, fulfilled: p.fulfilled, holders: p.holders, flagged: p.flagged };
-    }),
+    tasks: allTasksPublic(ctx).map((p) => ({
+      id: p.id, state: p.state as ApiSnapshot["tasks"][number]["state"], slots: p.slots, active: p.active, fulfilled: p.fulfilled, holders: p.holders, flagged: p.flagged,
+    })),
     leases: snapshotLeases(ctx, "state = 'active' OR ended_at >= '" + iso(new Date(ctx.now().getTime() - 7 * 86_400_000)) + "'"),
     audit: auditTail(ctx.db, auditTailSize),
     ledger: ledgerEntries(ctx),

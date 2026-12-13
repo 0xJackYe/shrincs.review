@@ -29,8 +29,7 @@ import { RateLimiter } from "./ratelimit.ts";
 import { askQuestion, howToAsk, questionViews } from "./questions.ts";
 import { sourcingDone } from "./replenish.ts";
 import { INTAKE_CSP, buildSnapshot, followUpItems, protocolInfo, renderIntake, snapshotLeases, statusObject } from "./snapshot.ts";
-import { importRepo, taskDisplayTitle, taskPublic, taskRow, type TaskRow } from "./tasks.ts";
-import { all } from "./db.ts";
+import { allTasksPublic, importRepo, taskDisplayTitle, taskPublic, taskRow } from "./tasks.ts";
 import { fileBug } from "./bugreport.ts";
 import { ApiError, MIN, hmacHex, iso, randomToken, sha256 } from "./util.ts";
 
@@ -266,7 +265,7 @@ export function createApp(deps: Deps): App {
   app.get("/api/v1/tasks", (c) => cached(c, () => {
     const kind = c.req.query("kind");
     const state = c.req.query("state");
-    let list = all<TaskRow>(ctx.db, "SELECT * FROM tasks ORDER BY id").map((t) => taskPublic(ctx, t));
+    let list = allTasksPublic(ctx);
     if (kind) list = list.filter((t) => t.kind === kind);
     if (state) list = list.filter((t) => t.state === state);
     return { status: 200, body: { generated_at: iso(ctx.now()), tasks: list } };

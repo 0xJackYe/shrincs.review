@@ -45,6 +45,20 @@ export function isPaused(ctx: Ctx, kind: string, taskId: string): boolean {
   return !!(getControl(ctx, "pause:global") || getControl(ctx, `pause:kind:${kind}`) || getControl(ctx, `pause:task:${taskId}`));
 }
 
+/** Bulk pause snapshot for hot loops (`dispatchableTasks`), equivalent to calling `isPaused` per task. */
+export function pausedScopes(ctx: Ctx): { global: boolean; kinds: Set<string>; tasks: Set<string> } {
+  const rows = all<{ scope: string }>(ctx.db, "SELECT scope FROM controls WHERE scope LIKE 'pause:%'");
+  let global = false;
+  const kinds = new Set<string>();
+  const tasks = new Set<string>();
+  for (const r of rows) {
+    if (r.scope === "pause:global") global = true;
+    else if (r.scope.startsWith("pause:kind:")) kinds.add(r.scope.slice("pause:kind:".length));
+    else if (r.scope.startsWith("pause:task:")) tasks.add(r.scope.slice("pause:task:".length));
+  }
+  return { global, kinds, tasks };
+}
+
 export function clusters(ctx: Ctx): number[][] {
   return all<{ value: string }>(ctx.db, "SELECT value FROM controls WHERE scope LIKE 'cluster:%'").map((r) => parseJson<{ members: number[] }>(r.value, { members: [] }).members);
 }
