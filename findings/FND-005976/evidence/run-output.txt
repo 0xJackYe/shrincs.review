@@ -1,0 +1,18 @@
+shrincsnet/rust-miniscript-dev at 5365f5e14b8cd98ed564e226441faf93ed03565c, `cargo test --offline --release` in a
+container with no network. Cargo.lock regenerated offline. Each change is one hunk of mutations.diff, applied alone.
+
+as pinned (144 tests):
+  unmodified                                                          passed=144 failed=0
+  mr.rs:717   multi_mr parser requires n >= 2 arguments -> n > 2      passed=144 failed=0
+  mux.rs:505  multi_mux parser requires n >= 2 arguments -> n > 2     passed=144 failed=0
+  mux.rs:342  MuxLeaf::sanity_check: pk_mux with one key == 1 -> != 1  passed=144 failed=0
+
+with tests/single_key_multi.rs added, that file alone (2 tests):
+  unmodified    passed=2 failed=0
+  mr.rs:717     failed: one_key_multi_mr_and_multi_mux_parse_and_round_trip (multi_mr(1,shrincs(..)) refused)
+  mux.rs:505    failed: one_key_multi_mr_and_multi_mux_parse_and_round_trip (multi_mux(1,shrincs(..)) refused)
+  mux.rs:342    failed: a_pk_mux_leaf_passes_its_sanity_check
+
+Found by a sweep of comparison operators and '+ 1'/'- 1' in src/descriptor/mr.rs, mux.rs and src/psbt/finalizer.rs.
+Other survivors there are equivalent, sit on the other side of boundaries reported in FND-004370, FND-004834 and
+FND-004844, or were not examined further; they are not claimed.

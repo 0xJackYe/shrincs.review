@@ -1,0 +1,26 @@
+# src/descriptor/mr.rs:717: ("multi_mr", n) if n >= 2 => {
+--- a/src/descriptor/mr.rs
++++ b/src/descriptor/mr.rs
+@@ -716,3 +716,3 @@
+             ("pk_mr", 1) => Ok(Self::single(MrKey::from_tree(&top.args[0])?)),
+-            ("multi_mr", n) if n >= 2 => {
++            ("multi_mr", n) if n > 2 => {
+                 let k = expression::terminal(&top.args[0], expression::parse_num)? as usize;
+
+# src/descriptor/mux.rs:342: None if self.keys.len() == 1 => Ok(()),
+--- a/src/descriptor/mux.rs
++++ b/src/descriptor/mux.rs
+@@ -341,3 +341,3 @@
+         match self.k {
+-            None if self.keys.len() == 1 => Ok(()),
++            None if self.keys.len() != 1 => Ok(()),
+             None => Err(Error::Unexpected("pk_mux takes exactly one key".to_string())),
+
+# src/descriptor/mux.rs:505: ("multi_mux", n) if n >= 2 => {
+--- a/src/descriptor/mux.rs
++++ b/src/descriptor/mux.rs
+@@ -504,3 +504,3 @@
+             ("pk_mux", 1) => Ok(Self::single(Self::key_from_tree(&top.args[0])?)),
+-            ("multi_mux", n) if n >= 2 => {
++            ("multi_mux", n) if n > 2 => {
+                 let k = expression::terminal(&top.args[0], expression::parse_num)? as usize;
