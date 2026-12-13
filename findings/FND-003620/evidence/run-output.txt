@@ -1,0 +1,8 @@
+SHRINCS-B stateless mlen=33 (sig 2568 bytes, KAT result Pass): |A| = 90
+  literal step 13: loop from 218 to 1584 would run 1367 times; first pad_val is pors_sig[1600:1616] -> 0 bytes; check fails, verifier returns false at iteration 1
+  if 13b passed every time (hypothetical), offset would advance 21872 bytes to 23472 instead of 1600, where layer 0 starts
+  intended check: 1 unused node slots, bytes 1568..1583 of pors_sig, all zero: True (last non-zero byte of pors_sig at 1567)
+SHRINCS-L stateless mlen=33 (sig 4104 bytes, KAT result Pass): |A| = 91
+  literal step 13: loop from 219 to 1584 would run 1366 times; first pad_val is pors_sig[1600:1616] -> 0 bytes; check fails, verifier returns false at iteration 1
+  if 13b passed every time (hypothetical), offset would advance 21856 bytes to 23456 instead of 1600, where layer 0 starts
+  intended check: 0 unused node slots, empty tail, all zero: True (last non-zero byte of pors_sig at 1583)
