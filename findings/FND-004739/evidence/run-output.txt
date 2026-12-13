@@ -1,0 +1,21 @@
+shrincsnet/bdk-dev at 88a2202a87c4cce92db474c5c0c4997ada2d4cab, root crate, `cargo test --offline --release`, container with
+no network. miniscript taken from a local copy of shrincsnet/rust-miniscript-dev at its R1 pin 5365f5e1 (the branch the
+manifest names); Cargo.lock regenerated offline. Each change is one hunk of mutations.diff, applied alone to
+src/shrincs/verify.rs.
+
+as pinned, every test of the crate (420 tests):
+  unmodified                                                   passed=420 failed=0
+  witness of fewer than 2 items allowed (line 139)             passed=420 failed=0
+  stack size `!=` relaxed to `<` (line 159)                    passed=420 failed=0
+  signature count `!=` relaxed to `<` (line 235)               passed=420 failed=0
+
+with tests/mux_verify_negative.rs added, that file alone (3 tests):
+  unmodified                                                   passed=3 failed=0
+  witness length weakened    failed: a_witness_of_one_item_is_rejected
+                             (panics at src/shrincs/verify.rs:150: index out of bounds: the len is 1 but the index is 18446744073709551615)
+  stack size weakened        failed: an_extra_stack_item_is_rejected       (verify returns Ok, signed = [true])
+  signature count weakened   failed: more_signatures_than_the_threshold_are_rejected   (verify returns Ok, signed = [true, true])
+
+Also run as pinned and left out of the claim: removing the leaf version check (line 147) passes all 420 tests, but no
+input in these tests could separate it without building an output whose tree commits the same script under another
+leaf version.
