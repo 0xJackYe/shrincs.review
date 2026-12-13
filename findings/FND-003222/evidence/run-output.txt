@@ -1,0 +1,9 @@
+parameters: t=9245141 b=24 k=6 c=10 min_blk=2 -> spec returns only at blk 1; code xof_block_idx=2
+P(6th index after the first 20 candidates): distinct-index recurrence 0.006263415; binomial approximation 0.006263391
+KAT SHRINCS-B stateless mlen=33: k-th index in blk 1: spec return, code return at blk 2, |A| = 90
+KAT SHRINCS-L stateless mlen=33: k-th index in blk 0: spec return, code return at blk 2, |A| = 91
+Monte Carlo, 1000000 random digests: k-th index after blk 1 in 6283 (0.006283); the spec aborts on these, the code returns
+  |A| for on-time digests: n=993717 mean=118.78 min=92 share<=105=0.0013 share<=110=0.0158
+  |A| for late digests: n=6283 mean=118.82 min=101 share<=105=0.0011 share<=110=0.0156
+example digest 977c090af4e146f6d03110ab86efde139eeabac37a0dde8ef2d3b1925e1302ca (PK.seed 000102030405060708090a0b0c0d0e0f): k-th index in blk 2; indices [451053, 465201, 4040215, 5212062, 6899455, 7273647]; |A| = 119; spec abort, code return at blk 2
+spec-literal signer: sampler calls before the first abort ~ 160; P(grinding success before the first abort) = 6.28e-05 (appendix's 2526130 expected iterations)
