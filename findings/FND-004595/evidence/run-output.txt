@@ -1,0 +1,20 @@
+shrincsnet/bdk-dev at 88a2202a87c4cce92db474c5c0c4997ada2d4cab, crates/p521 (bdk_p521), `cargo test --offline --release`,
+container with no network. The change is mutation.diff (the point-at-infinity check in verify removed), applied alone.
+
+as pinned (4 tests, including node_vectors over the 64 vectors of tests/vectors.json):
+  unmodified                                       passed=4 failed=0
+  point-at-infinity check removed                  passed=4 failed=0
+
+with tests/infinity.rs added (5 tests):
+  unmodified                                       passed=5 failed=0
+  point-at-infinity check removed                  failed: a_signature_whose_nonce_point_is_infinity_is_rejected
+                                                   (verify returned true for the empty message: the assertion at line 22)
+
+For comparison, changes node_vectors does catch: exact signature length relaxed to `<` (it panics), odd-Y check removed.
+
+Why vector 63 ("s*G - e*P is the point at infinity") does not catch the change: its r is not zero
+(01baa9d391b6515aa6c4fe6d...). With the check removed, the point at infinity converts to an affine point whose X bytes are
+all zero and whose Y is even, so the final comparison with a non-zero r still fails. With r = 0 it succeeds.
+
+independent-check.txt: output of infinity_check.py, a plain-integer verifier of the P-521 Schnorr rule in
+doc/p2mr-pqc.md, on the three cases of infinity.rs.
