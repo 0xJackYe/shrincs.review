@@ -1,0 +1,29 @@
+A. mr() descriptors: value returned by the Mr arm against the documented quantity
+  pk_mr(shrincs), single leaf, depth 0           items=3    max_weight_to_satisfy=5835    returned=5839    documented=5840    returned-documented=-1
+  pk_mr(shrincs), depth 1                        items=3    max_weight_to_satisfy=5867    returned=5871    documented=5872    returned-documented=-1
+  pk_mr(p521), depth 1                           items=3    max_weight_to_satisfy=237     returned=241     documented=242     returned-documented=-1
+  pk_mr(hybrid), depth 2  [crate test L1330]     items=3    max_weight_to_satisfy=6098    returned=6102    documented=6103    returned-documented=-1
+  pk_mr(hybrid_secp), depth 1 [crate test L1670] items=3    max_weight_to_satisfy=6162    returned=6166    documented=6167    returned-documented=-1
+  multi_mr(2, 3 x p521_secp), depth 3            items=5    max_weight_to_satisfy=803     returned=807     documented=808     returned-documented=-1
+  multi_mr(1, 250 x p521), depth 0               items=252  max_weight_to_satisfy=17390   returned=17394   documented=17395   returned-documented=-1
+  multi_mr(1, 251 x p521), depth 0               items=253  max_weight_to_satisfy=17461   returned=17465   documented=17466   returned-documented=-1
+  multi_mr(1, 252 x p521), depth 0               items=254  max_weight_to_satisfy=17530   returned=17534   documented=17535   returned-documented=-1
+  multi_mr(1, 999 x p521), depth 128             items=1001 max_weight_to_satisfy=73173   returned=73177   documented=73178   returned-documented=-1
+  cross-check: the model reproduces the crate's expected 6098 and 6162 for max_weight_to_satisfy
+  set of differences over all mr() rows: [-1]
+
+B. The other arms of the same function whose scriptSig is empty: returned against documented
+  wpkh: returned=112 documented=112 returned-documented=+0
+  wsh, 1 stack items: returned-documented=+0
+  wsh, 251 stack items: returned-documented=+0
+  wsh, 252 stack items: returned-documented=+0
+  tr key path: returned=71 documented=71 returned-documented=+0
+  tr script path, miniscript leaf, 1 stack item: returned-documented=+0 (returned - max_weight_to_satisfy = 5)
+  tr script path, miniscript leaf, 250 stack items: returned-documented=+2 (returned - max_weight_to_satisfy = 7)
+  tr script path, miniscript leaf, 251 stack items: returned-documented=+0 (returned - max_weight_to_satisfy = 5)
+  tr script path, multi_mux leaf, 1 key: returned-documented=+0 (returned - max_weight_to_satisfy = 5)
+  tr script path, multi_mux leaf, 251 keys: returned-documented=+0 (returned - max_weight_to_satisfy = 7)
+  set of differences over the other arms: [0, 2]
+
+RESULT: for every mr() row the returned value is 1 weight unit below the documented
+quantity; no other modelled arm returns less than the documented quantity.
