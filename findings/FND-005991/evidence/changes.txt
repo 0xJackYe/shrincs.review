@@ -1,0 +1,7 @@
+The two changes tested, described in words (shrincsnet/bdk-dev has no licence asserted, so its code is not quoted).
+Both are to shrincsnet/bdk-dev at 88a2202a87c4cce92db474c5c0c4997ada2d4cab and were applied one at a time.
+
+1. src/shrincs/sighash.rs line 99, in psbt_prevouts: the filter that keeps a non_witness_utxo only if its txid equals
+   the txid of the outpoint the input spends is inverted (equality replaced by inequality).
+2. src/shrincs/signer.rs line 246, in sign_message: the refusal of a tree whose leaf count is above max_leaves is
+   changed to refuse a leaf count equal to max_leaves as well (greater-than replaced by greater-or-equal).

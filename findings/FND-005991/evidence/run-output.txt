@@ -1,0 +1,18 @@
+shrincsnet/bdk-dev at 88a2202a87c4cce92db474c5c0c4997ada2d4cab, `cargo test --offline --release`, container with no
+network; miniscript taken from a local copy of shrincsnet/rust-miniscript-dev at its R1 pin, Cargo.lock regenerated
+offline. Changes as described in changes.txt, one at a time.
+
+as pinned (420 tests):
+  unmodified                                       passed=420 failed=0
+  change 1 (non_witness_utxo txid filter inverted)  passed=420 failed=0
+  change 2 (max_leaves boundary)                    passed=420 failed=0
+
+with tests/signer_inputs.rs added, that file alone (3 tests):
+  unmodified    passed=3 failed=0
+  change 1      failed: an_input_with_only_non_witness_utxo_is_signed (signing returns an error)
+                failed: a_non_witness_utxo_of_another_transaction_is_refused (the wrong transaction is used and signing succeeds)
+  change 2      failed: a_tree_with_exactly_max_leaves_leaves_signs_statefully
+
+Found by a sweep of comparison operators and '+ 1'/'- 1' in src/p2mr/ and src/shrincs/. Other survivors there are
+equivalent (the other half of a condition catches the case, or no valid input reaches the boundary) and are not
+claimed.
