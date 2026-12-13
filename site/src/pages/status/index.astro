@@ -108,6 +108,7 @@ const statusUrlParts = `${config.apiBase}/status`.split(/(?<=:\/\/)|(?<=[^:/]\/)
   <div class="section pi-cols">
   <section aria-labelledby="lim-h">
     <h2 id="lim-h">Limits</h2>
+    <p>How often each model stops on each kind of task, and the tasks on hold because of it: <a href="/guardrails/">guardrails</a>.</p>
     {limits.tiers === null && limits.groups.length === 0 && <p class="empty">No limits reported in this snapshot.</p>}
     {limits.tiers && (
       <>

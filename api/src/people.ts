@@ -4,7 +4,7 @@ import { appendAudit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
 import { all, get, run, tx } from "./db.ts";
 import type { Viewer } from "./github.ts";
-import { ApiError, DAY, TIER_RANK, iso, parseJson, utcDay } from "./util.ts";
+import { ApiError, DAY, GUARDRAIL_REASON, TIER_RANK, iso, parseJson, utcDay } from "./util.ts";
 import { getControl } from "./controls.ts";
 import { throughputOf, type PersonThroughput } from "./throughput.ts";
 
@@ -336,9 +336,10 @@ export function limits(ctx: Ctx, p: PersonRow): Limits {
   const since = iso(new Date(ctx.now().getTime() - h.slot_penalty_days * DAY));
   const expiries = get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'expired' AND ended_at >= ?", p.id, since)?.n ?? 0;
   // Releases the sweep made (`system_release_reasons`: no-progress) are not the holder's choice and do not count (issue 356).
+  // Nor does a guardrail release (ADR 0043): the holder's model refused the work.
   const system = ctx.policy.leases.system_release_reasons ?? [];
   const notSystem = system.length ? ` AND release_reason NOT IN (${system.map(() => "?").join(",")})` : "";
-  const releases = get<{ n: number }>(ctx.db, `SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'released' AND release_reason != 'submitted'${notSystem} AND ended_at >= ?`, p.id, ...system, since)?.n ?? 0;
+  const releases = get<{ n: number }>(ctx.db, `SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'released' AND release_reason NOT IN ('submitted', '${GUARDRAIL_REASON}')${notSystem} AND ended_at >= ?`, p.id, ...system, since)?.n ?? 0;
   const penalty = expiries > h.expiries_per_7d || releases > h.non_submitted_releases_per_7d;
   if (penalty && leases > 0) leases = Math.max(h.min_slots, leases - 1);
   return { leases, open_prs: th.limits.open_prs ?? base.open_prs, submissions_per_day: th.limits.submissions_per_day, lease_penalty: penalty, throughput: th };

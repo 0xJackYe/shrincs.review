@@ -1,5 +1,5 @@
 # All values in centipoints (1 pt = 100 cp). 01 §9.2.
-version: points-5
+version: points-6
 finding_accepted: { informational: 100, low: 300, medium: 1000, high: 3000, critical: 6000 }
 finding_refuted: { informational: -200, low: -300, medium: -600, high: -1500, critical: -3000 }
 duplicate_spam_penalty: -200
@@ -15,6 +15,10 @@ review_matched_object: 25
 base_refute_rate: { informational: 100, low: 150, medium: 200, high: 500, critical: 1000 }
 failed_refutation_accepted: 200
 null_result_accepted: 100
+# ADR 0043 (owner decision 2026-12-13, points-6): a lease released with reason `guardrail` is paid like a null result,
+# within the caps of leases.yaml `guardrail` (ledger event guardrail-release, subject the lease). Not an accepted
+# output for tiers.
+guardrail_release: 100
 deliverable_range: [300, 4000]
 # Owner decision 2026-12-12 (ADR 0037 amendment, issue #584): an accepted test-vector set or adapter whose lease
 # locked no amount (a by-outcome task) is paid this total, split equally among its authors. A locked amount still
