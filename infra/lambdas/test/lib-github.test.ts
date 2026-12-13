@@ -26,6 +26,42 @@ describe("GitHubClient", () => {
     expect(h.accept).toBe("application/vnd.github+json");
   });
 
+  it("reads with the main token when the read token source fails (its broker is down or not yet callable)", async () => {
+    const { gh, f } = client([(r) => (r.url.pathname === `/repos/${REPO}/pulls/5` ? jsonResponse({ number: 5 }) : undefined)],
+      { readTokens: { token: async () => { throw new Error("broker: not authorized"); } } });
+    expect((await gh.getPr(5)).number).toBe(5);
+    await gh.getPr(5);
+    expect(f.requests.map((q) => q.headers.authorization)).toEqual(["Bearer ghs_testtoken", "Bearer ghs_testtoken"]);
+  });
+
+  describe("read token source", () => {
+    const pr = (r: { url: URL }) => r.url.pathname === `/repos/${REPO}/pulls/5`;
+    const auth = (f: { requests: { method: string; headers: Record<string, string> }[] }) => f.requests.map((q) => `${q.method} ${q.headers.authorization}`);
+
+    it("reads with the read token and writes with the main token", async () => {
+      const { gh, f } = client([(r) => (r.method === "POST" ? jsonResponse({ id: 1 }, 201) : pr(r) ? jsonResponse({ number: 5 }, 200, { "x-ratelimit-limit": "15000", "x-ratelimit-remaining": "9" }) : undefined)],
+        { readTokens: new StaticTokenSource("ghs_read") });
+      await gh.getPr(5);
+      await gh.request("POST", `/repos/${REPO}/check-runs`, { body: { name: "x" } });
+      expect(auth(f)).toEqual(["GET Bearer ghs_read", "POST Bearer ghs_testtoken"]);
+      expect(gh.rateLimit).toBeUndefined(); // the limit reported is the main token's, and no main-token response carried one
+    });
+
+    it.each([
+      ["its rate limit", () => jsonResponse({ message: "API rate limit exceeded" }, 403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(1_700_003_600) })],
+      ["a refusal", () => jsonResponse({ message: "Resource not accessible by integration" }, 403)],
+      ["an expired token", () => jsonResponse({ message: "Bad credentials" }, 401)],
+    ])("after %s on the read token, makes that read and the later ones with the main token, without waiting", async (_n, refuse) => {
+      const { gh, f, sleeps } = client([(r) => (!pr(r) ? undefined : r.headers.authorization === "Bearer ghs_read" ? refuse() : jsonResponse({ number: 5 }, 200, { "x-ratelimit-limit": "15000", "x-ratelimit-remaining": "14000" }))],
+        { readTokens: new StaticTokenSource("ghs_read") });
+      expect((await gh.getPr(5)).number).toBe(5);
+      await gh.getPr(5);
+      expect(auth(f)).toEqual(["GET Bearer ghs_read", "GET Bearer ghs_testtoken", "GET Bearer ghs_testtoken"]);
+      expect(sleeps).toEqual([]);
+      expect(gh.rateLimit).toEqual({ limit: 15000, remaining: 14000 });
+    });
+  });
+
   it("sends no Authorization header with the anonymous token source (public repo after launch)", async () => {
     const { gh, f } = client([(r) => (r.url.pathname === `/repos/${REPO}/pulls/5` ? jsonResponse({ number: 5 }) : undefined)], { tokens: new AnonymousTokenSource() });
     await gh.getPr(5);

@@ -18,7 +18,7 @@ import { reconcileQueueEligibility, requireNativeQueueCi, reconcileQueueGate } f
 import { isQueueTip } from "./queue-identity.ts";
 
 export const REQUIRED_ENV = ["CONTENT_REPO", "TASK_API_BASE", "INTERNAL_HMAC_SECRET_ARN", "BROKER_FUNCTION_NAME", "AWS_REGION"] as const;
-export const OPTIONAL_ENV = ["DEFAULT_BRANCH", "GITHUB_API_BASE", "GITHUB_CALL_BUDGET", "DISCUSSION_QUEUE_URL", "VERIFY_MERGE_GROUP_CI", "QUEUE_CI_BUCKET", "ORCHESTRATOR_BOT_USER_ID"] as const;
+export const OPTIONAL_ENV = ["DEFAULT_BRANCH", "GITHUB_API_BASE", "GITHUB_CALL_BUDGET", "DISCUSSION_QUEUE_URL", "VERIFY_MERGE_GROUP_CI", "QUEUE_CI_BUCKET", "ORCHESTRATOR_BOT_USER_ID", "READ_BROKER_FUNCTION_NAME"] as const;
 
 export type HygieneConfig = Record<(typeof REQUIRED_ENV)[number], string> & Partial<Record<(typeof OPTIONAL_ENV)[number], string>>;
 
@@ -53,6 +53,9 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
   const checkpoint = verifyCi ? { bucket: cfg.QUEUE_CI_BUCKET!, store: ports.queueStore ?? new S3ObjectStore() } : undefined;
   const log = ports.logger ?? makeLogger({ fn: "hygiene" });
   const tokens = ports.tokens ?? new BrokerTokenSource(ports.invoker, cfg.BROKER_FUNCTION_NAME);
+  // Reads go through a second broker when one is configured (another App's installation, so another hourly limit).
+  // Check runs, comments and every other write stay on `tokens`: Ruleset M accepts `shrincs-gate` only from that App.
+  const readTokens = cfg.READ_BROKER_FUNCTION_NAME ? new BrokerTokenSource(ports.invoker, cfg.READ_BROKER_FUNCTION_NAME) : undefined;
   const api = new TaskApiClient({ base: cfg.TASK_API_BASE, secret: () => ports.secrets.getString(cfg.INTERNAL_HMAC_SECRET_ARN), fetch: ports.fetch, sleep: ports.sleep });
   const trustedLoader = new TrustedConfigLoader(cfg.DEFAULT_BRANCH ?? "main", 5 * 60_000, Date.now, ports.scratchDir);
   const people = new PeopleCache();
@@ -75,7 +78,7 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
     if (/^check_(?:run|suite)\./.test(event.kind)) {
       return { evaluated: [], closed: [], intake: [], skipped: "check-event" };
     }
-    const gh = new GitHubClient({ tokens, repo: cfg.CONTENT_REPO, baseUrl: cfg.GITHUB_API_BASE, fetch: ports.fetch, sleep: ports.sleep, budget });
+    const gh = new GitHubClient({ tokens, readTokens, repo: cfg.CONTENT_REPO, baseUrl: cfg.GITHUB_API_BASE, fetch: ports.fetch, sleep: ports.sleep, budget });
     const trees = new HeadTrees(gh, ports.scratchDir);
     try {
       if (event.merge_group && event.kind !== "merge_group.checks_requested") return { evaluated: [], closed: [], intake: [] };
@@ -98,7 +101,7 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
       const res = checkpoint && (event.merge_group || event.workflow_run)
         ? await reconcileQueueGate(gh, event, loadDeps, checkpoint)
         : await handleHygiene(event, await loadDeps());
-      log.info("hygiene.done", { delivery: event.delivery, kind: event.kind, ...res, github_calls: gh.used });
+      log.info("hygiene.done", { delivery: event.delivery, kind: event.kind, ...res, github_calls: gh.used, rate_limit: gh.rateLimit });
       return res;
     } catch (e) {
       if (e instanceof BaseBranchMissingError) {

@@ -76,6 +76,13 @@ export class RateLimitedError extends Error {
 
 export interface GitHubClientOptions {
   tokens: TokenSource;
+  /**
+   * Optional second token source, used for GET and HEAD requests only. It lets a caller read with another App's
+   * installation token, so reads spend that installation's hourly limit and writes keep the first one's (the gate,
+   * 2026-12-13: one limit of 15,000 calls an hour was not enough). A read this token cannot make (no token to be had,
+   * 401, 403, or its own rate limit) is made again with `tokens`, and the rest of this client's reads then stay on `tokens`.
+   */
+  readTokens?: TokenSource;
   /** `owner/name`; repository-scoped methods use it. */
   repo: string;
   baseUrl?: string;
@@ -291,6 +298,17 @@ export class GitHubClient {
     return undefined;
   }
 
+  /** False once the read token was limited or refused; reads then use `tokens`. */
+  private readTokensUsable = true;
+  /** Hourly limit and calls left for `tokens` (not `readTokens`), from the latest response that carried the headers. */
+  rateLimit: { limit: number; remaining: number } | undefined;
+
+  private noteRateLimit(res: Response): void {
+    const limit = Number(res.headers.get("x-ratelimit-limit"));
+    const remaining = Number(res.headers.get("x-ratelimit-remaining"));
+    if (res.headers.get("x-ratelimit-limit") !== null && Number.isFinite(limit) && Number.isFinite(remaining)) this.rateLimit = { limit, remaining };
+  }
+
   async request<T = unknown>(method: string, path: string, o: RequestOptions = {}): Promise<GhResponse<T>> {
     const url = this.url(o.url ?? path, o.url ? undefined : o.query);
     assertOrgWrite(method, new URL(url).pathname.slice(new URL(this.baseUrl).pathname.replace(/\/+$/, "").length));
@@ -299,7 +317,15 @@ export class GitHubClient {
     for (let attempt = 0; ; attempt++) {
       if (this.calls >= this.budget) throw new BudgetExhaustedError(this.budget);
       this.calls++;
-      const token = await this.opts.tokens.token();
+      let viaRead = this.readTokensUsable && this.opts.readTokens !== undefined && READ_METHODS.has(method.toUpperCase());
+      let token: string;
+      try {
+        token = await (viaRead ? this.opts.readTokens! : this.opts.tokens).token();
+      } catch (e) {
+        if (!viaRead) throw e;
+        this.readTokensUsable = viaRead = false; // no read token to be had (its broker failed): read with `tokens`
+        token = await this.opts.tokens.token();
+      }
       const headers: Record<string, string> = {
         ...(token ? { authorization: `Bearer ${token}` } : {}), // "" = anonymous (public repo, AnonymousTokenSource)
         accept: o.accept ?? "application/vnd.github+json",
@@ -315,6 +341,7 @@ export class GitHubClient {
         await this.sleep(this.backoff(attempt));
         continue;
       }
+      if (!viaRead) this.noteRateLimit(res);
       if (res.ok || o.allow?.includes(res.status)) {
         if (o.raw) return { status: res.status, headers: res.headers, data: res as unknown as T };
         const text = res.status === 204 ? "" : await res.text();
@@ -324,6 +351,10 @@ export class GitHubClient {
       }
       const text = await res.text().catch(() => "");
       const wait = this.rateLimitWait(res, text);
+      if (viaRead && (wait !== undefined || res.status === 401 || res.status === 403)) {
+        this.readTokensUsable = false; // the read token is limited or refused: this read and the later ones use `tokens`
+        continue;
+      }
       if (wait !== undefined) {
         if (wait > this.maxWaitMs) throw new RateLimitedError(wait);
         if (attempt >= maxRetries) throw new GitHubError(res.status, method, path, "rate limited");

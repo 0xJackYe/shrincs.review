@@ -30,13 +30,18 @@ locals {
     # The merge-queue Lambda mints from its own App once one is configured, so its GitHub calls do not spend the
     # hourly limit the gate needs (2026-12-13: one shared installation limit ran out and the queue froze). The gate
     # stays on the bot App: Ruleset M accepts `shrincs-gate` only from it.
-    merge      = { enabled = true, app = local.queue_app, caller = aws_iam_role.fn["merge-queue"].arn, mode = "installation-token", permissions = { contents = "write", pull_requests = "write" } }
-    reconciler = { enabled = true, app = "bot", caller = aws_iam_role.fn["reconciler"].arn, mode = "reconciler", permissions = {} }
-    sweeper    = { enabled = true, app = "bot", caller = aws_iam_role.fn["sweeper"].arn, mode = "installation-token", permissions = { pull_requests = "write", issues = "write", discussions = "write", checks = "read", contents = "read" } }
-    dispatcher = { enabled = var.enable_runner_fleet, app = "bot", caller = var.callers.dispatcher, mode = "installation-token", permissions = { contents = "read" } }
-    collector  = { enabled = var.enable_runner_fleet, app = "bot", caller = var.callers.collector, mode = "installation-token", permissions = { checks = "write" } }
-    webhost    = { enabled = var.enable_prelaunch_brokers, app = "bot", caller = var.callers.webhost, mode = "installation-token", permissions = { contents = "read" } }
-    deployer   = { enabled = var.enable_prelaunch_brokers || var.enable_deployer_broker, app = "bot", caller = var.callers.deployer, mode = "installation-token", permissions = { contents = "read" } }
+    merge = { enabled = true, app = local.queue_app, caller = aws_iam_role.fn["merge-queue"].arn, mode = "installation-token", permissions = { contents = "write", pull_requests = "write" } }
+    # The gate's reads (GET only) mint from the queue App once one is configured: they then spend that installation's
+    # hourly limit, and the bot App's limit is left for the check runs and comments only it may write (2026-12-13:
+    # the gate alone used 15,000 calls in about half an hour, and merge groups went without a result until the
+    # reset). Read scope only; the repository is public.
+    "hygiene-read" = { enabled = local.queue_app == "queue", app = "queue", caller = aws_iam_role.fn["hygiene"].arn, mode = "installation-token", permissions = { contents = "read", pull_requests = "read" } }
+    reconciler     = { enabled = true, app = "bot", caller = aws_iam_role.fn["reconciler"].arn, mode = "reconciler", permissions = {} }
+    sweeper        = { enabled = true, app = "bot", caller = aws_iam_role.fn["sweeper"].arn, mode = "installation-token", permissions = { pull_requests = "write", issues = "write", discussions = "write", checks = "read", contents = "read" } }
+    dispatcher     = { enabled = var.enable_runner_fleet, app = "bot", caller = var.callers.dispatcher, mode = "installation-token", permissions = { contents = "read" } }
+    collector      = { enabled = var.enable_runner_fleet, app = "bot", caller = var.callers.collector, mode = "installation-token", permissions = { checks = "write" } }
+    webhost        = { enabled = var.enable_prelaunch_brokers, app = "bot", caller = var.callers.webhost, mode = "installation-token", permissions = { contents = "read" } }
+    deployer       = { enabled = var.enable_prelaunch_brokers || var.enable_deployer_broker, app = "bot", caller = var.callers.deployer, mode = "installation-token", permissions = { contents = "read" } }
     # API host bug reports (POST /api/v1/reports/bug, MCP report_bug): issues only, never pre-launch-gated.
     reporter     = { enabled = true, app = "bot", caller = var.callers.reporter, mode = "installation-token", permissions = { issues = "write" } }
     orchestrator = { enabled = var.enable_orchestrator, app = "orchestrator", caller = var.callers.orchestrator, mode = "installation-token", permissions = { contents = "write", pull_requests = "write", issues = "write", discussions = "write" } }
@@ -86,6 +91,8 @@ locals {
       DISCUSSION_QUEUE_URL       = aws_sqs_queue.discussions.url
       DISCUSSION_RATE_PER_MINUTE = tostring(var.discussion_rate_per_minute)
       DISCUSSION_RATE_PER_HOUR   = tostring(var.discussion_rate_per_hour)
+      # Empty when no queue App is configured: the gate then reads with its own token.
+      READ_BROKER_FUNCTION_NAME = local.queue_app == "queue" ? "${var.name_prefix}-broker-hygiene-read" : ""
     }
     "merge-queue" = {
       BROKER_FUNCTION_NAME  = "${var.name_prefix}-broker-merge"
@@ -428,7 +435,7 @@ resource "aws_iam_role_policy" "hygiene" {
     Version = "2012-10-17"
     Statement = concat(
       [
-        { Sid = "BrokerHygieneOnly", Effect = "Allow", Action = "lambda:InvokeFunction", Resource = aws_lambda_function.broker["hygiene"].arn },
+        { Sid = "BrokerHygieneOnly", Effect = "Allow", Action = "lambda:InvokeFunction", Resource = [for k in ["hygiene", "hygiene-read"] : aws_lambda_function.broker[k].arn if contains(keys(local.brokers), k)] },
         { Sid = "InternalHmac", Effect = "Allow", Action = "secretsmanager:GetSecretValue", Resource = aws_secretsmanager_secret.internal_hmac.arn },
         { Sid = "DiscussionBucket", Effect = "Allow", Action = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], Resource = aws_sqs_queue.discussions.arn },
         { Sid = "Logs", Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.fn["hygiene"].arn}:*" },
@@ -496,6 +503,12 @@ resource "aws_lambda_function" "fn" {
   memory_size                    = local.fn_settings[each.key].memory
   timeout                        = local.fn_settings[each.key].timeout
   reserved_concurrent_executions = local.fn_settings[each.key].reserved
+
+  # The gate unpacks each PR head and merge group under /tmp and a warm instance keeps them: on 2026-12-13 the default
+  # 512 MB filled and it failed with ENOSPC on most merge groups until the size was raised.
+  ephemeral_storage {
+    size = each.key == "hygiene" ? 10240 : 512
+  }
 
   environment {
     variables = merge(

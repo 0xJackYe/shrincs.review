@@ -732,6 +732,33 @@ describe("hygiene main", () => {
     expect(() => configFromEnv({ ...env, BROKER_FUNCTION_NAME: "" })).toThrow(/BROKER_FUNCTION_NAME/);
   });
 
+  it("with a read broker configured, reads use its token and every write uses the gate's own; the done log carries the gate's limit", async () => {
+    const gh = github({});
+    const api = taskApi(true);
+    const withLimit = (r: FakeRequest) => {
+      // The fake GitHub knows one token; the read token is as valid as the gate's own.
+      const res = gh.route(r.headers.authorization === "Bearer ghs_read" ? { ...r, headers: { ...r.headers, authorization: "Bearer ghs_hygiene" } } : r);
+      if (res && r.url.hostname === new URL(GH).hostname && r.method !== "GET") { res.headers.set("x-ratelimit-limit", "15000"); res.headers.set("x-ratelimit-remaining", "14321"); }
+      return res;
+    };
+    const f = fakeFetch(withLimit, api.route);
+    const token = (t: string) => () => ({ token: t, expires_at: new Date(Date.now() + 3600_000).toISOString(), permissions: {} });
+    const broker = new FakeInvoker({ "shrincs-review-broker-hygiene": token("ghs_hygiene"), "shrincs-review-broker-hygiene-read": token("ghs_read") });
+    const logged: Record<string, unknown>[] = [];
+    const logger = { ...quiet, info(msg: string, fields: Record<string, unknown>) { logged.push({ msg, ...fields }); } };
+    const h = makeHygieneHandler(configFromEnv({ ...env, READ_BROKER_FUNCTION_NAME: "shrincs-review-broker-hygiene-read" }),
+      { secrets: new StaticSecrets({ "arn:hmac": HMAC }), invoker: broker, fetch: f, sleep: async () => {}, scratchDir: mkdtempSync(join(tmpdir(), "hyg-")), logger });
+    expect(await h(prEvent())).toEqual({ evaluated: [5], closed: [], intake: ["FND-000005"] });
+    const toGitHub = f.requests.filter((q) => q.url.hostname === new URL(GH).hostname && q.headers.authorization);
+    const tokens = (read: boolean) => [...new Set(toGitHub.filter((q) => (q.method === "GET") === read).map((q) => q.headers.authorization))];
+    expect(tokens(true)).toEqual(["Bearer ghs_read"]);
+    expect(tokens(false)).toEqual(["Bearer ghs_hygiene"]);
+    expect(gh.checks).toHaveLength(1);
+    expect(logged.find((l) => l.msg === "hygiene.done")).toMatchObject({ rate_limit: { limit: 15000, remaining: 14321 } });
+    // Without the variable (or with it empty, as the module sets it when no queue App is configured) nothing changes.
+    expect(() => configFromEnv({ ...env, READ_BROKER_FUNCTION_NAME: "" })).not.toThrow();
+  });
+
   it("evaluates a leased finding PR end to end: trusted policy from main, head tarball, check run, labels, signed intake", async () => {
     const s = setup();
     const r = await s.h(prEvent());
