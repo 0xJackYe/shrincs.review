@@ -1,0 +1,87 @@
+# FND-001739 Evidence: Recursive fxmss_node Stack Measurements (PIN-R1-net-wallet)
+# Target: shrincsnet/bdk-dev @ 88a2202a87c4cce92db474c5c0c4997ada2d4cab
+# Verified blob SHAs:
+#   crates/shrincs/src/fxmss.rs     = 70de6a3649260fe929f92c6db19471be0de6dc6c
+#   crates/shrincs/src/wots.rs      = 3b0d213eefd015cb38d0e433f6d4969aacf0a25b
+#   crates/shrincs/src/hash.rs      = 12023b83558dad81d2de04f46b3ab829cfb35bd2
+#   crates/shrincs/src/lib.rs       = c5267090cc03f4cbd3c64c1db4fcd3c5fb138258
+#   crates/shrincs/src/stateless.rs = 54200a8982b0dfc4144072e2091a06c1ded0d79d
+#   src/shrincs/signer.rs           = bd2512d36c65a6126dd69a249624a0747fc38671
+# Toolchain:
+#   rustc 1.89.0 (29483883e 2025-08-04), cargo 1.89.0 (c24e10642 2025-06-23)
+#   Targets: aarch64-apple-darwin (macOS, 16 KiB page size), wasm32-unknown-unknown
+#   WASM runtime: Node.js v26.14.0 (V8 WebAssembly engine)
+# Test inputs:
+#   seed = [0x42; 48], structure = Structure::unbalanced(255), msg = b"hello", ctx = b""
+
+================================================================================
+1. NATIVE (aarch64-apple-darwin): DISASSEMBLY FRAMES & 0xA5 STACK-PAINTED HWM
+================================================================================
+
+Profile         | Flags                           | fxmss_node | Inlined into       | keygen(255) HWM     | sign(255,0) HWM     | sign(255,255) HWM
+----------------|---------------------------------|------------|--------------------|---------------------|---------------------|-------------------
+dev             | opt-level=0                     | 208 B      | none               |  65,008 B ( 63.48K) |  64,736 B ( 63.22K) |  14,336 B (14.00K)
+release         | opt-level=3 (default release)   | 400 B      | Hasher::h2         | 103,760 B (101.33K) | 103,376 B (100.95K) |   1,792 B ( 1.75K)
+release-2       | opt-level=2                     | 400 B      | Hasher::h2         | 103,840 B (101.41K) | 103,456 B (101.03K) |   1,904 B ( 1.86K)
+release-s       | opt-level="s" (no LTO)          | 144 B      | none               |  38,560 B ( 37.66K) |  38,592 B ( 37.69K) |   2,336 B ( 2.28K)
+release-z       | opt-level="z" (no LTO)          | 144 B      | none               |  39,128 B ( 38.21K) |  38,840 B ( 37.93K) |   2,808 B ( 2.74K)
+release-lto     | opt-level=3, lto=true, cgu=1    | 304 B      | Hasher::h2 (thin)  |  79,728 B ( 77.86K) |  79,936 B ( 78.06K) |   2,720 B ( 2.66K)
+release-s-lto   | opt-level="s", lto=true, cgu=1  | 704 B      | wots_c_pubkey_gen  | 181,360 B (177.11K) | 181,088 B (176.84K) |   2,272 B ( 2.22K)
+release-z-lto   | opt-level="z", lto=true, cgu=1  | 688 B      | wots_c_pubkey_gen  | 177,640 B (173.48K) | 177,080 B (172.93K) |   2,328 B ( 2.27K)
+
+Key prologue instructions verified via objdump -d on aarch64-apple-darwin:
+  dev           : sub sp, sp, #0xd0                       (208 B)
+  release       : sub sp, sp, #0x190                      (400 B)
+  release-2     : sub sp, sp, #0x190                      (400 B)
+  release-s     : sub sp, sp, #0x90                       (144 B)
+  release-z     : sub sp, sp, #0x90                       (144 B)
+  release-lto   : sub sp, sp, #0x130                      (304 B)
+  release-s-lto : stp x28,x27,[sp,#-0x60]! + sub sp,#0x260 (96 + 608 = 704 B; wots_c_pubkey_gen symbol eliminated)
+  release-z-lto : bl _OUTLINED_FUNCTION_71 (-0x60) + sub sp,#0x250 (96 + 592 = 688 B; wots_c_pubkey_gen symbol eliminated)
+
+================================================================================
+2. NATIVE LIVE THREAD STACK-OVERFLOW THRESHOLDS (std::thread::Builder::stack_size)
+================================================================================
+
+macOS arm64 pthread_get_stacksize_np(pthread_self()) calibration:
+  requested  32 KiB -> actual OS stack  44 KiB ( 45,056 B)
+  requested  48 KiB -> actual OS stack  60 KiB ( 61,440 B)
+  requested  49 KiB -> actual OS stack  76 KiB ( 77,824 B)
+  requested  64 KiB -> actual OS stack  76 KiB ( 77,824 B)
+  requested  65 KiB -> actual OS stack  92 KiB ( 94,208 B)
+  requested  80 KiB -> actual OS stack  92 KiB ( 94,208 B)
+  requested  81 KiB -> actual OS stack 108 KiB (110,592 B)
+  requested 128 KiB -> actual OS stack 140 KiB (143,360 B)
+  requested 160 KiB -> actual OS stack 172 KiB (176,128 B)
+  requested 161 KiB -> actual OS stack 188 KiB (192,512 B)
+
+Observed fatal runtime error: stack overflow, aborting (exit=134 / SIGABRT):
+  dev           : keygen & sign FAIL at req  32 KiB (act  44 KiB) & req  48 KiB (act  60 KiB); PASS at req  49 KiB (act  76 KiB)
+  release       : keygen & sign FAIL at req  64 KiB (act  76 KiB) & req  80 KiB (act  92 KiB); PASS at req  81 KiB (act 108 KiB)
+  release-lto   : keygen & sign FAIL at req  64 KiB (act  76 KiB);                              PASS at req  65 KiB (act  92 KiB)
+  release-s-lto : keygen & sign FAIL at req 128 KiB (act 140 KiB) & req 160 KiB (act 172 KiB); PASS at req 161 KiB (act 188 KiB)
+  release-z-lto : keygen & sign FAIL at req 128 KiB (act 140 KiB) & req 160 KiB (act 172 KiB); PASS at req 161 KiB (act 188 KiB)
+
+================================================================================
+3. WASM32 (wasm32-unknown-unknown): SHADOW STACK FRAMES & LIVE V8 EXECUTION
+================================================================================
+
+Default rust-lld linear memory layout across all profiles:
+  __stack_pointer (global 0) init = 1,048,576 B (1,024.0 KiB, 16 WASM pages, --stack-first)
+  initial linear memory           = 17 pages (1,088 KiB)
+
+Profile         | Flags                           | fxmss_node | wots_c_pubkey_gen | keygen(255) HWM    | keygen+sign(0) HWM | Default 1 MiB V8
+----------------|---------------------------------|------------|-------------------|--------------------|--------------------|-----------------
+dev             | opt-level=0                     |  96 B      | 704 B (separate)  |  33,124 B ( 32.35K)|  33,092 B ( 32.32K)| PASS (2966 ms)
+release         | opt-level=3 (default release)   | 288 B*     | 800 B (separate)  |  75,232 B ( 73.47K)|  75,280 B ( 73.52K)| PASS ( 261 ms)
+release-lto     | opt-level=3, lto=true, cgu=1    | 192 B      | 928 B (separate)  |  50,784 B ( 49.59K)|  52,192 B ( 50.97K)| PASS ( 249 ms)
+release-s-nolto | opt-level="s" (no LTO)          |  64 B      | 576 B (separate)  |  17,824 B ( 17.41K)|  (not separately)  | PASS
+release-z-nolto | opt-level="z" (no LTO)          |  64 B      | 576 B (separate)  |  18,084 B ( 17.66K)|  (not separately)  | PASS
+release-s       | opt-level="s", lto=true, cgu=1  | 576 B      | INLINED (0 sym)   | 148,192 B (144.72K)| 149,360 B (145.86K)| PASS ( 272 ms)
+release-z       | opt-level="z", lto=true, cgu=1  | 576 B      | INLINED (0 sym)   | 148,560 B (145.08K)| 149,728 B (146.22K)| PASS ( 291 ms)
+(* Standalone rlib assembly emitted 304 B/frame for release; linked cdylib emitted 288 B/frame.)
+
+Live V8 execution with reduced linker shadow stacks (-C link-arg=-zstack-size=...):
+  release   (-zstack-size=65536,  64 KiB): TRAP -> RuntimeError: memory access out of bounds
+  release-s (-zstack-size=131072, 128 KiB): TRAP -> RuntimeError: memory access out of bounds
+  release-s (-zstack-size=65536,  64 KiB): TRAP -> RuntimeError: memory access out of bounds
