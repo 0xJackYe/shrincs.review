@@ -1,0 +1,39 @@
+Deterministic 3-way differential transcript for FND-001047
+Targets:
+  - Wallet crate : shrincsnet/bdk-dev @ 88a2202a87c4cce92db474c5c0c4997ada2d4cab (PIN-R1-net-wallet)
+  - R1 reference : SHRINCS/shrincs-bip @ 4a01ad55578d83931ffa4b29f6a8931691725a12 (PIN-R1-bip-impl)
+  - Node verifier: shrincsnet/bitcoin-dev @ d8b78453361927175ce9c3c4465bd9294659f26a (PIN-R1-net-node)
+
+Inputs:
+  seed = 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f
+  message = "hello" (68656c6c6f)
+  ctx = "" (empty)
+  opt_rand = None
+
+Case 1: UXMSS depth 0 (structure = 0000)
+  R1 shrincs_keygen(seed, 0000)              -> Err(InvalidFxmssStructure)
+  wallet keygen_with_limit(seed, 0000, 65536)-> Ok
+    pubkey    = 202122232425262728292a2b2c2d2e2f017bd5a63a0ec4689a6e7ab02a58182b5e9f327b1a1f0911749bd72e9c504663
+    sk_sha256 = c2563487a9c193b1bb27170cf0562fa236751bb2f6fb15b703a4fe745ad940a3
+  R1 shrincs_sign(msg, ctx, sk, 0, None)     -> Err(InvalidFxmssStructure)
+  R1 shrincs_sign(msg, ctx, sk, None, None)  -> Err(InvalidFxmssStructure)
+  wallet sign(msg, ctx, sk, Some(0), None)   -> Ok (5777 bytes, indicator=0xff, sig_sha256_prefix=62d450b9d060bf68)
+  wallet sign(msg, ctx, sk, None, None)      -> Ok (5777 bytes, indicator=0xff, sig_sha256_prefix=62d450b9d060bf68)
+  Verify emitted signature:
+    R1 shrincs_verify   = true
+    Node shrincs::Verify = true
+    Wallet verify        = true
+
+Case 2: BXMSS depth 0 (structure = 0100)
+  R1 shrincs_keygen(seed, 0100)              -> Err(InvalidFxmssStructure)
+  wallet keygen_with_limit(seed, 0100, 65536)-> Ok
+    pubkey    = 202122232425262728292a2b2c2d2e2f017bd5a63a0ec4689a6e7ab02a58182b1a5628a3c141988717bd7a07da7c149f
+    sk_sha256 = 864148e200ae337114bf2aa8cc9f4173229a5870e23026e120eedb57320e7132
+  R1 shrincs_sign(msg, ctx, sk, 0, None)     -> Err(InvalidFxmssStructure)
+  R1 shrincs_sign(msg, ctx, sk, None, None)  -> Err(InvalidFxmssStructure)
+  wallet sign(msg, ctx, sk, Some(0), None)   -> Ok (5777 bytes, indicator=0xff, sig_sha256_prefix=5b49343843d3917b)
+  wallet sign(msg, ctx, sk, None, None)      -> Ok (5777 bytes, indicator=0xff, sig_sha256_prefix=5b49343843d3917b)
+  Verify emitted signature:
+    R1 shrincs_verify   = true
+    Node shrincs::Verify = true
+    Wallet verify        = true
