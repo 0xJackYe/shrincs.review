@@ -1,0 +1,35 @@
+=== BASELINE (PIN-R1-net-node @ d8b78453) ===
+1_p2mr_witness_utxo_valid_final:
+  analyzepsbt : is_final=False, next=updater, est_vsize=False (verify=SCRIPT_ERR_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM, sign=PSBTError::INCOMPLETE(require_witness_sig))
+  finalizepsbt: complete=False, extracted_hex=False (PSBTError::INCOMPLETE(require_witness_sig))
+2_p2mr_non_witness_utxo_valid_final:
+  analyzepsbt : is_final=False, next=finalizer, est_vsize=True (verify=SCRIPT_ERR_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM, sign=OK)
+  finalizepsbt: complete=True, extracted_hex=True (OK)
+3_p2mr_non_witness_utxo_GARBAGE_final:
+  analyzepsbt : is_final=False, next=finalizer, est_vsize=True (verify=SCRIPT_ERR_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM, sign=OK)
+  finalizepsbt: complete=True, extracted_hex=True (OK)
+4_p2mr_witness_utxo_unfinalized_with_prop:
+  analyzepsbt : is_final=False, next=updater, est_vsize=False (verify=SCRIPT_ERR_WITNESS_PROGRAM_WITNESS_EMPTY, sign=PSBTError::INCOMPLETE(require_witness_sig))
+  finalizepsbt: complete=False, extracted_hex=False (PSBTError::INCOMPLETE(require_witness_sig))
+5_taproot_witness_utxo_valid_final_control:
+  analyzepsbt : is_final=True, next=extractor, est_vsize=True (verify=SCRIPT_ERR_OK, sign=SKIPPED(verified))
+  finalizepsbt: complete=True, extracted_hex=True (ALREADY_VERIFIED)
+6_taproot_non_witness_utxo_GARBAGE_control:
+  analyzepsbt : is_final=False, next=finalizer, est_vsize=True (verify=SCRIPT_ERR_SCHNORR_SIG, sign=OK)
+  finalizepsbt: complete=True, extracted_hex=True (OK)
+
+=== FIXED (SCRIPT_VERIFY_P2MR enabled in PSBT verification + reject unverified final_script_witness) ===
+1_p2mr_witness_utxo_valid_final:
+  analyzepsbt : is_final=True, next=extractor, est_vsize=True
+  finalizepsbt: complete=True, extracted_hex=True (ALREADY_VERIFIED)
+2_p2mr_non_witness_utxo_valid_final:
+  analyzepsbt : is_final=True, next=extractor, est_vsize=True
+  finalizepsbt: complete=True, extracted_hex=True (ALREADY_VERIFIED)
+3_p2mr_non_witness_utxo_GARBAGE_final:
+  analyzepsbt : is_final=False, next=updater, est_vsize=False
+  finalizepsbt: complete=False, extracted_hex=False (VERIFY_FAILED(SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH))
+4_p2mr_witness_utxo_unfinalized_with_prop:
+  analyzepsbt : is_final=False, next=updater, est_vsize=False
+  finalizepsbt: complete=False, extracted_hex=False (PSBTError::INCOMPLETE(require_witness_sig))
+
+ALL ASSERTIONS PASSED.
