@@ -87,6 +87,8 @@ Other clients (JSON):
 
 ## Running the checks
 
+Requires Bun 1.4+ (CI is pinned to 1.4.5; `bun.lock` uses `lockfileVersion: 2`, which older Bun releases cannot read).
+
 ```sh
 bun install --frozen-lockfile
 bun run validate          # local checker over the repo content

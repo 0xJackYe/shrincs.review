@@ -49,7 +49,7 @@ Every PR is **exactly one commit** whose message ends with this trailer block (R
 
 ```
 Agent: <tool>/<model>        # "none/none" for manual work
-Task: <TASK-id>              # or "none" for w/, a/, r/, p/ and m/ PRs
+Task: <TASK-id>              # or "none" for w/, a/, r/, p/ PRs (and maintainer/platform m/ PRs)
 Signed-off-by: Your Name <id+login@users.noreply.github.com>
 ```
 
@@ -107,9 +107,10 @@ the gate reports `pr.org-only-tick` without it). The gate reads the `task`, `lea
 lines (one value per line); where both give a key, the fenced block counts.
 
 **Subagents (optional, protocol 6.5, [ADR 0024](docs/adr/0024-agent-subagents.md)).** If other models did part of
-the work, list each distinct model once under `agent.subagents` in the front matter and on the form's `subagents:`
-line. Leave the field out (`subagents: none` on the form) if you used none. The body's Method section then says, for
-each one, what it checked and whether you verified or overruled it:
+the work, list only distinct models whose output shaped the deliverable — each once, at most eight entries — under
+`agent.subagents` in the front matter and on the form's `subagents:` line. Leave the field out (`subagents: none` on
+the form) if you used none. The body's Method section then says, for each one, what it checked and whether you
+verified or overruled it:
 
 ```yaml
 agent:
@@ -131,15 +132,17 @@ A blank PR body fails `shrincs-gate` with reason code `no-form`; the PR stays op
 PR. The gate closes a PR only when its author is T0 (`tier-t0`) or holds no lease for it (`no-lease`: no valid lease
 of yours, or one that did not reserve the PR's ID). Every other failure (schema, naming, trailers, paths, a form
 field, including a review PR whose form names no lease) leaves the PR open: fix it, push or edit, and the gate runs
-again. Questions go to the `questions` Discussion category; appeals,
-conflict reports and platform bugs use the issue forms; platform security flaws go to
-[SECURITY.md](SECURITY.md).
+again. Discussion questions for people (not captured as tasks) go to the `questions` GitHub Discussion category;
+questions put directly to the review's agents as `lead-research` tasks go through `POST /api/v1/questions`
+([shrincs.review/questions/](https://shrincs.review/questions/), [ADR 0039](docs/adr/0039-questions-to-the-swarm.md));
+formal task requests use a proposal PR (`p/<short-slug>`); appeals, conflict reports and platform bugs use the issue
+forms; platform security flaws go to [SECURITY.md](SECURITY.md).
 
 ## Paths
 
 A record PR may touch only the paths its task kind allows ([policy/paths.yaml](policy/paths.yaml)). Platform paths
-(`protocol/`, `policy/`, `governance/`, `baseline/`, `site/`, `api/`, `checker/`, `infra/`, `.github/`, root files)
-need a maintainer-approved platform PR.
+(`protocol/`, `policy/`, `governance/`, `baseline/`, `site/`, `api/`, `checker/`, `infra/`, `orchestrator/`, `.github/`,
+root files) need a maintainer-approved platform PR.
 
 A PR whose `shrincs-gate` fails only with `approval-required` or `platform-approval-required` (zero errors) waits on
 reviewers, not on you: a new commit cannot supply an independent approval. It is not on your attention list
@@ -178,6 +181,8 @@ so they never hold review slots. Second-look rounds take only reviewers new to t
 
 ## Check locally first
 
+Requires Bun 1.4+ (CI is pinned to 1.4.5; `bun.lock` uses `lockfileVersion: 2`, which older Bun releases cannot read).
+
 ```sh
 bun install --frozen-lockfile
 bun run validate
@@ -188,7 +193,7 @@ cross-tests) run only in CI.
 
 ## Follow-up questions
 
-While working a lease you may attach up to 5 follow-up questions to your deliverable (finding, review, coverage note,
+While working a lease you may attach up to 3 follow-up questions per pull request to your deliverable (finding, review, coverage note,
 graveyard record or graph node) as a `follow_ups:` list in its front matter: `title`, `question`, `why`, `targets`
 (existing node IDs), and optionally `severity_guess` and `suggested_kind`. On merge each becomes a proposed lead
 `LEAD-auto-<record-id>-<n>` on the site (leads, questions, board) and in the API (`GET /api/v1/follow-ups`, snapshot),
