@@ -1,0 +1,198 @@
+FND-007413 — static evidence for the batch-to-statement coverage gap
+Pinned tree: starius/flockroot @ 246f2559e7447f2471f5b0cddfb625232b7ce00d (PIN-R1-impl-flockroot)
+Read-only inspection; no repository code was built or executed.
+
+1. Documented test command
+   README.md:84-87
+     nix build .
+     nix develop -c cargo test -p bitcoin-pq-flock --no-fail-fast
+   README.md:89-95 (the single focused release run)
+     nix develop -c cargo test --release -p bitcoin-pq-flock \
+       --test protocol block_proof_binds_recovered_key_shrincs_and_private_taproot_path \
+       -- --nocapture
+   The repository has no .github/ directory at this commit and Cargo.toml has no [features]
+   section, so the default suite is src/** unit tests plus tests/*.rs.
+
+2. The block verifier and the coverage refusal
+   src/protocol.rs:306-308
+     pub fn verify_block(expected: &[BlockStatement], proof: &FlockrootBlockProof) -> Result<()> {
+         verify_block_with_profile(expected, proof, BLOCK_PROOF_PROFILE)
+     }
+   src/protocol.rs:317-327
+     ensure!(proof.version == 11, "unsupported Flockroot proof version");
+     ensure!(proof.profile == profile, "Flockroot proof profile mismatch");
+     ensure!(
+         expected.len() == proof.authorizations.len(),
+         "Flockroot statement count mismatch"
+     );
+     ensure!(!expected.is_empty(), "empty Flockroot statement batch");
+     ensure!(
+         expected.len() <= u16::MAX as usize,
+         "too many Flockroot statements"
+     );
+   src/protocol.rs:329-344 (statements rebuilt from expected; authorizations read only for tap_path_order)
+     for (statement, authorization) in expected.iter().zip(&proof.authorizations) {
+         ensure!(
+             authorization.tap_path_order.iter().all(|order| *order <= 1),
+             "invalid Taproot path order bit"
+         );
+         let opening = recover_public_opening(statement.output_key, statement.signed_tweak)?;
+         let (internal_key, tap_tweak) =
+             raw_opening_from_signed(&opening.effective_internal_key, statement.signed_tweak);
+         statements.push(CommittedKeyPublicStatement {
+             internal_key,
+             tap_tweak,
+             tap_path_order: authorization.tap_path_order.clone(),
+             message: statement.message.to_vec(),
+         });
+     }
+   src/protocol.rs:351-371 (the tiling loop and the only total-coverage check)
+     ensure!(
+         !proof.shrincs_proofs.is_empty(),
+         "empty Flockroot proof list"
+     );
+     let mut offset = 0usize;
+     let mut batches = Vec::with_capacity(proof.shrincs_proofs.len());
+     for shrincs_proof in &proof.shrincs_proofs {
+         let end = offset
+             .checked_add(shrincs_proof.metadata.len())
+             .context("Flockroot proof statement count overflow")?;
+         ensure!(
+             end <= statements.len(),
+             "too many Flockroot proof statements"
+         );
+         batches.push((offset, end, shrincs_proof));
+         offset = end;
+     }
+     ensure!(
+         offset == statements.len(),
+         "missing Flockroot proof statements"
+     );
+   Note: L361-364 only bounds each batch's end; L368-371 is the only line that forces the
+   batches to cover every statement.
+
+3. Everything downstream sees only the batch's own slice
+   src/protocol.rs:372-387
+     let total_compressions =
+         batches
+             .iter()
+             .try_fold(0u64, |total, &(start, end, shrincs_proof)| -> Result<u64> {
+                 let derived = committed_key_batch_compressions(
+                     &statements[start..end],
+                     &shrincs_proof.metadata,
+                 )?;
+                 ensure!(
+                     derived == shrincs_proof.compression_count as usize,
+                     "compression count mismatch"
+                 );
+   src/protocol.rs:392-398
+     let verify_one = |batch: usize, start: usize, end: usize, shrincs_proof: &BatchProof| -> Result<()> {
+         ...
+         verify_committed_key_batch_with_profile(&statements[start..end], shrincs_proof, profile)?;
+   src/protocol.rs:408-421 (same closure, parallel or sequential)
+     if std::env::var_os("FLOCKROOT_VERIFY_PARALLEL_BATCHES").is_some() {
+         batches.par_iter().enumerate().try_for_each(|(batch, &(start, end, proof))| verify_one(batch, start, end, proof))?;
+     } else {
+         for (batch, &(start, end, proof)) in batches.iter().enumerate() {
+             verify_one(batch, start, end, proof)?;
+             ...
+         }
+     }
+   No later use of `statements` exists: grep -n "statements" src/protocol.rs after L398 returns none.
+
+4. prove_block emits one batch per statement range
+   src/protocol.rs:276-290
+     let ranges = partition_committed_key_batches(&statements, max_compressions_per_batch)?;
+     let mut shrincs_proofs = Vec::with_capacity(ranges.len());
+     for range in ranges {
+         shrincs_proofs.push(prove_committed_key_batch_with_profile(
+             &statements[range],
+             profile,
+         )?);
+   One authorization -> one statement -> one range -> one batch.
+
+5. The only test that builds or verifies a block proof
+   tests/protocol.rs:95-157
+     96   fn block_proof_binds_recovered_key_shrincs_and_private_taproot_path() {
+     ...
+     120      let proof = prove_block(&[authorization]).unwrap();
+     124      verify_block(&[expected], &proof).unwrap();
+     ...
+     130      let mut changed = proof.clone();
+     131      changed.authorizations[0].tap_path_order[0] ^= 1;
+     132      assert!(verify_block(&[expected], &changed).is_err());
+     ...       (commitment.root[0] flip at 135-136; profile change at 139-140;
+                compression_count = u32::MAX at 143-144; compression_count = 1 at 147-148;
+                signed_tweak flip at 151-152; message flip at 155-156)
+   Every object has exactly one authorization, one statement and one batch, so
+   offset == statements.len() == 1 in every call.
+
+6. Test inventory
+   $ grep -rn "#\[test\]" src tests --include=*.rs | wc -l
+     36
+   $ for f in $(grep -rl "#\[test\]" src tests --include=*.rs); do echo "$(grep -c '#\[test\]' $f) $f"; done
+     6 tests/stateless.rs
+     5 tests/stateful.rs
+     5 tests/signer.rs
+     5 tests/protocol.rs
+     5 src/circuit_graph.rs
+     4 src/proof.rs
+     3 tests/recoverable.rs
+     1 src/trace.rs
+     1 src/protocol.rs
+     1 src/block.rs
+   The src/protocol.rs test (L109-124) only round-trips EncodedProfile; the src/block.rs test
+   (L205-226) only checks that key_spend_sighash commits to the explicit tweak. Neither builds a
+   FlockrootBlockProof.
+   $ grep -rn "prove_block\|verify_block\|validate_flockroot_block" src tests --include=*.rs
+     src/bin/benchmark.rs, src/bin/validate.rs, src/block.rs (definition + call at 171),
+     src/lib.rs (re-export), src/protocol.rs (definition + profile test), tests/protocol.rs.
+   No test calls validate_flockroot_block.
+
+7. Caller that hands every block statement to verify_block
+   src/block.rs:169-171
+     ensure!(!statements.is_empty(), "block contains no Flockroot spends");
+     let proof = proof.context("missing Flockroot proof carrier")?;
+     crate::verify_block(&statements, &proof)?;
+
+8. Documented invariant
+   docs/construction.md:71-72
+     For every Flockroot spend in the block, Flock proves that private values exist such that:
+   docs/construction.md:109-114
+     There is one Flock proof for all Flockroot spends in the block. The prototype places its
+     canonical encoding in a second witness element on the first Flockroot input. ... Validation
+     rejects a missing carrier or more than one carrier.
+   docs/implementation.md:40-41
+     - uniqueness and canonical decoding of the block proof; and
+     - the complete Flock statement for all Flockroot inputs.
+
+9. Why deletion changes no test
+   * The only block-proof test has one statement and one batch (item 5).
+   * prove_block cannot produce fewer batches than statements for honest input (item 4), and no
+     test hand-crafts a proof.
+   * Therefore offset == statements.len() is true on every call; L368-371 is never the deciding
+     branch, and deleting L368-371 leaves all 36 tests passing.
+
+10. The mutant's consequence
+   Craft FlockrootBlockProof { version: 11, profile, authorizations: [a0, a1],
+   shrincs_proofs: [batch0] } where batch0 is an honest BatchProof over one statement
+   (metadata.len() == 1) and the block has two Flockroot spends (statements.len() == 2).
+   * L319-322: 2 == 2 ok. L330-344: both statements rebuilt; only tap_path_order is read from
+     the authorizations.
+   * L351-367 with L368-371 deleted: end = 1 <= 2, batches = [(0, 1, batch0)], offset = 1.
+   * L372-387: compression sum over statements[0..1]; L398: verify batch over statements[0..1] -> Ok.
+   * verify_block returns Ok; statements[1] was never placed in any batch and is never verified.
+   * validate_flockroot_block (src/block.rs L169-171) therefore accepts a block whose second
+     Flockroot spend has no SHRINCS statement checked.
+   With L368-371 present, the same object is rejected: offset = 1 != 2 -> "missing Flockroot
+   proof statements".
+
+11. Prior records checked
+   Findings on PIN-R1-impl-flockroot: FND-000851, 001844, 002057, 002860, 003910, 003912,
+   003949, 003951, 003953, 004665, 004667, 004878, 004882, 005421, 005887; open FND-005961.
+   None covers the batch-to-statement tiling: FND-003951 quotes only the compression sum;
+   FND-003953 is extra data inside one batch transcript; FND-003949 needs a forged proof and
+   panics; FND-004882/FND-005961 share the validate_flockroot_block caller but not this check.
+   Text search of findings/ and graveyard/ on main for "missing Flockroot proof statements",
+   "statement coverage" and "all Flockroot spends" returns no record; the 1,394-record open-PR
+   corpus contains none of these strings.
