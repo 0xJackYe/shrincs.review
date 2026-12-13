@@ -1,0 +1,69 @@
+   Compiling libc v0.2.191
+   Compiling typenum v1.20.1
+   Compiling zerocopy v0.8.63
+   Compiling cfg-if v1.0.5
+   Compiling const-oid v0.10.2
+   Compiling rand_core v0.10.1
+   Compiling getrandom v0.4.3
+   Compiling zeroize v1.9.1
+   Compiling bytemuck v1.25.2
+   Compiling hex v0.4.3
+   Compiling hybrid-array v0.4.15
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.1
+   Compiling cpufeatures v0.3.1
+   Compiling socket2 v0.6.5
+   Compiling digest v0.11.3
+   Compiling sha2 v0.11.1
+   Compiling shrincs v0.1.0 (/src/shrincs)
+   Compiling ppv-lite86 v0.2.21
+   Compiling rand_chacha v0.10.0
+   Compiling ff4 v0.1.0 (/src/ff4)
+   Compiling node v0.1.0 (/src/node)
+    Finished `test` profile [optimized + debuginfo] target(s) in 4.02s
+     Running unittests src/lib.rs (/tmp/target/debug/deps/node-24991708bf2f6426)
+
+running 1 test
+party 0: reply={"ok":true,"pk":"28978a0a204dbfe0fc2fd22b83c745ddca05415c4f5ad835ca6136fb8f99d063aa128536abe24e71020d40694cb3014c","signatures":2,"mpc_seconds":18.378551,"mpc_rounds":7775,"wire_sent":0,"wire_recv":0,"peak_rss":309899264}, stored=true, fatal=None
+party 1: reply={"ok":true,"pk":"28978a0a204dbfe0fc2fd22b83c745ddca05415c4f5ad835ca6136fb8f99d063aa128536abe24e71020d40694cb3014c","signatures":2,"mpc_seconds":18.378539,"mpc_rounds":7775,"wire_sent":0,"wire_recv":0,"peak_rss":309899264}, stored=true, fatal=None
+party 2: reply={"ok":false,"error":"abort: message of the wrong length","mpc_seconds":18.383411,"mpc_rounds":7774,"wire_sent":0,"wire_recv":0,"peak_rss":309899264}, stored=false, fatal=Some("abort: message of the wrong length")
+party 3: reply={"ok":true,"pk":"28978a0a204dbfe0fc2fd22b83c745ddca05415c4f5ad835ca6136fb8f99d063aa128536abe24e71020d40694cb3014c","signatures":2,"mpc_seconds":18.378462,"mpc_rounds":7775,"wire_sent":0,"wire_recv":0,"peak_rss":309899264}, stored=true, fatal=None
+test service::final_prf_abort_repro::final_prf_message_can_split_persisted_keygen_outcomes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.51s
+
+     Running unittests src/bin/shrincs-node.rs (/tmp/target/debug/deps/shrincs_node-b6aeb61b6eab5178)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/shrincs-verify.rs (/tmp/target/debug/deps/shrincs_verify-578d0525260ecd10)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/agreement.rs (/tmp/target/debug/deps/agreement-400ad931c0455f3a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/cluster.rs (/tmp/target/debug/deps/cluster-ee77f04f392c7e36)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/failure.rs (/tmp/target/debug/deps/failure-51a19cf0b5c1880c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/op.rs (/tmp/target/debug/deps/op-5c6d788d5c16882f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s

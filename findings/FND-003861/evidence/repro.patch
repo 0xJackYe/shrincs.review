@@ -1,0 +1,87 @@
+diff --git a/ff4/src/party.rs b/ff4/src/party.rs
+index a436194..48fc594 100644
+--- a/ff4/src/party.rs
++++ b/ff4/src/party.rs
+@@ -104,0 +105,2 @@ pub enum Cheat {
++    /// Local reproduction only: shorten the joint message at a chosen AND depth.
++    ShortJointAtDepth(usize),
+@@ -269,0 +272,3 @@ impl Party {
++                    Some(Cheat::ShortJointAtDepth(depth)) if depth == r => {
++                        v.pop();
++                    }
+diff --git a/node/Cargo.toml b/node/Cargo.toml
+index 149f9b9..574bad3 100644
+--- a/node/Cargo.toml
++++ b/node/Cargo.toml
+@@ -19,0 +20,3 @@ hex.workspace = true
++
++[features]
++adversary = ["ff4/adversary"]
+diff --git a/node/src/service.rs b/node/src/service.rs
+index b2e822d..6b91bb6 100644
+--- a/node/src/service.rs
++++ b/node/src/service.rs
+@@ -57,0 +58,2 @@ pub struct Node {
++    #[cfg(all(test, feature = "adversary"))]
++    inject_final_prf_short: bool,
+@@ -69,0 +72,2 @@ impl Node {
++            #[cfg(all(test, feature = "adversary"))]
++            inject_final_prf_short: false,
+@@ -86,0 +91,4 @@ impl Node {
++        #[cfg(all(test, feature = "adversary"))]
++        if self.inject_final_prf_short {
++            p.cheat = Some(ff4::Cheat::ShortJointAtDepth(self.plan.depth - 1));
++        }
+@@ -268,0 +277,52 @@ impl Node {
++
++#[cfg(all(test, feature = "adversary"))]
++mod final_prf_abort_repro {
++    use super::*;
++    use ff4::parties;
++    use std::time::Duration;
++
++    #[test]
++    fn final_prf_message_can_split_persisted_keygen_outcomes() {
++        let mut nodes: Vec<Node> = parties([23; 32])
++            .into_iter()
++            .enumerate()
++            .map(|(id, mut party)| {
++                party.timeout = Duration::from_secs(60);
++                let journal = File::create(std::env::temp_dir().join(format!(
++                    "mpc-final-prf-abort-{}-{id}.journal",
++                    std::process::id()
++                )))
++                .unwrap();
++                Node::new(
++                    id,
++                    party,
++                    journal,
++                    [Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0))],
++                )
++            })
++            .collect();
++        nodes[3].inject_final_prf_short = true;
++        let outcomes = std::thread::scope(|s| {
++            let threads: Vec<_> = nodes
++                .iter_mut()
++                .map(|node| {
++                    s.spawn(move || {
++                        let (reply, fatal) = node.run(&Op::Keygen {
++                            structure: Structure::balanced(1),
++                        });
++                        (node.id, reply, node.key.is_some(), fatal.map(|e| e.to_string()))
++                    })
++                })
++                .collect();
++            threads.into_iter().map(|t| t.join().unwrap()).collect::<Vec<_>>()
++        });
++        for (id, reply, stored, fatal) in &outcomes {
++            println!("party {id}: reply={reply}, stored={stored}, fatal={fatal:?}");
++        }
++        assert!(outcomes[0].1.contains("\"ok\":true"));
++        assert!(outcomes[1].1.contains("\"ok\":true"));
++        assert!(outcomes[0].2 && outcomes[1].2);
++        assert!(outcomes[2].1.contains("\"ok\":false"));
++        assert!(!outcomes[2].2);
++    }
++}
