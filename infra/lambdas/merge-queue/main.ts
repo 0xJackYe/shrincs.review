@@ -137,7 +137,23 @@ export function githubPort(gh: GitHubClient, repo: string, warn: (msg: string, d
       return { ...summary(p), state: p.state ?? "open", mergeable: p.mergeable ?? null, mergeable_state: p.mergeable_state ?? "unknown", changed_files: p.changed_files };
     },
     listPullFiles: async (n) => (await gh.listPrFiles(n)).map((f) => ({ filename: f.filename, previous_filename: f.previous_filename })),
-    listCheckRunsForRef: async (ref, q) => (await gh.request<{ check_runs: CheckRun[] }>("GET", `/repos/${repo}/commits/${ref}/check-runs`, { query: { check_name: q.check_name, per_page: 100 } })).data.check_runs ?? [],
+    listCheckRunsForRef: async (ref, q) => {
+      const runs: CheckRun[] = [];
+      let total = 0;
+      for (let page = 1; page <= 10; page++) {
+        const res = await gh.request<{ total_count?: number; check_runs: CheckRun[] }>(
+          "GET",
+          `/repos/${repo}/commits/${ref}/check-runs`,
+          { query: { check_name: q.check_name, per_page: 100, page } },
+        );
+        const batch = res.data.check_runs ?? [];
+        total = Math.max(total, res.data.total_count ?? batch.length);
+        runs.push(...batch);
+        if (batch.length < 100 || runs.length >= total) break;
+      }
+      if (total > runs.length) throw new Error(`merge-queue: check-runs truncated (${runs.length}/${total})`);
+      return runs;
+    },
     getQueueHistory: async (id) => {
       const query = `query($id: ID!) { node(id: $id) { ... on PullRequest {
         mergeQueueEntry { state }

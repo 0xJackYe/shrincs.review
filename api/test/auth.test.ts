@@ -267,9 +267,12 @@ describe("browser OAuth web flow: cookie flags, state lifetime, one-use state", 
 
     const cb = await oauthCallback(env, state, ghToken);
     expect(cb.status).toBe(200);
-    const sessionCookie = cb.headers.get("set-cookie") ?? "";
+    expect(cb.headers.get("cache-control")).toBe("no-store");
+    const cookies = cb.headers.getSetCookie();
+    const sessionCookie = cookies.find((c) => c.startsWith("__Host-shrincs_session=")) ?? "";
     expect(sessionCookie).toMatch(/^__Host-shrincs_session=shr_at_/);
     expectHostCookie(sessionCookie, 86400);
+    expect(cookies.some((c) => c.startsWith("__Host-shrincs_oauth=;") && c.includes("Max-Age=0"))).toBe(true);
   });
 
   it("a state is accepted once: a replayed callback with the same state is refused", async () => {

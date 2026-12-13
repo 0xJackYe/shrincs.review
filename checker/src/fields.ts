@@ -113,7 +113,7 @@ export const record = (key: RegExp, val: V, what: string): V => (v, c, f) => {
  */
 export function checkFields(data: Record<string, unknown>, spec: Record<string, FieldSpec>, c: VCtx, prefix = "", closed = false): void {
   for (const [name, fs] of Object.entries(spec)) {
-    const v = data[name];
+    const v = Object.hasOwn(data, name) ? data[name] : undefined;
     if (v === undefined || v === null) {
       if (fs.required) bad(c, "schema.required", prefix + name, "is required");
       continue;
@@ -121,7 +121,7 @@ export function checkFields(data: Record<string, unknown>, spec: Record<string, 
     fs.v(v, c, prefix + name);
   }
   if (closed) {
-    for (const k of Object.keys(data)) if (!(k in spec)) bad(c, "schema.unknown-field", prefix + k, "is not a known field");
+    for (const k of Object.keys(data)) if (!Object.hasOwn(spec, k)) bad(c, "schema.unknown-field", prefix + k, "is not a known field");
   }
 }
 

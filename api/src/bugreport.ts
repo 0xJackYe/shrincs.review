@@ -79,10 +79,14 @@ export function validateBug(body: Record<string, unknown>): BugInput {
 // ---- redaction ----------------------------------------------------------------------------------------------
 const REDACTIONS: [string, RegExp][] = [
   ["private key block", /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g],
+  ["SHRINCS token", /\bshr_(?:at|rt|pt)_[A-Za-z0-9._~+/-]{12,}\b/g],
+  ["SHRINCS cookie", /__Host-shrincs_[A-Za-z0-9_-]+=[^\s;,"']+/gi],
   ["GitHub token", /\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g],
+  ["LLM API key", /\b(sk-(?:ant|proj)-[A-Za-z0-9._-]{12,}|sk-[A-Za-z0-9]{20,})\b/g],
   ["AWS access key", /\b(AKIA|ASIA)[A-Z0-9]{16}\b/g],
   ["JWT", /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g],
-  ["bearer token", /\b(Bearer|token)\s+[A-Za-z0-9._~+/=-]{16,}/gi],
+  ["URL credentials", /\bhttps?:\/\/[^\s/@:]+:[^\s/@]+@[^\s/]+/gi],
+  ["bearer token", /\b(Bearer|Basic|token)\s+[A-Za-z0-9._~+/=-]{12,}/gi],
   ["cookie or session", /\b(cookie|set-cookie|session(_id)?|sid|csrf[_-]?token|refresh_token|access_token|poll_token|secret|password|passphrase)\b(["']?\s*[:=]\s*)["']?[^\s"',;}]{6,}/gi],
   ["secrets object", /"secrets"\s*:\s*\{[^}]*\}/g],
   ["email address", /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g],
@@ -145,6 +149,7 @@ export function formatBody(b: BugInput, facts: ServerFacts, removed: { field: st
 
 function serverFacts(ctx: Ctx, b: BugInput, reporter: string | null): ServerFacts {
   const proto = protocolInfo(ctx, "latest");
+  // Never run audit DB lookups on unauthenticated preview calls (prevents full-table scan DoS via MCP report_bug).
   const requests = reporter === null ? [] : ((b.request_ids as string[] | undefined) ?? []).map((id) => {
     const rows = all<{ op: string; at: string; new_state: string | null }>(ctx.db, "SELECT op, at, new_state FROM audit WHERE request_id = ? ORDER BY seq LIMIT 5", id);
     return { id, recorded: rows.length ? rows.map((r) => `${r.op}${r.new_state ? ` → ${r.new_state}` : ""} at ${r.at}`).join("; ") : "no state change recorded (a rejected request leaves none)" };
@@ -174,7 +179,8 @@ function similar(a: string, b: string): boolean {
 function manualFiling(ctx: Ctx, title: string, component: string) {
   const repo = ctx.config.contentRepo;
   const labels = ["bug", "reported-via-api", `component:${component}`];
-  const q = new URLSearchParams({ template: "bug.yml", title, labels: labels.join(",") });
+  const safeTitle = title.replace(/[\r\n\0]/g, " ").trim();
+  const q = new URLSearchParams({ template: "bug.yml", title: safeTitle, labels: labels.join(",") });
   const formUrl = `https://github.com/${repo}/issues/new?${q.toString()}`;
   return { form_url: formUrl, labels };
 }
@@ -247,7 +253,7 @@ export async function fileBug(ctx: Ctx, person: number, body: Record<string, unk
     if (plus < BUG_LIMITS.plusOnePerPersonPerDay && !same) {
       const details = [`+1 from \`${login}\` (${clean.severity}, ${clean.frequency ?? "frequency unknown"}).`, "", "**Actual:** " + text((clean.actual as string).slice(0, 800))];
       if (clean.request_ids) details.push(`**Request IDs:** ${(clean.request_ids as string[]).join(", ")}`);
-      if (clean.agent_model) details.push(`**Model:** ${clean.agent_model}`);
+      if (clean.agent_model) details.push(`**Model:** ${text(clean.agent_model as string)}`);
       comment = (await filer.comment(match.number, details.join("\n"))).url;
     }
     if (late()) return {};

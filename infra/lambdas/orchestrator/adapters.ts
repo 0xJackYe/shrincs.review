@@ -113,7 +113,11 @@ export class GithubAdapter implements GithubPort {
   }
 
   async orchestratorPrStats(windowDays: number): Promise<OrchestratorPrStats> {
-    const isOrch = (p: GhPull) => p.head.ref.startsWith("orchestrator/");
+    const repoLower = this.gh.repo.toLowerCase();
+    const isOrch = (p: GhPull) =>
+      p.head.ref.startsWith("orchestrator/") &&
+      p.head.repo?.full_name?.toLowerCase() === repoLower &&
+      p.user?.login === "shrincs-review-orchestrator[bot]";
     const open = (await this.gh.paginate<GhPull>(this.repoPath("/pulls"), { state: "open" }, undefined, 3)).filter(isOrch).length;
     const since = Date.now() - windowDays * 86_400_000;
     const closed = (await this.gh.paginate<GhPull & { closed_at?: string | null; merged_at?: string | null }>(this.repoPath("/pulls"), { state: "closed", sort: "updated", direction: "desc" }, undefined, 3))

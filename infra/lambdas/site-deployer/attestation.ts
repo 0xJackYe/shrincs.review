@@ -130,8 +130,9 @@ function within(t: Date, from: Date | undefined, to: Date | undefined): boolean 
 }
 const dateOf = (s: string | undefined) => (s ? new Date(s) : undefined);
 
-/** Hash for a signature made by this key (ECDSA hash follows the curve; RSA/others use sha256). */
-function hashFor(key: KeyObject): string {
+/** Hash for a signature made by this key (EdDSA uses undefined; ECDSA hash follows the curve; RSA/others use sha256). */
+function hashFor(key: KeyObject): string | undefined {
+  if (key.asymmetricKeyType === "ed25519" || key.asymmetricKeyType === "ed448") return undefined;
   const curve = key.asymmetricKeyDetails?.namedCurve;
   if (curve === "secp384r1") return "sha384";
   if (curve === "secp521r1") return "sha512";

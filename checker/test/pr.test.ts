@@ -176,7 +176,7 @@ describe("platform brand assets (ADR 0022)", () => {
     expect(rules(pr("m/site", [{ path: "site/public/og.png", bytes: caps["site/public/og.png"]! + 1 }]).issues)).toEqual(["size.brand-asset"]);
     // Not on the list: the contributor rule still applies, also on an m/ branch.
     expect(rules(pr("m/site", [{ path: "site/public/other.png", bytes: 10 }]).issues)).toEqual(["size.image-location"]);
-    expect(rules(pr("m/site", [{ path: "site/public/og.png.svg", bytes: 10 }]).issues)).toEqual(["size.image-location"]);
+    expect(rules(pr("m/site", [{ path: "site/public/og.png.svg", bytes: 10 }]).issues)).toEqual(["size.binary"]);
   });
 
   it("keeps the contributor rule for every other PR and for the bare size check", () => {
@@ -185,7 +185,7 @@ describe("platform brand assets (ADR 0022)", () => {
       { branch: "t/TASK-000001/12/FND-000003", title: "FND-000003 sec: a claim", commits: [{ message: msg() }], files: [real("site/public/favicon.svg")], taskKind: "area-review" },
       policy,
     );
-    expect(rules(c.issues)).toContain("size.image-location");
+    expect(rules(c.issues)).toContain("size.binary");
     expect(rules(c.issues)).toContain("paths.not-allowed");
     const o = checkPr({ branch: "w/FND-000003", title: "FND-000003 withdraw", commits: [{ message: msg() }], files: [real("site/public/og.png")] }, policy);
     expect(rules(o.issues)).toContain("size.image-location");
@@ -224,6 +224,24 @@ describe("org-only tick (protocol F4, ADR 0018)", () => {
   });
   it("does not apply to maintainer or orchestrator PRs", () => {
     expect(checkOrgOnlyTick("none", parseBranch("m/site"))).toEqual([]);
+  });
+  it("restricts orchestrator branches to proposal/note paths and bans deletions", () => {
+    const ok = checkPr({
+      branch: "orchestrator/run-1/1", title: "orchestrator run-1: task-split TASK-000001",
+      commits: [{ message: msg("none") }], files: [{ path: "tasks/proposals/orchestrator-run-1-1.md", status: "added", bytes: 100 }],
+    }, policy);
+    expect(ok.issues).toEqual([]);
+    const forgedDec = checkPr({
+      branch: "orchestrator/run-1/1", title: "orchestrator run-1: forge",
+      commits: [{ message: msg("none") }], files: [{ path: "findings/FND-000001/decisions/DEC-000001.md", status: "added", bytes: 100 }],
+    }, policy);
+    expect(rules(forgedDec.issues)).toContain("paths.not-allowed");
+    expect(forgedDec.platform).toBe(true);
+    const del = checkPr({
+      branch: "orchestrator/run-1/1", title: "orchestrator run-1: delete",
+      commits: [{ message: msg("none") }], files: [{ path: "tasks/proposals/old.md", status: "removed" }],
+    }, policy);
+    expect(rules(del.issues)).toContain("paths.deletion");
   });
   it("matches the box in the PR template", () => {
     const tpl = readFileSync(new URL("../../.github/pull_request_template.md", import.meta.url), "utf8");

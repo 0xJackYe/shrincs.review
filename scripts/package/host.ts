@@ -3,7 +3,7 @@
 //   bin/bun, bin/litestream            pinned binaries (infra/host/pins.json)
 //   app/server.js                      `bun build --target bun api/src/server.ts`
 //   app/hostctl.js                     `bun build --target bun infra/host/src/hostctl.ts` (secrets, snapshot, export)
-//   content/                           every git-tracked file of the repo at packaging time (CONTENT_ROOT; ADR 5010)
+//   content/                           the git-tracked files the API reads at run time, all mode 0644 (CONTENT_ROOT; ADR 5010)
 //   host/                              install.sh, systemd units, litestream template, README, pins, api.env.sample
 //   release.json, SHA256SUMS
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -126,12 +126,21 @@ export async function packageHost(o: HostBuildOptions): Promise<HostManifest> {
     rmSync(work, { recursive: true, force: true });
   }
 
-  // Runtime content: the API reads config/, policy/, governance/, tasks/, protocol/ and record files (ADR 5010).
+  // Runtime content: strict allowlist of paths read by loadRepo(), server.ts, mcp/, and hostctl.ts (ADR 5010).
+  // Excludes site/, infra/, tests/, docs/, and untrusted executable crosstest harnesses; forces 0o644 on all content.
+  const isRuntimeContent = (rel: string): boolean => {
+    if (rel === "AGENTS.md") return true;
+    if (/^(?:config|policy|governance|protocol|baseline|tasks|findings|reviews|decisions|leads|graveyard|graph|people|notices)\//.test(rel)) return true;
+    if (/^explainer\/modules\/[^/]+\.md$/.test(rel) || /^proofs\/registry\/[^/]+\.md$/.test(rel)) return true;
+    if (/^crosstest\/vectors\/TVS-[^/]+\.md$/.test(rel) || /^crosstest\/adapters\/ADP-[^/]+\/ADP-[^/]+\.md$/.test(rel)) return true;
+    return false;
+  };
   const tracked = run("git", ["ls-files", "-z"], o.repoRoot).split("\0").filter(Boolean).sort();
   for (const rel of tracked) {
+    if (!isRuntimeContent(rel)) continue;
     const abs = join(o.repoRoot, rel);
     if (!existsSync(abs) || !statSync(abs).isFile()) continue; // deleted in the work tree, or a submodule
-    add(`content/${rel}`, readFileSync(abs), statSync(abs).mode & 0o111 ? 0o755 : 0o644);
+    add(`content/${rel}`, readFileSync(abs), 0o644);
   }
 
   const hostDir = join(o.repoRoot, "infra", "host");
