@@ -229,7 +229,82 @@ export function similar(a: string, b: string, p: FollowUpPolicy = DEFAULT_FOLLOW
   const ta = tokensOf(pa);
   const tb = tokensOf(pb);
   if (ta.size < p.min_tokens || tb.size < p.min_tokens) return false;
+  // The shared words are at most the smaller set and the union is at least the larger, so the score cannot exceed
+  // smaller / larger. Most pairs of unrelated texts stop here, without a pass over either set. With 13,319 tasks
+  // (2026-12-13) the pass over every pair was 7 of the 14 s `validateContent` took.
+  const small = Math.min(ta.size, tb.size);
+  const large = Math.max(ta.size, tb.size);
+  if (small / large < p.similarity) return false;
   return jaccard(ta, tb) >= p.similarity;
+}
+
+/**
+ * Finds, among the texts added so far, the ones `similar` to a given text, without comparing it to each of them.
+ * `validateFollowUps` compared every follow-up with every piece of open work: 1,177 follow-ups against 13,319 tasks
+ * on 2026-12-13, tens of millions of calls and 10 of the 14 s `validateContent` took, growing with both numbers.
+ *
+ * It gives exactly the answers a loop over `similar` gives. A text that is similar has the same normal form, or
+ * shares at least `ceil(similarity * n)` of the query's `n` words (the shared words are at least `similarity` times
+ * the union, and the union holds all `n`). So it holds at least one of any `n - ceil(similarity * n) + 1` of them: only
+ * texts listed under that many of the query's words, the rarest ones, are candidates, and `similar` itself decides
+ * each candidate.
+ */
+export class SimilarTexts {
+  private readonly texts: string[] = [];
+  private readonly owners: number[] = [];
+  private readonly byNorm = new Map<string, number[]>();
+  private readonly byToken = new Map<string, number[]>();
+  /** With no usable threshold or word minimum the shortcut above does not hold: compare with everything. */
+  private readonly exhaustive: boolean;
+  constructor(private readonly p: FollowUpPolicy = DEFAULT_FOLLOW_UP_POLICY) {
+    this.exhaustive = !(p.similarity > 0 && p.similarity <= 1 && p.min_tokens >= 1);
+  }
+
+  /** Remember `text` for `owner` (a number the caller chooses, such as an array index). */
+  add(owner: number, text: string): void {
+    const i = this.texts.length;
+    this.texts.push(text);
+    this.owners.push(owner);
+    const pr = prepared(text);
+    if (!pr.norm) return;
+    const same = this.byNorm.get(pr.norm);
+    if (same) same.push(i);
+    else this.byNorm.set(pr.norm, [i]);
+    for (const w of tokensOf(pr)) {
+      const list = this.byToken.get(w);
+      if (list) list.push(i);
+      else this.byToken.set(w, [i]);
+    }
+  }
+
+  /** Owners of every added text that is `similar` to `text`, each once, in no particular order. */
+  ownersOfSimilar(text: string): Set<number> {
+    const out = new Set<number>();
+    const pr = prepared(text);
+    if (!pr.norm) return out;
+    if (this.exhaustive) {
+      this.texts.forEach((t, i) => {
+        if (similar(t, text, this.p)) out.add(this.owners[i] as number);
+      });
+      return out;
+    }
+    for (const i of this.byNorm.get(pr.norm) ?? []) out.add(this.owners[i] as number);
+    const toks = tokensOf(pr);
+    if (toks.size < this.p.min_tokens) return out;
+    const need = Math.ceil(this.p.similarity * toks.size - 1e-9);
+    const probes = Math.min(toks.size, Math.max(1, toks.size - need + 1));
+    const lists = [...toks].map((w) => this.byToken.get(w)).sort((a, b) => (a?.length ?? 0) - (b?.length ?? 0)).slice(0, probes);
+    const seen = new Set<number>();
+    for (const list of lists) {
+      for (const i of list ?? []) {
+        if (seen.has(i)) continue;
+        seen.add(i);
+        const owner = this.owners[i] as number;
+        if (!out.has(owner) && similar(this.texts[i] as string, text, this.p)) out.add(owner);
+      }
+    }
+    return out;
+  }
 }
 
 interface Comparable {
@@ -284,15 +359,27 @@ export function validateFollowUps(repo: RepoContent, policy: Policy): Issue[] {
   const resultingTasks = new Map(repo.leads.map((l) => [l.data.id, new Set(l.data.resulting_tasks ?? [])]));
 
   // Dedupe: against open work created on or before the carrying record, and against earlier still-open follow-ups.
+  // The first match in each list's order is reported, as a loop over the lists would find it.
   const work = openWork(repo);
+  const workTexts = new SimilarTexts(p);
+  work.forEach((w, i) => w.texts.forEach((t) => workTexts.add(i, t)));
   const earlier: DerivedLead[] = [];
+  const earlierTitles = new SimilarTexts(p);
+  const earlierQuestions = new SimilarTexts(p);
+  const first = <T>(list: T[], candidates: Iterable<number>, ok: (x: T) => boolean): T | undefined => {
+    let best = -1;
+    for (const i of candidates) if ((best < 0 || i < best) && ok(list[i] as T)) best = i;
+    return best < 0 ? undefined : list[best];
+  };
   for (const d of derived) {
     const excluded = new Set<string>([d.source, ...(promoting.get(d.id) ?? [])]);
     for (const l of promoting.get(d.id) ?? []) for (const t of resultingTasks.get(l) ?? []) excluded.add(t);
     const hit =
-      work.find((w) => !excluded.has(w.id) && w.created <= d.created && w.texts.some((t) => similar(t, d.title, p) || similar(t, d.question, p))) ??
-      earlier.find((e) => e.state === "proposed" && e.source !== d.source && (similar(e.title, d.title, p) || similar(e.question, d.question, p)));
+      first(work, new Set([...workTexts.ownersOfSimilar(d.title), ...workTexts.ownersOfSimilar(d.question)]), (w) => !excluded.has(w.id) && w.created <= d.created) ??
+      first(earlier, new Set([...earlierTitles.ownersOfSimilar(d.title), ...earlierQuestions.ownersOfSimilar(d.question)]), (e) => e.state === "proposed" && e.source !== d.source);
     if (hit) out.push(err(d.source_path, "follow-up.duplicate", `follow_ups[${d.index - 1}] (${d.id}) duplicates ${hit.id}; link to it in your notes instead`));
+    earlierTitles.add(earlier.length, d.title);
+    earlierQuestions.add(earlier.length, d.question);
     earlier.push(d);
   }
 
