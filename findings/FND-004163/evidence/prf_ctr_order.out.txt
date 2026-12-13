@@ -1,0 +1,6 @@
+# Output of prf_ctr_order.py on the two pass response files of XuJiandong/shrincs-rs at f597f799
+# (tests/SHRINCS-B_pass.rsp and tests/SHRINCS-L_pass.rsp), limit 3000000, run 2026-12-13.
+count=0 SHRINCS-B stateless mlen=33: ctr=88657 order=LE R=6f489118146f35af.. other-order-R=13108aae33b1b8d7.. same=False
+SUMMARY SHRINCS-B_pass.rsp: stateless records 1; ctr=0 0; little-endian only 1; big-endian only 0; not found 0
+count=0 SHRINCS-L stateless mlen=33: ctr=2352015 order=LE R=732dea20c80e54b7.. other-order-R=e882ec577e730d21.. same=False
+SUMMARY SHRINCS-L_pass.rsp: stateless records 1; ctr=0 0; little-endian only 1; big-endian only 0; not found 0
