@@ -79,9 +79,9 @@ describe("API host: private, no public ingress, reached only through a CloudFron
     for (const r of resources(code(web), "aws_vpc_security_group_egress_rule")) expect(r.body, r.name).not.toMatch(/0\.0\.0\.0\/0/);
   });
 
-  it("instance: t4g.medium, standard credits, 64 GiB encrypted gp3, IMDSv2 hop 1, no public IP", () => {
+  it("instance: t4g.xlarge, standard credits, 64 GiB encrypted gp3, IMDSv2 hop 1, no public IP", () => {
     const i = block(web, "aws_instance", "api");
-    expect(variableDefault("modules/web-host/variables.tf", "instance_type")).toBe('"t4g.medium"');
+    expect(variableDefault("modules/web-host/variables.tf", "instance_type")).toBe('"t4g.xlarge"');
     expect(variableDefault("modules/web-host/variables.tf", "root_volume_gib")).toBe("64");
     expect(i).toMatch(/cpu_credits\s*=\s*"standard"/);
     expect(i).toMatch(/volume_type\s*=\s*"gp3"/);

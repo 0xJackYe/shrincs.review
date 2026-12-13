@@ -12,7 +12,7 @@ Providers (exact pins, lock files for linux_amd64 and linux_arm64 committed): `h
 |---|---|---|
 | Admin box (default VPC, existing) | `tofu plan` and `apply` by hand. **No project workloads** (C4) | — |
 | Main VPC `10.42.0.0/16`, public subnet | Egress proxy `t4g.nano` (squid, per-source allow-lists). The only internet path for private hosts; there is no NAT gateway | `modules/egress-proxy` |
-| Main VPC, private API subnet | API host `t4g.medium`, **no public IP, no public ingress**. CloudFront reaches it through a VPC origin over HTTP on port 8080. S3/DynamoDB through gateway endpoints, everything else through the proxy | `modules/web-host` |
+| Main VPC, private API subnet | API host `t4g.xlarge`, **no public IP, no public ingress**. CloudFront reaches it through a VPC origin over HTTP on port 8080. S3/DynamoDB through gateway endpoints, everything else through the proxy | `modules/web-host` |
 | Main VPC, private orchestrator subnet | Orchestrator Lambda (`enable_orchestrator`), egress only through the proxy | `modules/orchestrator` |
 | Outside the VPC | `auto-reviewer` Lambda (`enable_auto_reviewer`, ADR 0035): Bedrock profile only, HMAC secret only, API host invoke grant, ALERT alarms | `modules/auto-reviewer` |
 | Runner VPC `10.43.0.0/16` (no IGW, NAT or peering; S3 endpoint and DNS Firewall only) | One job VM per job and one checker VM per verdict (`enable_runner_fleet`) | `modules/network`, `modules/runner-fleet` |
