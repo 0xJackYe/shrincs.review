@@ -1,0 +1,10 @@
+txid A 3f6ca3321c29cb95d4b02131bbb10d39588d40fdf16d12c4935bd292a6274970
+txid B 2f5b951fed8f8995632e03475151e96889ce576b9c9e3f89145c7d1b3135ac60
+txid C 07af56f0d124c159beaf99e48e731d382f29a9ada6cb32e2c35fb3bd663f342f
+type  A==B  A==C   (key_version 0x01, input 0, leaf hash fixed)
+0x01  False False
+0x02  False True 
+0x03  False False
+0x81  False False
+0x82  True  True 
+0x83  True  False
