@@ -1,4 +1,4 @@
-version: rates-9
+version: rates-10
 public_reads_per_minute: 120
 public_burst: 30
 contributor_mutations_per_minute: 30
@@ -30,7 +30,8 @@ internal_body_limit_bytes: 524288
 # ADR 0037 (owner decision 2026-12-12, launch-phase limits): per_person_window 10 -> 200 and
 # auto_tasks_per_person_per_day 3 -> 25; per_pr stays 3. auto_task_slots 1 -> 3 (rates-7, owner direction 2026-12-12:
 # directed questions are attacked by several people in parallel).
-follow_ups: { per_pr: 3, per_person_window: 200, window_days: 7, similarity: 0.8, min_tokens: 3, auto_task: true, auto_tasks_per_person_per_day: 25, auto_task_slots: 3 }
+# rates-10 (owner direction 2026-12-13): pause follow-up auto_task synthesis while draining existing open questions.
+follow_ups: { per_pr: 3, per_person_window: 200, window_days: 7, similarity: 0.8, min_tokens: 3, auto_task: false, auto_tasks_per_person_per_day: 25, auto_task_slots: 3 }
 # Implementer focus areas and questions (ADR 0025 item 8; owner decision 2026-12-12). While auto_task is true, each
 # POST /api/v1/implementer/focus opens a synthetic lead-research task at once, with no maintainer or T3 promotion, at
 # most auto_tasks_per_person_per_day per implementer per UTC day (further ones stay priority proposed leads). The
@@ -40,7 +41,8 @@ follow_ups: { per_pr: 3, per_person_window: 200, window_days: 7, similarity: 0.8
 # people in parallel, each lease producing its own deliverable and its own follow-ups.
 # rates-9 (owner direction 2026-12-12): priority 10 -> 60, at or above dispatch.directed_priority_min, so next-task offers
 # its slots before ordinary reviews while launch_open_tiers is on (ADR 0037 amendment, directed questions).
-implementer_focus: { auto_task: true, auto_tasks_per_person_per_day: 25, auto_task_slots: 6, priority: 60 }
+# rates-10 (owner direction 2026-12-13): priority 60 -> 95 (above batch lead-research 66-90) and auto_task_slots 6 -> 2.
+implementer_focus: { auto_task: true, auto_tasks_per_person_per_day: 25, auto_task_slots: 2, priority: 95 }
 # Read-only MCP server at POST /api/v1/mcp (ADR 0029). Each call also takes a token from the public-read bucket above.
 mcp_calls_per_minute_per_address: 60
 mcp_burst: 20
@@ -54,4 +56,5 @@ mcp_body_limit_bytes: 131072
 # (owner direction 2026-12-12): a directed question is worked by several people in parallel, not by one lease.
 # rates-9 (owner direction 2026-12-12): priority 5 -> 50 (a maintainer's question 60), at dispatch.directed_priority_min,
 # so next-task offers its slots before ordinary reviews while launch_open_tiers is on (ADR 0037 amendment).
-questions: { auto_task: true, auto_tasks_per_person_per_day: 25, auto_task_slots: 6, priority: 50 }
+# rates-10 (owner direction 2026-12-13): priority 50 -> 92 (above batch lead-research 66-90) and auto_task_slots 6 -> 2.
+questions: { auto_task: true, auto_tasks_per_person_per_day: 25, auto_task_slots: 2, priority: 92 }

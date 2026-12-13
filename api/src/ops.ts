@@ -10,7 +10,7 @@ import { releaseOnClose } from "./internal.ts";
 import { inGrace, leasePublic, leaseRow, linkSubmission, type LeaseRow } from "./leases.ts";
 import { standing } from "./onboarding.ts";
 import { effectiveTier, isBadge, isMaintainer, limits, personRow, publicImplementer, refreshTier, requirePerson, syncException, throughput, tierException } from "./people.ts";
-import { closedAsDecided, importRepo, recordReviewHistory, retiredAsAnswered } from "./tasks.ts";
+import { closedAsDecided, importRepo, recordReviewHistory, retiredAsAnswered, settleAnswered } from "./tasks.ts";
 import { offerFor, operatorAudit, operatorAuditEntries, pendingRoster, reservations, reserve, verifyFixed } from "./implementers.ts";
 import { EMERGENCY_MAX_DAYS } from "./throughput.ts";
 import { ApiError, DAY, HOUR, TIER_RANK, aliased, canonical, hmacHex, iso, isStringArray, parseJson, randomToken, sha256, utcDay } from "./util.ts";
@@ -473,6 +473,11 @@ export function handleEvent(ctx: Ctx, ev: Record<string, unknown>, requestId: st
         if (type === "pr.merged" && subject) run(ctx.db, "INSERT OR IGNORE INTO merges (subject, merged_at) VALUES (?, ?)", subject, typeof ev.merged_at === "string" ? ev.merged_at : now);
         // Sweeper closes (§7.5) carry `lease_release` (e.g. "time-exhausted" for `stale`) and a close `reason`.
         const released = type === "pr.closed" ? releaseOnClose(ctx, pr, ev, requestId) : null;
+        if (type === "pr.merged") {
+          for (const { task } of all<{ task: string }>(ctx.db, "SELECT DISTINCT l.task FROM submissions s JOIN leases l ON l.id = s.lease WHERE s.pr = ? AND s.closing = 1", pr)) {
+            settleAnswered(ctx, task, requestId, "system:dispatcher");
+          }
+        }
         return { pr, state: type === "pr.merged" ? "merged" : "closed", ...(released ? { lease_release: released } : {}) };
       });
     }

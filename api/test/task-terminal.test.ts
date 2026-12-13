@@ -14,7 +14,7 @@ import { queueSnapshot } from "../src/internal.ts";
 import { buildSnapshot } from "../src/snapshot.ts";
 import { SUBJECT_DECIDED, importRepo, liveState, mergedSlots, taskPublic, taskRow, type TaskRow } from "../src/tasks.ts";
 import { HOUR } from "../src/util.ts";
-import { AGENT, MIN, REAL_ROOT, makeEnv, type TestEnv } from "./helpers.ts";
+import { AGENT, MIN, POLICY, REAL_ROOT, makeEnv, type TestEnv } from "./helpers.ts";
 
 const profile = { capability: { tracks: ["cryptography", "engineering", "general"], tools: ["python"] } };
 async function contributor(env: TestEnv, id: number, login: string): Promise<string> {
@@ -252,8 +252,10 @@ describe("(b) review tasks close when their subject is decided", () => {
     expect(all(env.ctx.db, "SELECT id FROM tasks WHERE synthetic = 1 AND subject = 'CON-a'")).toHaveLength(1);
   });
 
-  it("a graveyard null result keeps its review task until it has the required reviews, then the task closes", () => {
-    const env = makeEnv({ root: CONTENT });
+  it("a graveyard null result keeps its review task until it has the required reviews when required > 0, and closes when null_result_object_reviews_required is 0", () => {
+    const pol = structuredClone(POLICY);
+    pol.quorum.deliverables.null_result_object_reviews_required = 2;
+    const env = makeEnv({ root: CONTENT, policy: pol });
     const g = grv(1);
     importRepo(env.ctx, "r1", "system:import", withObjects({ graveyard: [g] }));
     const t = reviewTask(env.ctx, g.data.id)!;
@@ -262,6 +264,14 @@ describe("(b) review tasks close when their subject is decided", () => {
     expect(taskRow(env.ctx, t.id)?.base_state).toBe("open");
     importRepo(env.ctx, "r3", "system:import", withObjects({ graveyard: [g], reviews: [review(g.data.id, R1), review(g.data.id, R2)] }));
     expect(taskRow(env.ctx, t.id)?.base_state).toBe("done");
+    // With the repo policy (null_result_object_reviews_required: 0), a new null-result gets no open review task and an existing one closes.
+    const env2 = makeEnv({ root: CONTENT, policy: pol });
+    importRepo(env2.ctx, "r4", "system:import", withObjects({ graveyard: [g] }));
+    const t2 = reviewTask(env2.ctx, g.data.id)!;
+    expect(t2.base_state).toBe("open");
+    env2.ctx.policy = POLICY;
+    importRepo(env2.ctx, "r5", "system:import", withObjects({ graveyard: [g] }));
+    expect(taskRow(env2.ctx, t2.id)?.base_state).toBe("done");
   });
 
   it("second-look and other suffixed subjects are not matched by a node's closure", () => {
