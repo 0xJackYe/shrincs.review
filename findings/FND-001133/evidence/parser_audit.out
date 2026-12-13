@@ -1,0 +1,77 @@
+# Toolchain: rustc 1.100.0 (0ef1bc386 2026-11-09), cargo 1.100.0 (3acc79c0c 2026-11-05)
+# Target: shrincsnet/bdk-dev commit 88a2202a87c4cce92db474c5c0c4997ada2d4cab
+# Blob src/shrincs/state.rs: f9e0144abb497ceb82b04d9596745247731502e6
+# Command: cargo test --test parser_audit -- --nocapture
+
+running 1 test
+PASS canonical_zero                         -> Next(0)
+PASS canonical_10                           -> Next(10)
+PASS canonical_u64_max                      -> Next(18446744073709551615)
+PASS canonical_exhausted                    -> Exhausted
+PASS empty_file                             -> Corrupt
+PASS trunc_n                                -> Corrupt
+PASS trunc_next                             -> Corrupt
+PASS trunc_next_eq                          -> Corrupt
+PASS trunc_next_eq_nl                       -> Corrupt
+PASS trunc_next_1_from_10                   -> Next(1)
+PASS trunc_next_12_from_123                 -> Next(12)
+PASS trunc_next_0_no_nl                     -> Next(0)
+PASS trunc_next_10_no_nl                    -> Next(10)
+PASS trunc_u64_max_drop_last_digit          -> Next(1844674407370955161)
+PASS trunc_exh                              -> Corrupt
+PASS trunc_exhauste                         -> Corrupt
+PASS trunc_exhausted_no_nl                  -> Exhausted
+PASS crlf_next                              -> Next(5)
+PASS crlf_exhausted                         -> Exhausted
+PASS cr_only_next                           -> Next(5)
+PASS trailing_spaces_tabs_nl                -> Next(5)
+PASS trailing_digit_corrupted_to_space      -> Next(1)
+PASS trailing_digit_corrupted_to_tab        -> Next(1)
+PASS trailing_digit_corrupted_to_cr         -> Next(1)
+PASS trailing_digit_corrupted_to_nl         -> Next(1)
+PASS trailing_unicode_ws                    -> Next(5)
+PASS trailing_ws_exhausted                  -> Exhausted
+PASS leading_space                          -> Corrupt
+PASS leading_tab                            -> Corrupt
+PASS leading_nl                             -> Corrupt
+PASS leading_crlf                           -> Corrupt
+PASS leading_space_exhausted                -> Corrupt
+PASS space_after_eq                         -> Corrupt
+PASS space_before_eq                        -> Corrupt
+PASS utf8_bom                               -> Corrupt
+PASS trailing_nul                           -> Corrupt
+PASS nul_before_nl                          -> Corrupt
+PASS nul_after_nl                           -> Corrupt
+PASS leading_nul                            -> Corrupt
+PASS exhausted_nul                          -> Corrupt
+PASS single_nul                             -> Corrupt
+PASS invalid_utf8_trailing                  -> Io(InvalidData)
+PASS invalid_utf8_bom_utf16                 -> Io(InvalidData)
+PASS plus_sign                              -> Next(1)
+PASS plus_zero                              -> Next(0)
+PASS double_plus                            -> Corrupt
+PASS minus_one                              -> Corrupt
+PASS minus_zero                             -> Corrupt
+PASS leading_zeros_00                       -> Next(0)
+PASS leading_zeros_05                       -> Next(5)
+PASS leading_zeros_0005                     -> Next(5)
+PASS plus_leading_zeros                     -> Next(5)
+PASS underscore_sep                         -> Corrupt
+PASS hex_prefix                             -> Corrupt
+PASS u64_overflow                           -> Corrupt
+PASS huge_overflow                          -> Corrupt
+PASS spliced_next_ed                        -> Corrupt
+PASS multiline_two_nexts                    -> Corrupt
+PASS multiline_exhausted_next               -> Corrupt
+PASS multiline_next_exhausted               -> Corrupt
+PASS cr_two_nexts                           -> Corrupt
+PASS two_numbers_space                      -> Corrupt
+PASS trailing_blank_lines_next              -> Next(1)
+PASS trailing_blank_lines_exhausted         -> Exhausted
+REUSE_TRUNC: b"next=10\n" truncated to b"next=1" -> reserve() returned 1 (reused), persisted b"next=2\n"
+REUSE_BITFLIP_SPACE: b"next=10\n" -> b"next=1 \n" -> reserve() returned 1 (reused), persisted b"next=2\n"
+REUSE_LEADING_ZERO: b"next=15\n" -> b"next=05\n" -> reserve() returned 5 (reused), persisted b"next=6\n"
+U64_MAX_ROUNDTRIP: reserve() returned u64::MAX, persisted b"exhausted\n"
+test audit_file_state_store_parser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
