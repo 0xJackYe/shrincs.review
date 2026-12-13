@@ -1,0 +1,39 @@
+FND-002368 / TASK-003225 Local Regtest Benchmark Results
+Timestamp (UTC): 2026-12-13T03:44:46Z
+Host: Darwin arm64 (Python 3.13.18)
+Pin: PIN-R1-net-node (shrincsnet/bitcoin-dev @ d8b78453361927175ce9c3c4465bd9294659f26a)
+Binary: Bitcoin Core daemon version v32.1.0 bitcoind
+Flags: -regtest -testactivationheight=p2mr@1 -checkmempool=0 -maxmempool=300 -disablewallet -debug=bench (Suite 4 also adds -debug=mempool)
+================================================================================================
+Test Tripwire P-521 x-only pubkey (66 B): 01966dc831acc07da0baf6e3453211eff6efd825ff636eea36bbd282dcc914bce4a9a6121b9206913992f7c07dcdd2579eae347c654f72e01751c275c76ee8a9c0fa
+
+[Suite 1] Singleton 0xc4 Scaling & Pure Non-0xc4 (0xc2) Scan
+  Tripwire funding txid=b2b2195d3d668fb8549d0292a80ec1d19a3af5fd19c87df83357db734bca453a:0 (block 6847b24cf6acf516a8a3a1c02aefb0cf6665359e0a0ecf4661d5b2743aafecb8)
+  Tripwire spend   txid=207f3ee788ab727d91877efe4b0448361dded8fb74c8826439ad1dbd37fcbae0 (input 0)
+  Base tip height before trials: 192
+  singleton_0xc4 N=  1000 usage=  1.09MB (1089.0B/tx) | nonTW_post= 0.02ms | TW_post=   1.66ms ( 1.66us/tx) | TW_connect_blk=   1.77ms | h=193 bh=180e2786e235d10727a2ef218211eb53d09076713b050c83ad2538be0a7e4004
+  singleton_0xc4 N=  5000 usage=  5.57MB (1113.5B/tx) | nonTW_post= 0.02ms | TW_post=  10.77ms ( 2.15us/tx) | TW_connect_blk=  10.96ms | h=193 bh=60b415feda391013de2a6e83d1c00f96bf051aafbf41bd2cea1893a8b0e438f7
+  singleton_0xc4 N= 10000 usage= 11.14MB (1113.5B/tx) | nonTW_post= 0.02ms | TW_post=  23.41ms ( 2.34us/tx) | TW_connect_blk=  23.54ms | h=193 bh=2dbe81a88e2a5b7a408c0f6a7bba3db1e548c212761c0ea9c3cdda6cff302930
+  singleton_0xc4 N= 20000 usage= 22.27MB (1113.5B/tx) | nonTW_post= 0.03ms | TW_post=  51.16ms ( 2.56us/tx) | TW_connect_blk=  51.29ms | h=193 bh=4cd51c17722fa7096b9f1bc00ca566d2022636a6bec657936bca267b79b8764e
+  singleton_0xc4 N= 50000 usage= 55.02MB (1100.4B/tx) | nonTW_post= 0.02ms | TW_post= 164.89ms ( 3.30us/tx) | TW_connect_blk= 165.10ms | h=193 bh=1616336e39b7ded40543bfb4618613ba855757bd0a61f731a4de413bfa0a4751
+  singleton_0xc4 N=265000 usage=298.69MB (1127.1B/tx) | nonTW_post= 0.04ms | TW_post=1138.94ms ( 4.30us/tx) | TW_connect_blk=1139.22ms | h=193 bh=2fe171adce12e792ddddbfa7a897a35da08210450fb14fc388daf731f1c4d296 | next_blk_wall=1.30ms
+  non_0xc4_only  N= 50000 usage= 55.02MB (0 evicted) | TW_post=  19.55ms ( 0.39us/tx) | bh=7f8a8a927b3cbd9106e174493467766af44149b3357f9de5b8d03db61cddab0b
+
+[Suite 2] 64-tx Fan-Out Clusters (1 0xc2 parent + 63 0xc4 children -> 63 Split() per cluster)
+  Tripwire spend txid=207f3ee788ab727d91877efe4b0448361dded8fb74c8826439ad1dbd37fcbae0 (input 0), base_height=152
+  fanout64 M=  64 N=  4096 evicted=  4032 usage=  4.53MB (1105.4B/tx) | nonTW_post= 0.02ms | TW_post=  16.62ms ( 4.06us/tx) | TW_connect_blk=  16.78ms | h=153 bh=74edc256308da9b38212fc11a5b2c32e59b180e4eb79d0115efa4f8329906d5b
+  fanout64 M= 256 N= 16384 evicted= 16128 usage= 18.76MB (1144.8B/tx) | nonTW_post= 0.02ms | TW_post=  75.82ms ( 4.63us/tx) | TW_connect_blk=  75.97ms | h=153 bh=65a55611983aafad4296d305946b84990bf470e39bf1ee1209e6ef81837623eb
+  fanout64 M=1024 N= 65536 evicted= 64512 usage= 75.01MB (1144.6B/tx) | nonTW_post= 0.02ms | TW_post= 367.55ms ( 5.61us/tx) | TW_connect_blk= 367.74ms | h=153 bh=53690ea61203dfa270ed95e84c3eaf7bdd487e5498322f0904604a7e7e4a75ce
+  fanout64 M=4050 N=259200 evicted=255150 usage=286.52MB (1105.4B/tx) | nonTW_post= 0.03ms | TW_post=1823.24ms ( 7.03us/tx) | TW_connect_blk=1823.44ms | h=153 bh=6b73aa3134ee61b14acd96596d02bf86dd64b5bccd4f7e2697c3af802296bb88
+
+[Suite 3] Dense 32+32 Clusters (32 0xc2 chain + 32 0xc4 leaves) & 64-tx Pure 0xc4 Chains
+  chain64_0xc4 M= 256 N= 16384 evicted= 16384 usage= 16.32MB | TW_post=  37.99ms ( 2.32us/tx) | bh=097a8d2e50c5a280646abf7bef9ce9377fb867822e5c43de60893b3a3930960e
+  dense32+32   M=3400 N=217600 evicted=108800 usage=230.51MB | TW_post=1220.33ms (11.22us/evicted-tx) | bh=52b4097d0b7e021c21da2973e7c30dd2b4c2110e6f0f753b75b7d9a86d9f0fb0
+
+[Suite 4] Hard Bipartite deg3_tight (62 0xc2 + 1 0xc4): POST_CHANGE_COST Bypass & Missing DoWork
+  deg3_tight M=60 N=3780 usage=5.21MB (86.9KB/cl, ~3452 cl/300MB)
+    (a) Empty Tripwire post=1.76ms -> immediate RBF MakeAllAcceptable=3.53ms (0.059ms/cl -> 0.20s/300MB)
+    (b) Non-Tripwire block (60 roots): post=1.10ms (non-optimal log count=1)
+    (c) Tripwire block     (60 roots): post=3.98ms (non-optimal log count=1) [3.62x non-Tripwire due to entryAll() MakeAcceptable bypass]
+
+All suites completed cleanly; all temporary regtest daemons and datadirs removed.
