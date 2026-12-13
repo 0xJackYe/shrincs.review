@@ -15,7 +15,7 @@ import { FOLLOW_UP_TREE_RULES } from "../../../checker/src/follow-ups.ts";
 import { err, type Issue } from "../../../checker/src/issues.ts";
 import type { GovernanceRoster, Tier } from "../../../checker/src/model.ts";
 import type { CommitInput, PrFile } from "../../../checker/src/pr.ts";
-import type { GitHubClient, GhPull } from "../lib/github.ts";
+import { BudgetExhaustedError, GitHubError, RateLimitedError, type CheckRunInput, type GitHubClient, type GhPull } from "../lib/github.ts";
 import type { TaskApiClient } from "../lib/task-api.ts";
 import { realSleep, type Sleep } from "../lib/ports.ts";
 import { extractTarGz, type TarLimits } from "../lib/tar.ts";
@@ -211,6 +211,27 @@ export function keepTreeIssues(issues: Issue[], paths: string[]): Issue[] {
 
 // ---------------------------------------------------------------- GithubPort
 
+/**
+ * Post one completed check run. An HTTP answer (4xx, 5xx, rate limit) is final: `noRetry` keeps GitHub from
+ * seeing the write twice. A failure with no HTTP answer at all gets one more attempt. A gate evaluation spends
+ * tens of seconds between its last read and this write, and the write then often fails with `fetch failed`
+ * (755 merge-group gates on 2026-12-12 from 23:00 to 23:49 UTC; the whole evaluation was replayed each time by
+ * the asynchronous invocation retry). If the first request did arrive, the second creates an identical completed
+ * run with the same name, head and conclusion.
+ */
+export async function postCompletedCheck(
+  gh: Pick<GitHubClient, "createCheckRun">,
+  run: Pick<CheckRunInput, "name" | "head_sha" | "external_id" | "conclusion" | "output">,
+): Promise<void> {
+  const input: CheckRunInput = { ...run, status: "completed", completed_at: new Date().toISOString() };
+  try {
+    await gh.createCheckRun(input, { noRetry: true });
+  } catch (e) {
+    if (e instanceof GitHubError || e instanceof RateLimitedError || e instanceof BudgetExhaustedError) throw e;
+    await gh.createCheckRun(input, { noRetry: true });
+  }
+}
+
 export function makeGithubPort(gh: GitHubClient, trees: HeadTrees, trusted: TrustedConfig, event: NormalizedEvent): GithubPort {
   const pulls = new Map<number, Promise<GhPull>>();
   const pull = (n: number) => {
@@ -279,7 +300,7 @@ export function makeGithubPort(gh: GitHubClient, trees: HeadTrees, trusted: Trus
       return maintainers.has(userId);
     },
     async postCheckRun(run) {
-      await gh.createCheckRun({ ...run, status: "completed", completed_at: new Date().toISOString() }, { noRetry: true });
+      await postCompletedCheck(gh, run);
     },
     async setLabels(n, change) {
       const p = await pull(n);
