@@ -12,7 +12,7 @@ import { BaseBranchMissingError, GitHubClient } from "../lib/github.ts";
 import type { FetchLike, FunctionInvoker, SecretStore, TokenSource } from "../lib/ports.ts";
 import { TaskApiClient } from "../lib/task-api.ts";
 import type { NormalizedEvent } from "../webhook-ingest/core.ts";
-import { HeadTrees, PeopleCache, StepTimes, TrustedConfigLoader, makeGithubPort, makeTaskApiPort, validateMergeTree, type SnapshotPerson } from "./adapters.ts";
+import { HeadTrees, PeopleCache, StepTimes, TreeValidation, TrustedConfigLoader, makeGithubPort, makeTaskApiPort, validateMergeTree, type SnapshotPerson } from "./adapters.ts";
 import { handleHygiene, PR_REEVALUATE, REVIEW_REEVALUATE, type HygieneDeps, type HygieneResult } from "./handler.ts";
 import type { QueueCheckpoint } from "./queue-attempt.ts";
 import { reconcileQueueEligibility, requireNativeQueueCi, reconcileQueueGate } from "./queue-gate.ts";
@@ -70,6 +70,8 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
   const api = new TaskApiClient({ base: cfg.TASK_API_BASE, secret: () => ports.secrets.getString(cfg.INTERNAL_HMAC_SECRET_ARN), fetch: timedFetch("api_http"), sleep: timedSleep });
   const trustedLoader = new TrustedConfigLoader(cfg.DEFAULT_BRANCH ?? "main", 5 * 60_000, Date.now, ports.scratchDir);
   const people = new PeopleCache();
+  // Kept across invocations of this instance: records parsed and checked before are not parsed or checked again.
+  const treeValidation = new TreeValidation();
   // 01 REQ-762: hygiene owns 55% of 5,000/h; one invocation may use at most this many calls.
   const budget = intEnv(cfg.GITHUB_CALL_BUDGET, 120, 10, 2000);
 
@@ -117,7 +119,7 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
             const tiers = new Map<number, Tier>();
             for (const [id, p] of await people.get(api).catch(() => new Map<number, SnapshotPerson>())) tiers.set(id, p.tier);
             if (authorTiers) for (const [id, t] of authorTiers) tiers.set(id, t);
-            return validateMergeTree(gh, trees, trusted, pr, paths, { groupSha, sleep: timedSleep, tiers: tiers.size > 0 ? tiers : undefined });
+            return validateMergeTree(gh, trees, trusted, pr, paths, { groupSha, sleep: timedSleep, tiers: tiers.size > 0 ? tiers : undefined, memo: treeValidation });
           },
           repoUrl: `https://github.com/${cfg.CONTENT_REPO}`,
         };
@@ -125,7 +127,7 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
       const res = checkpoint && (event.merge_group || event.workflow_run)
         ? await reconcileQueueGate(gh, event, loadDeps, checkpoint)
         : await handleHygiene(event, await loadDeps());
-      log.info("hygiene.done", { delivery: event.delivery, kind: event.kind, ...res, github_calls: gh.used, step_ms: steps.report(), rate_limit: gh.rateLimit, calls_by: gh.callsBy, read_refused: Object.keys(gh.readRefused).length ? gh.readRefused : undefined });
+      log.info("hygiene.done", { delivery: event.delivery, kind: event.kind, ...res, github_calls: gh.used, step_ms: steps.report(), record_cache: { ...treeValidation.records.stats }, rate_limit: gh.rateLimit, calls_by: gh.callsBy, read_refused: Object.keys(gh.readRefused).length ? gh.readRefused : undefined });
       return res;
     } catch (e) {
       if (e instanceof BaseBranchMissingError) {

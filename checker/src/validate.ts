@@ -11,6 +11,7 @@ import { lintContent } from "./lint-content.ts";
 import { lintQuotes, type QuotesPolicy } from "./lint-quotes.ts";
 import { checkCycles, checkLinks, checkRequiredLinks } from "./links.ts";
 import { loadRepo } from "./loader.ts";
+import type { RecordCache } from "./record-cache.ts";
 import type { RecordFile, RepoContent, Tier } from "./model.ts";
 import { checkBaselineCurrent, checkPinCitations } from "./pins.ts";
 import { GENERATED_TASK_ID_FLOOR } from "./ids.ts";
@@ -45,14 +46,28 @@ export interface ValidateOptions {
   implementerContext?: ImplementerContextIndex;
   /** Live effective tiers from the Task API (person id → Tier), overriding the governance-only fallback (issue 2890). */
   tiers?: ReadonlyMap<number, Tier>;
+  /** Reuse parsed records and per-record check results between calls (a warm gate instance). Output is unchanged. */
+  cache?: RecordCache;
 }
 
 /** All checks over loaded content. Pure apart from `checkBaselineCurrent`'s directory probe. */
 export function validateContent(repo: RepoContent, policy: Policy, opts: ValidateOptions = {}): Issue[] {
   const issues: Issue[] = [];
-  const pins = repo.pins.map((p) => p.data);
+  const cache = opts.cache;
   const quotes = policy.quotes as unknown as QuotesPolicy;
+  // With a cache, the pin list keeps its identity while every pin record does, so it can key the quote lint.
+  const pins = cache ? cache.stableList("pins", repo.pins.map((p) => p.data)) : repo.pins.map((p) => p.data);
+  // Policy sections key the cached checks by content, so a reloaded but unchanged policy still hits.
+  const contentKey = cache ? JSON.stringify(policy.contentLint ?? null) : "";
+  const quotesKey = cache ? JSON.stringify(quotes ?? null) : "";
   for (const [kind, rec] of recordsWithKinds(repo)) {
+    if (cache) {
+      // Per-record checks read only the record and these inputs (records from the cache are frozen and shared).
+      issues.push(...cache.checksOf(`schema:${kind}`, rec, [], () => validateRecord(kind, rec)));
+      issues.push(...cache.checksOf("content", rec, [contentKey], () => lintContent(rec.body, rec.path, policy.contentLint)));
+      issues.push(...cache.checksOf("quotes", rec, [pins, quotesKey], () => lintQuotes(rec.body, rec.path, pins, quotes)));
+      continue;
+    }
     issues.push(...validateRecord(kind, rec));
     issues.push(...lintContent(rec.body, rec.path, policy.contentLint));
     issues.push(...lintQuotes(rec.body, rec.path, pins, quotes));

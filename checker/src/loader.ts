@@ -3,6 +3,7 @@ import { basename, join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { parseFrontMatter } from "./frontmatter.ts";
 import { err, type Issue } from "./issues.ts";
+import type { RecordCache } from "./record-cache.ts";
 import type {
   CommonFrontMatter, DecisionFrontMatter, FindingBundle, FindingFrontMatter, GovernanceRoster, GraveyardFrontMatter,
   LeadFrontMatter, PersonFile, PinFrontMatter, RecordFile, RepoContent, ReviewFrontMatter, TaskFrontMatter,
@@ -11,9 +12,11 @@ import type {
 
 function walk(dir: string, pred: (p: string) => boolean, out: string[] = []): string[] {
   if (!existsSync(dir)) return out;
-  for (const name of readdirSync(dir).sort()) {
-    const p = join(dir, name);
-    if (statSync(p).isDirectory()) walk(p, pred, out);
+  // Directory entries carry their type: one stat per symlink instead of one per file (~23,000 per tree).
+  const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const ent of entries) {
+    const p = join(dir, ent.name);
+    if (ent.isSymbolicLink() ? statSync(p).isDirectory() : ent.isDirectory()) walk(p, pred, out);
     else if (pred(p)) out.push(p);
   }
   return out;
@@ -39,20 +42,24 @@ export function isAdapterRecord(p: string): boolean {
   return /\/ADP-[^/]+\/ADP-[^/]+\.md$/.test(toPosix(p));
 }
 
-export function readRecord<F>(root: string, abs: string): RecordFile<F> {
+export function readRecord<F>(root: string, abs: string, cache?: RecordCache): RecordFile<F> {
   const rel = repoPath(root, abs);
-  const { data, body } = parseFrontMatter(readFileSync(abs, "utf8"), rel);
-  return { path: rel, data: data as F, body };
+  const text = readFileSync(abs, "utf8");
+  const parse = (): RecordFile<F> => {
+    const { data, body } = parseFrontMatter(text, rel);
+    return { path: rel, data: data as F, body };
+  };
+  return cache ? cache.record(rel, text, parse) : parse();
 }
 
 /**
  * Optional sink: when the caller passes an issue list, malformed files are reported there (rule `schema.front-matter`)
  * and skipped instead of aborting the whole load. Without a sink the loader throws, as before.
  */
-function tryRead<F>(root: string, abs: string, issues?: Issue[]): RecordFile<F>[] {
-  if (!issues) return [readRecord<F>(root, abs)];
+function tryRead<F>(root: string, abs: string, issues?: Issue[], cache?: RecordCache): RecordFile<F>[] {
+  if (!issues) return [readRecord<F>(root, abs, cache)];
   try {
-    return [readRecord<F>(root, abs)];
+    return [readRecord<F>(root, abs, cache)];
   } catch (e) {
     const rel = repoPath(root, abs);
     issues.push(err(rel, "schema.front-matter", (e as Error).message.replace(`${rel}: `, "")));
@@ -70,9 +77,9 @@ export async function loadRepoAsync(root: string, issues?: Issue[], yieldEvery =
   return runRepoLoad(root, issues, yieldEvery);
 }
 
-function recordReader(root: string, issues?: Issue[]) {
+function recordReader(root: string, issues?: Issue[], cache?: RecordCache) {
   return <F>(dir: string, re: RegExp): RecordFile<F>[] =>
-    walk(join(root, dir), nameMatches(re)).flatMap((p) => tryRead<F>(root, p, issues));
+    walk(join(root, dir), nameMatches(re)).flatMap((p) => tryRead<F>(root, p, issues, cache));
 }
 
 function readYaml<T>(path: string, fallback: T, issues?: Issue[]): T {
@@ -100,8 +107,8 @@ export function loadGovernance(root: string, issues?: Issue[]): GovernanceRoster
   };
 }
 
-export function loadFindings(root: string, issues?: Issue[]): FindingBundle[] {
-  const records = recordReader(root, issues);
+export function loadFindings(root: string, issues?: Issue[], cache?: RecordCache): FindingBundle[] {
+  const records = recordReader(root, issues, cache);
   const base = join(root, "findings");
   if (!existsSync(base)) return [];
   const out: FindingBundle[] = [];
@@ -111,14 +118,14 @@ export function loadFindings(root: string, issues?: Issue[]): FindingBundle[] {
     const findingPath = join(dir, "finding.md");
     if (!existsSync(findingPath)) continue;
     const withdrawalPath = join(dir, "withdrawal.md");
-    const findingRec = tryRead<FindingFrontMatter>(root, findingPath, issues)[0];
+    const findingRec = tryRead<FindingFrontMatter>(root, findingPath, issues, cache)[0];
     if (!findingRec) continue;
     out.push({
       dir: repoPath(root, dir),
       finding: findingRec,
       reviews: records<ReviewFrontMatter>(relative(root, join(dir, "reviews")), /^REV-\d+\.md$/),
       decisions: records<DecisionFrontMatter>(relative(root, join(dir, "decisions")), /^DEC-\d+\.md$/),
-      withdrawal: existsSync(withdrawalPath) ? tryRead<WithdrawalFrontMatter>(root, withdrawalPath, issues)[0] : undefined,
+      withdrawal: existsSync(withdrawalPath) ? tryRead<WithdrawalFrontMatter>(root, withdrawalPath, issues, cache)[0] : undefined,
       evidence: walk(join(dir, "evidence"), () => true).map((p) => repoPath(root, p)),
     });
   }
@@ -127,10 +134,21 @@ export function loadFindings(root: string, issues?: Issue[]): FindingBundle[] {
 
 /**
  * Load every record in a repo checkout. Throws on malformed front matter (CI rejects those, REQ-1101),
- * unless `issues` is given, in which case malformed files are reported there and skipped.
+ * unless `issues` is given, in which case malformed files are reported there and skipped. With a `cache`, files
+ * whose text was parsed before (by this cache) are not parsed again, and the records returned are shared and frozen.
  */
-export function loadRepo(root: string, issues?: Issue[]): RepoContent {
-  const records = recordReader(root, issues);
+export function loadRepo(root: string, issues?: Issue[], cache?: RecordCache): RepoContent {
+  if (!cache) return loadRepoWith(root, issues);
+  cache.beginLoad();
+  try {
+    return loadRepoWith(root, issues, cache);
+  } finally {
+    cache.endLoad();
+  }
+}
+
+function loadRepoWith(root: string, issues?: Issue[], cache?: RecordCache): RepoContent {
+  const records = recordReader(root, issues, cache);
   const currentPath = join(root, "baseline", "CURRENT");
   const baselineCurrent = existsSync(currentPath) ? readFileSync(currentPath, "utf8").trim() : "R0";
   const nodes = [
@@ -138,14 +156,14 @@ export function loadRepo(root: string, issues?: Issue[]): RepoContent {
     ...records<CommonFrontMatter>("explainer/modules", /^EXP-.+\.md$/),
     ...records<CommonFrontMatter>("proofs/registry", /^PRF-.+\.md$/),
     ...records<CommonFrontMatter>("crosstest/vectors", /^TVS-.+\.md$/),
-    ...walk(join(root, "crosstest/adapters"), isAdapterRecord).map((p) => readRecord<CommonFrontMatter>(root, p)),
+    ...walk(join(root, "crosstest/adapters"), isAdapterRecord).map((p) => readRecord<CommonFrontMatter>(root, p, cache)),
   ];
   return {
     root,
     baselineCurrent,
     pins: records<PinFrontMatter>("baseline", /^PIN-R\d+-.+\.md$/),
     tasks: records<TaskFrontMatter>("tasks", /^TASK-\d+\.md$/),
-    findings: loadFindings(root, issues),
+    findings: loadFindings(root, issues, cache),
     reviews: records<ReviewFrontMatter>("reviews", /^REV-\d+\.md$/),
     decisions: records<DecisionFrontMatter>("decisions", /^DEC-\d+\.md$/),
     leads: records<LeadFrontMatter>("leads", /^LEAD-\d+\.md$/),
