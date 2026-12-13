@@ -1,0 +1,8 @@
+Command: python3 findings/FND-006886/evidence/verify_p2mr_witness_wipe.py
+
+Scenario 1 (P2TR + P2WPKH, unpatched):   in0_witness_len = 1 complete = True errors = {}
+Scenario 2 (P2MR + P2WPKH, unpatched):   in0_witness_len = 0 complete = False errors = {0: 'SCRIPT_ERR_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM'}
+Scenario 3 (P2MR SIGHASH_SINGLE skip):   in0_witness_len = 3 complete = False errors = {0: 'SCRIPT_ERR_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM'}
+Scenario 4 (P2MR coin absent):           in0_witness_len = 3 complete = False errors = {0: 'Input not found or already spent'}
+Scenario 5 (P2MR + P2WPKH, patched):     in0_witness_len = 3 complete = True errors = {}
+ALL ASSERTIONS PASSED
