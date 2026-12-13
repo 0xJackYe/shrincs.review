@@ -1,0 +1,15 @@
+shrincsnet/bdk-dev at 88a2202a87c4cce92db474c5c0c4997ada2d4cab, root crate, `cargo test --offline --release`, container with
+no network. miniscript taken from a local copy of shrincsnet/rust-miniscript-dev at its R1 pin 5365f5e1; Cargo.lock
+regenerated offline. The change is mutation.diff (the finalized-input check of ShrincsSigner::sign_psbt_input removed).
+
+as pinned, every test of the crate (420 tests):
+  unmodified                          passed=420 failed=0
+  finalized-input check removed       passed=420 failed=0
+
+with tests/mux_sign_negative.rs added, that file alone (1 test):
+  unmodified                          passed=1 failed=0
+  finalized-input check removed       failed: a_finalized_input_is_not_signed_again
+                                      (sign_psbt returns 1 signature; the key's state goes from Next(0) to Next(1))
+
+For comparison, a change the pinned tests do catch: signing a leaf whose control block does not commit to the output
+(signer_ignores_leaves_it_cannot_use fails).

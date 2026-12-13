@@ -1,0 +1,11 @@
+--- a/src/shrincs/signer.rs
++++ b/src/shrincs/signer.rs
+@@ -296,7 +296,7 @@
+         }
+         let input = &psbt.inputs[input_index];
+         // Nothing to do for finalized inputs.
+-        if input.final_script_witness.is_some() || input.final_script_sig.is_some() {
++        if false {
+             return Ok(Vec::new());
+         }
+         let our_key = ShrincsPk::from_bytes(self.public_key.to_bytes());
