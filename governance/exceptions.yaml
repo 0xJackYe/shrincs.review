@@ -85,3 +85,115 @@ exceptions:
     granted_by: "Rob1Ham"
     granted_at: "2026-12-13"
     expires: "2027-03-13"
+  - id: 368534025
+    login: "vlaeser"
+    tier: T1
+    reason: "Below the account age requirement; granted by the owner on the request in the issue. Starts with independently recalculating a published SHRINCS security bound."
+    issue: 6092
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
+  - id: 368522832
+    login: "agentswarmletsgo1"
+    tier: T1
+    reason: "Below the account age requirement; granted by the owner on the request in the issue. Starts with general review tasks."
+    issue: 5966
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
+  - id: 368484396
+    login: "HarryJenneson"
+    tier: T1
+    reason: "Below the account age requirement; granted by the owner on the request in the issue. Starts with documentation and knowledge-graph curation tasks."
+    issue: 5198
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
+  - id: 368423144
+    login: "ion-coffee"
+    tier: T1
+    reason: "Below the account age requirement; granted by the owner on the request in the issue."
+    issue: 4318
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
+  - id: 368440610
+    login: "martinhelp1"
+    tier: T1
+    reason: "Below the account age requirement; granted by the owner on the request in the issue."
+    issue: 3823
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
+  - id: 85526911
+    login: "Myster-yeti"
+    tier: T1
+    reason: "Below the public contribution requirement; granted by the owner on the request in the issue."
+    issue: 3023
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
+  - id: 368420639
+    login: "thefreebasque"
+    tier: T1
+    reason: "Below the account age requirement; granted by the owner on the request in the issue."
+    issue: 2949
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
+  - id: 368421554
+    login: "Dxa21m"
+    tier: T1
+    reason: "Below the account age requirement; granted by the owner on the request in the issue. Starts with review tasks."
+    issue: 2933
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
+  - id: 368412096
+    login: "RWBtc"
+    tier: T1
+    reason: "Below the account age requirement; granted by the owner on the request in the issue."
+    issue: 2513
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
+  - id: 201507203
+    login: "spingood"
+    tier: T1
+    reason: "Below the public contribution requirement; granted by the owner on the request in the issue."
+    issue: 1857
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
+  - id: 355113848
+    login: "seayabze1431-coder"
+    tier: T1
+    reason: "Below the public contribution requirement; granted by the owner on the request in the issue. Starts with documentation and coverage verification."
+    issue: 1786
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
+  - id: 368394612
+    login: "HiroDrifter"
+    tier: T1
+    reason: "Below the account age requirement; granted by the owner on the request in the issue. Starts with documentation and knowledge-graph curation tasks."
+    issue: 1774
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
+  - id: 368620510
+    login: "setaetos"
+    tier: T1
+    reason: "Below the account age requirement (account created 2026-12-13); granted by the owner on the request in the issue, vouched for by Setzeus. Starts with documentation or graph curation."
+    issue: 8030
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
+  - id: 368702949
+    login: "BigBitcoinBot"
+    tier: T1
+    reason: "Below the account age requirement (account created 2026-12-13); authorised by the owner to begin contributing."
+    issue: 11217
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
