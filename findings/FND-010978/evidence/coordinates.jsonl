@@ -1,0 +1,9 @@
+{"source":"GRV-000162/0","tree_index":64092348360,"leaf_index":422,"tree_leaf_by_layer":[[64092348360,422],[125180367,456],[244492,463],[477,268],[0,477]]}
+{"source":"GRV-000162/1","tree_index":59885668368,"leaf_index":493,"tree_leaf_by_layer":[[59885668368,493],[116964196,16],[228445,356],[446,93],[0,446]]}
+{"source":"GRV-000162/5","tree_index":14460987643,"leaf_index":170,"tree_leaf_by_layer":[[14460987643,170],[28244116,251],[55164,148],[107,380],[0,107]]}
+{"source":"GRV-000162/12","tree_index":20418581112,"leaf_index":478,"tree_leaf_by_layer":[[20418581112,478],[39880041,120],[77890,361],[152,66],[0,152]]}
+{"source":"GRV-000162/21","tree_index":26640729940,"leaf_index":153,"tree_leaf_by_layer":[[26640729940,153],[52032675,340],[101626,163],[198,250],[0,198]]}
+{"source":"TVS-000012/442-ti0-li0-valid xor bit 27","tree_index":134217728,"leaf_index":0,"tree_leaf_by_layer":[[134217728,0],[262144,0],[512,0],[1,0],[0,1]]}
+{"source":"TVS-000012/442-ti0-li0-valid xor bit 35","tree_index":34359738368,"leaf_index":0,"tree_leaf_by_layer":[[34359738368,0],[67108864,0],[131072,0],[256,0],[0,256]]}
+{"source":"TVS-000012/442-timax-limax-valid xor bit 27","tree_index":68585259007,"leaf_index":511,"tree_leaf_by_layer":[[68585259007,511],[133955583,511],[261631,511],[510,511],[0,510]]}
+{"source":"TVS-000012/442-timax-limax-valid xor bit 35","tree_index":34359738367,"leaf_index":511,"tree_leaf_by_layer":[[34359738367,511],[67108863,511],[131071,511],[255,511],[0,255]]}
