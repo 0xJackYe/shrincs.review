@@ -1,0 +1,11 @@
+# Output of evidence/dirsync.rs, built with rustc 1.95.0 and run on Windows 11 x86-64 (NTFS volume).
+# The wallet crate itself was not built or run.
+
+target_os = windows
+update to "next=0\n":
+  rename done; state file now holds "next=0\n"
+  update returned Err: kind=PermissionDenied raw_os_error=Some(5) text=Access is denied. (os error 5)
+update to "next=1\n":
+  rename done; state file now holds "next=1\n"
+  update returned Err: kind=PermissionDenied raw_os_error=Some(5) text=Access is denied. (os error 5)
+File::open(directory) = Err kind=PermissionDenied raw_os_error=Some(5)
