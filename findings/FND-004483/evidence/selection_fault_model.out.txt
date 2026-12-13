@@ -1,0 +1,6 @@
+Part A: 200 runs with one flipped bit in P0's copy of one FORS root
+  P0's selection differs and P3 recovers both chain-value sets exactly: 200/200
+  honest P1 sees CopiesDiffer only after every share was sent:         200/200
+Part B: work to find a signable message, log2(1/p)
+  one honest signature only (200 keys): median 128.00
+  honest + one other message (2000 pairs): median 28.68, 10th pct 17.39, 90th pct 38.27, infinite 0
