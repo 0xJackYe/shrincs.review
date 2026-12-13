@@ -1,0 +1,38 @@
+# static inspection of starius/flockroot at 246f2559e7447f2471f5b0cddfb625232b7ce00d
+
+## grep -rn validate_flockroot_block --include=*.rs .
+src/bin/benchmark.rs:14:        key_spend_sighash, roundtrip_block, sign_bip340, validate_flockroot_block,
+src/bin/benchmark.rs:224:    let summary = validate_flockroot_block(&block, &prevout_table)?;
+src/bin/validate.rs:30:    let summary = validate_flockroot_block(&block, &prevouts)?;
+src/bin/validate.rs:3:use bitcoin_pq_flock::block::{PrevoutEntry, validate_flockroot_block};
+src/block.rs:84:pub fn validate_flockroot_block(
+
+## grep -c '#[test]' per source and test file
+1 src/block.rs
+5 src/circuit_graph.rs
+4 src/proof.rs
+1 src/protocol.rs
+1 src/trace.rs
+5 tests/protocol.rs
+3 tests/recoverable.rs
+5 tests/signer.rs
+5 tests/stateful.rs
+6 tests/stateless.rs
+total: 36
+
+## grep -rn 'Command::new' tests
+(no hits)
+
+## sibling directories
+generate_vectors.py
+protocol.rs
+recoverable.rs
+signer.rs
+stateful-depth1-vector.json
+stateful.rs
+stateful-vector.json
+stateless.rs
+stateless-vector.json
+
+## note on rust-bitcoin
+Script::is_witness_program accepts OP_2 followed by a push of 2..=40 bytes, so the 34-byte test at src/block.rs L126 is the only place the 32-byte program length is enforced before L130.
