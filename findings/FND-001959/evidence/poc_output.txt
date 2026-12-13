@@ -1,0 +1,24 @@
+[2.10s] Selected 96 distinct-target zero-cascade final-CPA probes, plus 10 direct IV/key[1] probes!
+[P*=2, 2.41s] 12-bit batch extraction in ONE abort:
+  victim_aborts=True
+  actual_missing_share   = [1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1]
+  recovered_missing_share= [1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1]
+  actual_plaintext_bits  = [0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1]
+  recovered_plaintext    = [0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1]
+[P*=1, 1.81s] 12-bit batch extraction in ONE abort:
+  victim_aborts=True
+  actual_missing_share   = [0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0]
+  recovered_missing_share= [0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0]
+  actual_plaintext_bits  = [0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1]
+  recovered_plaintext    = [0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1]
+[P*=2] Direct key[1] IV wire 639 (lvl 445->450): actual_plain=[0], recovered=[0], victim_aborts=True
+[P*=2] Direct key[1] IV wire 639 (lvl 447->450): actual_plain=[0], recovered=[0], victim_aborts=True
+[P*=2] Direct key[1] IV wire 767 (lvl 447->452): actual_plain=[0], recovered=[0], victim_aborts=True
+[P*=2] Direct key[1] IV wire 639 (lvl 448->450): actual_plain=[0], recovered=[0], victim_aborts=True
+[P*=2] Direct key[1] IV wire 639 (lvl 449->450): actual_plain=[0], recovered=[0], victim_aborts=True
+[P*=2] Direct key[1] IV wire 639 (lvl 449->450): actual_plain=[0], recovered=[0], victim_aborts=True
+[P*=2] Direct key[1] IV wire 767 (lvl 449->452): actual_plain=[0], recovered=[0], victim_aborts=True
+[P*=2] Direct key[1] IV wire 767 (lvl 450->452): actual_plain=[0], recovered=[0], victim_aborts=True
+[P*=2] Direct key[1] IV wire 767 (lvl 451->452): actual_plain=[0], recovered=[0], victim_aborts=True
+[P*=2] Direct key[1] IV wire 767 (lvl 451->452): actual_plain=[0], recovered=[0], victim_aborts=True
+ALL FULL 55,304-GATE SHA-256 EXPLOIT TESTS PASSED 100%!
