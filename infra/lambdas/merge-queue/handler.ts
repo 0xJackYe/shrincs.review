@@ -26,9 +26,11 @@ export const QUEUE_RETRY_COOLDOWN_MS = 15 * 60_000;
 // when a rebuild has it busiest.
 export const GATE_BACKSTOP_ENTRIES = 3;
 export const GATE_BACKSTOP_GRACE_MS = 3 * 60_000;
-// GitHub computes `mergeable` in the background after the first read (and again whenever the base moves). Wait
-// once per run, then look a second time at the PRs that read as unknown.
-export const MERGEABLE_WAIT_MS = 2_000;
+// GitHub computes `mergeable` in the background after the first read (and again whenever the base moves). Look
+// again after each of these waits at the PRs that still read as unknown. One 2 s wait was too short once main moved
+// every few seconds: on 2026-12-13, 21 of 30 open PRs read as unknown on the first request and all 30 were known a
+// few seconds later, and about 990 PRs with a green gate were waiting for a scan to notice them.
+export const MERGEABLE_WAITS_MS: readonly number[] = [2_000, 4_000, 6_000];
 // The gate's own tag for a PR head (hygiene posts `external_id: pr:<number>`).
 const PR_GATE_ID = /^pr:([1-9]\d{0,9})$/;
 
@@ -352,19 +354,25 @@ export class MergeQueue {
    * wait for the next scan, and again whenever the base moved in between. Same checks, same budget and cap.
    */
   private async secondLook(res: MergeQueueResult): Promise<void> {
-    if (!this.unknown.length) return;
-    await (this.d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(MERGEABLE_WAIT_MS);
-    for (const p of this.unknown) {
-      delete res.skipped[p.number];
-      try {
-        await this.consider(p, res, true);
-      } catch (e) {
-        res.skipped[p.number] = "mergeable-unknown";
-        throw e;
-      }
-      if (this.attempts >= this.d.config.maxEnqueuePerRun) {
-        res.truncated = true;
-        break;
+    const sleep = this.d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    for (let round = 0; this.unknown.length && round < MERGEABLE_WAITS_MS.length; round++) {
+      await sleep(MERGEABLE_WAITS_MS[round] as number);
+      // The last look does not put a PR back on the list: it then waits for the next event or scan.
+      const last = round === MERGEABLE_WAITS_MS.length - 1;
+      const again = this.unknown;
+      this.unknown = [];
+      for (const p of again) {
+        delete res.skipped[p.number];
+        try {
+          await this.consider(p, res, last);
+        } catch (e) {
+          res.skipped[p.number] = "mergeable-unknown";
+          throw e;
+        }
+        if (this.attempts >= this.d.config.maxEnqueuePerRun) {
+          res.truncated = true;
+          return;
+        }
       }
     }
   }

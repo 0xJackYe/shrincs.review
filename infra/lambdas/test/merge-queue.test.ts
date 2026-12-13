@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BudgetExhaustedError } from "../lib/github.ts";
 import { isPlatformPath } from "../../../checker/src/pr.ts";
 import { loadPolicy } from "../../../checker/src/policy.ts";
-import { CALLS_TO_ENQUEUE, CALLS_TO_UNKNOWN, GATE_BACKSTOP_ENTRIES, GATE_BACKSTOP_GRACE_MS, MERGEABLE_WAIT_MS, MergeQueue, QUEUE_RETRY_COOLDOWN_MS, SCAN_INTERVAL_MS, failedChecks, latestGreenAt, makeHandler, pendingChecks, removalHold, touchesPlatform } from "../merge-queue/handler.ts";
+import { CALLS_TO_ENQUEUE, CALLS_TO_UNKNOWN, GATE_BACKSTOP_ENTRIES, GATE_BACKSTOP_GRACE_MS, MERGEABLE_WAITS_MS, MergeQueue, QUEUE_RETRY_COOLDOWN_MS, SCAN_INTERVAL_MS, failedChecks, latestGreenAt, makeHandler, pendingChecks, removalHold, touchesPlatform } from "../merge-queue/handler.ts";
 import { REQUIRED_ENV, configFromEnv, groupGateEvent } from "../merge-queue/main.ts";
 import type { CheckRun, MergeQueueDeps, PullDetail, QueueGroup } from "../merge-queue/ports.ts";
 
@@ -255,7 +255,7 @@ describe("merge-queue", () => {
     expect(calls.pages).toEqual([]);
   });
 
-  it("looks a second time, once, at PRs whose mergeability GitHub had not computed yet", async () => {
+  it("looks again after each wait at PRs whose mergeability GitHub had not computed yet, then leaves them", async () => {
     const a = pr(1, { mergeable: null });
     const b = pr(2, { mergeable: null });
     const { mq, deps, calls } = setup([a, b, pr(3)]);
@@ -266,14 +266,28 @@ describe("merge-queue", () => {
     const r = await mq.run({ source: "aws.events", time: "2026-12-12T12:00:00Z" });
     expect(r.enqueued).toEqual([3, 1]);
     expect(r.skipped).toEqual({ 2: "mergeable-unknown" });
-    expect(calls.sleeps).toEqual([MERGEABLE_WAIT_MS]);
+    // PR 2 stays unknown through every look of the run.
+    expect(calls.sleeps).toEqual([...MERGEABLE_WAITS_MS]);
     expect(calls.enqueued.at(-1)).toEqual({ pullRequestId: "PR_1", expectedHeadOid: sha(1) });
-    // Nothing unknown: no wait.
     expect((await mq.run()).skipped).toEqual({ 1: "queued", 2: "mergeable-unknown", 3: "queued" });
-    expect(calls.sleeps).toEqual([MERGEABLE_WAIT_MS, MERGEABLE_WAIT_MS]);
+    expect(calls.sleeps).toEqual([...MERGEABLE_WAITS_MS, ...MERGEABLE_WAITS_MS]);
+    // Nothing unknown: no wait.
     a.queued = b.queued = true;
     await mq.run();
-    expect(calls.sleeps).toHaveLength(2);
+    expect(calls.sleeps).toHaveLength(2 * MERGEABLE_WAITS_MS.length);
+  });
+
+  it("enqueues a PR whose mergeability arrives only after the second wait", async () => {
+    const slow = pr(1, { mergeable: null });
+    const { mq, deps, calls } = setup([slow]);
+    deps.sleep = async (ms) => {
+      calls.sleeps.push(ms);
+      if (calls.sleeps.length === 2) slow.mergeable = true;
+    };
+    const r = await mq.run({ source: "aws.events", time: "2026-12-12T12:00:00Z" });
+    expect(r.enqueued).toEqual([1]);
+    expect(r.skipped).toEqual({});
+    expect(calls.sleeps).toEqual(MERGEABLE_WAITS_MS.slice(0, 2));
   });
 
   it("the second look repeats every check and stays inside the call budget and the enqueue cap", async () => {

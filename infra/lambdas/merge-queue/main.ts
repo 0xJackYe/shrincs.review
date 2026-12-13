@@ -28,8 +28,8 @@ export function configFromEnv(env: Record<string, string | undefined>): MergeQue
     gateCheckName: env.GATE_CHECK_NAME ?? "shrincs-gate",
     gateAppSlug: env.GATE_APP_SLUG ?? "shrincs-review-bot",
     maxEnqueuePerRun: int("MAX_ENQUEUE_PER_RUN", 50),
-    maxApiCalls: int("MAX_API_CALLS_PER_RUN", 120),
-    pageSize: Math.min(100, int("PAGE_SIZE", 50)),
+    maxApiCalls: int("MAX_API_CALLS_PER_RUN", 300),
+    pageSize: Math.min(100, int("PAGE_SIZE", 100)),
     ignoredChecks: (env.IGNORED_CHECKS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     waitForChecks: env.WAIT_FOR_CHECKS === "true",
   };
