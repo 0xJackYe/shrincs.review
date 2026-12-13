@@ -2,11 +2,13 @@
 // - `Authorization: Bearer <token>` from a TokenSource (installation token via the caller's broker, or an App JWT
 //   inside the broker only); `X-GitHub-Api-Version: 2022-11-28`; user agent `shrincs-review-bot`.
 // - Pagination through the `Link` header, only ever to the configured API origin (a token never leaves it).
-// - Retries with exponential backoff on 5xx and on primary/secondary rate limits (Retry-After / x-ratelimit-reset),
+// - GET/HEAD retries with exponential backoff on 5xx and on primary/secondary rate limits (Retry-After / x-ratelimit-reset),
 //   bounded by `maxWaitMs` per wait.
 // - A per-invocation call budget: every HTTP attempt (including retries) counts; at the limit the client throws
 //   BudgetExhaustedError instead of calling GitHub. Create one client per Lambda invocation.
-import { realSleep, type FetchLike, type Sleep, type TokenSource } from "./ports.ts";
+import * as Effect from "effect/Effect";
+import { httpAttempt, HttpPortFailure, retryDelay, runHttpClient } from "./http-attempt.ts";
+import type { FetchLike, Sleep, TokenSource } from "./ports.ts";
 
 export const API_VERSION = "2022-11-28";
 /**
@@ -39,6 +41,7 @@ export const DEFAULT_DOWNLOAD_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_WAIT_MS = 8_000;
 
 export class GitHubError extends Error {
+  readonly _tag = "Lambda.GitHubError";
   constructor(
     readonly status: number,
     readonly method: string,
@@ -53,6 +56,7 @@ export class GitHubError extends Error {
 }
 
 export class BudgetExhaustedError extends Error {
+  readonly _tag = "Lambda.BudgetExhaustedError";
   constructor(readonly budget: number) {
     super(`github: per-invocation call budget of ${budget} exhausted`);
     this.name = "BudgetExhaustedError";
@@ -74,6 +78,7 @@ export class BaseBranchMissingError extends Error {
 }
 
 export class RateLimitedError extends Error {
+  readonly _tag = "Lambda.RateLimitedError";
   constructor(readonly waitMs: number) {
     super(`github: rate limited for ${Math.ceil(waitMs / 1000)} s, longer than the allowed wait`);
     this.name = "RateLimitedError";
@@ -109,7 +114,7 @@ export interface GitHubClientOptions {
   maxWaitMs?: number;
   /** Base backoff for 5xx. Default 500 ms (doubles per retry, with jitter, capped by maxWaitMs). */
   backoffMs?: number;
-  /** Per-request HTTP timeout in milliseconds (`AbortSignal.timeout`). Default 15 s. */
+  /** Per-attempt HTTP timeout including body reads in milliseconds. Default 15 s. */
   timeoutMs?: number;
   /** Per-hop download timeout in milliseconds (`AbortSignal.timeout`). Default 30 s. */
   downloadTimeoutMs?: number;
@@ -262,7 +267,6 @@ export class GitHubClient {
   readonly baseUrl: string;
   private readonly origin: string;
   private readonly fetchFn: FetchLike;
-  private readonly sleep: Sleep;
   private readonly budget: number;
   private readonly maxRetries: number;
   private readonly maxWaitMs: number;
@@ -279,7 +283,6 @@ export class GitHubClient {
     this.baseUrl = (opts.baseUrl ?? DEFAULT_API).replace(/\/+$/, "");
     this.origin = new URL(this.baseUrl).origin;
     this.fetchFn = opts.fetch ?? ((u, i) => fetch(u, i));
-    this.sleep = opts.sleep ?? realSleep;
     this.budget = opts.budget ?? 200;
     const readers = opts.readTokens === undefined ? [] : "token" in opts.readTokens ? [opts.readTokens] : [...opts.readTokens];
     const start = readers.length > 1 ? Math.floor((opts.random ?? Math.random)() * readers.length) % readers.length : 0;
@@ -326,11 +329,8 @@ export class GitHubClient {
     return undefined;
   }
 
-  /** False once the read token was limited or refused; reads then use `tokens`. */
   /** The read token sources still usable, the one in use first. */
   private readonly readers: TokenSource[];
-  /** Set for the one retry after the read token was refused a read. */
-  private readRefusedOnce = false;
   /** Responses by who paid: the read token, or `tokens` for a read or for a write (POST, PATCH, PUT, DELETE). */
   readonly callsBy = { read: 0, main_read: 0, main_write: 0 };
   /** Reads the read token could not make, by status ("limited" for its rate limit) and endpoint shape. */
@@ -348,22 +348,29 @@ export class GitHubClient {
     const url = this.url(o.url ?? path, o.url ? undefined : o.query);
     assertOrgWrite(method, new URL(url).pathname.slice(new URL(this.baseUrl).pathname.replace(/\/+$/, "").length));
     const body = o.body === undefined ? undefined : JSON.stringify(o.body);
-    const maxRetries = o.noRetry ? 0 : this.maxRetries;
-    for (let attempt = 0; ; attempt++) {
-      if (this.calls >= this.budget) throw new BudgetExhaustedError(this.budget);
+    const read = READ_METHODS.has(method.toUpperCase());
+    const retryable = read && !o.noRetry;
+    const allowed = (res: Response) => res.ok || o.allow?.includes(res.status) === true;
+    let mainOnly = false;
+    let retries = 0;
+    let delay: number | undefined;
+    const attempt = Effect.gen({ self: this }, function* () {
+      if (delay !== undefined) yield* retryDelay(delay, this.opts.sleep);
+      delay = undefined;
+      if (this.calls >= this.budget) return yield* Effect.fail(new BudgetExhaustedError(this.budget));
       this.calls++;
-      let viaRead = this.readers.length > 0 && !this.readRefusedOnce && READ_METHODS.has(method.toUpperCase());
-      this.readRefusedOnce = false;
+      const getToken = (source: TokenSource) => Effect.tryPromise({
+        try: () => source.token(), catch: (e) => new HttpPortFailure("token", e),
+      });
+      let reader = read && !mainOnly ? this.readers[0] : undefined;
       let token: string | undefined;
-      while (viaRead && token === undefined) {
-        try {
-          token = await this.readers[0]!.token();
-        } catch {
-          this.readers.shift(); // no token to be had from this reader (its broker failed): try the next one
-          viaRead = this.readers.length > 0;
-        }
+      while (reader) {
+        token = yield* getToken(reader).pipe(Effect.orElseSucceed(() => undefined));
+        if (token !== undefined) break;
+        if (this.readers[0] === reader) this.readers.shift();
+        reader = this.readers[0];
       }
-      token ??= await this.opts.tokens.token();
+      token ??= yield* getToken(this.opts.tokens);
       const headers: Record<string, string> = {
         ...(token ? { authorization: `Bearer ${token}` } : {}), // "" = anonymous (public repo, AnonymousTokenSource)
         accept: o.accept ?? "application/vnd.github+json",
@@ -371,56 +378,65 @@ export class GitHubClient {
         "user-agent": USER_AGENT,
       };
       if (body !== undefined) headers["content-type"] = "application/json";
-      let res: Response;
-      try {
-        res = await this.fetchFn(url, {
-          method,
-          headers,
-          body,
-          redirect: o.manualRedirect || o.noRetry ? "manual" : "follow",
-          signal: AbortSignal.timeout(this.timeoutMs),
-        });
-      } catch (e) {
-        if (attempt >= maxRetries) throw e;
-        await this.sleep(this.backoff(attempt));
-        continue;
-      }
-      if (viaRead) this.callsBy.read++;
-      else if (READ_METHODS.has(method.toUpperCase())) this.callsBy.main_read++;
-      else this.callsBy.main_write++;
-      if (!viaRead) this.noteRateLimit(res);
-      if (res.ok || o.allow?.includes(res.status)) {
+      let received: Response | undefined;
+      const { res, text } = yield* httpAttempt(this.fetchFn, url, {
+        method, headers, body, redirect: o.manualRedirect || !retryable ? "manual" : "follow",
+      }, this.timeoutMs, {
+        transfer: o.raw ? allowed : undefined,
+        onHeaders: (response) => {
+          received = response;
+          if (reader) this.callsBy.read++;
+          else if (read) this.callsBy.main_read++;
+          else this.callsBy.main_write++;
+          if (!reader) this.noteRateLimit(response);
+        },
+      }).pipe(Effect.catch((error) =>
+        // A broken error body must not hide the HTTP status or Retry-After.
+        received && !allowed(received) ? Effect.succeed({ res: received, text: "" }) : Effect.fail(error)
+      ));
+      if (allowed(res)) {
         if (o.raw) return { status: res.status, headers: res.headers, data: res as unknown as T };
-        const text = res.status === 204 ? "" : await res.text();
         const ctype = res.headers.get("content-type") ?? "";
-        const data = (text && !o.text && isJsonBody(ctype) ? JSON.parse(text) : text) as T;
+        const data = (text && !o.text && isJsonBody(ctype) ? yield* Effect.try({
+          try: () => JSON.parse(text) as unknown, catch: (e) => new HttpPortFailure("decode", e),
+        }) : text) as T;
         return { status: res.status, headers: res.headers, data };
       }
-      const text = await res.text().catch(() => "");
       const wait = this.rateLimitWait(res, text);
-      if (viaRead && (wait !== undefined || res.status === 401 || res.status === 403)) {
+      if (reader && retryable && (wait !== undefined || res.status === 401 || res.status === 403)) {
         // This reader is out of calls: this read and the later ones use the next reader, or `tokens` when none is
         // left. Do NOT evict a healthy reader App for a Search API (/search/*) 30/min limit — only fall back to the
         // main token for that single call so core REST reads keep using the reader pool.
         const pathname = new URL(url).pathname;
-        if (wait !== undefined && !pathname.startsWith("/search/")) this.readers.shift();
-        else this.readRefusedOnce = true;
+        if (wait !== undefined && !pathname.startsWith("/search/")) {
+          if (this.readers[0] === reader) this.readers.shift();
+        } else mainOnly = true;
         const key = `${wait !== undefined ? "limited" : res.status} ${endpointShape(pathname)}`;
         this.readRefused[key] = (this.readRefused[key] ?? 0) + 1;
-        continue;
+        return yield* Effect.fail({ _tag: "Lambda.ReaderRefused" as const });
       }
       if (wait !== undefined) {
-        if (wait > this.maxWaitMs) throw new RateLimitedError(wait);
-        if (attempt >= maxRetries) throw new GitHubError(res.status, method, path, "rate limited");
-        await this.sleep(wait);
-        continue;
+        if (wait > this.maxWaitMs) return yield* Effect.fail(new RateLimitedError(wait));
+        delay = wait;
+        return yield* Effect.fail(new GitHubError(res.status, method, path, "rate limited"));
       }
-      if (res.status >= 500 && attempt < maxRetries) {
-        await this.sleep(this.backoff(attempt));
-        continue;
-      }
-      throw new GitHubError(res.status, method, path, messageOf(text));
-    }
+      return yield* Effect.fail(new GitHubError(res.status, method, path, messageOf(text)));
+    });
+    return runHttpClient(Effect.retry(attempt, {
+      // Each reader refusal removes a reader or switches this request to main.
+      times: this.readers.length + this.maxRetries,
+      while: (e) => {
+        if (e._tag === "Lambda.ReaderRefused") return true;
+        if (!retryable || retries >= this.maxRetries) return false;
+        const transient = e instanceof HttpPortFailure
+          ? e.phase === "fetch" || e.phase === "body"
+          : e instanceof GitHubError && (e.status >= 500 || delay !== undefined);
+        if (!transient) return false;
+        delay ??= this.backoff(retries);
+        retries++;
+        return true;
+      },
+    }));
   }
 
   private backoff(attempt: number): number {
@@ -554,20 +570,23 @@ export class GitHubClient {
     let res = first;
     for (let hops = 0; res.status >= 300 && res.status < 400; hops++) {
       const loc = res.headers.get("location");
+      await res.body?.cancel().catch(() => {});
       if (!loc || hops >= 3) throw new Error("github: bad download redirect");
       const target = new URL(loc, this.baseUrl);
       if (target.protocol !== "https:" && target.origin !== this.origin) throw new Error("github: refusing non-https download redirect");
-      await res.body?.cancel().catch(() => {});
       if (this.calls >= this.budget) throw new BudgetExhaustedError(this.budget);
       this.calls++;
-      res = await this.fetchFn(target.toString(), {
+      const hop = httpAttempt(this.fetchFn, target.toString(), {
         method: "GET",
         headers: { "user-agent": USER_AGENT, accept },
         redirect: "manual",
-        signal: AbortSignal.timeout(this.downloadTimeoutMs),
-      });
+      }, this.downloadTimeoutMs, { transfer: () => true });
+      res = (await runHttpClient(hop)).res;
     }
-    if (!res.ok || !res.body) throw new GitHubError(res.status, "GET", path, "download failed");
+    if (!res.ok || !res.body) {
+      await res.body?.cancel().catch(() => {});
+      throw new GitHubError(res.status, "GET", path, "download failed");
+    }
     const len = res.headers.get("content-length");
     return { body: res.body, length: len ? Number(len) : undefined };
   }
@@ -606,8 +625,8 @@ export class GitHubClient {
 
   // ---- App-level (JWT auth; used only inside the broker)
   async listHookDeliveries(o: { perPage?: number; cursor?: string } = {}): Promise<{ deliveries: GhHookDelivery[]; next: string | undefined }> {
-    const r = await this.request<Response>("GET", "/app/hook/deliveries", { raw: true, query: { per_page: o.perPage ?? 100, cursor: o.cursor } });
-    const deliveries = parseHookDeliveries(await r.data.text());
+    const r = await this.request<string>("GET", "/app/hook/deliveries", { text: true, query: { per_page: o.perPage ?? 100, cursor: o.cursor } });
+    const deliveries = parseHookDeliveries(r.data);
     const next = parseLink(r.headers.get("link")).next;
     return { deliveries, next: next ? (new URL(next).searchParams.get("cursor") ?? undefined) : undefined };
   }

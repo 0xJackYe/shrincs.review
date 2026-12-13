@@ -5,6 +5,7 @@
 // retry re-sends the SAME signed request (same timestamp + delivery); a 409 `duplicate-delivery` on a retry means the
 // earlier attempt was applied.
 import { randomUUID } from "node:crypto";
+import * as Effect from "effect/Effect";
 import type {
   ApproverInvolvementRequest,
   ApproverInvolvementResult,
@@ -16,9 +17,11 @@ import type {
   ReassignablePage,
 } from "../../../checker/src/internal-dto.ts";
 import { signInternalNow } from "../../../checker/src/internal-hmac.ts";
-import { realSleep, type FetchLike, type Sleep } from "./ports.ts";
+import { httpAttempt, HttpPortFailure, retryDelay, runHttpClient } from "./http-attempt.ts";
+import type { FetchLike, Sleep } from "./ports.ts";
 
 export class TaskApiError extends Error {
+  readonly _tag = "Lambda.TaskApiError";
   constructor(
     readonly status: number,
     readonly path: string,
@@ -45,7 +48,6 @@ export interface TaskApiClientOptions {
 export class TaskApiClient {
   private readonly base: string;
   private readonly fetchFn: FetchLike;
-  private readonly sleep: Sleep;
   private readonly timeoutMs: number;
   private readonly retries: number;
   private readonly now: () => Date;
@@ -53,7 +55,6 @@ export class TaskApiClient {
   constructor(private readonly o: TaskApiClientOptions) {
     this.base = o.base.replace(/\/+$/, "");
     this.fetchFn = o.fetch ?? ((u, i) => fetch(u, i));
-    this.sleep = o.sleep ?? realSleep;
     this.timeoutMs = o.timeoutMs ?? 8000;
     this.retries = o.retries ?? 2;
     this.now = o.now ?? (() => new Date());
@@ -73,18 +74,17 @@ export class TaskApiClient {
       const secret = await this.o.secret();
       Object.assign(headers, signInternalNow(secret, body, { now: this.now(), delivery: o.delivery ?? randomUUID() }));
     }
-    const attempts = o.idempotent ? this.retries + 1 : 1;
-    let lastErr: unknown;
-    for (let i = 0; i < attempts; i++) {
-      if (i > 0) await this.sleep(250 * 2 ** (i - 1));
-      let res: Response;
-      try {
-        res = await this.fetchFn(url.toString(), { method, headers, body: method === "GET" ? undefined : body, signal: AbortSignal.timeout(this.timeoutMs) });
-      } catch (e) {
-        lastErr = e;
-        continue;
-      }
-      const text = await res.text();
+    const replayable = method === "GET" || (o.signed !== false &&
+      ["/internal/events", "/internal/quotas/consume", "/internal/approvals/involvement"].includes(path));
+    const send = httpAttempt(this.fetchFn, url.toString(), {
+      method, headers, body: method === "GET" ? undefined : body, redirect: "manual",
+    }, this.timeoutMs);
+    const sleep = this.o.sleep;
+    let attempts = 0;
+    const attempt = Effect.gen(function* () {
+      const i = attempts++;
+      if (i > 0) yield* retryDelay(250 * 2 ** (i - 1), sleep);
+      const { res, text } = yield* send;
       let data: unknown = undefined;
       try {
         data = text ? JSON.parse(text) : undefined;
@@ -96,10 +96,12 @@ export class TaskApiClient {
       // A caller-supplied delivery ID makes the call idempotent: a 409 duplicate-delivery means it was already applied
       // (this attempt or an earlier invocation). With a random delivery only our own retry can explain it.
       if (res.status === 409 && err.reason === "duplicate-delivery" && (i > 0 || o.delivery !== undefined)) return { status: 409, data: undefined as T, duplicate: true };
-      lastErr = new TaskApiError(res.status, path, String(err.error ?? "http"), String(err.reason ?? ""));
-      if (!(res.status >= 500 || res.status === 429)) break;
-    }
-    throw lastErr;
+      return yield* Effect.fail(new TaskApiError(res.status, path, String(err.error ?? "http"), String(err.reason ?? "")));
+    });
+    return runHttpClient(Effect.retry(attempt, {
+      times: o.idempotent && replayable ? this.retries : 0,
+      while: (e) => e instanceof HttpPortFailure ? e.phase === "fetch" || e.phase === "body" : e.status >= 500 || e.status === 429,
+    }));
   }
 
   /** POST /internal/events. Pass the upstream delivery ID (e.g. X-GitHub-Delivery) to make re-sends no-ops. */
