@@ -1,0 +1,22 @@
+seed = 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f
+msg  = 135cb34ef6e72808a65d3adddd0dab0f54ebcc530b43284c8893bbe1824f2f18 (32 bytes, empty ctx)
+sl_root = 017bd5a63a0ec4689a6e7ab02a58182b
+
+=== Unbalanced (0000) ===
+  rue-shrincs TreeConfig::new / keygen : Ok (capacity=0, sf_root=5e9f327b1a1f0911749bd72e9c504663)
+  rue-shrincs pk (48B)                 : 202122232425262728292a2b2c2d2e2f017bd5a63a0ec4689a6e7ab02a58182b5e9f327b1a1f0911749bd72e9c504663
+  rue-shrincs sign(Some(0)) / sign(None) / sign_stateless : Ok (len=5777, indicator=0xff, sha256=da667216d7ec43f366a9f9db9d73775d...)
+  R1 shrincs_keygen                    : Err(InvalidFxmssStructure)
+  R1 shrincs_sign(state_ctr=0)         : Err(InvalidFxmssStructure)
+  R1 shrincs_sign(state_ctr=None)      : Err(InvalidFxmssStructure)
+  R1 shrincs_verify                    : True
+
+=== Balanced (0100) ===
+  rue-shrincs TreeConfig::new / keygen : Ok (capacity=0, sf_root=1a5628a3c141988717bd7a07da7c149f)
+  rue-shrincs pk (48B)                 : 202122232425262728292a2b2c2d2e2f017bd5a63a0ec4689a6e7ab02a58182b1a5628a3c141988717bd7a07da7c149f
+  rue-shrincs sign(Some(0)) / sign(None) / sign_stateless : Ok (len=5777, indicator=0xff, sha256=75179c7ab7c9d229c6fe3d7252c5bb0b...)
+  R1 shrincs_keygen                    : Err(InvalidFxmssStructure)
+  R1 shrincs_sign(state_ctr=0)         : Err(InvalidFxmssStructure)
+  R1 shrincs_sign(state_ctr=None)      : Err(InvalidFxmssStructure)
+  R1 shrincs_verify                    : True
+
