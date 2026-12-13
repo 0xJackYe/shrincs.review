@@ -1,0 +1,53 @@
+# src/keygen.rs:39: FXMSS_SHAPE_BALANCED if u32::from(depth) <= FXMSS_INDEX_BITS
+--- a/src/keygen.rs
++++ b/src/keygen.rs
+@@ -38,3 +38,3 @@
+             FXMSS_SHAPE_UNBALANCED => Ok(Self::Unbalanced { depth }),
+-            FXMSS_SHAPE_BALANCED if u32::from(depth) <= FXMSS_INDEX_BITS => {
++            FXMSS_SHAPE_BALANCED if u32::from(depth) < FXMSS_INDEX_BITS => {
+                 Ok(Self::Balanced { depth })
+
+# src/keygen.rs:61: Self::Balanced { depth } if (depth as u32) <= FXMSS_INDEX_BI
+--- a/src/keygen.rs
++++ b/src/keygen.rs
+@@ -60,3 +60,3 @@
+             Self::Unbalanced { depth } => depth as u128 + 1,
+-            Self::Balanced { depth } if (depth as u32) <= FXMSS_INDEX_BITS => 1u128 << depth,
++            Self::Balanced { depth } if (depth as u32) < FXMSS_INDEX_BITS => 1u128 << depth,
+             Self::Balanced { .. } => 0,
+
+# src/params.rs:44: pub const STATEFUL_SIGNATURE_MIN_SIZE: usize = 1 + N + 1 + W
+--- a/src/params.rs
++++ b/src/params.rs
+@@ -43,3 +43,3 @@
+ /// Minimum size in bytes of a serialized stateful SHRINCS signature (depth 1).
+-pub const STATEFUL_SIGNATURE_MIN_SIZE: usize = 1 + N + 1 + WOTS_C_SIGNATURE_SIZE + N;
++pub const STATEFUL_SIGNATURE_MIN_SIZE: usize = 1 + N + WOTS_C_SIGNATURE_SIZE + N;
+ /// Maximum size in bytes of a serialized stateful SHRINCS signature (depth 255).
+
+# src/sign.rs:39: self.len == 0
+--- a/src/sign.rs
++++ b/src/sign.rs
+@@ -38,3 +38,3 @@
+     pub fn is_empty(&self) -> bool {
+-        self.len == 0
++        self.len != 0
+     }
+
+# src/sign.rs:69: self.as_bytes() == other.as_bytes()
+--- a/src/sign.rs
++++ b/src/sign.rs
+@@ -68,3 +68,3 @@
+     fn eq(&self, other: &Self) -> bool {
+-        self.as_bytes() == other.as_bytes()
++        self.as_bytes() != other.as_bytes()
+     }
+
+# src/sign.rs:44: self.len > 0 && self.bytes[0] < FXMSS_HEIGHT
+--- a/src/sign.rs
++++ b/src/sign.rs
+@@ -43,3 +43,3 @@
+     pub fn is_stateful(&self) -> bool {
+-        self.len > 0 && self.bytes[0] < FXMSS_HEIGHT
++        self.len > 0 && self.bytes[0] <= FXMSS_HEIGHT
+     }

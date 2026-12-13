@@ -1,0 +1,19 @@
+yuvadm/shrincs at fa5eb85a664562efc74a50a99b69e4cdf71819ca, `cargo test --offline --release`, container with no
+network, Cargo.lock regenerated offline. Each change is one hunk of mutations.diff, applied alone.
+
+as pinned (20 tests), each change:                                      passed=20 failed=0
+  keygen.rs:39  TreeStructure::from_bytes accepts balanced depth <= 64 -> < 64
+  keygen.rs:61  stateful_capacity for balanced depth <= 64 -> < 64 (depth 64 returns 0)
+  params.rs:44  STATEFUL_SIGNATURE_MIN_SIZE loses its "+ 1" (547 in place of 548)
+  sign.rs:39    Signature::is_empty: == -> !=
+  sign.rs:44    Signature::is_stateful: indicator < 255 -> <= 255 (stateless signatures report stateful)
+  sign.rs:69    Signature equality inverted
+
+with tests/public_helpers.rs added, that file alone (3 tests):
+  unmodified    passed=3 failed=0
+  keygen.rs:39  failed: balanced_depth_64_is_a_valid_structure_and_65_is_not
+  keygen.rs:61  failed: balanced_depth_64_is_a_valid_structure_and_65_is_not
+  params.rs:44  failed: size_constants_match_their_documentation_and_real_signatures
+  sign.rs:39    failed: signature_kind_helpers_and_equality
+  sign.rs:44    failed: signature_kind_helpers_and_equality
+  sign.rs:69    failed: signature_kind_helpers_and_equality
