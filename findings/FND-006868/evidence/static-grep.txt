@@ -1,0 +1,103 @@
+FND-006868 — static evidence for the spent/vin count refusal coverage gap
+Pinned tree: bitcoin-gsr/shrincs-gsr @ 83ec6cc7f2028736796c44b8cb67019930792ebb
+Read-only inspection; no repository code was built or executed.
+
+1. Documented test command and test count
+   README.md:357
+     python3 gsr/test_verifiers.py
+   $ grep -c "def test_" gsr/test_verifiers.py
+     16
+
+2. The refusal and the parallel arrays
+   gsr/tools/txeval.cpp:4
+     // stdin: {"tx": "<hex>", "spent": [{"amount": <sat>, "script_pubkey": "<hex>"}, ...], "repeat": n}
+   gsr/tools/txeval.cpp:33-46
+     if (!DecodeHexTx(mtx, request["tx"].get_str())) { std::cerr << "bad tx\n"; return 1; }
+     const CTransaction tx{mtx};
+     std::vector<CTxOut> spent;
+     for (const UniValue& out : request["spent"].getValues()) {
+         const auto spk{ParseHex(out["script_pubkey"].get_str())};
+         spent.emplace_back(out["amount"].getInt<int64_t>(), CScript(spk.begin(), spk.end()));
+     }
+     if (spent.size() != tx.vin.size()) {
+         std::cerr << "spent outputs do not match inputs\n";
+         return 1;
+     }
+   gsr/tools/txeval.cpp:47-57
+     PrecomputedTransactionData txdata;
+     txdata.Init(tx, std::vector<CTxOut>{spent});
+     const uint64_t budget_total{GetTransactionVaropsBudget(tx, spent)};
+     varops::Budget budget{budget_total};
+     UniValue inputs{UniValue::VARR};
+     for (size_t i{0}; i < tx.vin.size(); ++i) {
+         ...
+         const TransactionSignatureChecker checker{&tx, static_cast<unsigned int>(i), spent[i].nValue, txdata, MissingDataBehavior::FAIL};
+         const bool ok{VerifyScript(tx.vin[i].scriptSig, spent[i].scriptPubKey, ...)};
+   gsr/tools/txeval.cpp:67
+     (void)VerifyScript(tx.vin[i].scriptSig, spent[i].scriptPubKey, ...);
+   => spent is built only from the request's "spent" array; the loop bound is tx.vin.size().
+
+3. The fixture can only produce the matching pair
+   gsr/fixtures.py:99-109
+     def spend(tap, name, stack, *, outpoint=FUNDING_OUTPOINT, amount=AMOUNT,
+               amount_out=AMOUNT - FEE, out_spk=None):
+         tx = CTransaction()
+         tx.version = 2
+         tx.vin = [CTxIn(outpoint, b"", 0xFFFFFFFD)]
+         tx.vout = [CTxOut(amount_out, tap.scriptPubKey if out_spk is None else out_spk)]
+         tx.wit.vtxinwit = [CTxInWitness()]
+         tx.wit.vtxinwit[0].scriptWitness.stack = [*stack, bytes(tap.leaves[name].script), control_block(tap, name)]
+         return tx, [CTxOut(amount, tap.scriptPubKey)]
+   $ grep -rn "\.vin = " gsr/*.py
+     gsr/fixtures.py:105:    tx.vin = [CTxIn(outpoint, b"", 0xFFFFFFFD)]
+   The only place a transaction's inputs are set in the package sets one input.
+
+4. measure.txeval sends exactly the pair it is given
+   gsr/measure.py:44-51
+     def txeval(tx, spent, repeat: int = 0) -> dict:
+         ...
+         request = {"tx": tx.serialize_with_witness().hex(), "repeat": repeat,
+                    "spent": [{"amount": o.nValue, "script_pubkey": bytes(o.scriptPubKey).hex()} for o in spent]}
+         out = subprocess.run([str(TXEVAL)], input=json.dumps(request), ...)
+   So a test could pass any pair; the suite does not.
+
+5. Every call site is a fx.spend pair
+   gsr/test_verifiers.py:216
+     self.assertTrue(measure.txeval(*fx.spend(self.tap, name, stack))["inputs"][0]["success"])
+   gsr/test_verifiers.py:219
+     self.assertRegex(measure.txeval(*changed)["inputs"][0]["error"], f"^{error}$")
+   gsr/test_verifiers.py:222
+     self.assertRegex(measure.txeval(*fx.spend(self.tap, name, other))["inputs"][0]["error"], f"^{error}$")
+   In L217-218 `changed` is one of two fx.spend(...) results (amount_out and outpoint varied).
+   gsr/measure.py:171-183
+     tx, spent = fx.spend(tap, name, stack)
+     result = txeval(tx, spent)                       # matched
+     timing = txeval(tx, spent, repeat=repeat) ...    # matched
+     bad = txeval(*fx.spend(...))["inputs"][0]        # matched
+     other, other_spent = fx.spend(..., amount_out=...) ; moved = txeval(other, other_spent)  # matched
+   grep -rn "txeval(" gsr/*.py (excluding the definition) returns only these.
+
+6. Why the removal changes no tested verdict
+   * Every request has tx.vin.size() == spent.size() == 1, so L43 is false before any input.
+   * No test builds a multi-input transaction: the only `.vin =` is fixtures.py L105, one element.
+   * No test calls measure.txeval with a spent list of a different length than the tx.
+   => deleting L43-46 leaves all 16 tests passing.
+
+7. The mutant's consequence
+   Request: tx with two inputs, "spent" with one {"amount", "script_pubkey"} object.
+   * L38-42: spent has size 1.
+   * L43-46 deleted: no refusal.
+   * L49: GetTransactionVaropsBudget(tx, spent) receives a 1-element vector for a 2-input tx.
+   * L52: i runs 0, 1. L55 builds the checker with spent[1].nValue and L56 uses
+     spent[1].scriptPubKey: element 1 of a 1-element std::vector<CTxOut>, an
+     out-of-bounds read (ASan heap-buffer-overflow; L67 reads it again with repeat>0).
+   The pinned L43-46 returns 1 with "spent outputs do not match inputs" before any of it.
+
+8. Prior records checked
+   Merged/open GSR records: FND-005435 (txeval aborts when optional repeat is omitted;
+   measure.py omits the 0xC2 sighash byte) is a different tool defect. FND-003785 and
+   GRV-002455 are about OP_TX collating every input in the script (157-input budget
+   overrun). GRV-001109/GRV-001134 are sizing notes. A search of findings/ and
+   graveyard/ on main for "spent.size", "vin.size" and "spent outputs do not match"
+   returns no record of this refusal or its coverage, and the 1,103-record open-PR
+   corpus has none.
