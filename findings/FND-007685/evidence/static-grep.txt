@@ -1,0 +1,184 @@
+FND-007685 — static evidence that gate 4's refusal is unexercised
+Pinned tree: SHRINCS/libshrincs @ e33b4a62a686330f68b043e1c75ff70deeb8db71 (PIN-R1-libshrincs)
+Read-only inspection; no Rocq, Dune or repository script was executed.
+
+1. What gate 4 is
+   proof/audit/check.sh:3-40 (header) lists the seven gates; L26-27:
+     #   gate 4  cone diff -- the actual Print Assumptions cone of BOTH probed
+     #           theorems must be a subset of audit/allowed.txt
+   proof/STYLE.md:253-255:
+     **Closed axiom base** — `Print Assumptions` on those two theorems must
+     stay within `allowed.txt`. Adding a dependency that drags in a new
+     axiom fails the audit.
+   README.md:31:
+     The project declares no assumption. The cone holds only principles
+     inherited from the proof libraries, recorded in proof/audit/allowed.txt.
+
+2. The code path and the refusal
+   proof/audit/check.sh:57
+     fail() { printf 'AUDIT FAIL (%s): %s\n' "$1" "$2" >&2; exit 1; }
+   proof/audit/check.sh:127-145
+     127  # ---- gate 4: cone diff -----------------------------------------------------
+     128  found=$AUDIT/probe.found
+     129  if ! coqc "${COQFLAGS[@]}" "$PROBE" > "$AUDIT/probe.out" 2>&1; then
+     130    grep -v '^Fetching opaque proofs from disk' "$AUDIT/probe.out" >&2
+     131    fail "gate 4" "$PROBE does not compile"
+     132  fi
+     133  grep -v '^Fetching opaque proofs from disk' "$AUDIT/probe.out" \
+     134    | awk '/^[A-Za-z_][^[:space:]]* : / { print $1 }' | sort -u > "$found"
+     135
+     136  # allowed.txt -> bare names: drop `#` comments (whole-line and trailing) and
+     137  # the [section] headers, which are human navigation only.  Unlike the old
+     138  # per-tree allowed.txt, gate 4 diffs ONE flat name set against the whole file.
+     139  allowed_names=$AUDIT/allowed.names
+     140  sed -e 's/#.*$//' -e '/^\[/d' -e 's/[[:space:]]*$//' -e '/^$/d' "$ALLOWED" \
+     141    | sort -u > "$allowed_names"
+     142
+     143  extra=$(comm -23 "$found" "$allowed_names")
+     144  [ -n "$extra" ] && fail "gate 4" "assumption(s) in the theorem cone but not in $ALLOWED:
+     145  $extra"
+   $ grep -n 'extra' proof/audit/check.sh
+     143:extra=$(comm -23 "$found" "$allowed_names")
+     144:[ -n "$extra" ] && fail "gate 4" "assumption(s) in the theorem cone but not in $ALLOWED:
+     145:$extra"
+   `extra` has no other consumer, so deleting L143-145 leaves no dangling reference.
+
+3. The report cannot show an unlisted name
+   proof/audit/check.sh:172-187
+     172  # ---- TRUST SURFACE ---------------------------------------------------------
+     173  echo "gates 0-6 green"
+     174  printf '\n'
+     175  printf '================================================================================\n'
+     176  printf 'TRUST SURFACE: %s\n' "$(paste -sd ' ' "$PINNED")"
+     177  printf '================================================================================\n'
+     178  printf '%-2s %-54s %s\n' "" "ASSUMPTION" "PROVENANCE"
+     179  grep -E '^[A-Za-z_]' "$ALLOWED" | while IFS= read -r line; do
+     180    name=${line%%[[:space:]]*}
+     181    note=$(printf '%s' "$line" | sed -n 's/^[^#]*#[[:space:]]*//p')
+     182    if grep -qx "$name" "$found"; then mark='*'; else mark=' '; fi
+     183    printf '%-2s %-54s %s\n' "$mark" "$name" "$note"
+     184  done
+   The table iterates allowed.txt, so a cone name absent from allowed.txt never appears.
+
+4. The regression suite has no gate-4 case
+   proof/audit/test.sh is 224 lines. Gate coverage by direct calls:
+     - gate 2: declarations.awk cases, L14-92
+     - gate 6: forbid_internal=1 cases, L94-137 (awk called directly)
+     - gate 5: statement.sh cases, L139-180 (called directly)
+     - gate 0: fake one-file trees, L182-205
+     - gate 3: fake tree, L207-222
+   $ grep -n 'allowed\|cone\|gate 4\|comm \|probe\.out' proof/audit/test.sh
+     (no output)
+   The only check.sh invocations:
+   $ grep -n 'check.sh' proof/audit/test.sh
+     185:cp audit/check.sh "$temporary/gate0/audit/check.sh"
+     188:expect_rejected bash "$temporary/gate0/audit/check.sh"
+     190:expect_rejected bash "$temporary/gate0/audit/check.sh" "$temporary/absent.txt"
+     193:expect_rejected bash "$temporary/gate0/audit/check.sh" "$temporary/tracked.txt"
+     196:expect_rejected bash "$temporary/gate0/audit/check.sh" "$temporary/tracked.txt"
+     200:expect_rejected bash "$temporary/gate0/audit/check.sh" "$temporary/tracked.txt"
+     204:expect_rejected bash "$temporary/gate0/audit/check.sh" "$temporary/tracked.txt"
+     210:cp audit/check.sh audit/declarations.awk "$temporary/gate3/audit/"
+     213:expect_rejected bash "$temporary/gate3/audit/check.sh" "$temporary/tracked3.txt"
+     217:expect_rejected bash "$temporary/gate3/audit/check.sh" "$temporary/tracked3.txt"
+     221:expect_rejected bash "$temporary/gate3/audit/check.sh" "$temporary/tracked3.txt"
+   The gate 0 runs are rejected at check.sh:75/79/88/95 (argument, missing object,
+   stray compiled source, orphan object, tracked-but-absent source). The gate 3 runs
+   are rejected at check.sh:121/124 (no Theorem, claim not one line, probe does not
+   probe claim); the last writes `Print Assumptions other.` (test.sh:220) and stops at
+   check.sh:123, before the coqc at check.sh:129. No run evaluates L143.
+
+5. What the documented runs wire
+   proof/dune:94-109
+     (rule
+      (alias audit)
+      (target audit-report.txt)
+      (deps
+       (sandbox always)
+       tracked-sources.txt
+       (glob_files_rec *.vo)
+       (glob_files_rec *.v)
+       audit/check.sh
+       audit/statement.sh
+       audit/declarations.awk
+       audit/allowed.txt)
+      (action
+       (with-stdout-to
+        %{target}
+        (run bash audit/check.sh tracked-sources.txt))))
+   proof/dune:111-121
+     (rule
+      (aliases audit-test runtest)
+      (deps
+       (sandbox always)
+       audit/test.sh
+       audit/check.sh
+       audit/statement.sh
+       audit/declarations.awk
+       audit/statement.v)
+      (action
+       (run bash audit/test.sh)))
+   dune:182-196
+     (alias
+      (name check)
+      (deps
+       (alias check-format)
+       (alias check-tidy)
+       (alias test/runtest)
+       (alias test/check-fanalyzer)
+       (alias test/check-asan)
+       (alias test/check-msan)
+       (alias test/check-ccomp)
+       (alias test/check-ct)
+       (alias proof/prove)
+       (alias proof/audit)
+       (alias proof/audit-test)
+       (alias test/spec-test)))
+   README.md:20-27 gives the six documented commands (`dune build`, `dune test`,
+   `dune build @proof/prove`, `dune build @proof/audit`, `dune build @test/spec-test`,
+   `dune build @check`), and README.md:31 states that audit-test is included in
+   `dune test` and `dune build @check`.
+
+6. Why deleting L143-145 changes no documented outcome
+   On the pinned tree the audit passes, so `comm -23` produces an empty `extra`.
+   Removing the assignment and the refusal therefore leaves:
+     * `dune build @proof/audit` (the audit alias) green — the same probe output is
+       written, and nothing after L145 reads `extra`;
+     * `dune test` and `dune build @check` green — they include audit-test, whose
+       fixtures never reach L143 (item 4);
+     * the live check.sh itself is a dependency of the audit rule, but Dune only
+       observes that the rule succeeds; it does not test the script.
+
+7. Counterexample state (conceptual; nothing was compiled)
+   Change proof/theorem.v to depend on a library axiom absent from allowed.txt, e.g.
+   `From Stdlib Require Import ClassicalChoice.` and a use of `choice` in the proof of
+   the third conjunct of shrincs_correct_and_secure.
+   * gate 0 (check.sh:74-96): only tracked sources with objects; unchanged.
+   * gate 1 (check.sh:99-102): no Admitted/admit./give_up.; unchanged.
+   * gate 2 (check.sh:108-110): no Axiom/Axioms/Conjecture/Parameter/Hypothesis
+     declaration in proof/; an import and a use are not a declaration.
+   * gate 3 (check.sh:117-125): theorem.v's one-line Theorem commands are unchanged,
+     and probe.v still probes both.
+   * gate 5 (check.sh:147-170): statement.v types are unchanged; the theorem still has
+     the pinned type.
+   * gate 6 (check.sh:166-170): public definitions still import no Shrincs.internal.
+   `Print Assumptions` then prints an extra `name : type` line, so with L143-145 present
+   the audit fails with `AUDIT FAIL (gate 4): assumption(s) in the theorem cone but not
+   in audit/allowed.txt`, and with them deleted it prints `gates 0-6 green` (L173) while
+   the table at L179-184 lists only the ten allowlisted names (allowed.txt:20-31).
+   The documented closed-cone claim (STYLE.md:253-255, README.md:31) is then false.
+
+   Rocq-free variant of the same state: remove one allowlisted name that the pinned
+   cone reaches from allowed.txt:20-31. `found \ allowed_names` becomes non-empty and
+   only L143 observes it; the mutant reports green and the table lists nine names for a
+   cone that still uses ten.
+
+8. Prior records checked
+   Findings on PIN-R1-libshrincs: FND-001506 (which lines enter `found` at L133-134),
+   FND-005003 (no gate-1 case), FND-005952 (gate 3 probe grep), FND-005995 (gate 5
+   statement bypasses), FND-005951 (gate 0 directory exclusions), FND-004121 (gate 2
+   keywords), FND-004110 (gate 6 suffix imports), plus the records read on main.
+   Open-PR corpus (1,394 records) screened for allowed.txt, "assumption cone",
+   "cone diff", "gate 4" and audit/test.sh: #6652/FND-006977 (INSIDE_DUNE/COQFLAGS),
+   #6071/FND-005995, reviews #4233 and #4022 (FND-001506), #3536 (gate-5 lead).
+   No record states that gate 4's refusal has no regression fixture.
