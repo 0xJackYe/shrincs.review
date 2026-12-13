@@ -1,0 +1,15 @@
+=== BASELINE (PIN-R1-impl-mpc @ 431a0145) ===
+  slots_executed               : 53
+  wasted_slots_for_doomed_ops  : 52
+  emergency_stateless_slot     : 54 (delayed by 52 wasted WAN consensus slots)
+  control_msgs_sent (4 nodes)  : 1272 (636 PROPOSE + 636 ECHO)
+  propose_wire_bytes_broadcast : 4,935,216 bytes (4.71 MiB)
+  single rejected 32 KiB /sign : 4102 u64 words -> 98,448 bytes broadcast to 3 peers
+
+=== FIXED (local pre-queue admission check before Agreement) ===
+  rejected_before_queue        : 52
+  slots_executed               : 1
+  wasted_slots_for_doomed_ops  : 0
+  emergency_stateless_slot     : 2 (immediate, 0 wasted slots)
+
+ALL ASSERTIONS PASSED.
