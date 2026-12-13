@@ -1,0 +1,289 @@
+FND-013743 - static evidence: the control-block leaf-version check at verify.rs L147 is never exercised
+Pinned tree: shrincsnet/bdk-dev @ 88a2202a87c4cce92db474c5c0c4997ada2d4cab (PIN-R1-net-wallet)
+Read-only inspection: no cargo build, test, lint or run was performed.
+
+1. Pin and pinned blob ids
+   $ git rev-parse HEAD
+   88a2202a87c4cce92db474c5c0c4997ada2d4cab
+   $ git hash-object src/shrincs/verify.rs
+   65cf6b778df5f0a9b7d2ba64efe7195a052230d5
+   $ git hash-object src/shrincs/sighash.rs
+   7ae0056f1f21b005f37f6477382342f3b8c001c3
+   $ git hash-object tests/shrincs.rs
+   94b3afdafff0b9832b9d8654c88d91b197fc64dd
+
+2. The contract and the guard
+   $ nl -ba src/shrincs/verify.rs | sed -n '99,116p'
+    99	/// A valid spend through a leaf of version `0xc2`.
+   100	#[derive(Debug, Clone, PartialEq, Eq)]
+   101	pub struct MuxSpend {
+   102	    /// The leaf which was spent.
+   103	    pub leaf: MuxLeaf<XOnlyPublicKey>,
+   104	    /// The hash of the leaf.
+   105	    pub leaf_hash: TapLeafHash,
+   106	    /// For each key of the leaf, in script order, whether it signed.
+   107	    pub signed: Vec<bool>,
+   108	    /// The SHRINCS keys which signed, with the signing path and one-time key each used.
+   109	    ///
+   110	    /// A stateful signature reveals the position of its one-time key. Seeing the same position
+   111	    /// twice for one key in different transactions means its state was reused.
+   112	    pub shrincs_signatures: Vec<(PublicKey, SignatureKind)>,
+   113	}
+   114	
+   115	/// Verifies input `input_index` of `tx` as a spend through a taproot leaf of version `0xc2`,
+   116	/// following the draft "Tapscript Leaf Version 0xC2" and SHRINCS BIPs.
+
+   $ nl -ba src/shrincs/verify.rs | sed -n '138,160p'
+   138	    let items: Vec<&[u8]> = txin.witness.iter().collect();
+   139	    if items.len() < 2 {
+   140	        return Err(VerifyError::NotMuxSpend);
+   141	    }
+   142	    if items[items.len() - 1].first() == Some(&TAPROOT_ANNEX_PREFIX) {
+   143	        return Err(VerifyError::AnnexUnsupported);
+   144	    }
+   145	    let control_block =
+   146	        ControlBlock::decode(items[items.len() - 1]).map_err(|_| VerifyError::NotMuxSpend)?;
+   147	    if control_block.leaf_version.to_consensus() != TAPROOT_LEAF_MUX {
+   148	        return Err(VerifyError::NotMuxSpend);
+   149	    }
+   150	    let script = Script::from_bytes(items[items.len() - 2]);
+   151	    if !control_block.verify_taproot_commitment(secp, output_key, script) {
+   152	        return Err(VerifyError::InvalidCommitment);
+   153	    }
+   154	    let leaf = MuxLeaf::parse_script(script).ok_or(VerifyError::UnsupportedScript)?;
+   155	    let leaf_hash = TapLeafHash::from_script(script, control_block.leaf_version);
+   156	
+   157	    // The script consumes one element per key and must leave exactly one true element.
+   158	    let stack = &items[..items.len() - 2];
+   159	    if stack.len() != leaf.keys().len() {
+   160	        return Err(VerifyError::WrongStackSize {
+
+3. The Schnorr arm and the message it reconstructs
+   $ nl -ba src/shrincs/verify.rs | sed -n '175,205p'
+   175	    let mut signed = Vec::with_capacity(leaf.keys().len());
+   176	    let mut shrincs_signatures = Vec::new();
+   177	
+   178	    for (i, key) in leaf.keys().iter().enumerate() {
+   179	        // The signature for the first key is the top of the stack.
+   180	        let sig = stack[stack.len() - 1 - i];
+   181	        if sig.is_empty() {
+   182	            signed.push(false);
+   183	            continue;
+   184	        }
+   185	        let valid = match key {
+   186	            MuxKey::Schnorr(xonly) => taproot::Signature::from_slice(sig)
+   187	                .ok()
+   188	                .and_then(|sig| {
+   189	                    let sighash = mux_sighash(
+   190	                        tx,
+   191	                        input_index,
+   192	                        &all_prevouts,
+   193	                        leaf_hash,
+   194	                        MUX_FLAG_BIP340,
+   195	                        sig.sighash_type,
+   196	                    )
+   197	                    .ok()?;
+   198	                    secp.verify_schnorr(&sig.signature, &Message::from(sighash), xonly)
+   199	                        .ok()
+   200	                })
+   201	                .is_some(),
+   202	            MuxKey::Shrincs(pk) => {
+   203	                let pk = PublicKey::from_bytes(pk.to_bytes());
+   204	                split_sighash_type(sig)
+   205	                    .and_then(|(sig, sighash_type)| {
+
+   $ nl -ba src/shrincs/sighash.rs | sed -n '49,70p'
+    49	pub fn mux_sighash<T: core::borrow::Borrow<TxOut>>(
+    50	    tx: &Transaction,
+    51	    input_index: usize,
+    52	    prevouts: &Prevouts<T>,
+    53	    leaf_hash: TapLeafHash,
+    54	    key_version: u8,
+    55	    sighash_type: TapSighashType,
+    56	) -> Result<TapSighash, SighashError> {
+    57	    if input_index >= tx.input.len() {
+    58	        return Err(SighashError::InputIndexOutOfRange(input_index));
+    59	    }
+    60	    let mut data = Vec::with_capacity(256);
+    61	    SighashCache::new(tx)
+    62	        .taproot_encode_signing_data_to(
+    63	            &mut data,
+    64	            input_index,
+    65	            prevouts,
+    66	            None,
+    67	            Some((leaf_hash, 0xFFFF_FFFF)),
+    68	            sighash_type,
+    69	        )
+    70	        .map_err(|_| SighashError::Unsignable)?;
+
+4. Documented suite (not in this pin's path list)
+   $ nl -ba README.md | sed -n '217,220p'
+   217	```shell
+   218	cargo run --example shrincs
+   219	cargo test --test shrincs
+   220	```
+   $ nl -ba .github/workflows/cont_integration.yml | sed -n '41,46p'
+    41	      - name: Test all features
+    42	        env:
+    43	          RUSTFLAGS: "--cfg bdk_wallet_unstable"
+    44	          RUSTDOCFLAGS: "--cfg bdk_wallet_unstable"
+    45	        run: |
+    46	          cargo test --workspace --all-features
+
+5. Every reaching test and the leaf version it supplies
+   $ grep -n 'verify_mux_input\|verify_finalized_psbt_input\|leaf_version\|TAPROOT_LEAF_MUX' tests/shrincs.rs
+136:    assert_eq!(version.to_consensus(), shrincs::TAPROOT_LEAF_MUX);
+176:    assert_eq!(control.leaf_version.to_consensus(), 0xc2);
+179:    let spend = shrincs::verify_finalized_psbt_input(&secp, &psbt, 0).unwrap();
+194:    shrincs::verify_mux_input(&secp, &tx, 0, &prevouts).unwrap();
+197:        shrincs::verify_mux_input(&secp, &tx, 0, &prevouts),
+225:        shrincs::verify_finalized_psbt_input(&secp, &psbt, 0).unwrap();
+249:        shrincs::verify_finalized_psbt_input(wallet.secp_ctx(), &psbt, 0),
+307:    let spend = shrincs::verify_finalized_psbt_input(&secp, &psbt, 0).unwrap();
+324:        shrincs::verify_mux_input(&secp, &tx, 0, &prevouts),
+331:        shrincs::verify_mux_input(&secp, &tx, 0, &prevouts),
+377:        let spend = shrincs::verify_finalized_psbt_input(&secp, &psbt, i).unwrap();
+404:    assert!(shrincs::verify_mux_input(&secp, &tx, 0, &prevouts).is_err());
+440:    shrincs::verify_finalized_psbt_input(&secp, &bumped, 0).unwrap();
+471:    shrincs::verify_finalized_psbt_input(&secp, &psbt, 0).unwrap();
+486:            shrincs::verify_mux_input(&secp, &tx, 0, &prevouts),
+
+   $ nl -ba tests/shrincs.rs | sed -n '134,137p;170,180p;242,251p'
+   134	    // The PSBT input describes the 0xc2 leaf.
+   135	    let (script, version) = psbt.inputs[0].tap_scripts.values().next().unwrap().clone();
+   136	    assert_eq!(version.to_consensus(), shrincs::TAPROOT_LEAF_MUX);
+   137	    assert_eq!(script.len(), 51);
+   170	    // Witness: <signature> <script> <control block>.
+   171	    let witness = psbt.inputs[0].final_script_witness.clone().unwrap();
+   172	    assert_eq!(witness.len(), 3);
+   173	    assert_eq!(witness.nth(0).unwrap().len(), 548);
+   174	    assert_eq!(witness.nth(1).unwrap(), script.as_bytes());
+   175	    let control = ControlBlock::decode(witness.nth(2).unwrap()).unwrap();
+   176	    assert_eq!(control.leaf_version.to_consensus(), 0xc2);
+   177	
+   178	    // Valid under the draft rules.
+   179	    let spend = shrincs::verify_finalized_psbt_input(&secp, &psbt, 0).unwrap();
+   180	    assert_eq!(spend.signed, vec![true]);
+   242	    // The cheap key path is used.
+   243	    assert_eq!(
+   244	        psbt.inputs[0].final_script_witness.as_ref().unwrap().len(),
+   245	        1
+   246	    );
+   247	    // ... which is not a 0xc2 spend.
+   248	    assert_eq!(
+   249	        shrincs::verify_finalized_psbt_input(wallet.secp_ctx(), &psbt, 0),
+   250	        Err(VerifyError::NotMuxSpend)
+   251	    );
+
+6. The other call sites in tests/shrincs.rs
+   L179: let spend = shrincs::verify_finalized_psbt_input(&secp, &psbt, 0).unwrap();
+   L194: shrincs::verify_mux_input(&secp, &tx, 0, &prevouts).unwrap();
+   L197: shrincs::verify_mux_input(&secp, &tx, 0, &prevouts),
+   L225: shrincs::verify_finalized_psbt_input(&secp, &psbt, 0).unwrap();
+   L307: let spend = shrincs::verify_finalized_psbt_input(&secp, &psbt, 0).unwrap();
+   L324: shrincs::verify_mux_input(&secp, &tx, 0, &prevouts),
+   L331: shrincs::verify_mux_input(&secp, &tx, 0, &prevouts),
+   L377: let spend = shrincs::verify_finalized_psbt_input(&secp, &psbt, i).unwrap();
+   L404: assert!(shrincs::verify_mux_input(&secp, &tx, 0, &prevouts).is_err());
+   L440: shrincs::verify_finalized_psbt_input(&secp, &bumped, 0).unwrap();
+   L471: shrincs::verify_finalized_psbt_input(&secp, &psbt, 0).unwrap();
+   L486: shrincs::verify_mux_input(&secp, &tx, 0, &prevouts),
+
+7. The leaf parser at the miniscript pin
+   $ nl -ba src/descriptor/mux.rs | sed -n '49,61p;219,226p;428,463p'
+    49	pub const TAPROOT_LEAF_MUX: u8 = 0xc2;
+    50	/// The scheme flag of SHRINCS public keys.
+    51	pub const MUX_FLAG_SHRINCS: u8 = 0x01;
+    52	/// The scheme flag of BIP 340 public keys.
+    53	pub const MUX_FLAG_BIP340: u8 = 0x02;
+    54	/// The byte size of a SHRINCS public key.
+    55	pub const SHRINCS_PUBLIC_KEY_SIZE: usize = 48;
+    56	/// The maximum byte size of a SHRINCS signature (a stateless signature).
+    57	pub const SHRINCS_MAX_SIGNATURE_SIZE: usize = 5777;
+    58	/// The minimum byte size of a SHRINCS signature (the first stateful signature).
+    59	pub const SHRINCS_MIN_SIGNATURE_SIZE: usize = 548;
+    60	/// The maximum stack element size in a leaf of version `0xc2`.
+    61	pub const MUX_MAX_STACK_ELEMENT_SIZE: usize = 6000;
+   219	    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+   220	        let (flag, data) = bytes.split_first()?;
+   221	        match *flag {
+   222	            MUX_FLAG_BIP340 => XOnlyPublicKey::from_slice(data).ok().map(MuxKey::Schnorr),
+   223	            MUX_FLAG_SHRINCS => ShrincsPk::from_slice(data).map(MuxKey::Shrincs),
+   224	            _ => None,
+   225	        }
+   226	    }
+   428	    pub fn parse_script(script: &Script) -> Option<Self> {
+   429	        let mut instructions = script.instructions_minimal();
+   430	        let mut keys = Vec::new();
+   431	        loop {
+   432	            let key = match instructions.next()?.ok()? {
+   433	                Instruction::PushBytes(bytes) if !keys.is_empty() => {
+   434	                    match MuxKey::from_bytes(bytes.as_bytes()) {
+   435	                        Some(key) => key,
+   436	                        // Not a key: this must be the threshold.
+   437	                        None => {
+   438	                            let k = script::read_scriptint(bytes.as_bytes()).ok()?;
+   439	                            return Self::parse_tail(k, keys, instructions);
+   440	                        }
+   441	                    }
+   442	                }
+   443	                Instruction::PushBytes(bytes) => MuxKey::from_bytes(bytes.as_bytes())?,
+   444	                Instruction::Op(op) if !keys.is_empty() => {
+   445	                    let k = Instruction::Op(op).script_num()?;
+   446	                    return Self::parse_tail(k, keys, instructions);
+   447	                }
+   448	                Instruction::Op(..) => return None,
+   449	            };
+   450	            let expected = if keys.is_empty() {
+   451	                OP_CHECKSIG
+   452	            } else {
+   453	                OP_CHECKSIGADD
+   454	            };
+   455	            if instructions.next()?.ok()?.opcode()? != expected {
+   456	                return None;
+   457	            }
+   458	            keys.push(key);
+   459	            if instructions.as_script().is_empty() {
+   460	                // `<KEY> OP_CHECKSIG` only: a pk_mux leaf.
+   461	                return if keys.len() == 1 {
+   462	                    Some(Self::single(keys.remove(0)))
+   463	                } else {
+
+8. Mutation and counterexample
+   Mutation (one condition, one line): src/shrincs/verify.rs L147
+
+     if control_block.leaf_version.to_consensus() != TAPROOT_LEAF_MUX {
+   ->
+     if control_block.leaf_version.to_consensus() > TAPROOT_LEAF_MUX {
+
+   Every documented test spends a 0xc2 leaf (tests/shrincs.rs L136, L176), so
+   the comparison is false in all of them and the mutation changes no outcome.
+   The one-item key-path witness at L242-251 is refused at L139 before the
+   comparison.
+
+   Counterexample witness: [sig(64), script(35), control_block(33)]
+     script = 0x21 || 0x02 || X(32) || 0xac
+     control_block = 0xc0|parity || internal_key(32)
+     output key = taproot tweak(internal_key, H_TapLeaf(0xc0, script))
+
+   Pinned : L147 true (0xc0 != 0xc2) -> Err(NotMuxSpend) at L148.
+   Mutant : L147 false; L151 verify_taproot_commitment succeeds under 0xc0;
+            L159 stack len 1 = keys len 1; L165 element 64 <= 6000;
+            budget 50 + 138 = 188, one debit of 50;
+            L186-201 verifies the BIP340 signature over
+            mux_sighash(..., TapLeafHash::from_script(script, 0xc0),
+                        MUX_FLAG_BIP340, Default);
+            L234-240 found 1 = k 1; L241 returns Ok(MuxSpend).
+
+   MuxSpend (L99-113) has no leaf-version field, so the caller cannot tell
+   that the accepted leaf was 0xc0.
+
+   Duplicate screen over the findings, reviews, coverage notes and graveyard
+   on main: TAPROOT_LEAF_MUX, NotMuxSpend, leaf_version, verify_mux_input and
+   "line 147". FND-005868's Limits note (finding.md L85) declines L147 with
+   "the same input fails the commitment check instead"; that holds only when
+   the output was built under 0xc2. FND-004739 covers L139, L159 and L235.
+   Open-PR corpus (1,394 records): TAPROOT_LEAF_MUX 0; NotMuxSpend 1
+   (FND-004739); leaf_version 3 (FND-005974 and two unrelated); verify_mux_input
+   4 (FND-000785, FND-005868, FND-004817, FND-004739).
+
