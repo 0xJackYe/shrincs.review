@@ -20,7 +20,7 @@ with no effect on anything that decides outcomes or credit.
 
 ### 1. Profiles are policy; assignments are governance
 `policy/throughput.yaml` defines named profiles (`partner` first). Each sets explicit values for any of
-`open_prs`, `submissions_per_day`, `contributor_mutations_per_minute`, `next_task_min_interval_seconds`,
+`leases` (added 2026-12-13), `open_prs`, `submissions_per_day`, `contributor_mutations_per_minute`, `next_task_min_interval_seconds`,
 `heartbeat_min_interval_seconds`, `questions_per_day`, `pushes_per_hour` and `job_quota_per_day`. A missing key keeps
 the tier or policy default. `governance/throughput.yaml` maps a GitHub numeric `id` to a `profile`, with `login`
 (optional), `reason`, `granted_by`, `granted_at` and a required `expires`. Both paths are platform paths already

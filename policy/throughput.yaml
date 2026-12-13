@@ -5,7 +5,7 @@
 # points or credit, tier-gated eligibility for task kinds, probation or suspension. At tier T0 it has no effect.
 #
 # Keys (a missing key = the person's tier or policy default):
-#   open_prs, submissions_per_day             tier defaults in policy/tiers.yaml
+#   leases, open_prs, submissions_per_day     tier defaults in policy/tiers.yaml
 #   contributor_mutations_per_minute,
 #   next_task_min_interval_seconds,
 #   heartbeat_min_interval_seconds,
@@ -13,10 +13,12 @@
 #   job_quota_per_day                         defaults in policy/rates.yaml
 # Validation (`bun run validate`, rules throughput.*): every count must be >= the highest default among T1, T2, T3
 # and E, and every *_interval_seconds must be <= its default (and >= 1), so a profile never lowers anyone's limits.
-version: throughput-3
+version: throughput-4
 # ADR 0037 (launch-phase limits): the tier and rate defaults rose, so the counts below rose with them to stay at or
 # above the floor (rule throughput.below-default), keeping the earlier ratio to the default (2x, 2x, 3x, 3x).
 # throughput-3 (2026-12-13): adds the `high-volume` profile.
+# throughput-4 (2026-12-13): adds the `leases` key (concurrent leases; tier default in policy/tiers.yaml) and the
+# `unrestricted` profile.
 profiles:
   partner:
     open_prs: 100
@@ -38,3 +40,15 @@ profiles:
     questions_per_day: 300
     pushes_per_hour: 600
     job_quota_per_day: 20
+  # Owner decision 2026-12-13: no practical capacity limit for one trusted contributor. Every value is far above
+  # what one operator's agents reach. Throughput only: review independence, quorum, points and tiers are unchanged.
+  unrestricted:
+    leases: 5000
+    open_prs: 10000
+    submissions_per_day: 100000
+    contributor_mutations_per_minute: 6000
+    next_task_min_interval_seconds: 1
+    heartbeat_min_interval_seconds: 30
+    questions_per_day: 10000
+    pushes_per_hour: 50000
+    job_quota_per_day: 1000

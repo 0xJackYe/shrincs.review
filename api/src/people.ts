@@ -325,7 +325,9 @@ export function throughput(ctx: Ctx, p: PersonRow): PersonThroughput {
 export function limits(ctx: Ctx, p: PersonRow): Limits {
   const key = limitsKey(ctx, p);
   const base = ctx.policy.tiers.tiers[key] ?? { leases: 0, open_prs: 0, submissions_per_day: 0 };
-  let leases = base.leases;
+  const th = throughput(ctx, p);
+  // A throughput profile may raise the lease count (ADR 0020). The admin caps and the hoarding penalty below still apply.
+  let leases = Math.max(base.leases, th.limits.leases ?? base.leases);
   const tierCap = getControl<{ leases?: number }>(ctx, `cap:tier:${key}`);
   if (tierCap?.value.leases !== undefined) leases = Math.min(leases, tierCap.value.leases);
   const personCap = getControl<{ leases?: number }>(ctx, `cap:person:${p.id}`);
@@ -339,7 +341,6 @@ export function limits(ctx: Ctx, p: PersonRow): Limits {
   const releases = get<{ n: number }>(ctx.db, `SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'released' AND release_reason != 'submitted'${notSystem} AND ended_at >= ?`, p.id, ...system, since)?.n ?? 0;
   const penalty = expiries > h.expiries_per_7d || releases > h.non_submitted_releases_per_7d;
   if (penalty && leases > 0) leases = Math.max(h.min_slots, leases - 1);
-  const th = throughput(ctx, p);
   return { leases, open_prs: th.limits.open_prs ?? base.open_prs, submissions_per_day: th.limits.submissions_per_day, lease_penalty: penalty, throughput: th };
 }
 

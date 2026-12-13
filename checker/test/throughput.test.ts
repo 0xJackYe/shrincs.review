@@ -35,7 +35,8 @@ describe("throughput validation (rules throughput.*)", () => {
     expect(rules(withProfiles({ p: { submissions_per_day: 5 } }), roster([]))).toEqual(["throughput.below-default"]); // T1 default but below T3's
     expect(rules(withProfiles({ p: { next_task_min_interval_seconds: Number(POLICY.rates.next_task_min_interval_seconds) + 1 } }), roster([]))).toEqual(["throughput.below-default"]);
     expect(rules(withProfiles({ p: { next_task_min_interval_seconds: 0 } }), roster([]))).toEqual(["throughput.policy-shape"]);
-    expect(rules(withProfiles({ p: { leases: 50 } }), roster([]))).toEqual(["throughput.unknown-limit"]);
+    expect(rules(withProfiles({ p: { leases: floor.leases! } }), roster([]))).toEqual([]);
+    expect(rules(withProfiles({ p: { leases: floor.leases! - 1 } }), roster([]))).toEqual(["throughput.below-default"]);
     expect(rules(withProfiles({ p: { quorum: 1 } }), roster([]))).toEqual(["throughput.unknown-limit"]);
     expect(rules(withProfiles({ P: {} }), roster([]))).toEqual(["throughput.policy-shape"]);
   });

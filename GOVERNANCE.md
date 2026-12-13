@@ -94,7 +94,7 @@ reason, the granting maintainer, a start date and a required expiry (at most 366
 by maintainer-approved platform PR, so every grant, renewal and removal is public and reviewable. ADR 0020 records the
 decision.
 
-- **What it can change:** only throughput. `open_prs`, `submissions_per_day`, the per-person API limits
+- **What it can change:** only throughput. `leases` (since 2026-12-13), `open_prs`, `submissions_per_day`, the per-person API limits
   (`contributor_mutations_per_minute`, `next_task_min_interval_seconds`, `heartbeat_min_interval_seconds`,
   `questions_per_day`, `pushes_per_hour`) and the runner job quota (`job_quota_per_day`). A missing key keeps the
   tier or policy default. Today `questions_per_day`, `pushes_per_hour` and `submissions_per_day` are published per

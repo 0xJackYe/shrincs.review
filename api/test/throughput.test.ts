@@ -3,7 +3,8 @@ import { cpSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { defaultContext, deriveAll, loadRepo, type Tier } from "@shrincs/checker";
+import { INTERVAL_KEYS, THROUGHPUT_KEYS, defaultContext, deriveAll, loadRepo, type Tier } from "@shrincs/checker";
+import { setControl } from "../src/controls.ts";
 import { all } from "../src/db.ts";
 import { reviewDebt } from "../src/leases.ts";
 import { effectiveTier, limits, probation, publicPerson, refreshTier, requirePerson } from "../src/people.ts";
@@ -65,6 +66,28 @@ describe("throughput profiles: limits", () => {
     expect(buildSnapshot(env.ctx).people.find((x) => x.id === 500)?.throughput).toMatchObject({ profile: "partner", expires: "2027-01-01", source: "governance" });
     const me = (await (await env.req("GET", "/api/v1/me", { token: pat })).json()) as Record<string, any>;
     expect(me.limits.throughput.profile.name).toBe("partner");
+  });
+
+  it("a profile with a `leases` value raises the person's concurrent leases; an admin cap on the person still wins", async () => {
+    const env = makeEnv();
+    await env.signIn(500, "pat");
+    await env.signIn(501, "dee");
+    const base = POLICY.tiers.tiers.T1!.leases;
+    env.ctx.policy = { ...env.ctx.policy, throughput: { ...POLICY.throughput, profiles: { ...POLICY.throughput.profiles, roomy: { leases: base + 40 } } } };
+    env.ctx.governance.throughput = [grant(500, { profile: "roomy" })];
+    expect(limits(env.ctx, requirePerson(env.ctx, 500)).leases).toBe(base + 40);
+    expect(limits(env.ctx, requirePerson(env.ctx, 501)).leases).toBe(base);
+    setControl(env.ctx, "cap:person:500", { leases: 2 }, "test", "test");
+    expect(limits(env.ctx, requirePerson(env.ctx, 500)).leases).toBe(2);
+  });
+
+  it("the published `unrestricted` profile sets every limit, each at or above `partner`", () => {
+    const u = POLICY.throughput.profiles.unrestricted!;
+    expect(Object.keys(u).sort()).toEqual([...THROUGHPUT_KEYS].sort());
+    for (const k of THROUGHPUT_KEYS) {
+      const p = partner[k];
+      if (p !== undefined) expect(INTERVAL_KEYS.has(k) ? u[k]! <= p : u[k]! >= p, k).toBe(true);
+    }
   });
 
   it("has no effect at T0 (never grants eligibility) and never lowers a limit", async () => {

@@ -12,3 +12,10 @@ throughput:
     granted_by: "Rob1Ham"
     granted_at: "2026-12-13"
     expires: "2027-03-13"
+  - id: 750999
+    login: "Schnitzel"
+    profile: unrestricted
+    reason: "Owner decision: no capacity limits (leases, open PRs, rates) for this contributor."
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"

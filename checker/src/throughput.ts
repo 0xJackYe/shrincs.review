@@ -8,6 +8,7 @@ import type { Policy } from "./policy.ts";
 
 /** Every limit a profile may set. Counts are "at most N"; *_interval_seconds are "at least N seconds apart". */
 export const THROUGHPUT_KEYS = [
+  "leases",
   "open_prs",
   "submissions_per_day",
   "contributor_mutations_per_minute",
@@ -47,7 +48,7 @@ export interface ThroughputGrant {
 }
 
 const PROFILE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
-const RATE_DEFAULTS: Record<Exclude<ThroughputKey, "open_prs" | "submissions_per_day">, number> = {
+const RATE_DEFAULTS: Record<Exclude<ThroughputKey, "leases" | "open_prs" | "submissions_per_day">, number> = {
   contributor_mutations_per_minute: 30,
   next_task_min_interval_seconds: 10,
   heartbeat_min_interval_seconds: 300,
@@ -67,6 +68,7 @@ export function tierDefaults(policy: Policy, limitsKey: string): ThroughputLimit
   const rates = policy.rates as Record<string, unknown>;
   const rate = (k: keyof typeof RATE_DEFAULTS): number => (typeof rates[k] === "number" ? (rates[k] as number) : RATE_DEFAULTS[k]);
   return {
+    leases: tier.leases,
     open_prs: tier.open_prs,
     submissions_per_day: tier.submissions_per_day,
     contributor_mutations_per_minute: rate("contributor_mutations_per_minute"),
