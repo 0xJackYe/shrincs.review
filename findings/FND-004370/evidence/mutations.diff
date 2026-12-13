@@ -1,0 +1,32 @@
+# commitment: control byte low bit not required
+--- a/src/descriptor/mr.rs
++++ b/src/descriptor/mr.rs
+@@ -859,5 +859,5 @@
+     }
+     let (first, branch) = control_block.split_first()?;
+-    if first & 1 != 1 || branch.is_empty() || branch.len() % 32 != 0 {
++    if branch.is_empty() || branch.len() % 32 != 0 {
+         return None;
+     }
+
+# commitment: single-leaf (empty branch) accepted
+--- a/src/descriptor/mr.rs
++++ b/src/descriptor/mr.rs
+@@ -859,5 +859,5 @@
+     }
+     let (first, branch) = control_block.split_first()?;
+-    if first & 1 != 1 || branch.is_empty() || branch.len() % 32 != 0 {
++    if first & 1 != 1 || branch.len() % 32 != 0 {
+         return None;
+     }
+
+# commitment: depth limit removed
+--- a/src/descriptor/mr.rs
++++ b/src/descriptor/mr.rs
+@@ -862,5 +862,5 @@
+         return None;
+     }
+-    if branch.len() / 32 > MR_MAX_DEPTH {
++    if false {
+         return None;
+     }
