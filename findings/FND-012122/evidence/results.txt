@@ -1,0 +1,26 @@
+Custom-key vectors against the unmodified verifier and the mutants (accept / reject), 23 rows.
+Columns: unmodified | S1 no range check | S18 index 2^depth passes | Q8 range check for one-byte indexes only | Q9 range check at depth 3 only | Q2 top bit of a one-byte index read as 0 | S3 shift result 0 from shift 63 | Q6 index above 255 refused
+in-range_depth_1_index_1                      |accept|accept|accept|accept|accept|accept|accept|accept
+in-range_depth_4_index_15                     |accept|accept|accept|accept|accept|accept|accept|accept
+in-range_depth_9_index_511                    |accept|accept|accept|accept|accept|accept|accept|reject
+in-range_depth_63_index_2^63-1                |accept|accept|accept|accept|accept|accept|accept|reject
+in-range_depth_64_index_2^63_(bit_63_set)     |accept|accept|accept|accept|accept|accept|reject|reject
+in-range_depth_64_index_2^64-1                |accept|accept|accept|accept|accept|accept|reject|reject
+in-range_depth_65_index_2^63+5                |accept|accept|accept|accept|accept|accept|reject|reject
+in-range_depth_70_index_2^64-2                |accept|accept|accept|accept|accept|accept|reject|reject
+in-range_depth_255_index_2^64-1               |accept|accept|accept|accept|accept|accept|reject|reject
+in-range_depth_255_index_0                    |accept|accept|accept|accept|accept|accept|accept|accept
+out-of-range_depth_1_index_2                  |reject|accept|accept|reject|accept|reject|reject|reject
+out-of-range_depth_1_index_3                  |reject|accept|reject|reject|accept|reject|reject|reject
+out-of-range_depth_1_index_255                |reject|accept|reject|reject|accept|reject|reject|reject
+out-of-range_depth_4_index_16                 |reject|accept|accept|reject|accept|reject|reject|reject
+out-of-range_depth_4_index_255                |reject|accept|reject|reject|accept|reject|reject|reject
+out-of-range_depth_9_index_512                |reject|accept|accept|accept|accept|reject|reject|reject
+out-of-range_depth_9_index_65535              |reject|accept|reject|accept|accept|reject|reject|reject
+out-of-range_depth_33_index_2^33              |reject|accept|accept|accept|accept|reject|reject|reject
+out-of-range_depth_63_index_2^63              |reject|accept|accept|accept|accept|reject|reject|reject
+out-of-range_depth_63_index_2^64-1            |reject|accept|reject|accept|accept|reject|reject|reject
+mauled_depth_1_index_1_with_bit_7_set         |reject|reject|reject|reject|reject|accept|reject|reject
+mauled_depth_4_index_15_with_bit_7_set        |reject|reject|reject|reject|reject|accept|reject|reject
+mauled_depth_1_index_1_with_bit_1_set         |reject|reject|reject|reject|reject|reject|reject|reject
+The node tree's Python shrincs_verify gives the 'unmodified' column on all 23 rows.
