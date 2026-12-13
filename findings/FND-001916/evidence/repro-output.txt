@@ -1,0 +1,50 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.97s
+     Running tests/dup_mux_repro.rs (<scratch-target>/debug/deps/dup_mux_repro-1cf6be897ec5b30c)
+
+running 1 test
+[xonly_vs_03] descriptor: tr(50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0,multi_mux(2,79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798,0379be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798))
+[xonly_vs_03] parse ok; sanity_check = Ok(())
+[xonly_vs_03] definite sanity_check = Ok(())
+[xonly_vs_03] leaf script = 210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798ac210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798ba529c
+[xonly_vs_03] address = bcrt1pzpjcyp5vsy8yl57x35f2wzmge0hydc92ndz60zcnu8flteta557q9kh3vd
+[xonly_vs_03] MuxLeaf::parse_script(encoded) is_some = false
+[xonly_vs_03] k = 2, witness items = 2, items equal to the one signature = 2
+[xonly_vs_03] slot1 key == slot2 key: true
+[xonly_vs_03] verify vs slot key: true
+[xonly_vs_03] verify vs slot key: true
+[02_vs_03] descriptor: tr(50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0,multi_mux(2,0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798,0379be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798))
+[02_vs_03] parse ok; sanity_check = Ok(())
+[02_vs_03] definite sanity_check = Ok(())
+[02_vs_03] leaf script = 210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798ac210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798ba529c
+[02_vs_03] address = bcrt1pzpjcyp5vsy8yl57x35f2wzmge0hydc92ndz60zcnu8flteta557q9kh3vd
+[02_vs_03] MuxLeaf::parse_script(encoded) is_some = false
+[02_vs_03] k = 2, witness items = 2, items equal to the one signature = 2
+[02_vs_03] slot1 key == slot2 key: true
+[02_vs_03] verify vs slot key: true
+[02_vs_03] verify vs slot key: true
+[xonly_vs_02] descriptor: tr(50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0,multi_mux(2,79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798,0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798))
+[xonly_vs_02] parse ok; sanity_check = Ok(())
+[xonly_vs_02] definite sanity_check = Ok(())
+[xonly_vs_02] leaf script = 210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798ac210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798ba529c
+[xonly_vs_02] address = bcrt1pzpjcyp5vsy8yl57x35f2wzmge0hydc92ndz60zcnu8flteta557q9kh3vd
+[xonly_vs_02] MuxLeaf::parse_script(encoded) is_some = false
+[xonly_vs_02] k = 2, witness items = 2, items equal to the one signature = 2
+[xonly_vs_02] slot1 key == slot2 key: true
+[xonly_vs_02] verify vs slot key: true
+[xonly_vs_02] verify vs slot key: true
+[origin_vs_none] descriptor: tr(50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0,multi_mux(2,[deadbeef/0]79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798,79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798))
+[origin_vs_none] parse ok; sanity_check = Ok(())
+[origin_vs_none] definite sanity_check = Ok(())
+[origin_vs_none] leaf script = 210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798ac210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798ba529c
+[origin_vs_none] address = bcrt1pzpjcyp5vsy8yl57x35f2wzmge0hydc92ndz60zcnu8flteta557q9kh3vd
+[origin_vs_none] MuxLeaf::parse_script(encoded) is_some = false
+[origin_vs_none] k = 2, witness items = 2, items equal to the one signature = 2
+[origin_vs_none] slot1 key == slot2 key: true
+[origin_vs_none] verify vs slot key: true
+[origin_vs_none] verify vs slot key: true
+[literal_dup_control] descriptor: tr(50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0,multi_mux(2,79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798,79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798))
+[literal_dup_control] PARSE REJECTED: unexpected «duplicate key 79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798 in multi_mux»
+test repro ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
