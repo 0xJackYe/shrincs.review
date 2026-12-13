@@ -1,0 +1,560 @@
+FND-010960 — static evidence that the SHRIMPS non-canonical body-length rejection at shrimps.go L600-602 is unexercised
+Pinned tree: andrepatta/hashsig @ da711b11f03c4af0d610996f89848e9e15770b73 (PIN-R1-famC-hashsig; pin file pins no paths)
+Read-only inspection; no Go code, test, vet or build was run.
+
+1. Pin and pinned blobs
+   $ git rev-parse HEAD
+da711b11f03c4af0d610996f89848e9e15770b73
+   $ git hash-object go/shrimps/shrimps.go
+5e21e9c535fff4c8ba072e81a5527c7ca8ee1a58
+   $ git hash-object go/shrimps/shrimps_test.go
+473f740b41da5db5e0a008373129e69145f577ec
+   $ git hash-object go/shrimps/vectors_test.go
+381c4120983709033b46f21047e49cf33bc0ec3e
+   $ git hash-object go/shrimps/stateio_test.go
+570400d1dd4e1bf14251447edf678dd10f2ee60f
+   $ git hash-object Makefile
+de29c009e4c2ce67711b97d55700a4fe97fbcb17
+   $ git hash-object .github/workflows/go.yml
+baf4cefc052ebe242b7b25309dabebb1f47518e1
+   $ git hash-object test-vectors/shrimps.json
+4df09f89f6341b0184f74abe0dc75866b7cc41e0
+
+2. The guard: Verify -> verifyWithParams length dispatch
+   $ nl -ba go/shrimps/shrimps.go | sed -n '559,603p'
+   559	// --- Verification ---------------------------------------------------------
+   560	
+   561	// Verify verifies a Sig against the 32-byte on-chain commitment using
+   562	// paper SPHINCS+ parameters (spec/). This is the consensus-layer entry
+   563	// point — parameters are fixed so that all nodes reach the same
+   564	// verdict.
+   565	func Verify(commitment [32]byte, msg []byte, sig *Sig) bool {
+   566		return verifyWithParams(commitment, msg, sig,
+   567			compactSPHINCS(), fallbackSPHINCS())
+   568	}
+   569	
+   570	// verifyWithParams is the workhorse verifier. Tests use paper params;
+   571	// production goes through Verify.
+   572	//
+   573	// Dispatch is by body length: the two overhead-only tails make compact
+   574	// (compactSP.SigSize()+16) and fallback (fallbackSP.SigSize()+16) sizes
+   575	// disjoint at every supported parameter pair. The active pk is
+   576	// recovered via SPHINCS+.PKFromSig bound to the SHRIMPS composite root
+   577	// (same technique as SHRINCS §B.3); the composite-root equality check
+   578	// then validates the SHRIMPS pubkey binding.
+   579	func verifyWithParams(
+   580		commitment [32]byte, msg []byte, sig *Sig,
+   581		compactSP, fallbackSP sphincs.SPHINCSParams,
+   582	) bool {
+   583		if sig == nil {
+   584			return false
+   585		}
+   586		pkSeed, root, ok := splitPubKey(commitment[:])
+   587		if !ok {
+   588			return false
+   589		}
+   590		hp := &hash.Params{N: shrimpsN, PKSeed: pkSeed}
+   591		body := sig.Body
+   592	
+   593		compactLen := compactSP.SigSize() + shrimpsN
+   594		fallbackLen := fallbackSP.SigSize() + shrimpsN
+   595		switch len(body) {
+   596		case compactLen:
+   597			return verifyPath(hp, root, msg, body, compactSP, false)
+   598		case fallbackLen:
+   599			return verifyPath(hp, root, msg, body, fallbackSP, true)
+   600		default:
+   601			return false
+   602		}
+   603	}
+
+3. Why the two case lengths are 2564 and 4052, and why they are the only lengths a signature can have
+   $ nl -ba go/shrimps/shrimps.go | sed -n '95,100p;170,235p;545,557p'
+    95	const shrimpsN = 16
+    96	
+    97	// pubKeySize: 16 B PK.seed + 16 B combined_root.
+    98	const pubKeySize = 2 * shrimpsN
+    99	
+   100	const stateFileLen = 8 + 8 + shrimpsN // 32
+   170	// --- Parameterization -----------------------------------------------------
+   171	
+   172	// compactSPHINCS returns the SPHINCS+ (W+C P+FP) compact-instance
+   173	// parameters for q_s = 2^10: (H=12, D=1, K=8, ALog2=17, w=16, S=240,
+   174	// MMax=105). This tuple is the Jonas-highlighted compact row from
+   175	// Delving thread 2355 (`delvingbitcoin.org/t/2355`); it is NOT a row
+   176	// in the paper's Table 1.
+   177	func compactSPHINCS() sphincs.SPHINCSParams {
+   178		wp, err := wotsc.NewWOTSPlusCParams(16, 16, 16, 0, 240, 32)
+   179		if err != nil {
+   180			panic(fmt.Sprintf("shrimps compact: bad WOTS+C params: %v", err))
+   181		}
+   182		return sphincs.SPHINCSParams{
+   183			N:     16,
+   184			H:     12,
+   185			D:     1,
+   186			WOTS:  wp,
+   187			PORS:  pors.PORSParams{N: 16, K: 8, ALog2: 17, RBits: 32, MMax: 105},
+   188			RBits: 32,
+   189		}
+   190	}
+   191	
+   192	// compactW256SPHINCS returns the SHRIMPS compact parameter set at
+   193	// Winternitz base w=256. Same (H=12, D=1, K=8, ALog2=17, q_s=2^10)
+   194	// geometry as compactSPHINCS, but the wider Winternitz base cuts ℓ
+   195	// from 32 to 16 chains — halving the WOTS+C body from 516 B to 260 B
+   196	// and bringing the SPHINCS+ sig down to 2292 B (vs 2548 B at w=16).
+   197	// The tradeoff is ~8.5× verify-side F-call cost per chain (255 vs 15);
+   198	// Delving thread 2355 lists w=256 exploration under "relaxing
+   199	// verification cost constraints to explore w=256 for potentially
+   200	// smaller signatures." `S_{w,n}=2040` is the natural midpoint at
+   201	// (ℓ=16, w=256); `MMax=105` is unchanged vs compactSPHINCS — Octopus
+   202	// fit depends on the PORS+FP (k, a) geometry, not on w.
+   203	func compactW256SPHINCS() sphincs.SPHINCSParams {
+   204		wp, err := wotsc.NewWOTSPlusCParams(16, 16, 256, 0, 2040, 32)
+   205		if err != nil {
+   206			panic(fmt.Sprintf("shrimps compact-w256: bad WOTS+C params: %v", err))
+   207		}
+   208		return sphincs.SPHINCSParams{
+   209			N:     16,
+   210			H:     12,
+   211			D:     1,
+   212			WOTS:  wp,
+   213			PORS:  pors.PORSParams{N: 16, K: 8, ALog2: 17, RBits: 32, MMax: 105},
+   214			RBits: 32,
+   215		}
+   216	}
+   217	
+   218	// fallbackSPHINCS returns the paper-canonical SPHINCS+ (W+C P+FP)
+   219	// fallback-instance parameters for q_s = 2^40 — the bold W+C P+FP row
+   220	// in paper Table 1: (H=40, D=5, K=11, ALog2=14, w=256, S=2040,
+   221	// MMax=118). K=11 requires the unbalanced PORS+FP tree path.
+   222	func fallbackSPHINCS() sphincs.SPHINCSParams {
+   223		wp, err := wotsc.NewWOTSPlusCParams(16, 16, 256, 0, 2040, 32)
+   224		if err != nil {
+   225			panic(fmt.Sprintf("shrimps fallback: bad WOTS+C params: %v", err))
+   226		}
+   227		return sphincs.SPHINCSParams{
+   228			N:     16,
+   229			H:     40,
+   230			D:     5,
+   231			WOTS:  wp,
+   232			PORS:  pors.PORSParams{N: 16, K: 11, ALog2: 14, RBits: 32, MMax: 118},
+   233			RBits: 32,
+   234		}
+   235	}
+   545	// assembleSig builds the thread-literal body [spsig || pk_sibling].
+   546	// UsesFallback and counter are caller-visible metadata; neither appears
+   547	// on the wire.
+   548	func (k *Key) assembleSig(usesFallback bool, counter uint64, spsig, sibling []byte) *Sig {
+   549		body := make([]byte, 0, len(spsig)+shrimpsN)
+   550		body = append(body, spsig...)
+   551		body = append(body, sibling...)
+   552		return &Sig{
+   553			UsesFallback:  usesFallback,
+   554			DeviceCounter: counter,
+   555			Body:          body,
+   556		}
+   557	}
+
+   compactSP.SigSize()+shrimpsN = 2548+16 = 2564; fallbackSP.SigSize()+shrimpsN = 4036+16 = 4052.
+   assembleSig (L545-557) is the only Sig constructor: Body is always spsig||pk_sibling, so its length is always one of those two.
+
+4. The documented suite
+   $ cat Makefile   (test/check targets)
+	@echo "  vectors   regenerate test-vectors/*.json from Go impl"
+	@echo "  check     re-run Go tests against committed vectors"
+	@echo "  clean     remove build artifacts"
+
+build:
+	cd $(GO_DIR) && $(GO) build ./...
+
+test:
+	cd $(GO_DIR) && $(GO) test ./...
+
+vet:
+	cd $(GO_DIR) && $(GO) vet ./...
+
+lint:
+	cd $(GO_DIR) && $(GOLANGCI) run ./...
+
+tidy:
+	cd $(GO_DIR) && $(GO) mod tidy
+
+vectors:
+	cd $(GO_DIR) && $(GO) run ./cmd/genvectors
+
+check:
+	cd $(GO_DIR) && $(GO) test -count=1 ./...
+
+clean:
+
+   $ nl -ba .github/workflows/go.yml | sed -n '45,60p'
+    45	
+    46	      - name: go vet
+    47	        run: go vet ./...
+    48	
+    49	      # `go test -race` is stronger than `make check` (which omits -race)
+    50	      # and exercises every committed KAT against the Go reference
+    51	      # implementation — the wire-format guardrail referenced by H1.
+    52	      - name: go test -race
+    53	        run: go test -race ./...
+    54	
+    55	  vectors:
+    56	    # Regenerate every committed KAT from the Go reference and fail if
+    57	    # the tree diff is non-empty. Catches two things at once: a code
+    58	    # change that shifts the wire without a matching `make vectors`
+    59	    # rerun, and non-determinism in the generator itself.
+    60	    name: vectors determinism
+
+5. Call-site census: every reaching caller in the repository's tests
+   $ grep -rn 'shrimps\.Verify|verifyTest|verifyWithParams' go --include='*.go'
+go/shrimps/shrimps.go:566:	return verifyWithParams(commitment, msg, sig,
+go/shrimps/shrimps.go:570:// verifyWithParams is the workhorse verifier. Tests use paper params;
+go/shrimps/shrimps.go:579:func verifyWithParams(
+go/shrimps/shrimps_test.go:76:// verifyTest verifies a sig produced by a newTestKey key.
+go/shrimps/shrimps_test.go:77:func verifyTest(commitment [32]byte, msg []byte, sig *Sig) bool {
+go/shrimps/shrimps_test.go:78:	return verifyWithParams(commitment, msg, sig,
+go/shrimps/shrimps_test.go:98:	if !verifyTest(k.PublicKey, msg, sig) {
+go/shrimps/shrimps_test.go:125:	if !verifyTest(k.PublicKey, []byte("fallback"), sig) {
+go/shrimps/shrimps_test.go:200:	if verifyTest(k.PublicKey, []byte("tampered"), sig) {
+go/shrimps/shrimps_test.go:212:	if verifyTest(k2.PublicKey, []byte("m"), sig) {
+go/shrimps/shrimps_test.go:230:	if verifyTest(k.PublicKey, []byte("m"), bad) {
+go/shrimps/shrimps_test.go:251:	if !verifyTest(k.PublicKey, []byte("m"), back) {
+go/shrincs/fallback_test.go:63:		if !verifyTest(pub, msg, parsed) {
+go/shrincs/fallback_test.go:93:	if verifyTest(pub, []byte("exhaust-test-0"), badSig) {
+go/shrincs/liquid_test.go:44:	return verifyWithParams(pubKey, msg, sig, liquidWOTSPlusC(), liquidFallbackSPHINCS())
+go/shrincs/pool_test.go:97:	if !verifyTest(memberPK, msg, sig) {
+go/shrincs/restore_test.go:62:	if !verifyTest(rest.PublicKey, msg, sig) {
+go/shrincs/restore_test.go:85:	if !verifyTest(stf.PublicKey, msg, sig) {
+go/shrincs/shrincs.go:594:	return verifyWithParams(pubKey, msg, sig, shrincsWOTSPlusC(), fallbackSPHINCS())
+go/shrincs/shrincs.go:597:// verifyWithParams is the workhorse verifier; `uxWOTSC` is the WOTS+C
+go/shrincs/shrincs.go:606:func verifyWithParams(pubKey []byte, msg []byte, sig *Sig, uxWOTSC wotsc.WOTSParams, sp sphincs.SPHINCSParams) bool {
+go/shrincs/shrincs_test.go:33:// verifyTest verifies a sig produced by a newTestStatefulKey key.
+go/shrincs/shrincs_test.go:34:func verifyTest(pubKey []byte, msg []byte, sig *Sig) bool {
+go/shrincs/shrincs_test.go:35:	return verifyWithParams(pubKey, msg, sig, shrincsWOTSPlusC(), fallbackSPHINCS())
+go/shrincs/shrincs_test.go:55:	if !verifyTest(k.PublicKey, msg, sig) {
+go/shrincs/shrincs_test.go:135:	if !verifyTest(k.PublicKey, []byte("m"), fallbackSig) {
+go/shrincs/shrincs_test.go:149:	if verifyTest(k.PublicKey, []byte("tampered"), sig) {
+go/shrincs/shrincs_test.go:162:	if verifyTest(k2.PublicKey, msg, sig) {
+go/shrincs/shrincs_test.go:177:	if verifyTest(k.PublicKey, []byte("m"), bad) {
+go/shrincs/shrincs_test.go:196:	if !verifyTest(k.PublicKey, []byte("m"), back) {
+go/shrincs/stateio_test.go:62:	if !verifyWithParams(k.PublicKey, []byte("m"), sig, shrincsWOTSPlusC(), fallbackSPHINCS()) {
+
+   $ grep -rn 'shrimps\.Verify' . --include='*.go'
+   (no Go caller of the exported shrimps.Verify; README.md L163 is the documented external use)
+
+   Every test call goes through verifyTest -> verifyWithParams at shrimps_test.go L77-80.
+   $ nl -ba go/shrimps/shrimps_test.go | sed -n '76,101p;103,130p;194,254p'
+    76	// verifyTest verifies a sig produced by a newTestKey key.
+    77	func verifyTest(commitment [32]byte, msg []byte, sig *Sig) bool {
+    78		return verifyWithParams(commitment, msg, sig,
+    79			compactSPHINCS(), fallbackSPHINCS())
+    80	}
+    81	
+    82	func TestRoundTripCompact(t *testing.T) {
+    83		k, err := newTestKey(t, testSeed(0x51), tmpState(t), testNDev, testNDsig)
+    84		if err != nil {
+    85			t.Fatal(err)
+    86		}
+    87		if k.PublicKey == ([32]byte{}) {
+    88			t.Fatal("zero-valued PublicKey")
+    89		}
+    90		msg := []byte("shrimps compact msg")
+    91		sig, err := k.Sign(t.Context(), msg)
+    92		if err != nil {
+    93			t.Fatal(err)
+    94		}
+    95		if sig.UsesFallback {
+    96			t.Fatal("expected compact tag on fresh key")
+    97		}
+    98		if !verifyTest(k.PublicKey, msg, sig) {
+    99			t.Fatal("verify failed for compact signature")
+   100		}
+   101	}
+   103	func TestAutoSwitchToFallback(t *testing.T) {
+   104		k, err := newTestKey(t, testSeed(0x52), tmpState(t), testNDev, testNDsig)
+   105		if err != nil {
+   106			t.Fatal(err)
+   107		}
+   108		budget := uint64(k.NDev) * uint64(k.NDsig)
+   109		for i := uint64(0); i < budget; i++ {
+   110			sig, err := k.Sign(t.Context(), []byte("m"))
+   111			if err != nil {
+   112				t.Fatalf("compact sig #%d: %v", i, err)
+   113			}
+   114			if sig.UsesFallback {
+   115				t.Fatalf("sig #%d: expected compact tag", i)
+   116			}
+   117		}
+   118		sig, err := k.Sign(t.Context(), []byte("fallback"))
+   119		if err != nil {
+   120			t.Fatalf("post-switch sign: %v", err)
+   121		}
+   122		if !sig.UsesFallback {
+   123			t.Fatal("expected fallback tag after compact budget exhausted")
+   124		}
+   125		if !verifyTest(k.PublicKey, []byte("fallback"), sig) {
+   126			t.Fatal("verify failed for fallback signature")
+   127		}
+   128	}
+   129	
+   130	func TestHardExhaustionReturnsError(t *testing.T) {
+   194	func TestVerifyRejectsWrongMessage(t *testing.T) {
+   195		k, _ := newTestKey(t, testSeed(0x56), tmpState(t), testNDev, testNDsig)
+   196		sig, err := k.Sign(t.Context(), []byte("original"))
+   197		if err != nil {
+   198			t.Fatal(err)
+   199		}
+   200		if verifyTest(k.PublicKey, []byte("tampered"), sig) {
+   201			t.Fatal("verify accepted different message")
+   202		}
+   203	}
+   204	
+   205	func TestVerifyRejectsWrongCommitment(t *testing.T) {
+   206		k1, _ := newTestKey(t, testSeed(0x57), tmpState(t), testNDev, testNDsig)
+   207		k2, _ := newTestKey(t, testSeed(0x58), tmpState(t), testNDev, testNDsig)
+   208		sig, err := k1.Sign(t.Context(), []byte("m"))
+   209		if err != nil {
+   210			t.Fatal(err)
+   211		}
+   212		if verifyTest(k2.PublicKey, []byte("m"), sig) {
+   213			t.Fatal("verify accepted sig under unrelated commitment")
+   214		}
+   215	}
+   216	
+   217	func TestVerifyRejectsTamperedSiblingPK(t *testing.T) {
+   218		k, _ := newTestKey(t, testSeed(0x59), tmpState(t), testNDev, testNDsig)
+   219		sig, err := k.Sign(t.Context(), []byte("m"))
+   220		if err != nil {
+   221			t.Fatal(err)
+   222		}
+   223		bad := &Sig{
+   224			UsesFallback:  sig.UsesFallback,
+   225			DeviceCounter: sig.DeviceCounter,
+   226			Body:          bytes.Clone(sig.Body),
+   227		}
+   228		// Sibling pk sits at the tail of Body — last shrimpsN bytes.
+   229		bad.Body[len(bad.Body)-1] ^= 0xff
+   230		if verifyTest(k.PublicKey, []byte("m"), bad) {
+   231			t.Fatal("verify accepted tampered sibling pk")
+   232		}
+   233	}
+   234	
+   235	func TestSigSerializationRoundTrip(t *testing.T) {
+   236		k, _ := newTestKey(t, testSeed(0x5A), tmpState(t), testNDev, testNDsig)
+   237		sig, err := k.Sign(t.Context(), []byte("m"))
+   238		if err != nil {
+   239			t.Fatal(err)
+   240		}
+   241		wire := SerializeSig(sig)
+   242		back, err := DeserializeSig(wire)
+   243		if err != nil {
+   244			t.Fatal(err)
+   245		}
+   246		if back.UsesFallback != sig.UsesFallback ||
+   247			back.DeviceCounter != sig.DeviceCounter ||
+   248			!bytes.Equal(back.Body, sig.Body) {
+   249			t.Fatal("serialize/deserialize round-trip mismatch")
+   250		}
+   251		if !verifyTest(k.PublicKey, []byte("m"), back) {
+   252			t.Fatal("verify failed after serialize round-trip")
+   253		}
+   254	}
+
+6. The one fixture that looks like dispatch coverage never calls the verifier
+   $ nl -ba go/shrimps/vectors_test.go | sed -n '116,215p'
+   116	// --- Dispatcher -----------------------------------------------------
+   117	
+   118	func TestSHRIMPSVectors(t *testing.T) {
+   119		var f shrimpsVectorsFile
+   120		testvectors.Unmarshal(t, "shrimps", &f)
+   121		if f.Primitive != "shrimps" {
+   122			t.Fatalf("primitive field: got %q want shrimps", f.Primitive)
+   123		}
+   124		for _, raw := range f.Cases {
+   125			var head struct {
+   126				Name string `json:"name"`
+   127				Kind string `json:"kind"`
+   128			}
+   129			if err := json.Unmarshal(raw, &head); err != nil {
+   130				t.Fatalf("decode head: %v", err)
+   131			}
+   132			t.Run(head.Name, func(t *testing.T) {
+   133				switch head.Kind {
+   134				case "shrimps_pk":
+   135					var c shrimpsPKCase
+   136					mustUnmarshal(t, raw, &c)
+   137					assertFixtureSeed(t, c.SeedHex)
+   138					if c.NDev != fixtureNDev || c.NDsig != fixtureNDsig {
+   139						t.Fatalf("NDev/NDsig drift: got (%d,%d) want (%d,%d)",
+   140							c.NDev, c.NDsig, fixtureNDev, fixtureNDsig)
+   141					}
+   142					k := sharedKATKey(t)
+   143					if want := decodeHex(t, c.ExpectedPKHex); !bytes.Equal(k.PublicKey[:], want) {
+   144						t.Fatalf("PK: got %x want %x", k.PublicKey[:], want)
+   145					}
+   146	
+   147				case "shrimps_compact_roundtrip":
+   148					var c shrimpsCompactRoundtripCase
+   149					mustUnmarshal(t, raw, &c)
+   150					assertFixtureSeed(t, c.SeedHex)
+   151					k := sharedKATKey(t)
+   152					k.DeviceCounter = c.DeviceCounter
+   153					k.FallbackCtr = 0
+   154					sig, err := k.Sign(t.Context(), decodeHex(t, c.MsgHex))
+   155					if err != nil {
+   156						t.Fatal(err)
+   157					}
+   158					if sig.UsesFallback {
+   159						t.Fatal("expected compact sig, got fallback")
+   160					}
+   161					if want := decodeHex(t, c.ExpectedBodyHex); !bytes.Equal(sig.Body, want) {
+   162						t.Fatalf("Body mismatch: got %x want %x", sig.Body, want)
+   163					}
+   164	
+   165				case "shrimps_fallback_roundtrip":
+   166					var c shrimpsFallbackRoundtripCase
+   167					mustUnmarshal(t, raw, &c)
+   168					assertFixtureSeed(t, c.SeedHex)
+   169					k := sharedKATKey(t)
+   170					k.DeviceCounter = c.DeviceCounter
+   171					k.FallbackCtr = c.FallbackCounter
+   172					sig, err := k.Sign(t.Context(), decodeHex(t, c.MsgHex))
+   173					if err != nil {
+   174						t.Fatal(err)
+   175					}
+   176					if !sig.UsesFallback {
+   177						t.Fatal("expected fallback sig, got compact")
+   178					}
+   179					if want := decodeHex(t, c.ExpectedBodyHex); !bytes.Equal(sig.Body, want) {
+   180						t.Fatalf("Body mismatch: got %x want %x", sig.Body, want)
+   181					}
+   182	
+   183				case "shrimps_state_file_body":
+   184					var c shrimpsStateFileBodyCase
+   185					mustUnmarshal(t, raw, &c)
+   186					combined := decodeHex(t, c.CombinedRootHex)
+   187					want := decodeHex(t, c.ExpectedBodyHex)
+   188					got := make([]byte, 0, 32)
+   189					got = appendUint64BE(got, c.DeviceCounter)
+   190					got = appendUint64BE(got, c.FallbackCounter)
+   191					got = append(got, combined...)
+   192					if !bytes.Equal(got, want) {
+   193						t.Fatalf("state-file body: got %x want %x", got, want)
+   194					}
+   195	
+   196				case "shrimps_length_dispatch":
+   197					var c shrimpsLengthDispatchCase
+   198					mustUnmarshal(t, raw, &c)
+   199					if c.ExpectedCompactLen == c.ExpectedFallbackLen && c.ExpectedDisjoint {
+   200						t.Fatal("fixture self-contradicts: marked disjoint but lengths equal")
+   201					}
+   202					if c.ExpectedCompactLen != c.ExpectedFallbackLen && !c.ExpectedDisjoint {
+   203						t.Fatal("fixture self-contradicts: lengths differ but marked not disjoint")
+   204					}
+   205					if c.ExpectedOverheadEach != shrimpsN {
+   206						t.Fatalf("overhead: got %d want %d", c.ExpectedOverheadEach, shrimpsN)
+   207					}
+   208	
+   209				default:
+   210					t.Fatalf("unknown case kind %q", head.Kind)
+   211				}
+   212			})
+   213		}
+   214	}
+   215	
+
+   $ python3 (body hex length of every shrimps fixture case)
+  shrimps_pk                   shrimps_pk                     body_bytes=None
+  shrimps_compact_roundtrip    shrimps_compact_roundtrip      body_bytes=2564
+  shrimps_fallback_roundtrip   shrimps_fallback_roundtrip     body_bytes=4052
+  shrimps_state_file_body      shrimps_state_file_body_dev0_fb0 body_bytes=32
+  shrimps_state_file_body      shrimps_state_file_body_dev1_fb0 body_bytes=32
+  shrimps_state_file_body      shrimps_state_file_body_dev18446744073709551615_fb18446744073709551615 body_bytes=32
+  shrimps_length_dispatch      shrimps_length_dispatch        body_bytes=None
+
+   Only 2564 and 4052 appear as signature bodies. The three 32-byte rows are
+   shrimps_state_file_body, compared byte-for-byte at L183-194 and never passed to
+   Verify. The shrimps_length_dispatch row is four integers (2564, 4052, true, 16)
+   checked at L196-207; it does not call verifyWithParams and never supplies a
+   third length.
+
+7. Counterexample, pinned vs mutant
+   Pinned:
+     shrimps.Verify([32]byte{}, []byte("m"), &shrimps.Sig{Body: []byte{0}}) == false
+       splitPubKey(zero commitment) -> pkSeed=0^16, root=0^16, ok=true   (L586-589)
+       len(body)=1; 1 != 2564 and 1 != 4052 -> default: return false      (L595-602)
+
+   Mutant (one condition changed, L601 `return false` -> `return true`):
+     the same call returns true. No hashing, no key, no body structure.
+
+   Wire reachability: SerializeSig(&Sig{Body: []byte{0}}) is
+     [1 byte 0x00][8 bytes counter][4 bytes 0x00000001][1 byte 0x00] = 14 bytes.
+   DeserializeSig on those 14 bytes passes its own framing check
+     off=13, n=1, off+n == len(b) -> 14 == 14                       (L657-671)
+   and yields &Sig{Body: []byte{0}}. So an attacker who supplies a 14-byte frame
+   and whose bytes are parsed with the exported decoder gets a Sig that the
+   mutant Verify accepts under ANY [32]byte commitment and ANY message.
+
+   $ nl -ba go/shrimps/shrimps.go | sed -n '630,672p'
+   630	// SerializeSig frames the Sig struct for transport:
+   631	//
+   632	//	[1-byte uses_fallback][8-byte device_counter BE]
+   633	//	[4-byte body_len BE][body=spsig||pk_sibling]
+   634	//
+   635	// UsesFallback and DeviceCounter are carried in the outer frame as
+   636	// caller-visible accounting. They are not bound into the signature and
+   637	// do NOT affect verification — Verify reads exclusively from Body.
+   638	func SerializeSig(s *Sig) []byte {
+   639		buf := make([]byte, 0, 1+8+4+len(s.Body))
+   640		if s.UsesFallback {
+   641			buf = append(buf, 1)
+   642		} else {
+   643			buf = append(buf, 0)
+   644		}
+   645		var tmp [8]byte
+   646		binary.BigEndian.PutUint64(tmp[:], s.DeviceCounter)
+   647		buf = append(buf, tmp[:]...)
+   648		var l [4]byte
+   649		binary.BigEndian.PutUint32(l[:], uint32(len(s.Body)))
+   650		buf = append(buf, l[:]...)
+   651		buf = append(buf, s.Body...)
+   652		return buf
+   653	}
+   654	
+   655	// DeserializeSig parses SerializeSig output.
+   656	func DeserializeSig(b []byte) (*Sig, error) {
+   657		if len(b) < 1+8+4 {
+   658			return nil, errors.New("shrimps sig: too short")
+   659		}
+   660		s := &Sig{UsesFallback: b[0] == 1}
+   661		off := 1
+   662		s.DeviceCounter = binary.BigEndian.Uint64(b[off : off+8])
+   663		off += 8
+   664		n := binary.BigEndian.Uint32(b[off : off+4])
+   665		off += 4
+   666		if off+int(n) != len(b) {
+   667			return nil, errors.New("shrimps sig: truncated or trailing bytes")
+   668		}
+   669		s.Body = make([]byte, n)
+   670		copy(s.Body, b[off:off+int(n)])
+   671		return s, nil
+   672	}
+
+8. Duplicate screen
+   Findings/graveyard (git grep over upstream/main -- findings graveyard):
+     FND-005032  SHRIMPS/PORS+FP zero padding malleability; cites
+                 shrimps.go L611-626 (verifyPath), not the L595-602 dispatch.
+     FND-005153  shrincs.DeserializeSig trailing bytes + unchecked sig.Counter;
+                 cites shrimps.DeserializeSig L666 only as the contrast that
+                 SHRIMPS rejects trailing bytes; it describes the *shrincs*
+                 dispatcher (shrincs.go L606-627), where the default arm routes
+                 short bodies to verifyStateful, not to a rejection.
+     FND-005145  C++ thash over-read; FND-005996 PRFmsgR length extension;
+     FND-005030  WOTS+C parameter arithmetic. None is the SHRIMPS length default.
+   Open-PR corpus (1,394 records): 'shrimps' returns 13 records (all
+   PORS/counter/state-file topics), 'verifyWithParams' returns 3 (FND-005153 and
+   its reviews), '2564' returns 3 (FORS bounds, FND-005804 review, FND-000801
+   review), '4052' returns 1 (FND-005326 review). No record reports the
+   SHRIMPS non-canonical body-length rejection or claims it is untested.
+
