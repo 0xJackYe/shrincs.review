@@ -1,0 +1,33 @@
+=== Family B Bug #6: Unverified Internal XMSS `r` Fields (Witness Malleability) ===
+SHRINCS-B SL_SIZE         : 2568 B
+Layer-0 internal r slice  : sig[1600:1632] (32 B)
+Layer-1 internal r slice  : sig[2084:2116] (32 B)
+Original Layer-0 r        : dd3cefa563b4d0d706888e5b0693fa7febaacd3926bf5cf5b5fea9685128032a
+Original Layer-1 r        : 4af0bbfdd9f39ec9c8565dcbbb17c2248121da8a1309cadabfbc378675582302
+
+[1] Zero-Work, Zero-Secret-Key Malleability on Official KAT Vector 0:
+  - Original KAT Vector 0:
+      verify=True | root=676af2690351fb38253dbe470f61e7e1 | sig_sha256[:16]=0e96ed6fab46fb152dee03a9013410cb
+      CKB WitnessArgs blake2b('ckb-default-hash')=e147730e6a147f39394471aa674a5e525832e4007d8d893e19bbb51d43499dab
+  - 1-bit flip in Layer-0 r[0]:
+      verify=True | root=676af2690351fb38253dbe470f61e7e1 | sig_sha256[:16]=7998181a42ab2b8b36a64a756e1b73e9
+      CKB WitnessArgs blake2b('ckb-default-hash')=13966bcfea5d94a96591b67634a06c940ce8d80943fdce4b798d01ba973e39e2
+  - All-zero Layer-0 & Layer-1 r (64 B):
+      verify=True | root=676af2690351fb38253dbe470f61e7e1 | sig_sha256[:16]=1549c8ecea0e66bfb421bd782084f9a5
+      CKB WitnessArgs blake2b('ckb-default-hash')=8fd18cc2616c4ee1f6ed65857ddc4dc362be9a14f8f2bb9f5a46654f34aa3191
+  - All-0xFF Layer-0 & Layer-1 r (64 B):
+      verify=True | root=676af2690351fb38253dbe470f61e7e1 | sig_sha256[:16]=8436c27410e7123026f313ef5144b0e3
+      CKB WitnessArgs blake2b('ckb-default-hash')=f6b7cdc2370debc6d4b8290451fd6599046310abe84e4259fe0b5ee4c46978b0
+  - Arbitrary 64 B third-party payload:
+      verify=True | root=676af2690351fb38253dbe470f61e7e1 | sig_sha256[:16]=b63e5b1a2600f2891e45226a29df033a
+      CKB WitnessArgs blake2b('ckb-default-hash')=12a43253352dd9085fa098b50a5ed11e12ba331e2ff4ab43c6c808f7d3a026f5
+  => All 5 distinct signatures verify to identical pk_root with 5 distinct CKB witness hashes!
+
+[2] Control Check — Stateful Path (KAT Vector 1, q=1, is_internal=False):
+  - Original stateful Vector 1       : verify=True
+  - 1-bit flip in stateful r[0]      : verify=False (REJECTED — bound by SF_H_MSG)
+
+[3] Unverified Internal XMSS `r` Byte Offsets Across All Family B Parameter Sets:
+  - SHRINCS-B  : SL_SIZE=2568 B | unverified= 64 B (2^512 variants) | slices=[1600:1632), [2084:2116)
+  - SHRINCS-L  : SL_SIZE=4104 B | unverified= 64 B (2^512 variants) | slices=[1600:1632), [2852:2884)
+  - SHRINCS-B32: SL_SIZE=3680 B | unverified=128 B (2^1024 variants) | slices=[2000:2032), [2420:2452), [2840:2872), [3260:3292)
