@@ -1,0 +1,16 @@
+S1 sum-skip, faulty sig only: n=3000 forgeable=0.504
+   log2(1/p) p5/p25/p50/p75/p95: 56.69 72.06 86.49 100.57 119.06
+   share <= 2^40 classical: 0.0010   <= 2^64: 0.0587
+S2 sum-skip + same-leaf retry: n=3000 forgeable=1.000
+   log2(1/p) p5/p25/p50/p75/p95: 28.31 34.10 38.42 43.37 51.19
+   share <= 2^40 classical: 0.5940   <= 2^64: 0.9983
+S3 digit bit-flip + retry: n=3000 forgeable=1.000
+   log2(1/p) p5/p25/p50/p75/p95: 102.71 118.96 128.00 128.00 128.00
+   share <= 2^40 classical: 0.0000   <= 2^64: 0.0000
+S4 chain loop short by d + retry: n=3000 forgeable=1.000
+   log2(1/p) p5/p25/p50/p75/p95: 96.58 105.66 112.89 119.15 123.14
+   share <= 2^40 classical: 0.0000   <= 2^64: 0.0000
+deficit 1 in one chain: median log2(1/p) = 123.09  min = 123.00
+deficit 4 in one chain: median log2(1/p) = 112.71  min = 112.34
+deficit 8 in one chain: median log2(1/p) = 102.90  min = 102.13
+deficit 15 in one chain: median log2(1/p) = 90.17  min = 89.17
