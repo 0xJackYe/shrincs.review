@@ -1,0 +1,30 @@
+A. What the script's counter operation hashes
+  counter bytes 1234, 32 LSHIFT -> 000000001234 (4 zero bytes, then the counter)
+  counter bytes 1234, 64 LSHIFT -> 00000000000000001234 (8 zero bytes, then the counter)
+  H_grind input length: 112 bytes with 4, 116 bytes with 8 (SHRINCS.md R1)
+B. Chance that 32 uniform 4-bit digits sum to 240
+  5181241160064611531897369560287267312 / 16**32 = 1.5226%
+C. Model signer and verifier, context 'bitcoin-tx', 32-byte messages
+  depth 1: 2 leaves signed, signature 548 bytes
+  depth 3: 8 leaves signed, signature 580 bytes
+  depth 8: 5 leaves signed, signature 660 bytes
+  signer pad 8, verifier pad 8: 15 signatures: accept=15
+  signer pad 8, verifier pad 4: 15 signatures: sum=15
+  signer pad 4, verifier pad 8: 15 signatures: sum=15
+  signer pad 4, verifier pad 4: 15 signatures: accept=15
+D. shrincs-gsr's own published stage 3 transactions (gsr/results.json, read as data)
+  results.json git blob 649b17348e4b47f132f90b4b62552c841ea8d41f (expected 649b17348e4b47f132f90b4b62552c841ea8d41f)
+  row 3a: signature 548 bytes, depth 1: pad 4 -> accept, pad 8 (R1) -> sum
+  row 3b: signature 660 bytes, depth 8: pad 4 -> accept, pad 8 (R1) -> sum
+  row 3c: signature 854 bytes, depth 20: pad 4 -> accept, pad 8 (R1) -> sum
+  row 3d: signature 1563 bytes, depth 64: pad 4 -> accept, pad 8 (R1) -> sum
+  row 3e: signature 4619 bytes, depth 255: pad 4 -> accept, pad 8 (R1) -> sum
+  pad 4: accept=5 | pad 8 (R1): sum=5
+E. Control against the R1 reference implementation (optional; imports upstream impl/shrincs.py)
+  impl/shrincs.py git blob 414ed01cf03ab909cc4c3e1e248b890a33d9b04b
+  model signatures made with pad 8, R1 shrincs_verify: accept=15
+  model signatures made with pad 4, R1 shrincs_verify: reject=15
+  R1 reference signatures (balanced depth 3 and 8, unbalanced depth 12): 23, sizes 548 to 725 bytes
+    R1 shrincs_verify: accept=23
+    model verifier pad 8: accept=23
+    model verifier pad 4: root=1 sum=22
