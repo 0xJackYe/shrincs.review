@@ -1,0 +1,16 @@
+=== BASELINE (PIN-R1-net-node @ d8b78453) around P2MRHeight=1000 ===
+tip=998 (next=999): getp2mrtripwireinfo=False, getdeploymentinfo=False, next_block_p2mr=False, PolicyScriptChecks_accepts_p2mr=False (SCRIPT_ERR_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM)
+tip=999 (next=1000): getp2mrtripwireinfo=True, getdeploymentinfo=True, next_block_p2mr=True, PolicyScriptChecks_accepts_p2mr=False (SCRIPT_ERR_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM)
+tip=1000 (next=1001): getp2mrtripwireinfo=True, getdeploymentinfo=True, next_block_p2mr=True, PolicyScriptChecks_accepts_p2mr=True (OK)
+tip=1001 (next=1002): getp2mrtripwireinfo=True, getdeploymentinfo=True, next_block_p2mr=True, PolicyScriptChecks_accepts_p2mr=True (OK)
+
+[Bonus check] At tip=HashCoverHeight-1 (1999): PolicyScriptChecks has HashCover=True, ConsensusScriptChecks has HashCover=False (flag mismatch!).
+
+=== FIXED (next-block DeploymentActiveAfter flags in PolicyScriptChecks & ConsensusScriptChecks) ===
+tip=998: rpc=False, mempool_p2mr=False, hc_policy==hc_consensus (False)
+tip=999: rpc=True, mempool_p2mr=True, hc_policy==hc_consensus (False)
+tip=1000: rpc=True, mempool_p2mr=True, hc_policy==hc_consensus (False)
+tip=1999: rpc=True, mempool_p2mr=True, hc_policy==hc_consensus (True)
+tip=2000: rpc=True, mempool_p2mr=True, hc_policy==hc_consensus (True)
+
+ALL ASSERTIONS PASSED.
