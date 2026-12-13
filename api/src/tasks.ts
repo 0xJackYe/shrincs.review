@@ -2,7 +2,7 @@
 import { designationLookup, enqueueFromImport } from "./autoreview.ts";
 import { settleLedger } from "./settle.ts";
 import {
-  FOLLOW_UP_SUBJECT_PREFIX, GENERATED_TASK_ID_FLOOR, LEAD_AUTO_ID, autoTaskFollowUps, deriveFinding, deriveFollowUps, deriveNodeStatus, followUpPolicy, loadGovernance, loadRepo, type DeriveContext, type RepoContent, type Severity, type Tier,
+  FOLLOW_UP_SUBJECT_PREFIX, GENERATED_TASK_ID_FLOOR, LEAD_AUTO_ID, autoTaskFollowUps, deriveFinding, deriveFollowUps, deriveNodeStatus, followUpPolicy, loadGovernance, loadRepo, type DeriveContext, type RepoContent, type Severity, type Tier, type CommonFrontMatter, type RecordFile,
 } from "@shrincs/checker";
 import { appendAudit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
@@ -483,6 +483,11 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
       ? nullResultRequired
       : ((q.deliverables.object_reviews_required as number) ?? 2);
     const reviews = nodeReviews.filter((r) => r.data.subject === g.data.id);
+    // Matched exactly as for a node (owner decision 2026-12-12, ADR 0032): the verdict agrees with the record's
+    // derived status, so these reviews count for T3 and are paid `review_matched_object` (`matchedObjectReviews`).
+    const status = deriveNodeStatus(g as RecordFile<CommonFrontMatter>, reviews, dctx);
+    markMatched(ctx, g.data.id, status === "accepted" ? "support" : status === "rejected" ? "refute" : null,
+      reviews.filter((r) => typeof r.data.authors?.[0] === "number").map((r) => ({ reviewer: r.data.authors?.[0] as number, verdict: r.data.verdict })));
     if (required <= 0 || reviews.length >= required) {
       closeSubjectReviewTasks(ctx, g.data.id, requestId, actor);
       continue;

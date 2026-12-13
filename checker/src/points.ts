@@ -277,20 +277,24 @@ export interface MatchedObjectReview {
   review: string;
 }
 
+/** Graveyard kinds that are paid deliverables and get object reviews (`null_result_accepted`, `failed_refutation_accepted`). */
+export const REVIEWED_GRAVEYARD_KINDS: readonly string[] = ["null-result", "failed-refutation"];
+
 /**
  * Object reviews whose verdict agrees with the decided outcome of the object they review, one per reviewer and
  * object (owner decision 2026-12-12). The definition is the one the API uses to mark a review as matched for tiers
- * (`markMatched` on import): the object is a node on `main` whose derived status is accepted (a supporting verdict
- * matches) or rejected (a refuting verdict matches); every review record of the object counts, whatever its round.
- * Two cases are left out here that can never be the reviewer's own credit or have no settled rule: a review by one
- * of the object's authors, and proofs (`PRF-`, whose acceptance rule is not `deriveNodeStatus`).
+ * (`markMatched` on import): the object is a node on `main`, or a graveyard record of a kind in
+ * `REVIEWED_GRAVEYARD_KINDS` (owner decision 2026-12-12, "Yes, pay them"), whose derived status is accepted (a
+ * supporting verdict matches) or rejected (a refuting verdict matches); every review record of the object counts,
+ * whatever its round. Two cases are left out here that can never be the reviewer's own credit or have no settled
+ * rule: a review by one of the object's authors, and proofs (`PRF-`, whose acceptance rule is not `deriveNodeStatus`).
  * A draft, deprecated or undecided object has no matched reviews, so an entry is reversed when the outcome changes.
  */
 export function matchedObjectReviews(repo: RepoContent, ctx: DeriveContext): MatchedObjectReview[] {
   const bySubject = new Map<string, RecordFile<ReviewFrontMatter>[]>();
   for (const r of repo.reviews) bySubject.set(r.data.subject, [...(bySubject.get(r.data.subject) ?? []), r]);
   const out: MatchedObjectReview[] = [];
-  for (const n of repo.nodes) {
+  for (const n of reviewedObjects(repo)) {
     const id = n.data.id;
     if (typeof id !== "string" || id.startsWith("PRF-")) continue;
     const reviews = bySubject.get(id);
@@ -310,6 +314,11 @@ export function matchedObjectReviews(repo: RepoContent, ctx: DeriveContext): Mat
     }
   }
   return out.sort((a, b) => a.subject.localeCompare(b.subject) || a.reviewer - b.reviewer);
+}
+
+/** Nodes on `main` and the graveyard records that get object reviews: the objects whose reviews can be matched. */
+export function reviewedObjects(repo: RepoContent): RecordFile<CommonFrontMatter>[] {
+  return [...repo.nodes, ...repo.graveyard.filter((g) => REVIEWED_GRAVEYARD_KINDS.includes(String(g.data.kind))) as RecordFile<CommonFrontMatter>[]];
 }
 
 export interface ObjectPointsFacts {
@@ -380,7 +389,7 @@ const DELIVERABLE_KIND: Record<string, DeliverableInput["kind"]> = {
  *   failed refutations (`GRV-`) and explainer modules have a policy amount; vector sets and adapters are paid the
  *   amount their lease locked, or `vectors_by_outcome` / `adapter_by_outcome` when it locked none.
  * - Matched object reviews: `review_matched_object` to the reviewer, one entry per reviewer and object
- *   (`matchedObjectReviews`); no cap, no split.
+ *   (`matchedObjectReviews`: nodes and `GRV-` null results and failed refutations); no cap, no split.
  */
 export function objectPoints(repo: RepoContent, ctx: DeriveContext, pp: PointsPolicy, facts: ObjectPointsFacts = {}): LedgerDraft[] {
   const accepted = acceptedObjects(repo, ctx);

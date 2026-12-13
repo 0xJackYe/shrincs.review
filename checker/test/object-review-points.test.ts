@@ -1,7 +1,7 @@
 // Matched object reviews (policy/points.yaml `review_matched_object`, owner decision 2026-12-12). Pure rule tests.
 import { describe, expect, it } from "vitest";
 import type { Designation } from "../src/auto-review.ts";
-import type { CommonFrontMatter, RecordFile, ReviewFrontMatter } from "../src/model.ts";
+import type { CommonFrontMatter, GraveyardFrontMatter, RecordFile, ReviewFrontMatter } from "../src/model.ts";
 import { OBJECT_POINT_EVENTS, OBJECT_REVIEW_MATCHED_EVENT, matchedObjectReviews, objectPoints, type PointsPolicy } from "../src/points.ts";
 import { common, conRec, ctx, emptyRepo, policy, rec, reviewRec } from "./fixtures.ts";
 
@@ -16,6 +16,8 @@ const objReview = (subject: string, reviewer: number, verdict: "valid" | "valid-
   const id = `REV-8${String(++seq).padStart(5, "0")}`;
   return rec(`reviews/${id}.md`, { ...r, id, subject, created: "2026-12-01", updated: "2026-12-01", ...extra } as ReviewFrontMatter);
 };
+const grv = (id: string, kind: string, extra: Record<string, unknown> = {}) =>
+  rec(`graveyard/${id}.md`, { ...common(id, "graveyard", extra), kind, subject: "TASK-000001", reason_code: "other", what_was_tried: "x", where_it_broke: "y" } as unknown as GraveyardFrontMatter);
 const valid = (at: string): Designation => ({ object: "", verdict: "valid", severity: null, duplicate_of: null, effect: "decides", confirmed: false, at });
 
 describe("matched object reviews (review_matched_object)", () => {
@@ -70,5 +72,31 @@ describe("matched object reviews (review_matched_object)", () => {
     const b = objectPoints(emptyRepo({ nodes: [...nodes].reverse(), reviews: [...reviews].reverse() }), ctx(), pp);
     expect(reviewsOnly(b)).toEqual(reviewsOnly(a));
     expect(reviewsOnly(a)).toHaveLength(12);
+  });
+
+  describe("graveyard records (owner decision 2026-12-12, \"Yes, pay them\")", () => {
+    it("pays a matching review of an accepted null result or failed refutation, like a node", () => {
+      const nul = grv("GRV-000001", "null-result");
+      const fr = grv("GRV-000002", "failed-refutation", { authors: [1, 2] });
+      const reviews = [objReview("GRV-000001", 8), objReview("GRV-000001", 9, "valid-narrower"), objReview("GRV-000002", 8), objReview("GRV-000002", 9), objReview("GRV-000002", 2)];
+      const out = objectPoints(emptyRepo({ graveyard: [nul, fr], reviews }), ctx(), pp);
+      // The co-author's own review is never paid; the records' authors keep their deliverable points.
+      expect(reviewsOnly(out)).toEqual([[8, "GRV-000001", CP], [9, "GRV-000001", CP], [8, "GRV-000002", CP], [9, "GRV-000002", CP]]);
+      expect(out.filter((e) => e.event === "null-result-accepted").map((e) => [e.person, e.centipoints])).toEqual([[1, pp.null_result_accepted]]);
+    });
+    it("pays the refuting reviewers of a rejected record, and nothing while it is undecided", () => {
+      const reviews = [objReview("GRV-000001", 8, "invalid"), objReview("GRV-000001", 9, "not-reproducible"), objReview("GRV-000001", 10)];
+      expect(reviewsOnly(objectPoints(emptyRepo({ graveyard: [grv("GRV-000001", "null-result")], reviews }), ctx(), pp))).toEqual([[8, "GRV-000001", CP], [9, "GRV-000001", CP]]);
+      expect(reviewsOnly(objectPoints(emptyRepo({ graveyard: [grv("GRV-000001", "null-result")], reviews: [objReview("GRV-000001", 8)] }), ctx(), pp))).toEqual([]);
+    });
+    it("pays a matching review of a record accepted by the automatic designation (ADR 0035)", () => {
+      const c = ctx({}, { designation: (id) => (id === "GRV-000001" ? valid("2026-12-11T07:00:00.000Z") : undefined) });
+      expect(reviewsOnly(objectPoints(emptyRepo({ graveyard: [grv("GRV-000001", "null-result")], reviews: [objReview("GRV-000001", 8)] }), c, pp))).toEqual([[8, "GRV-000001", CP]]);
+    });
+    it("pays nothing for other graveyard kinds or a deprecated record", () => {
+      const reviews = [objReview("GRV-000003", 8), objReview("GRV-000003", 9), objReview("GRV-000004", 8), objReview("GRV-000004", 9)];
+      const repo = emptyRepo({ graveyard: [grv("GRV-000003", "abandoned-approach"), grv("GRV-000004", "null-result", { deprecated: true })], reviews });
+      expect(matchedObjectReviews(repo, ctx())).toEqual([]);
+    });
   });
 });

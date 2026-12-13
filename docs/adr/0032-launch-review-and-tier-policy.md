@@ -67,8 +67,9 @@ approval (`platform-approval-required`) and the rule that a PR author never appr
    unchanged for people who qualify through accepted outputs; a reversal in the last 30 days blocks T2 only.
 2. **Matched object reviews are paid.** `policy/points.yaml` `review_matched_object: 25` (0.25 point, `points-3`). One
    entry, event `object-review-matched`, per reviewer and reviewed object when the review's verdict agrees with the
-   object's decided outcome. "Matched" is the definition the tier count already uses (decision 5: a node on `main`
-   that is accepted and a supporting verdict, or rejected and a refuting one), so `matched_reviews` and the ledger
+   object's decided outcome. "Matched" is the definition the tier count already uses (decision 5: a node on `main`,
+   or a null result or failed refutation in `graveyard/` (amendment below), that is accepted and a supporting
+   verdict, or rejected and a refuting one), so `matched_reviews` and the ledger
    agree; a review by one of the object's authors and statement checks of proofs are not paid. It is settled by the
    reconciling settlement of issue #584 (`objectPoints`): idempotent, reproduced by a rebuild, reversed when the
    outcome changes, and backfilled by the first settlement after the release. No daily cap and no pair cap apply.
@@ -106,3 +107,26 @@ Tests: `api/test/settle-object-reviews.test.ts`, `checker/test/object-review-poi
 ADR 0037 loosens the values in decisions 2 and 5 (`tiers-4`): leases 12 and open PRs 50 for T1, T2, T3 and E (20 and
 100 for M); T2 = 1 accepted output; T3 = 5 matched reviews on 1 distinct day, match rate 0.8. It also loosens the
 hoarding rules and the notes limit in `policy/leases.yaml` (`leases-4`). `ttl_hours` (decision 7) is unchanged.
+
+## Amendment 2026-12-12 (owner decision): matched reviews of graveyard records are paid
+Owner decision of 2026-12-12 (Rob1Ham, issue 1146: "Yes, pay them"). Until now "a node on `main`" in amendment item 2
+meant `repo.nodes` only: object reviews of graveyard records (`GRV-`, kinds `null-result` and `failed-refutation`)
+closed the record's review task, and the record's authors were paid `null_result_accepted` or
+`failed_refutation_accepted`, but the reviews were neither marked matched for T3 (`markMatched` on import iterated
+nodes) nor paid (`matchedObjectReviews` iterated nodes).
+
+- **Rule.** A review of a `GRV-` null result or failed refutation is matched exactly like a review of a node: the
+  record's derived status (`deriveNodeStatus`: counted reviews against `curated_node`, or the ADR 0035 designation,
+  overturned in its appeal window) is accepted and the verdict supports it, or rejected and the verdict refutes it.
+  A matched review pays `review_matched_object` (25 centipoints) under event `object-review-matched`, once per
+  reviewer and record, and counts for T3 as a matched review. A review by one of the record's authors is not paid.
+  Other graveyard kinds have no review task and stay unmatched. A draft, contested or deprecated record has no
+  matched reviews; an entry is reversed when the outcome changes.
+- **Policy.** No key changes and `points-4` stays: the existing `review_matched_object` amount applies.
+- **Backfill.** Settlement reconciles: the first import after the API release posts one entry per matched review of
+  every graveyard record already decided and marks those reviews matched (their `review_history.matched` was never
+  set). Re-running it posts nothing, and a rebuild from the audit log reproduces it.
+
+Code: `checker/src/points.ts` (`matchedObjectReviews`, `reviewedObjects`, `REVIEWED_GRAVEYARD_KINDS`),
+`api/src/tasks.ts` (`synthesize` marks graveyard reviews matched). Tests: `checker/test/object-review-points.test.ts`,
+`api/test/settle-object-reviews.test.ts`. Takes effect with the next API release.

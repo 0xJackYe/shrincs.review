@@ -240,3 +240,9 @@ Owner decision (Rob1Ham, 2026-12-12): "lets go back and give mrhodlx some credit
 Code: `checker/src/points.ts` (`objectPoints`, `PointsPolicy`). Tests: `checker/test/object-points.test.ts`,
 `api/test/settle-objects.test.ts`. Takes effect with the next API release: content sync alone loads keys the running
 code ignores.
+
+## Amendment 2026-12-12: matched reviews of graveyard records are paid
+
+Owner decision (Rob1Ham, 2026-12-12, issue 1146): a matched review of a null result or failed refutation (`GRV-`)
+earns `review_matched_object` and counts for T3, like a matched review of a node. No point amount or key changes
+(`points-4`). Rule, backfill and code: the amendment of the same date in ADR 0032.

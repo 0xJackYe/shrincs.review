@@ -2,7 +2,7 @@
 // amendment). The ledger entries and the tier's matched_reviews count come from the same definition of "matched".
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadRepo, type CommonFrontMatter, type PointsPolicy, type RecordFile, type RepoContent, type ReviewFrontMatter } from "@shrincs/checker";
+import { loadRepo, type CommonFrontMatter, type GraveyardFrontMatter, type PointsPolicy, type RecordFile, type RepoContent, type ReviewFrontMatter } from "@shrincs/checker";
 import { allAudit } from "../src/audit.ts";
 import { makeCtx, type Ctx } from "../src/context.ts";
 import { all, openDb } from "../src/db.ts";
@@ -31,6 +31,8 @@ const review = (subject: string, reviewer: number, created = "2026-12-05", verdi
   const id = `REV-${++revSeq}`;
   return { path: `reviews/${id}.md`, body: "", data: { ...front(id, "review", [reviewer], { created, updated: created }), subject, subject_blob_sha: "a".repeat(40), review_round: 1, lease: "LSE-000001", verdict, reproduction: "not-applicable", reviewer_confidence: 0.9 } as unknown as ReviewFrontMatter };
 };
+const grv = (n: number, authors: number[] = [A], kind = "null-result"): RecordFile<GraveyardFrontMatter> =>
+  ({ path: `graveyard/GRV-9${String(n).padStart(5, "0")}.md`, body: "", data: { ...front(`GRV-9${String(n).padStart(5, "0")}`, "graveyard", authors), kind, subject: "TASK-000001", reason_code: "other", what_was_tried: "x", where_it_broke: "y" } as unknown as GraveyardFrontMatter });
 const base = loadRepo(CONTENT);
 const withObjects = (nodes: RecordFile<CommonFrontMatter>[], reviews: RecordFile<ReviewFrontMatter>[]): RepoContent =>
   ({ ...base, nodes: [...base.nodes, ...nodes], reviews: [...base.reviews, ...reviews] });
@@ -112,6 +114,51 @@ describe("settlement of matched object reviews", () => {
     expect(ACCEPTED_EVENTS.has(EVENT)).toBe(false);
     expect(inputs.accepted_outputs).toBe(0);
     expect(personRow(env.ctx, R1)?.tier).toBe("T1"); // three paid reviews would be T2 if they were accepted outputs
+  });
+});
+
+describe("matched reviews of graveyard records (owner decision 2026-12-12, \"Yes, pay them\")", () => {
+  const withGraveyard = (graveyard: RecordFile<GraveyardFrontMatter>[], reviews: RecordFile<ReviewFrontMatter>[]): RepoContent =>
+    ({ ...base, graveyard: [...base.graveyard, ...graveyard], reviews: [...base.reviews, ...reviews] });
+
+  it("pays a matching review of a null result or failed refutation and counts it for T3, once", async () => {
+    const env = makeEnv({ root: CONTENT });
+    await env.signIn(R1, "reviewer-one");
+    const nul = grv(1), fr = grv(2, [A], "failed-refutation"), undecided = grv(3);
+    const repo = withGraveyard([nul, fr, undecided], [
+      review(nul.data.id, R1), review(nul.data.id, R2),
+      review(fr.data.id, R1, "2026-12-06"), review(fr.data.id, R2),
+      review(undecided.data.id, R1),
+    ]);
+    importRepo(env.ctx, "r1", "system:import", repo);
+    expect(reviewRows(env.ctx).filter((r) => r[0] === R1)).toEqual([[R1, nul.data.id, CP], [R1, fr.data.id, CP]]);
+    const inputs = projectInputs(env.ctx, R1, env.clock.now());
+    expect(inputs.matched_reviews).toBe(2); // the undecided record's review is not decided yet
+    expect(inputs.matched_distinct_days).toBe(2);
+    expect(inputs.match_rate).toBe(1);
+    expect(importRepo(env.ctx, "r2", "system:import", repo).ledger_posted).toBe(0);
+  });
+
+  it("a review against a rejected record's outcome is mismatched and unpaid; the entries reverse when the outcome changes", async () => {
+    const env = makeEnv({ root: CONTENT });
+    await env.signIn(R3, "reviewer-three");
+    const g = grv(4);
+    const accepted = withGraveyard([g], [review(g.data.id, R1), review(g.data.id, R2), review(g.data.id, R3, "2026-12-05", "invalid")]);
+    importRepo(env.ctx, "r1", "system:import", accepted);
+    expect(reviewRows(env.ctx)).toEqual([[R1, g.data.id, CP], [R2, g.data.id, CP]]);
+    expect(projectInputs(env.ctx, R3, env.clock.now())).toMatchObject({ matched_reviews: 0, match_rate: 0 });
+    const contested = withGraveyard([g], [...accepted.reviews.slice(base.reviews.length), review(g.data.id, R4, "2026-12-06", "invalid")]);
+    importRepo(env.ctx, "r2", "system:import", contested);
+    expect([netOf(env.ctx, R1), netOf(env.ctx, R2)]).toEqual([0, 0]);
+  });
+
+  it("reviews of other graveyard kinds are neither paid nor matched", async () => {
+    const env = makeEnv({ root: CONTENT });
+    await env.signIn(R1, "reviewer-one");
+    const g = grv(5, [A], "abandoned-approach");
+    importRepo(env.ctx, "r1", "system:import", withGraveyard([g], [review(g.data.id, R1), review(g.data.id, R2)]));
+    expect(reviewRows(env.ctx)).toEqual([]);
+    expect(projectInputs(env.ctx, R1, env.clock.now()).matched_reviews).toBe(0);
   });
 });
 
