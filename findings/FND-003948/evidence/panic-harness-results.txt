@@ -1,0 +1,104 @@
+SHRINCS Rust Verifiers Panic-Freedom Audit — Standalone Harness Results
+========================================================================
+Task: unsolicited-finding / Lease: LSE-004961 / Finding: FND-003948
+Date (UTC): 2026-12-13
+Toolchain: rustc 1.89.0 (29483883e 2025-08-04), cargo 1.89.0 (c24e10642 2025-06-23)
+
+Pinned Targets Tested (via Cargo path dependencies in standalone harness):
+  1. AppliedPQC/shrincs-rs   @ e4b37e8c7536ae54f616f55d7e5f73970ad18918 (PIN-R1-impl-appliedpqc)
+  2. yuvadm/shrincs          @ fa5eb85a664562efc74a50a99b69e4cdf71819ca (PIN-R1-impl-yuvadm)
+  3. shrincsnet/bdk-dev      @ 88a2202a87c4cce92db474c5c0c4997ada2d4cab (PIN-R1-net-wallet, crates/shrincs)
+
+Methodology:
+  Part 1 (Top-level public verification entry points):
+    - apqc_shrincs::verify / Shrincs256::verify
+    - yuvadm_shrincs::verify (sole public verification entry point in crate)
+    - bdk_shrincs::verify, bdk_shrincs::signature_kind, bdk_shrincs::PublicKey::from_slice
+    Inputs hammered (wrapped in std::panic::catch_unwind):
+      * 39 boundary lengths (0, 1, 2, 15..18, 24..26, 47..49, 512..515, 530..531, 547..549,
+        560, 564, 580, 704, 1000, 2240, 3520, 4594, 4618..4620, 5775..5778, 6000, 65536)
+        x all 256 indicator bytes (0x00..=0xFF) x {0x00, 0xFF} fills x ctx lens {0, 255, 256}.
+      * Exact stateful length (+/- 1 byte) for every indicator 0..=254 (depths 1..=255)
+        x {all-0x00, all-0xFF, PRNG} payloads x ctx lens {0, 255, 256}.
+      * Full length sweep 0..=6000 with PRNG bytes (plus 0xFF indicator at 5777).
+      * Malformed pubkey lengths {0, 1, 16, 32, 47, 48, 49, 100} (yuvadm::verify, bdk PublicKey::from_slice).
+      * Context lengths {0, 1, 16, 254, 255, 256, 257, 1000} x message lengths {0, 1, 32, 65536, 1048576}.
+      * Randomized single-byte mutations of valid stateful and stateless signatures
+        (100 iterations in debug, 2000 iterations in release).
+  Part 2 (AppliedPQC/shrincs-rs non-hidden public submodule verification functions):
+    - stateless::{hypertree_verify, xmss_pubkey_from_sig, fors_pubkey_from_sig, slh_dsa_verify}
+    - wots::{wots_tw_pubkey_from_sig, wots_c_pubkey_from_sig, WotsC::encode_verify}
+    - fxmss::fxmss_pubkey_from_sig
+  Part 3 (bdk_shrincs::internals #[doc(hidden)] re-exported verification functions):
+    - internals::{fxmss_pubkey_from_sig, wots_c_pubkey_from_sig, wots_tw_pubkey_from_sig, slh_dsa_verify}
+
+--- DEBUG BUILD OUTPUT (`cargo run`) ---
+=== SHRINCS PANIC-FREEDOM AUDIT HARNESS (DEBUG MODE) ===
+Sanity check: all 3 crates verify their own stateful & stateless signatures.
+TOP-LEVEL SUMMARY (DEBUG): 272622 calls executed, 0 panics.
+
+--- PART 2: AppliedPQC/shrincs-rs PUBLIC SUBMODULE ENTRY POINTS (DEBUG) ---
+PANIC [apqc::stateless::hypertree_verify(sig=&[], SHRINCS_SL)]: range end index 704 out of range for slice of length 0
+PANIC [apqc::stateless::hypertree_verify(sig=len 3519, SHRINCS_SL)]: range end index 3520 out of range for slice of length 3519
+PANIC [apqc::stateless::xmss_pubkey_from_sig(sig=&[], SHRINCS_SL)]: mid > len
+PANIC [apqc::stateless::xmss_pubkey_from_sig(sig=len 703, SHRINCS_SL)]: range end index 144 out of range for slice of length 143
+PANIC [apqc::stateless::fors_pubkey_from_sig(sig=&[], SHRINCS_SL)]: range end index 16 out of range for slice of length 0
+PANIC [apqc::stateless::fors_pubkey_from_sig(sig=len 2239, SHRINCS_SL)]: range end index 2240 out of range for slice of length 2239
+PANIC [apqc::wots::wots_tw_pubkey_from_sig(sig=&[])]: WOTS-TW encoding cannot fail
+PANIC [apqc::wots::wots_tw_pubkey_from_sig(sig=len 559)]: WOTS-TW encoding cannot fail
+PANIC [apqc::wots::WotsC::encode_verify(prefix=&[])]: index out of bounds: the len is 0 but the index is 0
+PANIC [apqc::stateless::slh_dsa_verify(custom SlhParams d=0, h_prime=1)]: attempt to subtract with overflow
+PANIC [apqc::stateless::slh_dsa_verify(custom SlhParams a=0)]: assertion failed: b > 0 && b <= 32 && out_len > 0
+AppliedPQC safe-submodule check (fxmss_pubkey_from_sig, wots_c_pubkey_from_sig, slh_dsa_verify@SHRINCS_SL): 0 panics.
+
+--- PART 3: bdk_shrincs::internals VERIFICATION ENTRY POINTS (DEBUG) ---
+PANIC [bdk::internals::fxmss_pubkey_from_sig(sig=&[])]: mid > len
+PANIC [bdk::internals::fxmss_pubkey_from_sig(sig=len 514, missing auth path, valid counter)]: assertion `left == right` failed
+  left: 0
+ right: 16
+PANIC [bdk::internals::wots_c_pubkey_from_sig(sig=&[])]: assertion `left == right` failed
+  left: 0
+ right: 514
+PANIC [bdk::internals::wots_c_pubkey_from_sig(sig=len 10 with valid counter)]: assertion `left == right` failed
+  left: 10
+ right: 514
+PANIC [bdk::internals::wots_tw_pubkey_from_sig(sig=&[])]: assertion `left == right` failed
+  left: 0
+ right: 560
+PANIC [bdk::internals::wots_tw_pubkey_from_sig(sig=len 559)]: assertion `left == right` failed
+  left: 559
+ right: 560
+bdk::internals::slh_dsa_verify check: 0 panics.
+
+=== DONE (DEBUG MODE) ===
+
+--- RELEASE BUILD OUTPUT (`cargo run --release`) ---
+Run 1 (including SlhParams { d: 0, h_prime: 1, a: 1, k: 1 }):
+  TOP-LEVEL SUMMARY (RELEASE): 278322 calls executed, 0 panics.
+  [Same 9 Part 2 slice/expect panics as above, followed by:]
+  memory allocation of 2305843009213693984 bytes failed
+  [Process terminated by SIGABRT, exit code 134 — uncatchable by std::panic::catch_unwind.]
+
+Run 2 (skipping OOM abort case to complete Part 2 & Part 3):
+  TOP-LEVEL SUMMARY (RELEASE): 278322 calls executed, 0 panics.
+  PANIC [apqc::stateless::hypertree_verify(sig=&[], SHRINCS_SL)]: range end index 704 out of range for slice of length 0
+  PANIC [apqc::stateless::hypertree_verify(sig=len 3519, SHRINCS_SL)]: range end index 3520 out of range for slice of length 3519
+  PANIC [apqc::stateless::xmss_pubkey_from_sig(sig=&[], SHRINCS_SL)]: mid > len
+  PANIC [apqc::stateless::xmss_pubkey_from_sig(sig=len 703, SHRINCS_SL)]: range end index 144 out of range for slice of length 143
+  PANIC [apqc::stateless::fors_pubkey_from_sig(sig=&[], SHRINCS_SL)]: range end index 16 out of range for slice of length 0
+  PANIC [apqc::stateless::fors_pubkey_from_sig(sig=len 2239, SHRINCS_SL)]: range end index 2240 out of range for slice of length 2239
+  PANIC [apqc::wots::wots_tw_pubkey_from_sig(sig=&[])]: WOTS-TW encoding cannot fail
+  PANIC [apqc::wots::wots_tw_pubkey_from_sig(sig=len 559)]: WOTS-TW encoding cannot fail
+  PANIC [apqc::wots::WotsC::encode_verify(prefix=&[])]: index out of bounds: the len is 0 but the index is 0
+  PANIC [apqc::stateless::slh_dsa_verify(custom SlhParams a=0)]: assertion failed: b > 0 && b <= 32 && out_len > 0
+  AppliedPQC safe-submodule check (fxmss_pubkey_from_sig, wots_c_pubkey_from_sig, slh_dsa_verify@SHRINCS_SL): 0 panics.
+
+  --- PART 3: bdk_shrincs::internals VERIFICATION ENTRY POINTS (RELEASE) ---
+  PANIC [bdk::internals::fxmss_pubkey_from_sig(sig=&[])]: mid > len
+  PANIC [bdk::internals::fxmss_pubkey_from_sig(sig=len 514, missing auth path, valid counter)]: range end index 16 out of range for slice of length 0
+  PANIC [bdk::internals::wots_c_pubkey_from_sig(sig=&[])]: index out of bounds: the len is 0 but the index is 0
+  PANIC [bdk::internals::wots_c_pubkey_from_sig(sig=len 10 with valid counter)]: range end index 18 out of range for slice of length 10
+  PANIC [bdk::internals::wots_tw_pubkey_from_sig(sig=&[])]: range end index 16 out of range for slice of length 0
+  PANIC [bdk::internals::wots_tw_pubkey_from_sig(sig=len 559)]: range end index 560 out of range for slice of length 559
+  bdk::internals::slh_dsa_verify check: 0 panics.
+  === DONE (RELEASE MODE) ===
