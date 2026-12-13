@@ -2,7 +2,7 @@
 // the API's content current between releases: on a push to main, and on a fallback timer, it fetches the public
 // repo at the pushed (or latest main) commit into a versioned directory outside the release, verifies it, imports
 // it, and only then swaps `current` atomically. Any failure keeps the last good content and is audited and logged
-// with the stable marker "ALERT content-sync-failed". Reads only: GitHub's public commits and tarball endpoints.
+// with the stable marker "ALERT content-sync-failed". Reads only: GitHub's commits, compare and tarball endpoints.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -28,21 +28,48 @@ export interface ContentFetcher {
   commit(sha: string): Promise<CommitInfo>;
   /** A gzip tarball of the repo at `sha` (GitHub's: one top directory `<owner>-<repo>-<short sha>/`). */
   tarball(sha: string): Promise<Uint8Array>;
+  /** True when `sha` is already contained in `head` (the same commit or an ancestor of it). Optional. */
+  contains?(head: string, sha: string): Promise<boolean>;
+  /**
+   * Called after every sync. `ok` is true when the commit `latest()` returned (if any) was imported or deliberately
+   * skipped. A fetcher with a conditional main lookup keeps that response's ETag only then, and forgets its ETag when
+   * `ok` is false, so a failed sync is retried by the next poll instead of answered with 304. Optional.
+   */
+  settle?(ok: boolean): void;
 }
 
 /** GitHub REST, unauthenticated or with a read-only token; ETag on the main lookup so the timer costs no rate limit. */
 export class GitHubContentFetcher implements ContentFetcher {
+  /** ETag of the last main lookup whose commit was dealt with; sent as If-None-Match. */
   private etag: string | null = null;
-  constructor(private readonly repo: string, private readonly token: string | null = null, private readonly timeoutMs = 30_000) {}
-  private headers(extra: Record<string, string> = {}): Record<string, string> {
-    return { Accept: "application/vnd.github+json", "User-Agent": "shrincs-review-api", ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}), ...extra };
+  /** ETag of the latest main lookup, held until `settle` says whether its commit was dealt with. */
+  private pendingEtag: string | null | undefined = undefined;
+  /**
+   * `token`: a fixed token, or a source of short-lived ones (the broker read credential). Without one the requests are
+   * anonymous, and GitHub allows 60 of those an hour per address: on 2026-12-13 a busy merge queue used them up and
+   * every sync failed with HTTP 403.
+   */
+  constructor(private readonly repo: string, private readonly token: string | (() => Promise<string>) | null = null, private readonly timeoutMs = 30_000) {}
+  private async headers(extra: Record<string, string> = {}): Promise<Record<string, string>> {
+    const token = typeof this.token === "function" ? await this.token() : this.token;
+    return { Accept: "application/vnd.github+json", "User-Agent": "shrincs-review-api", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...extra };
+  }
+  /** True when `sha` is already contained in `head` (`head` is the same commit or a descendant). */
+  async contains(head: string, sha: string): Promise<boolean> {
+    const res = await fetch(`https://api.github.com/repos/${this.repo}/compare/${sha}...${head}`, { headers: await this.headers(), signal: AbortSignal.timeout(this.timeoutMs) });
+    // 404: GitHub does not know `head` (a release cut from a commit that is no longer reachable): it cannot be shown to
+    // contain `sha`, so the sync proceeds rather than failing on every run.
+    if (res.status === 404) return false;
+    if (!res.ok) throw new Error(`compare/${sha}...${head}: HTTP ${res.status}`);
+    const j = (await res.json()) as { status?: string };
+    return j.status === "ahead" || j.status === "identical";
   }
   private async commitAt(ref: string, conditional: boolean): Promise<CommitInfo | null> {
-    const h = this.headers(conditional && this.etag ? { "If-None-Match": this.etag } : {});
+    const h = await this.headers(conditional && this.etag ? { "If-None-Match": this.etag } : {});
     const res = await fetch(`https://api.github.com/repos/${this.repo}/commits/${ref}`, { headers: h, signal: AbortSignal.timeout(this.timeoutMs) });
     if (res.status === 304) return null;
     if (!res.ok) throw new Error(`commits/${ref}: HTTP ${res.status}`);
-    if (conditional) this.etag = res.headers.get("etag");
+    if (conditional) this.pendingEtag = res.headers.get("etag");
     const j = (await res.json()) as { sha?: string; commit?: { committer?: { date?: string } } };
     if (!j.sha || !SHA40.test(j.sha)) throw new Error(`commits/${ref}: no sha`);
     return { sha: j.sha, date: j.commit?.committer?.date ?? "" };
@@ -50,12 +77,17 @@ export class GitHubContentFetcher implements ContentFetcher {
   async latest(): Promise<CommitInfo | null> {
     return this.commitAt("main", true);
   }
+  settle(ok: boolean): void {
+    if (!ok) this.etag = null;
+    else if (this.pendingEtag !== undefined) this.etag = this.pendingEtag;
+    this.pendingEtag = undefined;
+  }
   async commit(sha: string): Promise<CommitInfo> {
     return (await this.commitAt(sha, false)) as CommitInfo;
   }
   async tarball(sha: string): Promise<Uint8Array> {
     // api.github.com redirects to codeload.github.com (both on the egress allow list).
-    const res = await fetch(`https://api.github.com/repos/${this.repo}/tarball/${sha}`, { headers: this.headers(), redirect: "follow", signal: AbortSignal.timeout(4 * this.timeoutMs) });
+    const res = await fetch(`https://api.github.com/repos/${this.repo}/tarball/${sha}`, { headers: await this.headers(), redirect: "follow", signal: AbortSignal.timeout(4 * this.timeoutMs) });
     if (!res.ok) throw new Error(`tarball/${sha}: HTTP ${res.status}`);
     return new Uint8Array(await res.arrayBuffer());
   }
@@ -157,6 +189,14 @@ export class ContentSync {
   }
 
   private async syncOnce(sha?: string): Promise<SyncOutcome> {
+    const out = await this.attempt(sha);
+    // The main lookup's ETag counts only once its commit was imported or skipped on purpose: after a failure the next
+    // poll must fetch main again, not get a 304 while the old content is still installed.
+    this.opts.fetcher.settle?.(out.status !== "failed");
+    return out;
+  }
+
+  private async attempt(sha?: string): Promise<SyncOutcome> {
     let target: CommitInfo | null = null;
     try {
       if (sha !== undefined && !SHA40.test(sha)) throw new Error(`not a commit sha: ${sha}`);
@@ -164,7 +204,18 @@ export class ContentSync {
       if (!target) return { status: "unchanged", sha: this.currentSha };
       if (sha && target.sha !== sha) throw new Error(`commit lookup returned ${target.sha}, expected ${sha}`);
       if (target.sha === this.currentSha) return { status: "unchanged", sha: target.sha };
-      if (this.currentDate && target.date && Date.parse(target.date) < Date.parse(this.currentDate)) {
+      // Ancestry decides, not dates: merge-queue commits carry the date their group was built, so a child can be dated
+      // before its parent, and a release can be cut from a commit dated after main's head (2026-12-13: syncing stopped
+      // for both reasons, and a delayed push could have rolled content back). Skip `target` only when the content in
+      // use already contains it; otherwise import it, which includes a `currentSha` that is not on main (a release cut
+      // from a branch). One compare per candidate import; the unchanged paths above cost none. A fetcher that cannot
+      // answer `contains` keeps the date rule.
+      const { fetcher } = this.opts;
+      const older = this.currentSha && fetcher.contains
+        ? await fetcher.contains(this.currentSha, target.sha)
+        : Boolean(this.currentDate && target.date && Date.parse(target.date) < Date.parse(this.currentDate));
+      if (older) {
+        this.log(JSON.stringify({ msg: "content-sync.older", sha: target.sha, current: this.currentSha }));
         return { status: "older", sha: target.sha, current: this.currentSha ?? "" };
       }
       const dir = await this.fetchVerified(target.sha);
