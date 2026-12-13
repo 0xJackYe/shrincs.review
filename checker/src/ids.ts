@@ -54,3 +54,10 @@ export function isValidId(id: string, type?: NodeType): boolean {
 export function isUrl(s: string): boolean {
   return /^https?:\/\/[^\s/]+/.test(s);
 }
+
+/**
+ * Task IDs above this number belong to tasks the Task API generates (review and follow-up tasks). Repo task files
+ * stay at or below it, so a proposal can never pick an ID the API has issued (2026-12-13: ten question batches met
+ * IDs issued in between and the import stopped).
+ */
+export const GENERATED_TASK_ID_FLOOR = 900_000;

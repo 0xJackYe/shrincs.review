@@ -2,7 +2,7 @@
 import { designationLookup, enqueueFromImport } from "./autoreview.ts";
 import { settleLedger } from "./settle.ts";
 import {
-  FOLLOW_UP_SUBJECT_PREFIX, autoTaskFollowUps, deriveFinding, deriveFollowUps, deriveNodeStatus, followUpPolicy, loadGovernance, loadRepo, type DeriveContext, type RepoContent, type Severity, type Tier,
+  FOLLOW_UP_SUBJECT_PREFIX, GENERATED_TASK_ID_FLOOR, autoTaskFollowUps, deriveFinding, deriveFollowUps, deriveNodeStatus, followUpPolicy, loadGovernance, loadRepo, type DeriveContext, type RepoContent, type Severity, type Tier,
 } from "@shrincs/checker";
 import { appendAudit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
@@ -88,6 +88,9 @@ export function liveState(ctx: Ctx, t: Pick<TaskRow, "id" | "base_state" | "slot
   return "open";
 }
 
+/** Counter key for the IDs of generated tasks. Their IDs are still `TASK-<n>`, with n above GENERATED_TASK_ID_FLOOR. */
+const GENERATED_COUNTER = "TASKGEN";
+
 export function nextId(ctx: Ctx, prefix: string): string {
   const row = get<{ next: number }>(ctx.db, "SELECT next FROM counters WHERE prefix = ?", prefix);
   const n = row?.next ?? 1;
@@ -96,9 +99,87 @@ export function nextId(ctx: Ctx, prefix: string): string {
 }
 
 export function bumpCounter(ctx: Ctx, prefix: string, used: number): void {
+  // A used task ID moves the counter of the range it is in (repo files and reservations, or generated tasks).
+  if (prefix === "TASK" && used > GENERATED_TASK_ID_FLOOR) prefix = GENERATED_COUNTER;
   const row = get<{ next: number }>(ctx.db, "SELECT next FROM counters WHERE prefix = ?", prefix);
   if (!row) run(ctx.db, "INSERT INTO counters (prefix, next) VALUES (?, ?)", prefix, used + 1);
   else if (row.next <= used) run(ctx.db, "UPDATE counters SET next = ? WHERE prefix = ?", used + 1, prefix);
+}
+
+/**
+ * The next ID for a task the API generates. It has its own counter, so reserving a `TASK` ID for a repo file
+ * (`/ids/reserve`) never hands out an ID in the generated range, and synthesis never moves the reservation counter.
+ */
+function nextGeneratedTaskId(ctx: Ctx): string {
+  bumpCounter(ctx, GENERATED_COUNTER, GENERATED_TASK_ID_FLOOR);
+  const n = get<{ next: number }>(ctx.db, "SELECT next FROM counters WHERE prefix = ?", GENERATED_COUNTER)!.next;
+  run(ctx.db, "UPDATE counters SET next = ? WHERE prefix = ?", n + 1, GENERATED_COUNTER);
+  return formatId("TASK", n);
+}
+
+/**
+ * Keeps the two task counters in their ranges. A database from before the split, or one where the shared counter was
+ * pushed past the floor (release 372b570, 2026-12-13), has its `TASK` counter above the floor: reservations would then
+ * fail the validator's task.id-range rule. The generated counter takes over from there, and the `TASK` counter goes
+ * back to one past the highest ID in use at or below the floor (task rows and reserved IDs).
+ */
+function repairTaskCounters(ctx: Ctx): void {
+  const num = (id: string): number => parseIdNumber(id) ?? 0;
+  const used = [
+    ...all<{ id: string }>(ctx.db, "SELECT id FROM tasks WHERE id LIKE 'TASK-%'").map((r) => num(r.id)),
+    ...all<{ id: string }>(ctx.db, "SELECT id FROM lease_ids WHERE prefix = 'TASK'").map((r) => num(r.id)),
+  ];
+  const topGenerated = Math.max(0, ...used.filter((n) => n > GENERATED_TASK_ID_FLOOR));
+  if (topGenerated > 0) bumpCounter(ctx, GENERATED_COUNTER, topGenerated);
+  const next = get<{ next: number }>(ctx.db, "SELECT next FROM counters WHERE prefix = 'TASK'")?.next;
+  if (next !== undefined && next - 1 > GENERATED_TASK_ID_FLOOR) {
+    bumpCounter(ctx, GENERATED_COUNTER, next - 1);
+    run(ctx.db, "UPDATE counters SET next = ? WHERE prefix = 'TASK'", Math.max(0, ...used.filter((n) => n <= GENERATED_TASK_ID_FLOOR)) + 1);
+  }
+}
+
+/** Tables that name a task by ID (besides `tasks` itself). */
+const TASK_REFERENCES: readonly [table: string, column: string][] = [["leases", "task"], ["notes", "task"], ["implementer_entries", "round_task"]];
+
+/** Gives a generated task a fresh ID in the generated range; its leases, notes and round entries follow it. */
+function moveGeneratedTask(ctx: Ctx, t: TaskRow, now: string, actor: string, requestId: string): string {
+  const to = nextGeneratedTaskId(ctx);
+  const leases = all<{ id: string }>(ctx.db, "SELECT id FROM leases WHERE task = ? ORDER BY id", t.id).map((l) => l.id);
+  run(ctx.db, "UPDATE tasks SET id = ? WHERE id = ?", to, t.id);
+  for (const [table, column] of TASK_REFERENCES) run(ctx.db, `UPDATE ${table} SET ${column} = ? WHERE ${column} = ?`, to, t.id);
+  appendAudit(ctx.db, { at: now, actor, op: "task.reid", object: t.id, prior_state: t.base_state, new_state: t.base_state, request_id: requestId, reason: "task-id-collision",
+    data: { to, kind: t.kind, subject: t.subject, round: t.subject_round, leases } });
+  return to;
+}
+
+/**
+ * One-time repair for release 1ca8033/372b570 (2026-12-13), which resolved a collision by rewriting the generated
+ * task's row in place (audit `task.import`, reason `task-id-collision`, data.replaced). The leases issued while the
+ * row was still the generated task stayed on the ID, so the repo task looked partly taken or done. They move to the
+ * generated task that synthesis made again for the same subject. A lease belongs to the generated task when its kind
+ * differs from the repo task's, or when it was issued before the repo file first arrived: for TASK-003601..003610
+ * that was the import of 01:17:52Z (the old code left no audit entry), otherwise the time of the audit entry.
+ * Runs on every import and finds nothing once the leases have moved.
+ */
+const FIRST_OVERWRITE_20261213 = "2026-12-13T01:17:52.000Z";
+function repairInPlaceTakeovers(ctx: Ctx, now: string, actor: string, requestId: string): void {
+  const entries = all<{ object: string; at: string; data: string | null }>(ctx.db, "SELECT object, at, data FROM audit WHERE op = 'task.import' AND reason = 'task-id-collision' ORDER BY seq");
+  for (const e of entries) {
+    const replaced = parseJson<{ replaced?: { kind?: string; subject?: string; round?: number } }>(e.data ?? "{}", {}).replaced;
+    const repoTask = taskRow(ctx, e.object);
+    if (!replaced?.kind || !replaced.subject || !repoTask || repoTask.synthetic === 1) continue;
+    const n = parseIdNumber(e.object) ?? 0;
+    const arrived = n >= 3601 && n <= 3610 ? FIRST_OVERWRITE_20261213 : e.at;
+    const mine = all<{ id: string }>(ctx.db, "SELECT id FROM leases WHERE task = ? AND (kind != ? OR issued_at < ?) ORDER BY id", e.object, repoTask.kind, arrived).map((l) => l.id);
+    if (mine.length === 0) continue;
+    const target = get<{ id: string }>(ctx.db, "SELECT id FROM tasks WHERE synthetic = 1 AND kind = ? AND subject = ? AND subject_round = ?", replaced.kind, replaced.subject, replaced.round ?? 1);
+    if (!target) continue; // the subject no longer needs a generated task (decided, promoted); the leases stay where they are
+    for (const [table, column] of TASK_REFERENCES) {
+      if (table === "implementer_entries") continue;
+      run(ctx.db, `UPDATE ${table} SET ${column} = ? WHERE ${column} = ? AND ${table === "leases" ? "id" : "lease"} IN (${mine.map(() => "?").join(",")})`, target.id, e.object, ...mine);
+    }
+    appendAudit(ctx.db, { at: now, actor, op: "lease.retask", object: e.object, request_id: requestId, reason: "task-id-collision", data: { to: target.id, leases: mine } });
+  }
 }
 
 function seedCounters(ctx: Ctx, repo: RepoContent): void {
@@ -116,6 +197,7 @@ function seedCounters(ctx: Ctx, repo: RepoContent): void {
     const n = parseIdNumber(id);
     if (n !== null) bumpCounter(ctx, id.split("-")[0] as string, n);
   }
+  repairTaskCounters(ctx);
 }
 
 /** Subject suffix of the synthetic finding-review task that holds a finding's escalation slots (§5.11 step 3). */
@@ -228,7 +310,9 @@ export function ensureSynthetic(ctx: Ctx, spec: SynthSpec, requestId: string, ac
   const jitter = (jlo + ctx.random() * (jhi - jlo)) * MIN;
   const base = merged ? new Date(merged) : now;
   const available = spec.restore?.available_at ?? iso(addMs(base, jitter));
-  const id = spec.restore?.id ?? nextId(ctx, "TASK");
+  // Generated tasks take IDs above GENERATED_TASK_ID_FLOOR from their own counter; repo task files stay at or below it
+  // (validator rule task.id-range), so the two can never meet.
+  const id = spec.restore?.id ?? nextGeneratedTaskId(ctx);
   if (spec.restore) bumpCounter(ctx, "TASK", parseIdNumber(id) ?? 0);
   const scope = spec.scope ?? `Assigned ${spec.kind} of ${spec.subject} (review round ${spec.round}). Follow protocol/templates/${spec.kind}.md.`;
   run(ctx.db,
@@ -271,7 +355,16 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
       seen.add(d.id);
       const cited = (d.pins ?? []).map((p) => p.pin);
       const stale = (d.baseline !== undefined && d.baseline !== repo.baselineCurrent) || cited.some((p) => !pinIds.has(p));
-      const prev = taskRow(ctx, d.id);
+      // A repo task whose ID the API already gave to a task it generated (a review or follow-up task). Before the ID
+      // ranges were split, proposals picked IDs ahead of the shared counter, and batches merged out of order met IDs
+      // issued in between (2026-12-13: the import overwrote ten generated tasks, then failed on tasks_subject and
+      // stopped). The repo file gets the ID. The generated task keeps everything else, its leases and notes included,
+      // under a fresh ID in the generated range, so the repo task starts with no leases of its own.
+      let prev = taskRow(ctx, d.id);
+      if (prev?.synthetic === 1) {
+        moveGeneratedTask(ctx, prev, now, actor, requestId);
+        prev = undefined;
+      }
       let base = d.retired ? "retired" : d.paused ? "paused" : stale ? "stale-baseline" : "open";
       if (base === "open" && prev?.base_state === "done") base = "done";
       const fields = [
@@ -312,6 +405,7 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
       appendAudit(ctx.db, { at: now, actor, op: "task.synthesize", object: UNSOLICITED, new_state: "open", request_id: requestId });
     }
     res.synthesized += synthesize(ctx, repo, requestId, actor);
+    repairInPlaceTakeovers(ctx, now, actor, requestId);
     settleAnsweredTasks(ctx, requestId, actor);
   });
   if (opts.settle !== false) res.ledger_posted = settleLedger(ctx, repo, requestId);

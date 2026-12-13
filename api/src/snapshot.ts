@@ -218,6 +218,17 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
           }
           if (d.available_at) run(db, "UPDATE tasks SET available_at = ? WHERE id = ?", s("available_at"), e.object);
           break;
+        case "task.reid":
+        case "lease.retask": {
+          // A task ID collision moved a generated task (task.reid) or some of its leases (lease.retask) to another ID.
+          const leases = ((d.leases as string[]) ?? []).filter((x) => typeof x === "string");
+          if (s("to") && leases.length > 0) {
+            const marks = leases.map(() => "?").join(",");
+            run(db, `UPDATE leases SET task = ? WHERE id IN (${marks})`, s("to"), ...leases);
+            run(db, `UPDATE notes SET task = ? WHERE lease IN (${marks})`, s("to"), ...leases);
+          }
+          break;
+        }
         case "lease.issue":
           run(db, `INSERT INTO leases (id, task, slot, holder, kind, agent, issued_at, last_heartbeat_at, expires_at, hard_deadline, points_locked, state, last_checkpoint_at)
             VALUES (?,?,?,?,?,?,?,?,?,?,?, 'active', ?)`, e.object, s("task"), Number(d.slot), Number(d.holder), s("kind"), JSON.stringify(d.agent ?? {}),
@@ -310,8 +321,7 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
     for (const { id } of ids) {
       const n = parseIdNumber(id);
       if (n === null) continue;
-      const prefix = id.split("-")[0] as string;
-      run(db, "INSERT INTO counters (prefix, next) VALUES (?, ?) ON CONFLICT(prefix) DO UPDATE SET next = MAX(next, excluded.next)", prefix, n + 1);
+      bumpCounter(ctx, id.split("-")[0] as string, n); // a generated task's ID moves the generated counter, not TASK
     }
   });
   return { ok: true, replayed };
