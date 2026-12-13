@@ -1,0 +1,11 @@
+[Scenario 1 PASS] 64 concurrent GET /ping pinned all 64/64 slots; 8/8 legitimate GET /status requests dropped with 0-byte EOF (dropped_at_gate=8).
+[Scenario 2 PASS] 64 slow-header connections stayed pinned across >2x read_timeout (dribbling 1 byte/tick); legitimate GET /status dropped with 0-byte EOF.
+
+=== Production Parameter Arithmetic (PIN-R1-impl-mpc @ 431a0145) ===
+MAX_HTTP = 64, MAX_HEAD = 131072 bytes
+Ping saturation rate (5.0s connect_timeout): 12.80 req/s
+Ping saturation rate (5.0s connect + 0.5s respond drain): 11.64 req/s
+Slow-header max hold per connection (1 byte every 9.9s up to 131073 bytes): 1,297,622.7 s (15.02 days)
+Slow-header aggregate bandwidth for 64 connections: 6.46 bytes/s
+
+ALL ASSERTIONS PASSED.
