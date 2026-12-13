@@ -133,15 +133,50 @@ describe("GitHubClient", () => {
     expect(gh.used).toBe(3);
   });
 
-  it.each([503, 429])("makes one check creation attempt on HTTP %i with noRetry, then retries normally", async (status) => {
+  it.each([503, 429])("never replays check creation on HTTP %i, even without noRetry", async (status) => {
     let attempts = 0;
     const { gh, f, sleeps } = client([() => ++attempts < 3 ? jsonResponse({}, status, { "retry-after": "1" }) : jsonResponse({ id: 7 })]);
     const input = { name: "ci", head_sha: "a".repeat(40) };
     await expect(gh.createCheckRun(input, { noRetry: true })).rejects.toMatchObject({ status });
     expect(f.requests).toHaveLength(1);
     expect(sleeps).toEqual([]);
-    await expect(gh.createCheckRun(input)).resolves.toEqual({ id: 7 });
-    expect(f.requests).toHaveLength(3);
+    await expect(gh.createCheckRun(input)).rejects.toMatchObject({ status });
+    expect(f.requests).toHaveLength(2);
+    expect(sleeps).toEqual([]);
+  });
+
+  it("sends the exact int64 redelivery path once, even on a lost response", async () => {
+    const requests: string[] = [];
+    const { gh } = client([], { fetch: async (url, init) => {
+      requests.push(`${init?.method} ${url} ${init?.redirect}`);
+      throw new TypeError("connection lost");
+    } });
+    await expect(gh.redeliverHookDelivery("9223372036854775807")).rejects.toThrow("connection lost");
+    expect(requests).toEqual([`POST ${API}/app/hook/deliveries/9223372036854775807/attempts manual`]);
+  });
+
+  it("cancels a rejected download redirect before reporting it", async () => {
+    let cancelled = false;
+    const { gh } = client([() => new Response(new ReadableStream({ cancel() { cancelled = true; } }), {
+      status: 302, headers: { location: "http://other.test/download" },
+    })]);
+    await expect(gh.downloadReleaseAsset(1)).rejects.toThrow(/non-https/);
+    expect(cancelled).toBe(true);
+  });
+
+  it("honors a single read attempt even when a reader token is refused", async () => {
+    const { gh } = client([() => jsonResponse({}, 401)], { readTokens: new StaticTokenSource("reader") });
+    await expect(gh.request("GET", "/user", { noRetry: true })).rejects.toMatchObject({ status: 401 });
+    expect(gh.used).toBe(1);
+  });
+
+  it("preserves rate-limit accounting and a permanent status when the error body breaks", async () => {
+    const { gh } = client([() => new Response(new ReadableStream({
+      start(controller) { controller.error(new Error("truncated")); },
+    }), { status: 403, headers: { "x-ratelimit-limit": "5000", "x-ratelimit-remaining": "23" } })]);
+    await expect(gh.getPr(1)).rejects.toMatchObject({ status: 403 });
+    expect(gh.callsBy.main_read).toBe(1);
+    expect(gh.rateLimit).toEqual({ limit: 5000, remaining: 23 });
   });
 
   it("propagates a network failure without replaying a check update with noRetry", async () => {
@@ -192,7 +227,7 @@ describe("GitHubClient", () => {
     expect(sleeps).toEqual([60_000]);
   });
 
-  it("caps 5xx exponential backoff by maxWaitMs and aborts hung requests via AbortSignal.timeout", async () => {
+  it("caps 5xx exponential backoff by maxWaitMs and aborts hung requests", async () => {
     let n = 0;
     const { gh, sleeps } = client([() => (++n < 4 ? new Response("err", { status: 502 }) : jsonResponse({ number: 1 }))], { backoffMs: 5_000, maxWaitMs: 8_000 });
     expect((await gh.getPr(1)).number).toBe(1);

@@ -61,6 +61,9 @@ Rules:
   checks/dispatcher 25 % and merge/sweep 10 %. `BudgetExhaustedError` and `RateLimitedError` should fail the
   invocation.
 - Never log tokens or secrets. Use `makeLogger` and pass errors as `{ error: e }`.
+- The Effect HTTP scope covers one attempt, including body reads. Callers own raw responses and download streams:
+  consume or cancel them. Only GitHub GET/HEAD requests may retry; writes and GraphQL go out once, without redirects.
+  Task API retries reuse one signature and body, only for opted-in reads, events, quota and approver involvement.
 - Pass a stable `delivery` to `postEvent` (an upstream ID such as `X-GitHub-Delivery`, a job ID, ...) so retries are
   no-ops.
 - Tests: `fakeFetch` routes for GitHub and the Task API. Check internal signatures with `verifyInternal` from
