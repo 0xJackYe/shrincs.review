@@ -1,0 +1,13 @@
+shrincsnet/bdk-dev at 88a2202a87c4cce92db474c5c0c4997ada2d4cab, crate crates/shrincs, `cargo test --offline --release`
+in a container with no network. Cargo.lock regenerated offline.
+
+as pinned (9 tests: properties, upstream_vectors, doctests):
+  unmodified                                                  passed=9 failed=0
+  signature_kind index bound removed (mutation.diff, line 320) passed=9 failed=0
+
+with tests/index_range.rs added, that file alone:
+  unmodified                                                  passed=1 failed=0
+  signature_kind index bound removed                          failed: out_of_range_leaf_indexes_are_refused
+
+The same bound in verify (line 659) was removed too, and all 9 tests passed; GRV-002766 shows that removing it changes
+no verify result short of a hash break, so it is not claimed.

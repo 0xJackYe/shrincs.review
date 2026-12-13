@@ -1,0 +1,11 @@
+--- a/crates/shrincs/src/lib.rs
++++ b/crates/shrincs/src/lib.rs
+@@ -317,7 +317,7 @@
+     let mut bytes = [0u8; 8];
+     bytes[8 - size..].copy_from_slice(&signature[1 + N..1 + N + size]);
+     let leaf_index = u64::from_be_bytes(bytes);
+-    if leaf_depth < FXMSS_INDEX_BITS && leaf_index >= (1u64 << leaf_depth) {
++    if false {
+         return None;
+     }
+     Some(SignatureKind::Stateful {
