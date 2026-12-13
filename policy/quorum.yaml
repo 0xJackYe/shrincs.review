@@ -35,6 +35,8 @@ curated_node:
   reject_refuting: 2
 deliverables:
   object_reviews_required: 2
+  # Null-result graveyard records do not require mandatory object-review tasks (owner direction 2026-12-13).
+  null_result_object_reviews_required: 0
   # 0 while launch_open_tiers (ADR 0032): badge rules remain only for high/critical severity outcomes.
   explainer_badge_approvals: 0
   statement_check_quorum: medium

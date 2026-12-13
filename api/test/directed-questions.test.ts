@@ -63,12 +63,12 @@ const launchOff = (): Policy => {
 };
 
 describe("directed questions in next-task (ADR 0037 amendment, dispatch-2)", () => {
-  it("the repository policy: directed from priority 50 for lead-research; focus and questions sit at or above it", () => {
-    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-3", directed_priority_min: 50, directed_kinds: ["lead-research"] });
+  it("the repository policy: directed from priority 50 for lead-research; focus and questions sit above batch questions", () => {
+    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-4", directed_priority_min: 50, directed_kinds: ["lead-research"] });
     const r = POLICY.rates as unknown as { version: string; implementer_focus: { priority: number }; questions: { priority: number } };
-    expect(r.version).toBe("rates-9");
-    expect(r.implementer_focus.priority).toBe(60);
-    expect(r.questions.priority).toBe(50);
+    expect(r.version).toBe("rates-10");
+    expect(r.implementer_focus.priority).toBe(95);
+    expect(r.questions.priority).toBe(92);
     const env = makeEnv();
     expect(isDirected(env.ctx, { kind: "lead-research", priority: r.questions.priority })).toBe(true);
     expect(isDirected(env.ctx, { kind: "lead-research", priority: r.implementer_focus.priority })).toBe(true);
