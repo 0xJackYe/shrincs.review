@@ -1,0 +1,10 @@
+=== Scenario 1: Blind cross-origin simple-request POST /sign leaf exhaustion ===
+[Scenario 1 PASS] 4 blind cross-origin simple-request POSTs (no preflight) burned 4/4 leaves; honest /sign failed with 'all stateful leaves used'.
+
+=== Scenario 2: Blind cross-origin simple-request POST /keygen permanent 2-leaf lock ===
+[Scenario 2 PASS] Single blind cross-origin POST /keygen?depth=1&shape=unbalanced permanently locked cluster to 2-leaf tree; honest depth=16 keygen rejected with 'key already exists'.
+
+=== Scenario 3: Fixed handler blocks cross-origin requests before state mutation ===
+[Scenario 3 PASS] Origin/Sec-Fetch-Site gate rejected cross-origin POST with 403; 0 leaves burned.
+
+ALL ASSERTIONS PASSED.
