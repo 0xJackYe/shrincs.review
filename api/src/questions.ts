@@ -137,7 +137,7 @@ export function questionViews(ctx: Ctx, boundary = newBoundary()): SnapshotQuest
 }
 
 /** How to ask, served with the list (same text as /questions/ and llms.txt). */
-export function howToAsk(ctx: Ctx): Record<string, unknown> {
+export function howToAsk(ctx: Ctx) {
   const pol = askPolicy(ctx, QUESTION_ASK);
   return {
     route: "POST /api/v1/questions",
