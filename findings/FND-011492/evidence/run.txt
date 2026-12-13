@@ -1,0 +1,19 @@
+Encoded counter file length for next=0: 118 bytes
+
+=== Control: normal create_starting_at(0) ===
+  open() -> next=0 (file size=118B)
+  second create() -> Err(StoreExists(key.counter))
+
+=== Wedge test: crash/ENOSPC at every prefix 0..len-1 (118 prefixes) ===
+  wedged prefixes: 118/118 | misread as counter 0: 0/118
+  prefix   0B: create -> StoreExists(key.counter) | open -> CorruptStore(missing header)
+  prefix  18B: create -> StoreExists(key.counter) | open -> CorruptStore(missing public key)
+  prefix  19B: create -> StoreExists(key.counter) | open -> CorruptStore(missing public key)
+  prefix 115B: create -> StoreExists(key.counter) | open -> CorruptStore(missing counter)
+  prefix 116B: create -> StoreExists(key.counter) | open -> CorruptStore(missing counter)
+  prefix 117B: create -> StoreExists(key.counter) | open -> CorruptStore(unexpected trailing data)
+
+=== Verify proposed Unix fix (temp + fsync + link(2) + unlink(.tmp)) ===
+  crash during .tmp write: SimulatedCrashOrENOSPC(stopped in .tmp after 0B) | <path> exists=False
+  retry create_atomic_fixed -> OK | open()=0 | nlink=1
+  dangling symlink check -> Err(StoreExists(dangling.counter)) | nowhere exists=False
