@@ -1,0 +1,20 @@
+BlockstreamResearch/shrincs-c at 345b0a64ce8d00c16c35952375dea6d13ec48c85. The repository has no license file, so no
+part of it is reproduced here; changes are described by line. Built in a container with no network as the Makefile's
+example target does (all of src/*.c, -std=c17, -DSHRINCS_B32, -lssl -lcrypto), with gcc in place of clang and with
+-D_DEFAULT_SOURCE -include endian.h, which Linux needs for htobe64 (the Makefile targets macOS).
+
+The repository contains no test files and no test target; the only program is example_main.c.
+
+example_main.c, unmodified library:                         prints "verified" twice, exit status 0
+example_main.c, shrincs_verify forced to return 0
+  (force_reject.c, linked with -Wl,--wrap=shrincs_verify):  prints "verification failed" twice, exit status 0
+
+checks.c (attached, 8 checks, exit status = number of failures):
+  unmodified library                                        failures=0
+  shrincs_verify forced to return 0                         failures=2
+
+One-line changes to a local copy of src/shrincs.c, applied one at a time:
+  line 84, condition of the valid-state check in shrincs_sign_stateful replaced by 0
+      example exit status 0;  checks.c: FAIL stateful signing refuses the state restore returns
+  line 176, condition of the authentication path length check in shrincs_verify_stateful replaced by 0
+      example exit status 0;  checks.c: FAIL a stateful signature with trailing bytes is refused
