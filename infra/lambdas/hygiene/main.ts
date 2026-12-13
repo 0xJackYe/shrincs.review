@@ -69,6 +69,12 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
       log.info("hygiene.other-repo", { delivery: event.delivery });
       return { evaluated: [], closed: [], intake: [] };
     }
+    // Check-run and check-suite events change nothing the gate decides (handleHygiene ignores them), but loading the
+    // trusted policy for them cost one to two GitHub calls each: thousands an hour once CI ran on every PR, enough to
+    // exhaust the App's hourly limit (2026-12-13). Drop them before any GitHub call.
+    if (/^check_(?:run|suite)\./.test(event.kind)) {
+      return { evaluated: [], closed: [], intake: [], skipped: "check-event" };
+    }
     const gh = new GitHubClient({ tokens, repo: cfg.CONTENT_REPO, baseUrl: cfg.GITHUB_API_BASE, fetch: ports.fetch, sleep: ports.sleep, budget });
     const trees = new HeadTrees(gh, ports.scratchDir);
     try {

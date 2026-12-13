@@ -112,3 +112,17 @@ describe("native merge queue CI with verification disabled", () => {
     expect(fetch.requests.map(r => r.url.pathname)).toEqual([rulesPath]);
   });
 });
+
+describe("check events", () => {
+  it.each(["check_run.created", "check_run.completed", "check_suite.requested", "check_suite.completed"])(
+    "drops %s before any GitHub call", async (kind) => {
+      const fetch = fakeFetch(() => jsonResponse({}));
+      const h = makeHygieneHandler(configFromEnv(env), {
+        tokens, invoker: new FakeInvoker(), secrets: new StaticSecrets({}), fetch, sleep: async () => {},
+        logger: { debug() {}, info() {}, warn() {}, error() {}, child() { return this; } },
+      });
+      const res = await h({ kind, delivery: "d-check", repo, sender: { id: null, login: null } });
+      expect(res).toMatchObject({ evaluated: [], skipped: "check-event" });
+      expect(fetch.requests).toEqual([]);
+    });
+});

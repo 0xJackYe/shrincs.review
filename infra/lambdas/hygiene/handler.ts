@@ -275,7 +275,7 @@ export interface HygieneResult {
   closed: number[];
   intake: string[];
   /** `queue-tip` skips only check publication; PR moderation still runs. */
-  skipped?: "base-missing" | "queue-tip" | "inactive-group";
+  skipped?: "base-missing" | "queue-tip" | "inactive-group" | "check-event";
   merge_group?: "pending" | "success" | "failure";
   reason?: string;
 }
