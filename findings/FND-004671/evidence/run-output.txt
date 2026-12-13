@@ -1,0 +1,13 @@
+XuJiandong/shrincs-rs at f597f7990635e626f0d550fd2ef45decfc6fb2c6, `cargo test --offline --release`, container with no
+network. Optional WebAssembly dependencies removed from the copy's Cargo.toml (offline-manifest.diff), Cargo.lock
+regenerated offline; no source file changed for the runs as pinned. The change is mutation.diff, applied alone.
+
+as pinned, every test including the known-answer suites (`--features kat-tests`, 20 tests):
+  unmodified                                                     passed=20 failed=0
+  digit-sum comparison removed from wots_digest (verify side)    passed=20 failed=0
+
+with tests/offsum.rs and tests/offsum_b32.csv added, that file alone (1 test):
+  unmodified                                                     passed=1 failed=0
+  digit-sum comparison removed                                   failed: signatures_whose_digits_miss_the_target_sum_are_rejected
+
+offsum_b32.csv, verdict of the unmodified crate per row: sum 2040 accepted; 2039, 2041, 2025, 2055 rejected.
