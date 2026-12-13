@@ -1,0 +1,207 @@
+FND-014945 - static evidence: no documented ledger_shrincs run enters handler_gen_key
+Pinned tree: DmitriiKJ/ledger_shrincs @ 197c36ef63aa069c190b3345f74308d382dd31cd (PIN-R1-famB-ledger, paths empty)
+Read-only inspection: no cargo build, test, fmt or device run was performed.
+
+1. Pin
+   $ git rev-parse HEAD
+   197c36ef63aa069c190b3345f74308d382dd31cd
+
+2. The guard and the fixed-size destination
+   $ nl -ba src/handlers/gen_key.rs | sed -n '10,21p'
+    10	pub fn handler_gen_key<'a, const BUF: usize>(
+    11	    command: Command<'a, BUF>,
+    12	) -> Result<CommandResponse<'a, BUF>, AppSW> {
+    13	    log::debug!("=> handler_gen_key");
+    14	
+    15	    let data = command.get_data();
+    16	    if data.len() != 32 {
+    17	        return Err(AppSW::WrongApduLength);
+    18	    }
+    19	
+    20	    let mut input = [0u8; 32];
+    21	    input.copy_from_slice(data);
+
+3. Dispatch: CLA, INS 7, handler call, panic handler, buffer size
+   $ nl -ba src/main.rs | sed -n '22,26p;45,47p;67,84p;109,148p'
+    22	ledger_device_sdk::set_panic!(ledger_device_sdk::exiting_panic);
+    23	
+    24	extern crate alloc;
+    25	
+    26	ledger_device_sdk::define_comm!(COMM, 1200);
+    45	    WrongApduLength = StatusWords::BadLen as u16,
+    46	    Ok = 0x9000,
+    47	}
+    67	impl TryFrom<ApduHeader> for Instruction {
+    68	    type Error = AppSW;
+    69	
+    70	    fn try_from(value: ApduHeader) -> Result<Self, Self::Error> {
+    71	        match (value.ins, value.p1, value.p2) {
+    72	            (7, 0, 0) => Ok(Instruction::GenKey),
+    73	            (6, P1_SIGN_TX_START, P2_SIGN_TX_MORE)
+    74	            | (6, 1..=P1_SIGN_TX_MAX, P2_SIGN_TX_LAST | P2_SIGN_TX_MORE) => {
+    75	                Ok(Instruction::SignTx {
+    76	                    chunk: value.p1,
+    77	                    more: value.p2 == P2_SIGN_TX_MORE,
+    78	                })
+    79	            }
+    80	            (6 | 7, _, _) => Err(AppSW::WrongP1P2),
+    81	            (_, _, _) => Err(AppSW::InsNotSupported),
+    82	        }
+    83	    }
+    84	}
+   109	#[no_mangle]
+   110	extern "C" fn sample_main(_arg0: u32) {
+   111	    let comm = init_comm(&COMM);
+   112	    comm.set_expected_cla(0xe0);
+   113	
+   114	    let mut tx_ctx = TxContext::new();
+   115	    tx_ctx.home = ui_menu_main(comm);
+   116	    tx_ctx.home.show_and_return();
+   117	
+   118	    loop {
+   119	        let command = comm.next_command();
+   120	        let decoded = command.decode::<Instruction>();
+   121	        let Ok(ins) = decoded else {
+   122	            let _ = comm.send(&[], decoded.unwrap_err());
+   123	            continue;
+   124	        };
+   125	
+   126	        let status = match handle_apdu(command, &ins, &mut tx_ctx) {
+   127	            Ok(reply) => {
+   128	                let _ = reply.send(AppSW::Ok);
+   129	                AppSW::Ok
+   130	            }
+   131	            Err(sw) => {
+   132	                let _ = comm.send(&[], sw);
+   133	                sw
+   134	            }
+   135	        };
+   136	        show_status_and_home_if_needed(comm, &ins, &mut tx_ctx, &status);
+   137	    }
+   138	}
+   139	
+   140	fn handle_apdu<'a, const N: usize>(
+   141	    command: Command<'a, N>,
+   142	    ins: &Instruction,
+   143	    ctx: &mut TxContext,
+   144	) -> Result<io::CommandResponse<'a, N>, AppSW> {
+   145	    match ins {
+   146	        Instruction::SignTx { chunk, more } => handler_sign_tx(command, *chunk, *more, ctx),
+   147	        Instruction::GenKey => handler_gen_key(command),
+   148	    }
+
+4. Documented test surface
+   $ nl -ba README.md | sed -n '50,58p'
+    50	## Test
+    51	
+    52	[`test_shrincs.py`](test_shrincs.py) runs keygen and signing benchmarks against
+    53	a physical device over USB HID:
+    54	
+    55	```bash
+    56	pip install ledgercomm
+    57	python test_shrincs.py
+    58	```
+   $ nl -ba CLAUDE.md | sed -n '20,38p'
+    20	```bash
+    21	# Build for a specific device (output: target/<device>/release/app-ledger-shrincs)
+    22	cargo ledger build nanox          # one of: nanox | nanosplus | stax | flex | apex_p
+    23	
+    24	# Build with debug logging enabled (required for Speculos)
+    25	cargo ledger build nanox -- --features debug -Zunstable-options
+    26	
+    27	# Lint (CI runs cargo fmt over ./src)
+    28	cargo fmt --check
+    29	
+    30	# Benchmark / smoke test against a physical device over USB HID
+    31	pip install ledgercomm
+    32	python test_shrincs.py
+    33	```
+    34	
+    35	Notes:
+    36	- `.cargo/config.toml` sets `apex_p` as the **default cargo target**; commands without an explicit `--target` or `cargo ledger build <device>` will build for Apex P.
+    37	- Toolchain is pinned in `rust-toolchain.toml`; `build-std` is required for `core`/`alloc`.
+    38	- Heap is 8192 bytes by default. Override via `HEAP_SIZE` env var; allowed values: 2048, 4096, 8192, 16384, 24576.
+
+5. __main__ never calls test_gen_key
+   $ nl -ba test_shrincs.py | sed -n '46,52p;70,73p'
+    46	def test_gen_key(transport, rounds=10):
+    47	    print("Generating SHRINCS keys...")
+    48	    t0 = time.perf_counter()
+    49	    for i in range(rounds):
+    50	        _, response = send_apdu(transport, INS_GEN_KEY, 0x00, 0x00, i.to_bytes(32, "big"))
+    51	        dt = time.perf_counter() - t0
+    52	        print(f"SHRINCS keygen: {dt * 1000 / (i + 1):9.1f} ms")
+    70	if __name__ == "__main__":
+    71	    transport = Transport(interface="hid")  # USB HID
+    72	    # test_gen_key(transport, 1)
+    73	    test_sign(transport, 1)
+
+6. No other test surface
+   $ grep -rn '#\[test\]|#\[cfg(test)\]' --include='*.rs' .
+   (none)
+   $ ls -a .github
+.
+..
+copilot-instructions.md
+instructions
+PULL_REQUEST_TEMPLATE.md
+   $ find .github -type f
+.github/PULL_REQUEST_TEMPLATE.md
+.github/copilot-instructions.md
+.github/instructions/.github/CODEOWNERS
+.github/instructions/AGENTS.md
+.github/instructions/C.instructions.md
+.github/instructions/EMBEDDED.instructions.md
+.github/instructions/README.md
+.github/instructions/REVIEW.instructions.md
+.github/instructions/RUST.instructions.md
+.github/instructions/TEST.instructions.md
+.github/instructions/agents/developer.md
+.github/instructions/agents/documenter.md
+.github/instructions/agents/reviewer.md
+.github/instructions/agents/tester.md
+   $ find . -maxdepth 2 -name Makefile -o -maxdepth 2 -name '*.yml' -o -maxdepth 2 -name '*.yaml'
+
+7. Mutation and counterexample
+   Mutation (one condition): src/handlers/gen_key.rs L16
+
+     if data.len() != 32 {          ->   if data.len() < 32 {
+         return Err(AppSW::WrongApduLength);
+     }
+
+   or delete L16-18 entirely.
+
+   No documented run sends INS 0x07:
+     README.md L50-58 : python test_shrincs.py against a physical device
+     test_shrincs.py  : __main__ L70-73 calls test_sign(transport, 1) only;
+                        the test_gen_key(transport, 1) call at L72 is commented out.
+     No #[test]/#[cfg(test)] in src/, no .github/workflows, no Makefile,
+     and CLAUDE.md L31-35 lists only cargo fmt --check and the device script.
+
+   Counterexample APDU (standard short form):
+
+     E0 07 00 00 21 <33 body bytes>
+
+     CLA 0xe0 is enforced at main.rs L112; the 34-byte frame fits the
+     1200-byte COMM buffer at main.rs L26.
+     main.rs L72   : (7, 0, 0) => Ok(Instruction::GenKey)
+     main.rs L119-126 : next_command / decode / handle_apdu
+     main.rs L147  : Instruction::GenKey => handler_gen_key(command)
+     gen_key.rs L15-16 : data.len() == 33, mutant guard false
+     gen_key.rs L21    : input.copy_from_slice(data)
+
+   Pinned : L16 true -> AppSW::WrongApduLength = StatusWords::BadLen = 0x6700
+            (main.rs L45), sent as the status word at main.rs L131-133.
+   Mutant : copy_from_slice(33 src, 32 dst) panics:
+            "source slice length (33) does not match destination slice length (32)"
+            and set_panic!(exiting_panic) at main.rs L22 aborts the app back
+            to the dashboard.
+
+   Duplicate screen: findings, reviews, coverage notes and graveyard on main
+   for gen_key, utils.rs, WrongApduLength, copy_from_slice and ledger_shrincs:
+     FND-005219  GEN_KEY returns a 16-byte root (reads L1-46, not L16-18)
+     FND-005211  SIGN state machine + Bip32Path::try_from (different file)
+     FND-006102  test script discards status words (does not claim this guard)
+     GRV-003662  Bip32Path unwired (unrelated)
+   Open-PR corpus (1,394 records): copy_from_slice in this repo 0,
+   WrongApduLength 1 (FND-006102), gen_key 1 (FND-005219).
