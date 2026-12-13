@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { defaultContext, deriveAll, deriveFinding, deriveGraveyard, deriveNodeStatus } from "../src/derive.ts";
-import type { CommonFrontMatter, ReviewFrontMatter } from "../src/model.ts";
+import { defaultContext, deriveAll, deriveFinding, deriveGraveyard, deriveNodeStatus, nodeAcceptedAt } from "../src/derive.ts";
+import type { CommonFrontMatter, GraveyardFrontMatter, RecordFile, ReviewFrontMatter } from "../src/model.ts";
 import { bundle, common, conRec, ctx, decisionRec, emptyRepo, findingData, policy, rec, reviewRec } from "./fixtures.ts";
 
 const F = "FND-000001";
@@ -189,6 +189,42 @@ describe("node status (REQ-1108) and graveyard (REQ-341, REQ-342)", () => {
       [`GRV-auto-${F}`, "refuted-finding", "not-reproducible"],
       ["GRV-auto-LSE-000007", "abandoned-approach", "blocked-tool"],
     ]);
+  });
+  it("auto-accepts merged null-result graveyard records when null_result_object_reviews_required is 0 unless disputed or invalidated (#3980)", () => {
+    const grv = (id: string, kind: GraveyardFrontMatter["kind"] = "null-result", extra: Record<string, unknown> = {}) =>
+      rec(`graveyard/${id}.md`, {
+        ...common(id, "graveyard", extra), kind, subject: "TASK-000001", reason_code: "other", what_was_tried: "x", where_it_broke: "y",
+      } as unknown as GraveyardFrontMatter) as unknown as RecordFile<CommonFrontMatter>;
+    const g = grv("GRV-000101");
+    const base = ctx();
+    const withRequired = (n: number) => ({ ...base, policy: { ...base.policy, quorum: { ...base.policy.quorum, deliverables: { ...base.policy.quorum.deliverables, null_result_object_reviews_required: n } } } });
+    // (a) 0 required reviews and 0 reviews -> accepted immediately on merge, dated on created.
+    expect(deriveNodeStatus(g, [], withRequired(0))).toBe("accepted");
+    expect(nodeAcceptedAt(g, [], withRequired(0))).toBe("2026-12-01T23:59:59.999Z");
+    // Supporting reviews keep it accepted.
+    expect(deriveNodeStatus(g, [nodeReview("GRV-000101", 2, "valid")], withRequired(0))).toBe("accepted");
+    // (b) When null_result_object_reviews_required > 0, normal quorum applies (0 or 1 review stays draft).
+    expect(deriveNodeStatus(g, [], withRequired(2))).toBe("draft");
+    expect(nodeAcceptedAt(g, [], withRequired(2))).toBeUndefined();
+    expect(deriveNodeStatus(g, [nodeReview("GRV-000101", 2, "valid")], withRequired(2))).toBe("draft");
+    expect(deriveNodeStatus(g, [nodeReview("GRV-000101", 2, "valid"), nodeReview("GRV-000101", 3, "valid")], withRequired(2))).toBe("accepted");
+    // (c) A counted disputing review stops auto-acceptance; two refuting reviews reject it.
+    expect(deriveNodeStatus(g, [nodeReview("GRV-000101", 2, "invalid")], withRequired(0))).toBe("draft");
+    expect(nodeAcceptedAt(g, [nodeReview("GRV-000101", 2, "invalid")], withRequired(0))).toBeUndefined();
+    expect(deriveNodeStatus(g, [nodeReview("GRV-000101", 2, "valid"), nodeReview("GRV-000101", 3, "invalid")], withRequired(0))).toBe("draft");
+    expect(deriveNodeStatus(g, [nodeReview("GRV-000101", 2, "invalid"), nodeReview("GRV-000101", 3, "invalid")], withRequired(0))).toBe("rejected");
+    const dupReview = rec("reviews/REV-002001.md", { ...reviewRec("GRV-000101", 2, "duplicate-of").data, subject: "GRV-000101" } as ReviewFrontMatter);
+    expect(deriveNodeStatus(g, [dupReview], withRequired(0))).toBe("draft");
+    // Self-review is not counted and does not dispute.
+    expect(deriveNodeStatus(g, [nodeReview("GRV-000101", 1, "invalid")], withRequired(0))).toBe("accepted");
+    // Deprecation, supersession, rejecting designation, and rejecting/redacting/vetoing decisions prevent acceptance.
+    expect(deriveNodeStatus(grv("GRV-000101", "null-result", { deprecated: true }), [], withRequired(0))).toBe("deprecated");
+    expect(deriveNodeStatus(g, [], withRequired(0), ["GRV-000102"])).toBe("deprecated");
+    expect(deriveNodeStatus(g, [], withRequired(0), [], [decisionRec("GRV-000101", { kind: "contested-adjudication", outcome: "rejected" })])).toBe("rejected");
+    expect(deriveNodeStatus(g, [], withRequired(0), [], [decisionRec("GRV-000101", { kind: "veto", outcome: "reopened" })])).toBe("draft");
+    expect(deriveNodeStatus(g, [], withRequired(0), [], [decisionRec("GRV-000101", { kind: "redaction", outcome: "redacted" })])).toBe("deprecated");
+    // Failed refutations still require reviews even when null_result_object_reviews_required is 0.
+    expect(deriveNodeStatus(grv("GRV-000103", "failed-refutation"), [], withRequired(0))).toBe("draft");
   });
   it("deriveAll runs the whole rule with a repo-only context", () => {
     const repo = emptyRepo({

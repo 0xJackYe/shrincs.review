@@ -431,9 +431,38 @@ export function deriveFinding(bundle: FindingBundle, ctx: DeriveContext): Findin
 }
 
 /**
+ * Whether a record is a null-result graveyard entry auto-accepted on merge because policy requires zero object
+ * reviews (`policy.quorum.deliverables.null_result_object_reviews_required === 0`, issue #3980).
+ */
+function isAutoAcceptedNullResult(node: RecordFile<CommonFrontMatter>, ctx: DeriveContext): boolean {
+  const d = node.data as CommonFrontMatter & { kind?: unknown };
+  if (d.type !== "graveyard" || d.kind !== "null-result") return false;
+  return ctx.policy.quorum.deliverables.null_result_object_reviews_required === 0;
+}
+
+/** Latest non-credit maintainer decision on a node or graveyard record, if any. */
+function nodeDecisionOutcome(
+  nodeId: string,
+  decisions: RecordFile<DecisionFrontMatter>[],
+): { status: NodeStatus; at?: string } | undefined {
+  let decided: { status: NodeStatus; at?: string } | undefined;
+  for (const dec of decisions.filter((d) => d.data.subject === nodeId).sort(byCreated)) {
+    const d = dec.data;
+    if (d.kind === "credit") continue;
+    if (d.kind === "redaction" || d.outcome === "redacted") return { status: "deprecated", at: d.created };
+    if (d.outcome === "rejected" || d.outcome === "refuted" || d.outcome === "duplicate") decided = { status: "rejected", at: d.created };
+    else if (d.outcome === "accepted") decided = { status: "accepted", at: d.created };
+    else if (ROUND_CHANGING(d)) decided = { status: "draft", at: d.created };
+  }
+  return decided;
+}
+
+/**
  * Status of a curated node / deliverable from its object-reviews (REQ-1108, §11.2).
  * 2 supporting counted reviews → accepted; 2 refuting → rejected; `deprecated: true` or a superseding node → deprecated.
  * Explainer modules additionally need one human badge-holder approval (REQ-908, OQ-18).
+ * Merged null-result graveyard records auto-accept when `policy.quorum.deliverables.null_result_object_reviews_required === 0`
+ * unless disputed by a counted refuting/duplicate review, rejected by a designation, or overridden by a decision (issue #3980).
  * Rounds: only reviews in the latest round present count (a reopened node starts fresh).
  */
 export function deriveNodeStatus(
@@ -441,12 +470,16 @@ export function deriveNodeStatus(
   reviews: RecordFile<ReviewFrontMatter>[],
   ctx: DeriveContext,
   supersededBy: string[] = [],
+  decisions: RecordFile<DecisionFrontMatter>[] = [],
 ): NodeStatus {
   if (node.data.deprecated || supersededBy.length > 0) return "deprecated";
+  const dec = nodeDecisionOutcome(String(node.data.id), decisions);
+  if (dec) return dec.status;
+  const autoNull = isAutoAcceptedNullResult(node, ctx);
   const mine = reviews.filter((r) => r.data.subject === node.data.id);
   const des = ctx.designation?.(String(node.data.id));
-  if (mine.length === 0 && !des) return "draft";
-  if (mine.length === 0 && des) return designationNodeStatus(des) ?? "draft";
+  if (mine.length === 0 && !des) return autoNull ? "accepted" : "draft";
+  if (mine.length === 0 && des) return designationNodeStatus(des) ?? (autoNull ? "accepted" : "draft");
   const round = Math.max(...mine.map((r) => r.data.review_round ?? 1));
   const t = tally(classifyReviews(node.data.id, node.data.authors ?? [], mine, round, ctx));
   const need = ctx.policy.quorum.curated_node;
@@ -464,25 +497,40 @@ export function deriveNodeStatus(
   }
   if (rejected && !accepted) return "rejected";
   if (accepted && !rejected) return "accepted";
+  const disputed = t.R.length > 0 || t.counted.some((r) => r.verdict === "duplicate-of");
+  if (autoNull && !rejected && !disputed && dn !== "rejected") return "accepted";
   return "draft"; // ADR-1002: both thresholds met → stays draft for a maintainer decision.
 }
 
 /**
  * When an accepted node or deliverable was accepted (issue #584): the earliest of the automatic designation that
- * accepts it (ADR 0035: its `accepted_since` when settlement supplies it, else its `at`) and the counted supporting
+ * accepts it (ADR 0035: its `accepted_since` when settlement supplies it, else its `at`), the counted supporting
  * review that completed the threshold (its `created`; for an explainer that needs a badge approval, the later of
- * that and the first human badge-holder support). An edit that is designated again therefore keeps its first date.
- * A date without a time counts as the end of that UTC day, so a review merged later never moves an acceptance
- * that a designation already dated earlier the same day. Undefined when neither exists.
+ * that and the first human badge-holder support), an accepting maintainer decision, or (for an undisputed
+ * auto-accepted null-result graveyard record when `null_result_object_reviews_required === 0`, issue #3980) its
+ * `created` date. An edit that is designated again therefore keeps its first date. A date without a time counts as
+ * the end of that UTC day, so a review merged later never moves an acceptance that a designation already dated
+ * earlier the same day. Undefined when none exists.
  */
-export function nodeAcceptedAt(node: RecordFile<CommonFrontMatter>, reviews: RecordFile<ReviewFrontMatter>[], ctx: DeriveContext): string | undefined {
+export function nodeAcceptedAt(
+  node: RecordFile<CommonFrontMatter>,
+  reviews: RecordFile<ReviewFrontMatter>[],
+  ctx: DeriveContext,
+  decisions: RecordFile<DecisionFrontMatter>[] = [],
+): string | undefined {
   const candidates: string[] = [];
+  const dec = nodeDecisionOutcome(String(node.data.id), decisions);
+  if (dec && dec.status !== "accepted") return undefined;
+  if (dec?.status === "accepted" && dec.at) candidates.push(acceptanceInstant(String(dec.at)));
   const des = ctx.designation?.(String(node.data.id));
   if (des && designationNodeStatus(des) === "accepted") candidates.push(...[des.at, des.accepted_since].filter((x): x is string => typeof x === "string").map(acceptanceInstant));
   const mine = reviews.filter((r) => r.data.subject === node.data.id);
+  let disputed = false;
   if (mine.length > 0) {
     const round = Math.max(...mine.map((r) => r.data.review_round ?? 1));
-    const S = tally(classifyReviews(node.data.id, node.data.authors ?? [], mine, round, ctx)).S;
+    const t = tally(classifyReviews(node.data.id, node.data.authors ?? [], mine, round, ctx));
+    disputed = t.R.length > 0 || t.counted.some((r) => r.verdict === "duplicate-of");
+    const S = t.S;
     const need = ctx.policy.quorum.curated_node.accept_supporting;
     const nth = S[need - 1]?.created;
     const badge = node.data.type === "explainer" && Number(ctx.policy.quorum.deliverables.explainer_badge_approvals ?? 1) !== 0;
@@ -492,6 +540,11 @@ export function nodeAcceptedAt(node: RecordFile<CommonFrontMatter>, reviews: Rec
       const b = badge ? acceptanceInstant(String(firstBadge)) : at;
       candidates.push(b > at ? b : at);
     }
+  }
+  const dn = des ? designationNodeStatus(des) : null;
+  if (isAutoAcceptedNullResult(node, ctx) && !disputed && dn !== "rejected") {
+    const at = node.data.created || node.data.updated;
+    if (at) candidates.push(acceptanceInstant(String(at)));
   }
   return candidates.sort()[0];
 }
@@ -607,7 +660,7 @@ export function deriveAll(repo: RepoContent, ctx: DeriveContext, releasedLeases:
   const sup = supersessions(repo);
   const nodes: Record<string, NodeStatus> = {};
   for (const n of [...repo.nodes, ...repo.graveyard] as RecordFile<CommonFrontMatter>[]) {
-    nodes[n.data.id] = deriveNodeStatus(n, repo.reviews, ctx, sup.get(n.data.id));
+    nodes[n.data.id] = deriveNodeStatus(n, repo.reviews, ctx, sup.get(n.data.id), repo.decisions);
   }
   return { rule_version: ctx.policy.quorum.version, findings, nodes, graveyard: deriveGraveyard(repo, findings, releasedLeases) };
 }

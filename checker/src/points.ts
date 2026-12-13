@@ -293,6 +293,7 @@ export const REVIEWED_GRAVEYARD_KINDS: readonly string[] = ["null-result", "fail
  * A draft, deprecated or undecided object has no matched reviews, so an entry is reversed when the outcome changes.
  */
 export function matchedObjectReviews(repo: RepoContent, ctx: DeriveContext): MatchedObjectReview[] {
+  const sup = supersessions(repo);
   const bySubject = new Map<string, RecordFile<ReviewFrontMatter>[]>();
   for (const r of repo.reviews) bySubject.set(r.data.subject, [...(bySubject.get(r.data.subject) ?? []), r]);
   const out: MatchedObjectReview[] = [];
@@ -302,7 +303,7 @@ export function matchedObjectReviews(repo: RepoContent, ctx: DeriveContext): Mat
     const reviews = bySubject.get(id);
     const authors = cleanAuthors(n.data.authors);
     if (!reviews || authors.length === 0) continue;
-    const status = deriveNodeStatus(n, reviews, ctx);
+    const status = deriveNodeStatus(n, reviews, ctx, sup.get(id), repo.decisions);
     const side = status === "accepted" ? OBJECT_SUPPORT : status === "rejected" ? OBJECT_REFUTE : undefined;
     if (!side) continue;
     const seen = new Set<number>();
@@ -359,8 +360,8 @@ export function acceptedObjects(repo: RepoContent, ctx: DeriveContext): Accepted
     const id = n.data.id;
     if (!event || typeof id !== "string") return;
     const reviews = bySubject.get(id) ?? [];
-    if (deriveNodeStatus(n, reviews, ctx, sup.get(id)) !== "accepted") return;
-    const at = nodeAcceptedAt(n, reviews, ctx);
+    if (deriveNodeStatus(n, reviews, ctx, sup.get(id), repo.decisions) !== "accepted") return;
+    const at = nodeAcceptedAt(n, reviews, ctx, repo.decisions);
     const authors = cleanAuthors(n.data.authors);
     if (!at || authors.length === 0) return;
     out.push({ subject: id, event, authors, at, day: at.slice(0, 10), ...(links === undefined ? {} : { links }) });
