@@ -1,0 +1,126 @@
+# Environment
+rustc 1.89.0 (29483883e 2025-08-04)
+cargo 1.89.0 (c24e10642 2025-06-23)
+flockroot HEAD: 246f2559e7447f2471f5b0cddfb625232b7ce00d
+
+# Debug profile: cargo test --test poc_zerowit_panic -- --nocapture --test-threads=1
+warning: unused variable: `label`
+   --> src/circuit_graph.rs:768:21
+    |
+768 | fn log_graph_memory(label: &str) {
+    |                     ^^^^^ help: if this is intentional, prefix it with an underscore: `_label`
+    |
+    = note: `#[warn(unused_variables)]` on by default
+
+warning: unused variable: `label`
+    --> src/proof.rs:1035:23
+     |
+1035 | fn log_process_memory(label: &str) {
+     |                       ^^^^^ help: if this is intentional, prefix it with an underscore: `_label`
+
+warning: `bitcoin-pq-flock` (lib) generated 2 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running tests/poc_zerowit_panic.rs (target/debug/deps/poc_zerowit_panic-04b8ba563f1f2529)
+
+running 2 tests
+test poc_crash_1_pcs_rs_1542_empty_ring_switches ... [Crash #1 — pcs.rs:1542] total=753.655 ms (PIOP forge=111.691 ms) | BatchProof=9470 B | carrier=9501 B | ring_switches.len()=0
+
+thread 'flock-verify' panicked at /Users/arthur/.cargo/git/checkouts/flock-secp-1ab1d1804defa16a/a8b3556/crates/flock-core/src/pcs.rs:1542:5:
+assertion `left == right` failed
+  left: 0
+ right: 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+[Crash #1] verify_block panic: assertion `left == right` failed
+  left: 0
+ right: 2
+
+thread 'flock-verify' panicked at /Users/arthur/.cargo/git/checkouts/flock-secp-1ab1d1804defa16a/a8b3556/crates/flock-core/src/pcs.rs:1542:5:
+assertion `left == right` failed
+  left: 0
+ right: 2
+[Crash #1] validate_flockroot_block panic: assertion `left == right` failed
+  left: 0
+ right: 2
+ok
+test poc_crash_2_ring_switch_rs_2799_empty_s_hat_v ... [Crash #2 — ring_switch.rs:2799] total=750.830 ms (PIOP forge=110.923 ms) | BatchProof=9486 B | carrier=9517 B | ring_switches.len()=2, s_hat_v.len()=0
+
+thread 'flock-verify' panicked at /Users/arthur/.cargo/git/checkouts/flock-secp-1ab1d1804defa16a/a8b3556/crates/flock-core/src/pcs/ring_switch.rs:2799:5:
+assertion `left == right` failed
+  left: 0
+ right: 128
+[Crash #2] verify_block panic: assertion `left == right` failed
+  left: 0
+ right: 128
+
+thread 'flock-verify' panicked at /Users/arthur/.cargo/git/checkouts/flock-secp-1ab1d1804defa16a/a8b3556/crates/flock-core/src/pcs/ring_switch.rs:2799:5:
+assertion `left == right` failed
+  left: 0
+ right: 128
+[Crash #2] validate_flockroot_block panic: assertion `left == right` failed
+  left: 0
+ right: 128
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.59s
+
+
+# Release profile: cargo test --release --test poc_zerowit_panic -- --nocapture --test-threads=1
+warning: unused variable: `label`
+   --> src/circuit_graph.rs:768:21
+    |
+768 | fn log_graph_memory(label: &str) {
+    |                     ^^^^^ help: if this is intentional, prefix it with an underscore: `_label`
+    |
+    = note: `#[warn(unused_variables)]` on by default
+
+warning: unused variable: `label`
+    --> src/proof.rs:1035:23
+     |
+1035 | fn log_process_memory(label: &str) {
+     |                       ^^^^^ help: if this is intentional, prefix it with an underscore: `_label`
+
+warning: `bitcoin-pq-flock` (lib) generated 2 warnings
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running tests/poc_zerowit_panic.rs (target/release/deps/poc_zerowit_panic-c7d07a7bc683f5e7)
+
+running 2 tests
+test poc_crash_1_pcs_rs_1542_empty_ring_switches ... [Crash #1 — pcs.rs:1542] total=47.573 ms (PIOP forge=5.498 ms) | BatchProof=9470 B | carrier=9501 B | ring_switches.len()=0
+
+thread 'flock-verify' panicked at /Users/arthur/.cargo/git/checkouts/flock-secp-1ab1d1804defa16a/a8b3556/crates/flock-core/src/pcs.rs:1542:5:
+assertion `left == right` failed
+  left: 0
+ right: 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+[Crash #1] verify_block panic: assertion `left == right` failed
+  left: 0
+ right: 2
+
+thread 'flock-verify' panicked at /Users/arthur/.cargo/git/checkouts/flock-secp-1ab1d1804defa16a/a8b3556/crates/flock-core/src/pcs.rs:1542:5:
+assertion `left == right` failed
+  left: 0
+ right: 2
+[Crash #1] validate_flockroot_block panic: assertion `left == right` failed
+  left: 0
+ right: 2
+ok
+test poc_crash_2_ring_switch_rs_2799_empty_s_hat_v ... [Crash #2 — ring_switch.rs:2799] total=44.533 ms (PIOP forge=5.069 ms) | BatchProof=9486 B | carrier=9517 B | ring_switches.len()=2, s_hat_v.len()=0
+
+thread 'flock-verify' panicked at /Users/arthur/.cargo/git/checkouts/flock-secp-1ab1d1804defa16a/a8b3556/crates/flock-core/src/pcs/ring_switch.rs:2799:5:
+assertion `left == right` failed
+  left: 0
+ right: 128
+[Crash #2] verify_block panic: assertion `left == right` failed
+  left: 0
+ right: 128
+
+thread 'flock-verify' panicked at /Users/arthur/.cargo/git/checkouts/flock-secp-1ab1d1804defa16a/a8b3556/crates/flock-core/src/pcs/ring_switch.rs:2799:5:
+assertion `left == right` failed
+  left: 0
+ right: 128
+[Crash #2] validate_flockroot_block panic: assertion `left == right` failed
+  left: 0
+ right: 128
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
