@@ -1,0 +1,12 @@
+shrincsnet/bdk-dev at 88a2202a87c4cce92db474c5c0c4997ada2d4cab, crates/shrincs, `cargo test --offline --release`,
+container with no network.
+
+as pinned (9 tests):
+  unmodified                                               passed=9 failed=0
+  verify: context check at src/lib.rs line 632 removed     passed=9 failed=0
+  stateless.rs line 256: context half of the check removed passed=9 failed=0   (lib.rs line 632 still rejects)
+
+with tests/long_context.rs added (11 tests):
+  unmodified                                               passed=11 failed=0
+  verify: context check at src/lib.rs line 632 removed     failed: stateful_signature_is_rejected_under_a_256_byte_context
+  stateless.rs line 256: context half of the check removed passed=11 failed=0   (lib.rs line 632 still rejects)
