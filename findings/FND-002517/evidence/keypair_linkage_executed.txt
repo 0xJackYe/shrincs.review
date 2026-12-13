@@ -1,0 +1,15 @@
+keygen.csv: sha256 bb95274a3fdcca72c7743fe0f4336827e62bab92f8a048320edacfc0548f672a fingerprint-match=True
+signatures_valid.csv: sha256 d63891b6bbc7076b8e7b2b7e8c8e6a8ed346d45f1b2f77c2d37f49a9e21c364a fingerprint-match=True
+
+keygen rows 6, signature rows 6
+
+row 1: structure 0006 | identical seckey in keygen.csv: 0 | same 48-byte seed in keygen.csv: 0
+row 2: structure 0006 | identical seckey in keygen.csv: 0 | same 48-byte seed in keygen.csv: 0
+row 3: structure 0105 | identical seckey in keygen.csv: 1 | same 48-byte seed in keygen.csv: 1
+row 4: structure 0006 | identical seckey in keygen.csv: 0 | same 48-byte seed in keygen.csv: 0
+row 5: structure 00ff | identical seckey in keygen.csv: 1 | same 48-byte seed in keygen.csv: 1
+row 6: structure 00ff | identical seckey in keygen.csv: 1 | same 48-byte seed in keygen.csv: 1
+
+keygen 0006 pubkey: 975d513c0dc3c194e69fcf58dddcdac8695961eb672d2c7587134e28b794576f623c563884941ddca463aaa3bca92370
+rows 1/2/4 pubkey : 759a6b5e090187b5ec68cd47e03b7339b001fdf281e15e0cdf8f43c54ebc8a9608aaad9493ab2c607c3c3addfa746b6b
+equal: False

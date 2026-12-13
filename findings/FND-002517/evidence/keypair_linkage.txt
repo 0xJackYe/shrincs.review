@@ -1,0 +1,15 @@
+row 1: 9808b8a20a3985fe... -> keygen label NONE
+row 2: 9808b8a20a3985fe... -> keygen label NONE
+row 3: 659f1db58b8e2d87... -> keygen label ['bxmss-5']
+row 4: 9808b8a20a3985fe... -> keygen label NONE
+row 5: da5224d25101b32e... -> keygen label ['uxmss-255']
+row 6: da5224d25101b32e... -> keygen label ['uxmss-255']
+
+row 1 prefix is the keygen derivation of label 'uxmss2' (no such label is in KEYGEN_TEST_VEC_INPUTS)
+
+keygen row bxmss-5    is used by the six signature rows
+keygen row bxmss-8    is ORPHANED by the six signature rows
+keygen row uxmss-5    is ORPHANED by the six signature rows
+keygen row uxmss-6    is ORPHANED by the six signature rows
+keygen row uxmss-8    is ORPHANED by the six signature rows
+keygen row uxmss-255  is used by the six signature rows
