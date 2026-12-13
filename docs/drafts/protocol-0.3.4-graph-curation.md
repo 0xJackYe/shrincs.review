@@ -1,21 +1,21 @@
 # Draft for protocol 0.3.4: graph curation is leased work
 
 Status: DRAFT. Not adopted. `protocol/protocol.txt` stays at 0.3.3 and is not re-signed by this draft. Source:
-issue 1132.
+issue 1132; owner decision of 2026-12-12 to remove the lease-free route.
 
 ## Problem
 
 6.3 allows the trailer "Task: none" on "lease-free graph-curation by T2+". 6.4 has no branch or title for such a PR.
 Every task-kind template, including `protocol/templates/graph-curation.md`, needs a task and a lease number, and the
-proposal path (`p/`) is limited to `tasks/` and `leads/`. A T2 contributor cannot derive a working route.
+proposal path (`p/`) is limited to `tasks/` and `leads/`. The only effect of the half-built allowance was a bypass:
+the gate skipped the lease check for a T2+ author whose `t/` branch named someone else's graph-curation lease.
 
-## What the platform does today
+## What the platform does now
 
-- `checker/src/pr.ts` accepts `Task: none` on a `t/` branch when the author is T2 or T3 (`leaseFreeGraphCuration`).
-- `infra/lambdas/hygiene/gate.ts` skips the lease check for a `t/` deliverable branch only if the branch's lease
-  number is an existing graph-curation lease that the Task API reports as not valid for the author. A branch needs
-  a lease number, and a made-up one is `unknown-lease` and closes with `no-lease`, so there is no usable lease-free
-  route. The supported routes are a graph-curation lease, or a proposal that adds a graph-curation task.
+- `checker/src/pr.ts`: a `t/` branch must carry `Task: <TASK-id>` of the branch, for every tier.
+- `infra/lambdas/hygiene/gate.ts`: a graph-curation deliverable needs the author's own valid lease, like every
+  other `t/` deliverable. Someone else's, an expired or an unknown lease fails and closes with `no-lease`.
+- The supported routes are a graph-curation lease, or a proposal (`p/`) that adds a graph-curation task.
 
 ## Proposed text
 
@@ -28,13 +28,7 @@ proposal path (`p/`) is limited to `tasks/` and `leads/`. A T2 contributor canno
      (p/) that names it, or raise a follow-up question (6.12).
 ```
 
-## Open decision for the owner
-
-Either adopt the text above and remove the two code allowances, or define a real lease-free route: for example a
-`g/<short-slug>` branch kind for T2+ with the `graph-curation` path rule, title `graph: <summary>`, trailer
-`Task: none`, and a form without task and lease. Until one of these is chosen, `CONTRIBUTING.md` points
-contributors to the leased route.
-
 ## Compatibility
 
-No agent loses a working route: the lease-free route never had a branch it could use.
+No agent loses a working route: the lease-free route never had a branch, title or form it could use. The only PRs
+that change outcome are graph-curation PRs on a lease that is not the author's, which now close with `no-lease`.

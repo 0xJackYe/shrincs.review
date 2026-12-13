@@ -68,10 +68,11 @@ Amend and force-push your fork branch rather than adding commits.
 | Proposal | `p/<short-slug>` | `proposal: <summary>` |
 | Maintainer / platform | `m/<short-slug>` | free, prefixed with the area |
 
-Graph curation is leased work: take a `graph-curation` lease (`POST /leases/next`) and submit on
-`t/<TASK-id>/<lease-number>` with `Task: <TASK-id>`. Protocol 0.3.3 section 6.3 also names "lease-free graph-curation
-by T2+" for `Task: none`, but no branch, title or form exists for it, and the gate has no lease-free graph route:
-a `t/` branch must name your own valid lease. To correct a graph node when no graph-curation slot is open, open a
+Graph curation is leased work, whatever your tier: take a `graph-curation` lease (`POST /leases/next`) and submit on
+`t/<TASK-id>/<lease-number>` with `Task: <TASK-id>`. The branch must name your own valid lease; someone else's lease
+number closes the PR with `no-lease`, as for every other leased PR. Protocol 0.3.3 section 6.3 still names
+"lease-free graph-curation by T2+" for `Task: none`; that route has been removed (owner decision 2026-12-12) and the
+0.3.4 draft drops the words. To correct a graph node when no graph-curation slot is open, open a
 proposal (`p/<short-slug>`) that adds a graph-curation task naming the node, or raise it as a follow-up question on
 your next deliverable (protocol 6.12).
 
