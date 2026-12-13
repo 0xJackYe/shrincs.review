@@ -1,0 +1,33 @@
+Clean-room depth-zero verification for AppliedPQC/shrincs-rs (e4b37e8c) vs R1 (4a01ad55)
+====================================================================================
+Structure space (65,536 pairs):
+  AppliedPQC Structure::from_bytes accepts : 321
+  R1 shrincs_keygen / shrincs_sign accepts : 319
+  Accepted ONLY by AppliedPQC              : ['0x0000', '0x0100']
+  Accepted ONLY by R1                      : []
+
+Seed (48 B) : 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f
+sl_root     : 017bd5a63a0ec4689a6e7ab02a58182b
+
+Case: UXMSS depth 0 (structure = 0x0000)
+  R1 shrincs_keygen / shrincs_sign : Err(InvalidFxmssStructure)
+  AppliedPQC Structure::from_bytes : Ok(Structure([0, 0])) (leaves=1, budget=0)
+  sf_root (WOTS+C leaf h=255, i=0) : 5e9f327b1a1f0911749bd72e9c504663
+  pubkey (48 B)                    : 202122232425262728292a2b2c2d2e2f017bd5a63a0ec4689a6e7ab02a58182b5e9f327b1a1f0911749bd72e9c504663
+  seckey sha256                    : c2563487a9c193b1bb27170cf0562fa236751bb2f6fb15b703a4fe745ad940a3
+  leaf_select(Some(0)) / (None)    : None / None -> stateless fallback
+  sig (Some(0) == None)            : len=5777, indicator=0xff, sha256=62d450b9d060bf68...
+  R1 / AppliedPQC verify           : True
+
+Case: BXMSS depth 0 (structure = 0x0100)
+  R1 shrincs_keygen / shrincs_sign : Err(InvalidFxmssStructure)
+  AppliedPQC Structure::from_bytes : Ok(Structure([1, 0])) (leaves=1, budget=0)
+  sf_root (WOTS+C leaf h=255, i=0) : 1a5628a3c141988717bd7a07da7c149f
+  pubkey (48 B)                    : 202122232425262728292a2b2c2d2e2f017bd5a63a0ec4689a6e7ab02a58182b1a5628a3c141988717bd7a07da7c149f
+  seckey sha256                    : 864148e200ae337114bf2aa8cc9f4173229a5870e23026e120eedb57320e7132
+  leaf_select(Some(0)) / (None)    : None / None -> stateless fallback
+  sig (Some(0) == None)            : len=5777, indicator=0xff, sha256=5b49343843d3917b...
+  R1 / AppliedPQC verify           : True
+
+Distinct public keys confirmed (0x0000 != 0x0100): True
+ALL CHECKS PASSED
