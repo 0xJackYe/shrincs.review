@@ -1,0 +1,87 @@
+=========================================================================
+Family B PORS+FP Premature Break Verification (Clean-Room Python 3)
+=========================================================================
+
+=== PART A: EXACT ARBITRARY-PRECISION TREE DP ===
+  [OK] DP verified identically against exhaustive enumeration on (T=13,K=3) and (T=21,K=4).
+
+  --- SHRINCS-B / SHRINCS-L: T=9,245,141, B=24, s=856,533, K=6, M_max=91, HSL=24 ---
+  Total K-subsets C(T,K)                = 867,257,438,371,207,207,024,123,861,888,156,576,408
+  True accepted  (|A_true| <= M_max)    = 343,314,672,443,131,740,332,312,821,770,904  (p_true = 3.9586247088e-07, E[trials] = 2,526,129.84)
+  Buggy accepted (|A_bug|  <= M_max)    = 522,561,969,580,934,045,395,160,064,862,872  (p_bug  = 6.0254538786e-07, E[trials] = 1,659,626.01)
+  Grinding speedup bias (p_bug/p_true)  = 1.522108x
+  Early-break rate Pr[H < B | acc]      = 55.880582%  (292,010,671,114,999,970,624,126,738,508,440 / 522,561,969,580,934,045,395,160,064,862,872)
+  False-accept rate Pr[|A_true|>M|acc]  = 34.301635%  (179,247,297,137,802,305,062,847,243,091,968 / 522,561,969,580,934,045,395,160,064,862,872)
+  Spec-OOB rate Pr[|A_bug|=M & H<B|acc] = 24.341869%  (127,201,348,810,877,664,558,478,914,486,272 / 522,561,969,580,934,045,395,160,064,862,872)
+  Same-leaf distinct-H collision prob   = 70.295326%  (Pr[H1 != H2 | same leaf])
+  Birthday Q_50 for H1!=H2 on 2^24 leaves = 5,752.1 stateless signatures
+  Conditional break-height distribution Pr[H = h | |A_bug| <= M_max]:
+    H = 24:  44.11942%  (230,551,298,465,934,074,771,033,326,354,432)  [FULL ROOT]
+    H = 23:  26.45209%  (138,228,579,383,352,634,049,235,419,922,432)  [EARLY (drops 1 right sibling(s))]
+    H = 22:  14.61179%  (76,355,645,323,701,852,048,979,945,586,688)  [EARLY (drops 2 right sibling(s))]
+    H = 21:   9.61945%  (50,267,582,350,908,636,350,902,504,532,632)  [EARLY (drops 3 right sibling(s))]
+    H = 20:   4.15466%  (21,710,662,425,443,258,256,087,384,850,432)  [EARLY (drops 4 right sibling(s))]
+    H = 19:   0.96203%  (5,027,217,768,981,946,623,432,789,196,800)  [EARLY (drops 5 right sibling(s))]
+    H = 18:   0.07921%  (413,942,165,192,745,284,552,615,067,648)  [EARLY (drops 6 right sibling(s))]
+    H = 17:   0.00133%  (6,931,683,488,071,788,667,012,284,416)  [EARLY (drops 7 right sibling(s))]
+
+  --- SHRINCS-B32: T=109,571, B=17, s=44,035, K=11, M_max=111, HSL=32 ---
+  Total K-subsets C(T,K)                = 684,349,816,899,600,447,346,458,923,829,045,060,418,954,958,976
+  True accepted  (|A_true| <= M_max)    = 9,191,474,615,151,480,855,692,051,029,421,474,435,930,240  (p_true = 1.3430959413e-05, E[trials] = 74,454.84)
+  Buggy accepted (|A_bug|  <= M_max)    = 9,935,667,032,002,870,759,946,409,564,805,370,903,369,856  (p_bug  = 1.4518403873e-05, E[trials] = 68,878.09)
+  Grinding speedup bias (p_bug/p_true)  = 1.080966x
+  Early-break rate Pr[H < B | acc]      = 19.286779%  (1,916,270,102,969,107,338,209,533,561,687,846,642,974,720 / 9,935,667,032,002,870,759,946,409,564,805,370,903,369,856)
+  False-accept rate Pr[|A_true|>M|acc]  = 7.490110%  (744,192,416,851,389,904,254,358,535,383,896,467,439,616 / 9,935,667,032,002,870,759,946,409,564,805,370,903,369,856)
+  Spec-OOB rate Pr[|A_bug|=M & H<B|acc] = 7.303081%  (725,609,845,816,394,790,094,956,712,394,651,554,807,808 / 9,935,667,032,002,870,759,946,409,564,805,370,903,369,856)
+  Same-leaf distinct-H collision prob   = 31.451960%  (Pr[H1 != H2 | same leaf])
+  Birthday Q_50 for H1!=H2 on 2^32 leaves = 137,589.0 stateless signatures
+  Conditional break-height distribution Pr[H = h | |A_bug| <= M_max]:
+    H = 17:  80.71322%  (8,019,396,929,033,763,421,736,876,003,117,524,260,395,136)  [FULL ROOT]
+    H = 16:  18.42401%  (1,830,548,540,768,063,574,693,249,021,811,576,955,568,128)  [EARLY (drops 1 right sibling(s))]
+    H = 15:   0.85768%  (85,216,439,927,874,948,559,556,599,698,704,606,740,480)  [EARLY (drops 2 right sibling(s))]
+    H = 14:   0.00508%  (504,844,802,794,600,925,797,657,363,822,822,055,936)  [EARLY (drops 3 right sibling(s))]
+
+=== PART B: OFFICIAL COMMITTED PASS VECTOR (PIN-R1-famB-rs SHRINCS-L_pass.rsp count=0) ===
+  Sorted K=6 indices   = [1752653, 2628973, 2642370, 3447712, 4438537, 4438538]
+  Leftmost H=23 cutoff = 5,050,837  (all 6 indices < cutoff: True)
+  True Octopus |A_true|= 92  (> M_max = 91: VIOLATES forced-pruning bound!)
+  Buggy Octopus |A_bug|= 91  (breaks at H = 23, drops [(23, 1)])
+  Hypertree position   = tree_idx=[1064, 0], leaf_idx=[1739, 1064]
+  Internal node(23, 0) = ac7940650985c3f6c1cfe31e7a67dc12  (hashed directly into PORS_PK instead of node(24,0)!)
+  Recovered pors_pk    = ea652dd5b36ea5b7723d5cd028e23582
+  Buggy verifier       = valid=True  (expected_root=1c48deda2597a87efbd9a55a56b03854 == pk_root=1c48deda2597a87efbd9a55a56b03854)
+  Buggy final offset   = 1584 == PORS_SIGN_LEN (1584)
+  Literal 9-pors.tex (bounded pors_sig slice): CRASH/OOB -> OOB reading auth node at cur_lvl=23, offset=1584, buf_len=1584
+  Literal 9-pors.tex (flat buffer overrun):    final_offset=1600 (+16B past PORS_SIGN_LEN=1584)
+    Overrun 16 bytes read from XMSS layer-0 r[0..16] = 6069ebabdd9d630d6327d4b716ad2cc0
+    Computed bogus pors_pk = 75b9087bbc25e15924a0ec87c2e3e723, valid=False (layer 0 WOTS+C digest invalid)
+
+=== PART C1: FULL SHRINCS-B / SHRINCS-L WOTS+C REUSE & ZERO-SK FORGERY ===
+Scenario: FND-002081 FIXED (identical PORS ADRS for sign & verify), leaf (tree=0, kp=0)
+  pors_pk(H=24)      = 77391422b46dd64d5d70831782ff5a23  (ctr1=109, sum=2040)
+  pors_pk(H=23)      = d1319dbe7f6beefe6cec8bcfe3561567  (ctr2=463, sum=2040)
+  pors_pk(H=22)      = b8230e7036697d3ad51d7649e46194e4  (ctr3=470, sum=2040)
+  true WOTS+C pk     = a00ecef370d7ed3248358f8fe4875fc0
+  After 2 heights (H=24,23): sum(min2)=1453, exact per-hash forge prob = 1.1921e-10 (E[hashes] = 2^32.97)
+  After 3 heights (H=24,23,22): sum(min3)=932, exact per-hash forge prob = 2.5392e-06 (E[hashes] = 2^18.59)
+  SHRINCS-L (W=4,L=64,SWN=140) 2 heights: sum(min)=114, E[hashes] = 2^68.43
+  SHRINCS-L (W=4,L=64,SWN=140) 3 heights: sum(min)=94, E[hashes] = 2^50.75
+  [LIVE FORGERY on full SHRINCS-B WOTS+C (r=3 heights)]:
+    FORGED pors_pk*   = 600cdf0feda7128ef8f0ba515ebd7640  (ctr*=3771, attempts=569,020, 0.26s)
+    forged digits d*  = [86, 124, 24, 133, 222, 224, 77, 147, 79, 117, 168, 101, 214, 110, 159, 55]  (sum=2040, all d*[i] >= min3[i]: True)
+    recovered WOTS pk = a00ecef370d7ed3248358f8fe4875fc0  (MATCHES true WOTS+C pk: True)
+
+=== PART C2: END-TO-END CLEAN-ROOM STATELESS SHRINCS EUF-CMA FORGERY (FND-002081 FIXED) ===
+  Parameters: T=21, B=5, K=3, M_max=6, HSL=4, D=2, W=256, L=16, SWN=2040
+  Collided layer-0 leaf: leaf_addr=7 (t0=1, l0=3) after 31 honest signatures
+    Honest sig1: msg='honest-tx-22', H=5, indices=[14, 16, 19], pors_pk=35ed63b33f67288dcf3d40ae9006a72d
+    Honest sig2: msg='honest-tx-20', H=4, indices=[1, 3, 8], pors_pk=7204ee087d5c31ade2df6c4c598a6e1e
+    Honest sig3: msg='honest-tx-30', H=3, indices=[0, 1, 4], pors_pk=f2017af70ddb8011ab9028dcd99d0a68
+  Same PORS tree address in sign & verify (FND-002081 FIXED), yet 3 distinct pors_pk digests signed by SAME WOTS+C keypair!
+  Forged msg M*      = 'FORGED: unauthorized stateless spend without sk_seed or sk_prf'
+  R* search trials   = 124 (landed on t0=1, l0=3, |A_bug|=5, H*=4)
+  WOTS+C grind calls = 2,071,972 (0.95s), ctr*=3491, pors_pk*=49efad5887e062c3a03aff5c2034424c
+  VerifyStateless(M*, sig_forged, PK) == True  (expected_root=8e7022342d2ce1f17975eb49e1202f4e == pk_root=8e7022342d2ce1f17975eb49e1202f4e)
+  POST-FIX CHECK (`current_lvl == B - 1`): all index sets recover identical true_pors_pk (35ed63b33f67288dcf3d40ae9006a72d) -> ZERO WOTS+C reuse!
+
+ALL CHECKS PASSED.
