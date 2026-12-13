@@ -1,0 +1,18 @@
+XuJiandong/shrincs-rs at f597f7990635e626f0d550fd2ef45decfc6fb2c6, `cargo test --offline --release --features kat-tests`,
+container with no network. The optional WebAssembly dependencies (rayon, wasm-bindgen, wasm-bindgen-rayon) and the two
+wasm features that use them were removed from the copy's Cargo.toml (offline-manifest.diff), and Cargo.lock was
+regenerated offline, because those crates are not available offline. No source file was changed for the runs as pinned.
+Each change is one hunk of mutations.diff, applied alone to src/shrincs.rs.
+
+as pinned, every test including the known-answer suites (20 tests; the run takes about 10 minutes):
+  unmodified                                                   passed=20 failed=0
+  stateful: authentication length multiple-of-16 check removed passed=20 failed=0   (line 473)
+  stateless: exact length `!=` relaxed to `<`                  passed=20 failed=0   (line 517)
+
+with tests/trailing.rs added, that file alone (2 tests):
+  unmodified                                                   passed=2 failed=0
+  stateful check removed                                       failed: stateful_signature_with_trailing_bytes_is_rejected
+  stateless check relaxed                                      failed: stateless_signature_with_trailing_bytes_is_rejected
+
+For comparison, a change the known-answer suite does catch: not requiring the unused tail of the stateless
+authentication path to be zero (kat_fail_l fails).

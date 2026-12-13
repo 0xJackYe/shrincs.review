@@ -1,0 +1,21 @@
+# stateful: auth length multiple-of-N check removed
+--- a/src/shrincs.rs
++++ b/src/shrincs.rs
+@@ -471,5 +471,5 @@
+ 
+     let auth_len = sig.len() - P::N - P::WOTS_SIGN_LEN;
+-    if !auth_len.is_multiple_of(P::N) {
++    if false {
+         return false;
+     }
+
+# stateless: exact length -> at least
+--- a/src/shrincs.rs
++++ b/src/shrincs.rs
+@@ -515,5 +515,5 @@
+ /// Verify a stateless signature. `no_std`-safe. Returns `false` on any error.
+ pub fn verify_stateless<P: Params>(message: &[u8], sig: &[u8], pk: &PublicKey) -> bool {
+-    if sig.len() != P::SL_SIZE {
++    if sig.len() < P::SL_SIZE {
+         return false;
+     }
