@@ -243,6 +243,17 @@ variable "orchestrator_installation_id" {
   default = ""
 }
 
+variable "queue_app_id" {
+  description = "shrincs-review-queue App ID. Empty keeps the merge-queue broker on the bot App."
+  type        = string
+  default     = ""
+}
+
+variable "queue_installation_id" {
+  type    = string
+  default = ""
+}
+
 variable "orchestrator_providers" {
   description = "Model providers for the orchestrator (owner decision: Bedrock only today)."
   type        = list(string)

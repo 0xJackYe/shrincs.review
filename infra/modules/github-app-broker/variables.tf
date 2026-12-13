@@ -33,6 +33,7 @@ variable "app_keys" {
   default = {
     "bot-1"          = { app = "bot" }
     "orchestrator-1" = { app = "orchestrator" }
+    "queue-1"        = { app = "queue" }
   }
 }
 
@@ -42,6 +43,7 @@ variable "active_keys" {
   default = {
     bot          = "bot-1"
     orchestrator = "orchestrator-1"
+    queue        = "queue-1"
   }
 }
 
@@ -65,6 +67,18 @@ variable "orchestrator_app_id" {
 variable "orchestrator_installation_id" {
   type    = string
   default = ""
+}
+
+variable "queue_app_id" {
+  description = "shrincs-review-queue App ID (not secret). Empty keeps the merge-queue broker on the bot App."
+  type        = string
+  default     = ""
+}
+
+variable "queue_installation_id" {
+  description = "Installation ID of shrincs-review-queue on the org (not secret)."
+  type        = string
+  default     = ""
 }
 
 variable "callers" {

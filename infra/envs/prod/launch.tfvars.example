@@ -28,4 +28,7 @@ api_release_sha256  = "000000000000000000000000000000000000000000000000000000000
 github_login_client_id   = ""
 bot_app_id               = ""
 bot_installation_id      = ""
+# shrincs-review-queue App for the merge-queue broker; leave empty to keep it on the bot App.
+queue_app_id             = ""
+queue_installation_id    = ""
 vpc_origin_service_sg_id = ""

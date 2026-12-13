@@ -15,6 +15,9 @@ locals {
   account_id = data.aws_caller_identity.current.account_id
   lambda_arn = "arn:aws:lambda:${var.region}:${local.account_id}:function"
 
+  # "queue" once both IDs are set (after the key import, key-rotation runbook); "bot" until then.
+  queue_app = var.queue_app_id != "" && var.queue_installation_id != "" ? "queue" : "bot"
+
   hygiene_permissions = merge(
     { contents = "read", checks = "write", issues = "write", pull_requests = "write", discussions = "write" },
     var.verify_merge_group_ci ? { actions = "read", merge_queues = "read" } : {},
@@ -23,8 +26,11 @@ locals {
   # Fixed scope per broker; the broker never trusts a scope requested in the caller's event.
   # `enabled` uses only plan-time-known values; caller ARNs may be unknown until apply.
   broker_defs = {
-    hygiene    = { enabled = true, app = "bot", caller = aws_iam_role.fn["hygiene"].arn, mode = "installation-token", permissions = local.hygiene_permissions }
-    merge      = { enabled = true, app = "bot", caller = aws_iam_role.fn["merge-queue"].arn, mode = "installation-token", permissions = { contents = "write", pull_requests = "write" } }
+    hygiene = { enabled = true, app = "bot", caller = aws_iam_role.fn["hygiene"].arn, mode = "installation-token", permissions = local.hygiene_permissions }
+    # The merge-queue Lambda mints from its own App once one is configured, so its GitHub calls do not spend the
+    # hourly limit the gate needs (2026-12-13: one shared installation limit ran out and the queue froze). The gate
+    # stays on the bot App: Ruleset M accepts `shrincs-gate` only from it.
+    merge      = { enabled = true, app = local.queue_app, caller = aws_iam_role.fn["merge-queue"].arn, mode = "installation-token", permissions = { contents = "write", pull_requests = "write" } }
     reconciler = { enabled = true, app = "bot", caller = aws_iam_role.fn["reconciler"].arn, mode = "reconciler", permissions = {} }
     sweeper    = { enabled = true, app = "bot", caller = aws_iam_role.fn["sweeper"].arn, mode = "installation-token", permissions = { pull_requests = "write", issues = "write", discussions = "write", checks = "read", contents = "read" } }
     dispatcher = { enabled = var.enable_runner_fleet, app = "bot", caller = var.callers.dispatcher, mode = "installation-token", permissions = { contents = "read" } }
@@ -39,7 +45,7 @@ locals {
   brokers = { for k, v in local.broker_defs : k => v if v.enabled }
 
   # Key-policy principals allowed to sign with each App's key.
-  signers = { for app in ["bot", "orchestrator"] : app => [for k, r in aws_iam_role.broker : r.arn if local.brokers[k].app == app] }
+  signers = { for app in ["bot", "orchestrator", "queue"] : app => [for k, r in aws_iam_role.broker : r.arn if local.brokers[k].app == app] }
   # Everything an administrator needs, including GetParametersForImport/ImportKeyMaterial; no Sign/Verify.
   kms_admin_actions = [
     "kms:Create*", "kms:Describe*", "kms:Enable*", "kms:List*", "kms:Put*", "kms:Update*", "kms:Revoke*",
@@ -50,6 +56,7 @@ locals {
   app_ids = {
     bot          = { app_id = var.bot_app_id, installation_id = var.bot_installation_id }
     orchestrator = { app_id = var.orchestrator_app_id, installation_id = var.orchestrator_installation_id }
+    queue        = { app_id = var.queue_app_id, installation_id = var.queue_installation_id }
   }
 
   fn_names = toset(["webhook-ingest", "hygiene", "merge-queue", "reconciler", "sweeper"])

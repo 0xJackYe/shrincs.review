@@ -11,6 +11,11 @@ Use the admin box in an MFA-backed SSO session, with **no coding agent in the sh
 6. Check that a broker mints a token, for example by having the dispatcher fetch a tarball.
 7. Delete the old key on GitHub, then remove `bot-1` from `app_keys` and apply. This schedules the KMS key for deletion.
 
+**Asymmetric import, as run on 2026-12-13 for `queue-1`** (everything in `/dev/shm`):
+`openssl pkcs8 -topk8 -nocrypt -outform DER` on the PEM; `openssl rand 32` for an AES key; wrap the DER with `openssl enc -id-aes256-wrap-pad -iv A65959A6`; wrap the AES key with `openssl pkeyutl -encrypt -pubin` and OAEP SHA-256 (`rsa_oaep_md` and `rsa_mgf1_md`) under the public key from `get-parameters-for-import`; concatenate wrapped AES key then wrapped key material; `import-key-material`. Compare `aws kms get-public-key` with `openssl rsa -pubout` before shredding the files.
+
+**The queue App** (`shrincs-review-queue`): the `merge` broker signs with `queue-1` once `queue_app_id` and `queue_installation_id` are set. Import the key first, then set the IDs; with them empty the broker stays on the bot App.
+
 **Other secrets** are refreshed with `aws secretsmanager put-secret-value` from the admin box:
 - Webhook secret: set the new value on GitHub and in Secrets Manager at the same moment. Expect failed deliveries in between; the reconciler redelivers them.
 - `/internal/events` HMAC key: update Secrets Manager and the web host's copy together.
