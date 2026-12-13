@@ -1,0 +1,5 @@
+SHRINCS-B stateless mlen=33 siglen 2568: digest 32 bytes -> octopus |A| = 90: passes |A| <= 91
+SHRINCS-B stateless mlen=33 siglen 2568: digest 16 bytes -> octopus |A| = 121: fails |A| <= 91, verifier rejects
+SHRINCS-L stateless mlen=33 siglen 4104: digest 32 bytes -> octopus |A| = 91: passes |A| <= 91
+SHRINCS-L stateless mlen=33 siglen 4104: digest 16 bytes -> octopus |A| = 120: fails |A| <= 91, verifier rejects
+2000 random digests: min |A| 101, mean 118.6, at most 91: 0
