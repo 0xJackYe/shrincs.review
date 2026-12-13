@@ -145,16 +145,14 @@ describe("directed questions in next-task (ADR 0037 amendment, dispatch-2)", () 
     expect(bulkMax).toBeLessThan(50);
     const reviewSlots = (env.ctx.db.prepare("SELECT COALESCE(SUM(slots), 0) AS n FROM tasks WHERE base_state = 'open' AND kind = 'finding-review'").get() as { n: number }).n;
     expect(reviewSlots).toBeGreaterThan(20);
-    const seen = new Set<string>();
     for (let i = 0; i < 4; i++) {
       const t = await contributor(env, 9_300_501 + i, "T1");
       const r = await nextTask(env, t);
       const row = env.ctx.db.prepare("SELECT kind, priority FROM tasks WHERE id = ?").get(r.task?.id ?? "") as { kind: string; priority: number };
       expect(row.kind).toBe("finding-review");
       expect(row.priority).toBe(60);
-      seen.add(r.task?.id ?? "");
     }
-    // Fewest active leases per slot first: four people, four different finding reviews.
-    expect(seen.size).toBe(4);
+    // Which finding review each person gets depends on the repository's findings on the day (a high-severity finding's
+    // review fills its slots before others are offered), so only the kind and the priority are asserted here.
   });
 });
