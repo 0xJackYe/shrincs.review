@@ -66,3 +66,22 @@ merge_group)"), OQ-09; ADR 1005, 5034, 5052
 ## Update (ADR 0027, 2026-12-11)
 - The owner accepted ADR 0027: `ci-merge-group` is now a required check on Ruleset M (`require_ci_merge_group = true`).
   The informational status described above no longer applies to that job; `check` and `infra` stay informational.
+
+## Update 2026-12-13: build concurrency 15
+
+- `max_entries_to_build` goes from 50 to 15. Group size (1 to 50), the 15-minute wait and the 60-minute timeout
+  are unchanged. REQ-751's "up to 50 PRs" is the group size, which stays.
+- Why. Whenever something ahead of an entry changes (a PR fails and is removed, a PR is removed by hand, a merge
+  reaches `main` without the queue), GitHub discards the running merge groups behind it and builds them again.
+  With 50 building, one such event discards up to 50 CI runs and makes hygiene gate up to 50 new groups.
+  On 2026-12-12 from 21:11 to 23:49 UTC, 1,000 merge-group runs were started for about 430 PRs; PRs first
+  queued after 23:00 were built 4.2 times each.
+- What this does not fix. From about 23:45 hygiene posted `shrincs-gate` on 15 of 110 sampled groups that had
+  passed CI (23 of 23 and 16 of 16 in two samples earlier that evening), and head groups without a gate
+  stalled the queue. The cause of that is not known; `docs/runbooks/merge-queue.md` section 3.3. Fewer groups
+  per restart means fewer gates to post, which may or may not be enough.
+- Capacity. A group takes about two and a half minutes with its gate (`ci-merge-group`: median 114 s, slowest
+  142 s). 15 at once merge up to 360 PRs an hour. The busiest hour so far merged 206.
+- Cost. With more than 15 entries waiting, entry 16 onward starts building only when a slot frees, so a long
+  queue drains in steps of 15 instead of 50. If the queue grows while nothing is restarting it, raise the number.
+- Plan-visible: `module.github[0].github_repository_ruleset.main` updated in place (`max_entries_to_build`).
