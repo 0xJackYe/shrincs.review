@@ -1,0 +1,21 @@
+# balanced counter bound: ctr <= 2^depth
+--- a/src/sign.rs
++++ b/src/sign.rs
+@@ -96,5 +96,5 @@
+             None
+         }
+-    } else if u32::from(tree.depth()) >= FXMSS_INDEX_BITS || ctr < (1u64 << tree.depth()) {
++    } else if u32::from(tree.depth()) >= FXMSS_INDEX_BITS || ctr <= (1u64 << tree.depth()) {
+         Some((ctr, FXMSS_HEIGHT - tree.depth()))
+     } else {
+
+# keygen: balanced limit off by one (> to >=)
+--- a/src/keygen.rs
++++ b/src/keygen.rs
+@@ -82,5 +82,5 @@
+ 
+     pub(crate) fn check_balanced_limit(self, max_balanced_depth: u8) -> Result<(), Error> {
+-        if self.is_balanced() && self.depth() > max_balanced_depth {
++        if self.is_balanced() && self.depth() >= max_balanced_depth {
+             return Err(Error::BalancedDepthLimit);
+         }

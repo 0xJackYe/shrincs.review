@@ -1,0 +1,17 @@
+yuvadm/shrincs at fa5eb85a664562efc74a50a99b69e4cdf71819ca, `cargo test --offline --release`, container with no network.
+Each change is one hunk of mutations.diff, applied alone.
+
+as pinned (20 tests):
+  unmodified                                                    passed=20 failed=0
+  select_leaf: balanced bound `ctr < 2^depth` -> `<=` (sign.rs line 98)    passed=20 failed=0
+  check_balanced_limit: `depth > max` -> `>=` (keygen.rs line 84)          passed=20 failed=0
+
+with tests/balanced_boundary.rs added (22 tests):
+  unmodified                                                    passed=22 failed=0
+  select_leaf bound relaxed                                     failed: balanced_tree_falls_back_to_stateless_past_its_last_leaf
+  check_balanced_limit tightened                                failed: a_balanced_tree_at_exactly_the_depth_limit_is_allowed
+  (cargo stops at the first failing test binary: 18 passed, 1 failed in each)
+
+What the relaxed select_leaf does at counter 4 for a balanced tree of depth 2 (printed with a probe build):
+  returns a stateful signature of 564 bytes at leaf index 4, which the crate's own verify rejects
+  (the index is outside the tree), instead of falling back to a stateless signature.
