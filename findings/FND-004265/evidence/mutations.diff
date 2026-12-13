@@ -1,0 +1,21 @@
+# stateful: exact length -> at least
+--- a/shrincs/src/stateful.rs
++++ b/shrincs/src/stateful.rs
+@@ -169,5 +169,5 @@
+     let depth = (FXMSS_HEIGHT - height) as usize;
+     let index_size = depth.min(64).div_ceil(8);
+-    if sig.len() != 1 + 16 + index_size + WOTS_C_SIG_SIZE + 16 * depth {
++    if sig.len() < 1 + 16 + index_size + WOTS_C_SIG_SIZE + 16 * depth {
+         return Err(Error::Length);
+     }
+
+# stateless: exact length -> at least
+--- a/shrincs/src/stateless.rs
++++ b/shrincs/src/stateless.rs
+@@ -309,5 +309,5 @@
+         return Err(Error::Indicator);
+     }
+-    if sig.len() != 1 + 16 + fors_size + SPHX_LAYER_COUNT * layer_size {
++    if sig.len() < 1 + 16 + fors_size + SPHX_LAYER_COUNT * layer_size {
+         return Err(Error::Length);
+     }
