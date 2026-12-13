@@ -1,0 +1,18 @@
+Target: pGerhart/SHRINCS-MPC @ 431a01456b2376fb9bb0082ba7da2b19af1822e0 (unmodified ff4 and shrincs crates)
+Command: cargo test -p ff4 --test equivocation_poc -- --nocapture
+
+running 4 tests
+[Test 3a open_agreed] CONFIRMED: P0=Err(PeerAborted), P1=Ok, P2=Ok!
+[Test 4 Round-1 digest equivocation] CONFIRMED: P0=P1=P2=Err(HashMismatch)!
+test test_4_verify_round1_digest_equivocation_is_detected_by_all_honest ... ok
+[Test 2 hmac_open] CONFIRMED: P3 extracted exact R=dccb23adaaddce176857de5d5a3b230b matching plaintext HMAC-SHA256 while P0=HashMismatch, P1=PeerGone(0), P2=PeerGone(0)!
+test test_2_verify_round2_equivocation_extracts_prf_msg_r_in_hmac_open ... ok
+[Test 3b dkg_party + Node::keygen L87 prf_keys] CONFIRMED: dkg_party splits (P0=PeerAborted, P1=Ok, P2=Ok), then prf_keys fails (P1=PeerGone(0), P2=PeerGone(1))!
+test test_3_open_agreed_round2_equivocation_splits_honest_parties_and_dkg ... ok
+[Test 1 exact=false, cache=false] results: P0=Err(HashMismatch), P1=Err(PeerGone(0)), P2=Err(PeerGone(0)), P3=Err(PeerGone(0))
+[Test 1 exact=false, cache=false] CONFIRMED: P3 extracted VALID 548-byte stateful signature (r=47c55c1b92a685d9ec3cbd874b7c0b91, sig[..16]=fe47c55c1b92a685d9ec3cbd874b7c0b) while ALL 3 honest parties aborted (P0=HashMismatch, P1=PeerGone(0), P2=PeerGone(0))!
+[Test 1 exact=true, cache=false] results: P0=Err(HashMismatch), P1=Err(PeerGone(0)), P2=Err(PeerGone(0)), P3=Err(PeerGone(0))
+[Test 1 exact=true, cache=false] CONFIRMED: P3 extracted VALID 548-byte stateful signature (r=e96161151db42508b15aeae1d05d6004, sig[..16]=fee96161151db42508b15aeae1d05d6004) while ALL 3 honest parties aborted (P0=HashMismatch, P1=PeerGone(0), P2=PeerGone(0))!
+test test_1_verify_round2_equivocation_extracts_stateful_sig_cache_false ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.20s
