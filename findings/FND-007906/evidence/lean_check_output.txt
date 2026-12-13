@@ -1,0 +1,24 @@
+# Clean-room Lean 4 kernel verification of FND-007906
+# Pin: PIN-R1-sa-lean-1 (kevaundray/SHRINCS-Security-Analysis @ 70b8733c0252f4f1df34dd5baac0a09eeeb37034)
+# Toolchain: leanprover/lean4:v4.36.0
+# Lean binary: Lean (version 4.36.0, aarch64-unknown-linux-gnu, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)
+# Command: (cd lean && lake env lean /path/to/verify_stage2_zero_bound.lean)
+
+'VerifyStage2ZeroBound.anyStage2ZeroBound' depends on axioms: [propext, Quot.sound]
+'VerifyStage2ZeroBound.inlineFChainZeroBound' depends on axioms: [propext, Quot.sound]
+'VerifyStage2ZeroBound.baselineB2ZeroBound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'VerifyStage2ZeroBound.anyPostPrfAdvBudgetZero' depends on axioms: [propext, Quot.sound]
+'VerifyStage2ZeroBound.anySlhdsaAdvBudgetZero' depends on axioms: [propext, Classical.choice, Quot.sound]
+'VerifyStage2ZeroBound.anyFxmssForgerBudgetZero' depends on axioms: [propext, Classical.choice, Quot.sound]
+'VerifyStage2ZeroBound.anyShrincsForgerBudgetZero' depends on axioms: [propext, Classical.choice, Quot.sound]
+'VerifyStage2ZeroBound.trivial_theorem_4_2_stage2Bounds' depends on axioms: [propext, Classical.choice, Quot.sound]
+'VerifyStage2ZeroBound.trivial_theorem_4_1_stateful_stage2Bounds' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'VerifyStage2ZeroBound.trivial_postPrf_stage2Bounds' depends on axioms: [propext, Classical.choice, Quot.sound]
+'VerifyStage2ZeroBound.trivial_theorem_4_3_stage2Bounds' depends on axioms: [propext, Classical.choice, Quot.sound]
+'VerifyStage2ZeroBound.trivial_theorem_4_1_stateless_stage2Bounds' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+
+EXIT_CODE=0
