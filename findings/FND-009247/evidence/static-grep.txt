@@ -1,0 +1,194 @@
+FND-009247 — static evidence that the Rue 48-byte public-key refusal is unexercised
+Pinned tree: Rigidity/rue-shrincs @ fd732341731364bc2963dcf75276d983432d0a45 (PIN-R1-impl-rue)
+Read-only inspection; no repository code, test or build was run.
+
+1. Pin
+   $ git rev-parse HEAD
+fd732341731364bc2963dcf75276d983432d0a45
+
+2. The refusal
+   $ nl -ba puzzles/shrincs.rue | sed -n '200,222p'
+   200	/// Verifies a SHRINCS signature over a 32-byte message hash, with an empty context. Returns
+   201	/// `nil` if the signature is valid, and raises otherwise, including for wrong lengths and pairs.
+   202	export fn verify_shrincs(public_key: Bytes, message_hash: Bytes, signature: Bytes) {
+   203	    // Every check is folded into one final `assert`, since a rejection only has to raise at some
+   204	    // point. Anything computed from malformed inputs either raises or fails those checks.
+   205	    let seed = public_key[..16];
+   206	    // `seed || Z48`, from shifting 0x01 || seed left by 48 bytes, which is shorter than the constant.
+   207	    let block = ((((0x01 + seed) as Int) << 384) as Bytes)[1..];
+   208	    // The randomizer R and the seed, which start both message digests.
+   209	    let rs = signature[1..17] + seed;
+   210	    let sl_root = public_key[16..32];
+   211	    let sf_root = public_key[32..48];
+   212	    // 256 plus the height of the stateful leaf, or 511 for a stateless signature.
+   213	    let level = (0x01 + signature[..1]) as Int;
+   214	
+   215	    assert (public_key.length == 48)
+   216	        & (message_hash.length == 32)
+   217	        & if level == 511 {
+   218	            stateless(block, rs, sl_root, sf_root, message_hash, signature)
+   219	        } else {
+   220	            stateful(block, rs, sl_root, sf_root, message_hash, signature, level)
+   221	        };
+   222	}
+
+3. Documented invariant and test commands
+   $ nl -ba README.md | sed -n '23,26p;74,81p'
+    23	## The verifier
+    24	
+    25	The verifier takes three atoms: a 48-byte public key (`pk_seed || sl_root || sf_root`), a 32-byte message hash, and a signature in the draft's wire format. The message hash is passed to SHRINCS as the message, with an empty context. Both the stateful path (WOTS+C leaves in an FXMSS tree, 548 to 4,619 bytes) and the stateless fallback (SLH-DSA style, 5,777 bytes) are supported. Wrong lengths, out-of-range leaf indexes, set unused index bits and pairs in place of atoms are all rejected.
+    26	
+    74	## Testing
+    75	
+    76	```bash
+    77	rue test                                    # every reference vector through the Rue verifier
+    78	python3 tests/test_chialisp_compat.py       # chialisp-shrincs's tests (needs brun: pip install clvm_tools chia_rs)
+    79	cargo test --workspace --release            # signer, counter store, CLVM vs native, simulator spends
+    80	```
+    81	
+
+4. CI
+   $ nl -ba .github/workflows/ci.yml | sed -n '24,50p'
+    24	      - name: Check formatting
+    25	        run: rue fmt puzzles --check
+    26	      - name: Run Rue tests
+    27	        run: rue test
+    28	      - name: Check the generated tests are up to date
+    29	        run: python3 scripts/gen_rue_tests.py && git diff --exit-code puzzles/tests
+    30	      - name: Check the committed builds are up to date
+    31	        run: rue build --all --hash && git diff --exit-code build
+    32	      - uses: actions/setup-python@v5
+    33	        with:
+    34	          python-version: "3.12"
+    35	      - name: Run the chialisp-shrincs test suite against the Rue build
+    36	        run: |
+    37	          pip install clvm_tools chia_rs
+    38	          python3 tests/test_chialisp_compat.py
+    39	
+    40	  driver:
+    41	    runs-on: ubuntu-latest
+    42	    steps:
+    43	      - uses: actions/checkout@v4
+    44	      # The toolchain comes from rust-toolchain.toml, so new lints don't break the build.
+    45	      - run: rustup show active-toolchain || rustup toolchain install
+    46	      - uses: Swatinem/rust-cache@v2
+    47	      - run: cargo fmt --all --check
+    48	      - run: cargo clippy --workspace --all-targets -- -D warnings
+    49	      - run: cargo test --workspace --release
+
+5. Test inputs: every shipped key is 48 bytes or an all-zero wrong length
+   $ nl -ba tests/test_chialisp_compat.py | sed -n '77,98p;119,128p'
+    77	    def inputs(self, vector):
+    78	        return [bytes.fromhex(vector[k]) for k in ('public_key', 'message_hash', 'signature')]
+    79	
+    80	    def test_reference_vectors(self):
+    81	        for vector in self.vectors:
+    82	            with self.subTest(vector=vector['name']):
+    83	                self.verify(*self.inputs(vector), True)
+    84	        print('Signature bytes -> measured CLVM cost:', dict(sorted(self.costs.items())))
+    85	
+    86	    def test_modified_inputs(self):
+    87	        # Exercise both paths, every public key component, and each signature region.
+    88	        for vector in (self.vectors[0], self.vectors[7], self.vectors[-1]):
+    89	            pk, msg, sig = self.inputs(vector)
+    90	            cases = [(pk[:i] + bytes([pk[i] ^ 1]) + pk[i+1:], msg, sig) for i in (0, 16, 32)]
+    91	            cases += [(pk, bytes([msg[0] ^ 1]) + msg[1:], sig)]
+    92	            offsets = (0, 1, 17, 19, len(sig) // 2, len(sig) - 1)
+    93	            cases += [(pk, msg, sig[:i] + bytes([sig[i] ^ 1]) + sig[i+1:]) for i in offsets]
+    94	            cases += [(pk, msg, sig[:-1]), (pk, msg, sig + b'\x00')]
+    95	            for i, case in enumerate(cases):
+    96	                with self.subTest(vector=vector['name'], mutation=i):
+    97	                    self.verify(*case, False)
+    98	
+   119	    def test_malformed_inputs(self):
+   120	        pk, msg, sig = self.inputs(self.vectors[0])
+   121	        for size in (0, 1, 47, 49):
+   122	            self.verify(bytes(size), msg, sig, False)
+   123	        for size in (0, 1, 31, 33):
+   124	            self.verify(pk, bytes(size), sig, False)
+   125	        for size in (0, 1, 17, 547, 548, 4619, 5776, 5777, 5778, 65536):
+   126	            for indicator in (0, 254, 255):
+   127	                candidate = (bytes([indicator]) + bytes(size))[:size]
+   128	                self.verify(pk, msg, candidate, False)
+
+   $ nl -ba driver/tests/mutations.rs | sed -n '111,140p'
+   111	fn malformed_inputs_are_rejected() {
+   112	    let v = vector("0-255-0");
+   113	    let (pk, msg, sig) = (&v.public_key, &v.message, &v.signature);
+   114	    for size in [0, 1, 47, 49] {
+   115	        assert!(!verify_bytes(&vec![0; size], msg, b"", sig));
+   116	        assert!(matches!(
+   117	            PublicKey::from_bytes(&vec![0; size]),
+   118	            Err(Error::PublicKeyLength(n)) if n == size
+   119	        ));
+   120	    }
+   121	    for size in [0, 1, 31, 33] {
+   122	        assert!(!verify_bytes(pk, &vec![0; size], b"", sig));
+   123	    }
+   124	    for size in [0, 1, 17, 547, 548, 4619, 5776, 5777, 5778, 65536] {
+   125	        for indicator in [0u8, 254, 255] {
+   126	            let mut candidate = vec![0u8; size];
+   127	            if let Some(first) = candidate.first_mut() {
+   128	                *first = indicator;
+   129	            }
+   130	            assert!(
+   131	                !verify_bytes(pk, msg, b"", &candidate),
+   132	                "size {size} indicator {indicator}"
+   133	            );
+   134	        }
+   135	    }
+   136	}
+   137	
+   138	/// A stateful signature for a leaf at depth `d < 64` must leave the index's
+   139	/// high bits (at and above bit `d`) zero.
+   140	#[test]
+
+   $ nl -ba driver/src/keys.rs | sed -n '135,146p'
+   135	    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+   136	        let bytes: &[u8; PUBLIC_KEY_SIZE] = bytes
+   137	            .try_into()
+   138	            .map_err(|_| Error::PublicKeyLength(bytes.len()))?;
+   139	        Ok(Self::from_array(bytes))
+   140	    }
+   141	
+   142	    /// Splits a 48-byte array into its components.
+   143	    pub fn from_array(bytes: &[u8; PUBLIC_KEY_SIZE]) -> Self {
+   144	        let part = |i: usize| -> Node { bytes[i * 16..(i + 1) * 16].try_into().unwrap() };
+   145	        Self {
+   146	            pk_seed: part(0),
+
+
+6. The vector set is all 48-byte keys
+   $ python3 - (vectors/vectors.json)
+   vectors: 18 rejected: 2
+   all public keys: [48] bytes
+   0-255-0 signature: 548 bytes
+   0-255-None signature: 5777 bytes
+
+7. Counterexample and mutation
+   Vector 0-255-0:
+     public_key = 202122232425262728292a2b2c2d2e2f017bd5a63a0ec4689a6e7ab02a58182b
+                  38033ed2e491f21b70e06ea41c20e540   (48 bytes)
+     message_hash = 6d3d26a57bdd5023c0016a8bdd435020b62707bd8aeeff2f6c3d4154386ae1e2
+     signature = the vector's 548-byte stateful signature
+
+   Mutate the key: pk' = pk || 00   (49 bytes; only the length and the appended
+   zero differ; pk'[0..48] is the valid key).
+
+   Pinned: L215 public_key.length == 48 is false, the assert raises.
+   Mutant: delete the conjunct (or change == to >=); L205/L210/L211 slice the same
+           seed/sl_root/sf_root, stateful() runs unchanged, verify_shrincs returns nil.
+   Native: driver/src/keys.rs PublicKey::from_bytes still rejects 49 bytes, so the
+           mutant is a CLVM/native disagreement on the same key atom.
+
+   Why the suite is green: no shipped input is a valid key with an appended byte.
+   tests/test_chialisp_compat.py L119-122 and driver/tests/mutations.rs L111-139 use
+   all-zero keys for sizes 0/1/47/49; the all-zero roots cannot match vector[0]'s
+   signature, so those rows stay rejected without the conjunct.
+
+8. Duplicate screen
+   FND-006374  chialisp verify.clsp L116, public-key length conjunct (different pin).
+   FND-005935  shrincs-bip verify, public-key length (different pin).
+   Neither targets PIN-R1-impl-rue or the CLVM/native split.
+   GRV-002807/GRV-001550 record that the guard is enforced, not that a test can see
+   its removal. Open-PR screen: no record for this pin or this key atom.
