@@ -1,0 +1,13 @@
+--- a/crates/p521/src/lib.rs
++++ b/crates/p521/src/lib.rs
+@@ -262,9 +262,7 @@
+     };
+     let e = scalar_from_512(&tagged_hash("P521Schnorr/challenge", &[r, pubkey, message]));
+     let nonce_point = ProjectivePoint::generator() * s - ProjectivePoint::from(point) * e;
+-    if bool::from(nonce_point.is_identity()) {
+-        return false;
+-    }
++
+     let nonce_point = nonce_point.to_affine();
+     // `r` is compared as bytes, so an `r` that is not below the field size never matches.
+     !bool::from(nonce_point.y_is_odd()) && nonce_point.x()[..] == *r
