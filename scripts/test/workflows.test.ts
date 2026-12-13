@@ -170,7 +170,7 @@ describe("workflow files", () => {
       expect(steps[1]).toEqual(jobs["record-pr"]!.steps![1]);
       expect(steps.some(step => step["continue-on-error"])).toBe(false);
       for (const step of steps) {
-        if (["bun run lint", "bun run typecheck", "bun run test"].includes(step.run ?? "")) {
+        if (["bun run lint", "bun run typecheck", "bun run test", "bun run build"].includes(step.run ?? "")) {
           expect(step.if).toBe("steps.scope.outputs.records != 'true'");
         } else if (step.run?.startsWith("bunx vitest")) {
           expect(step.if).toBe("steps.scope.outputs.records == 'true'");
@@ -218,6 +218,8 @@ describe("workflow files", () => {
     const on = wf.on as Record<string, { branches?: string[] }>;
     expect(Object.keys(on).sort()).toEqual(["push", "schedule", "workflow_dispatch"]);
     expect(on.push!.branches).toEqual(["main"]);
+    // Record pushes do not rebuild the site; the schedule and every other push do.
+    expect((on.push as { "paths-ignore"?: string[] })["paths-ignore"]).toEqual(["graveyard/**", "reviews/**", "findings/**", "graph/**"]);
     expect(wf.on).toMatchObject({ schedule: [{ cron: "3,13,23,33,43,53 * * * *" }] });
     // Manual dispatch can target any branch, so both jobs refuse non-main refs.
     for (const id of ["build", "site-publish"]) {

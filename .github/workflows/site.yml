@@ -36,6 +36,14 @@ on:
   push:
     branches:
       - main
+    # A push that only adds or changes review records does not rebuild the site: on 2026-12-13 that was a build and a
+    # publish about once a minute, four minutes each. Records reach the site with the scheduled build below (set the
+    # repository variable SITE_SCHEDULE_ENABLED to true) or with the next push that touches anything else.
+    paths-ignore:
+      - "graveyard/**"
+      - "reviews/**"
+      - "findings/**"
+      - "graph/**"
   # Manual rebuild (e.g. after the SITE_ORIGIN variable changes at launch). Both jobs refuse any ref but main.
   workflow_dispatch:
   schedule:

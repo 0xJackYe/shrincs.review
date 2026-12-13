@@ -172,7 +172,11 @@ jobs:
       - name: implementer context index (merge group)
         run: *context-index
       - run: bun run validate ${IC_ARG:-}
+      # The site build reads every record and took 107 to 157 s of this job's 195 s on 2026-12-13. A group that only
+      # adds records cannot change how the site is built; site.yml builds the site again after the merge and does
+      # not publish a build that fails.
       - run: bun run build
+        if: steps.scope.outputs.records != 'true'
 
   queue-test:
     if: github.event_name == 'merge_group'
