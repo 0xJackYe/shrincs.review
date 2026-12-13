@@ -77,3 +77,11 @@ exceptions:
     granted_by: "Rob1Ham"
     granted_at: "2026-12-13"
     expires: "2027-03-13"
+  - id: 368681624
+    login: "computelocal"
+    tier: T1
+    reason: "Below the account age requirement (account created 2026-12-13); granted by the owner directly, recorded in the issue."
+    issue: 10205
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
