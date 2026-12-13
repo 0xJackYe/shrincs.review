@@ -280,3 +280,15 @@ variable "min_site_sha" {
     error_message = "min_site_sha must be empty or a 40-hex commit SHA."
   }
 }
+
+variable "enable_waf" {
+  description = "Attach an AWS WAFv2 WebACL (managed rules + /api and /auth rate limits) to the site CloudFront distribution."
+  type        = bool
+  default     = true
+}
+
+variable "site_noncurrent_retention_days" {
+  description = "Days to retain noncurrent object versions in the versioned site bucket before expiration."
+  type        = number
+  default     = 14
+}

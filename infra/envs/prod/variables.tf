@@ -345,3 +345,9 @@ variable "min_site_sha" {
   type        = string
   default     = ""
 }
+
+variable "enable_waf" {
+  description = "Attach the CloudFront WAFv2 WebACL (managed rules + /api and /auth rate limits) to the site distribution."
+  type        = bool
+  default     = true
+}

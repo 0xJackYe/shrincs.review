@@ -191,6 +191,22 @@ resource "aws_s3_bucket_versioning" "backups" {
   }
 }
 
+resource "aws_s3_bucket_lifecycle_configuration" "site" {
+  bucket     = aws_s3_bucket.site.id
+  depends_on = [aws_s3_bucket_versioning.site]
+  rule {
+    id     = "site-noncurrent-cleanup"
+    status = "Enabled"
+    filter {}
+    noncurrent_version_expiration {
+      noncurrent_days = var.site_noncurrent_retention_days
+    }
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+}
+
 resource "aws_s3_bucket_lifecycle_configuration" "backups" {
   bucket = aws_s3_bucket.backups.id
   rule {
@@ -204,6 +220,14 @@ resource "aws_s3_bucket_lifecycle_configuration" "backups" {
     }
     noncurrent_version_expiration {
       noncurrent_days = var.wal_retention_days
+    }
+  }
+  rule {
+    id     = "abort-incomplete-mpu"
+    status = "Enabled"
+    filter {}
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
     }
   }
 }
@@ -221,6 +245,14 @@ resource "aws_s3_bucket_lifecycle_configuration" "artifacts" {
     }
     noncurrent_version_expiration {
       noncurrent_days = 7
+    }
+  }
+  rule {
+    id     = "abort-incomplete-mpu"
+    status = "Enabled"
+    filter {}
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
     }
   }
 }
@@ -431,6 +463,160 @@ resource "aws_cloudfront_vpc_origin" "api" {
   tags = { "shrincs:role" = "web" }
 }
 
+resource "aws_wafv2_web_acl" "site" {
+  count       = var.enable_waf ? 1 : 0
+  name        = "${var.name_prefix}-site-waf"
+  description = "CloudFront WAF for ${local.canonical}: managed rules plus /api and /auth rate limits"
+  scope       = "CLOUDFRONT"
+
+  default_action {
+    allow {}
+  }
+
+  rule {
+    name     = "aws-ip-reputation"
+    priority = 10
+    override_action {
+      none {}
+    }
+    statement {
+      managed_rule_group_statement {
+        vendor_name = "AWS"
+        name        = "AWSManagedRulesAmazonIpReputationList"
+      }
+    }
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${var.name_prefix}-waf-ip-reputation"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  rule {
+    name     = "aws-known-bad-inputs"
+    priority = 20
+    override_action {
+      none {}
+    }
+    statement {
+      managed_rule_group_statement {
+        vendor_name = "AWS"
+        name        = "AWSManagedRulesKnownBadInputsRuleSet"
+      }
+    }
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${var.name_prefix}-waf-bad-inputs"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  rule {
+    name     = "aws-common-rules"
+    priority = 30
+    override_action {
+      none {}
+    }
+    statement {
+      managed_rule_group_statement {
+        vendor_name = "AWS"
+        name        = "AWSManagedRulesCommonRuleSet"
+        # API JSON bodies (e.g., bug reports, MCP calls) can exceed the 8 KiB default check.
+        rule_action_override {
+          name = "SizeRestrictions_BODY"
+          action_to_use {
+            count {}
+          }
+        }
+      }
+    }
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${var.name_prefix}-waf-common"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  rule {
+    name     = "rate-limit-auth"
+    priority = 40
+    action {
+      block {}
+    }
+    statement {
+      rate_based_statement {
+        limit              = 300
+        aggregate_key_type = "IP"
+        scope_down_statement {
+          byte_match_statement {
+            search_string         = "/auth/"
+            positional_constraint = "STARTS_WITH"
+            field_to_match {
+              uri_path {}
+            }
+            text_transformation {
+              priority = 0
+              type     = "LOWERCASE"
+            }
+          }
+        }
+      }
+    }
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${var.name_prefix}-waf-rate-auth"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  rule {
+    name     = "rate-limit-api"
+    priority = 50
+    action {
+      block {}
+    }
+    statement {
+      rate_based_statement {
+        limit              = 2000
+        aggregate_key_type = "IP"
+        scope_down_statement {
+          byte_match_statement {
+            search_string         = "/api/"
+            positional_constraint = "STARTS_WITH"
+            field_to_match {
+              uri_path {}
+            }
+            text_transformation {
+              priority = 0
+              type     = "LOWERCASE"
+            }
+          }
+        }
+      }
+    }
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${var.name_prefix}-waf-rate-api"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  visibility_config {
+    cloudwatch_metrics_enabled = true
+    metric_name                = "${var.name_prefix}-site-waf"
+    sampled_requests_enabled   = true
+  }
+
+  tags = { "shrincs:role" = "web" }
+
+  lifecycle {
+    precondition {
+      condition     = var.region == "us-east-1"
+      error_message = "CloudFront WAFv2 WebACLs must be created in us-east-1."
+    }
+  }
+}
+
 resource "aws_cloudfront_distribution" "site" {
   enabled             = true
   is_ipv6_enabled     = true
@@ -438,6 +624,7 @@ resource "aws_cloudfront_distribution" "site" {
   price_class         = var.price_class
   default_root_object = "index.html"
   comment             = "${var.name_prefix} site (${local.canonical})"
+  web_acl_id          = var.enable_waf ? aws_wafv2_web_acl.site[0].arn : null
 
   origin {
     origin_id                = "site"
@@ -1077,6 +1264,10 @@ resource "aws_lambda_function" "deployer" {
   memory_size                    = 10240
   timeout                        = 900
   reserved_concurrent_executions = 1
+
+  ephemeral_storage {
+    size = 2048
+  }
 
   environment {
     # REQUIRED_ENV of infra/lambdas/site-deployer/main.ts plus its optional settings (AWS_REGION is set by Lambda).
