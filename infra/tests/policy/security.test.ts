@@ -47,21 +47,53 @@ describe("IMDSv2 everywhere (03 §3.3)", () => {
   });
 });
 
-describe("S3 buckets block public access", () => {
+describe("S3 buckets block public access and enforce TLS", () => {
   const dirs = [...new Set(tf.map((f) => f.path.replace(/\/[^/]+$/, "")))];
   for (const d of dirs) {
     const code = tf.filter((f) => f.path.startsWith(d + "/") && !f.path.slice(d.length + 1).includes("/")).map((f) => f.code).join("\n");
     const pabs = resources(code, "aws_s3_bucket_public_access_block");
+    const policies = resources(code, "aws_s3_bucket_policy");
+    const lifecycles = resources(code, "aws_s3_bucket_lifecycle_configuration");
     for (const b of resources(code, "aws_s3_bucket")) {
-      it(`${d}: aws_s3_bucket.${b.name} has a full public access block`, () => {
+      it(`${d}: aws_s3_bucket.${b.name} has a full public access block, TlsOnly policy and MPU abort lifecycle`, () => {
         const pab = pabs.find((p) => new RegExp(`aws_s3_bucket\\.${b.name}\\.(id|bucket)\\b`).test(p.body));
         expect(pab, `no PAB for ${b.name}`).toBeDefined();
         for (const k of ["block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"]) {
           expect(pab?.body).toMatch(new RegExp(`${k}\\s*=\\s*true`));
         }
+        const pol = policies.find((p) => new RegExp(`aws_s3_bucket\\.${b.name}\\.(id|bucket)\\b`).test(p.body));
+        expect(pol, `no TlsOnly bucket policy for ${b.name}`).toBeDefined();
+        expect(pol?.body).toMatch(/"aws:SecureTransport"\s*=\s*"false"/);
+        const lc = lifecycles.find((l) => new RegExp(`aws_s3_bucket\\.${b.name}\\.(id|bucket)\\b`).test(l.body));
+        expect(lc, `no lifecycle configuration for ${b.name}`).toBeDefined();
+        expect(lc?.body).toMatch(/abort_incomplete_multipart_upload/);
       });
     }
   }
+});
+
+describe("edge WAFv2 and security EventBridge feeds", () => {
+  it("site CloudFront distribution wires a CLOUDFRONT WAFv2 WebACL with auth and api rate limits", () => {
+    const web = tf.find((t) => t.path === "modules/web-host/main.tf")?.code ?? "";
+    const waf = resources(web, "aws_wafv2_web_acl").find((r) => r.name === "site");
+    expect(waf).toBeDefined();
+    expect(waf?.body).toMatch(/scope\s*=\s*"CLOUDFRONT"/);
+    expect(waf?.body).toMatch(/AWSManagedRulesCommonRuleSet/);
+    expect(waf?.body).toMatch(/SizeRestrictions_BODY/);
+    expect(waf?.body).toMatch(/search_string\s*=\s*"\/auth\/"/);
+    expect(waf?.body).toMatch(/search_string\s*=\s*"\/api\/"/);
+    const dist = resources(web, "aws_cloudfront_distribution").find((r) => r.name === "site");
+    expect(dist?.body).toMatch(/web_acl_id\s*=\s*var\.enable_waf \? aws_wafv2_web_acl\.site\[0\]\.arn : null/);
+  });
+
+  it("observability routes GuardDuty, Access Analyzer, protocol-signing SSM reads and root/storage changes to alerts", () => {
+    const obs = tf.find((t) => t.path === "modules/observability/main.tf")?.code ?? "";
+    for (const r of ["guardduty_findings", "access_analyzer_findings", "protocol_signing_access", "root_and_storage_changes"]) {
+      expect(resources(obs, "aws_cloudwatch_event_rule").some((b) => b.name === r), r).toBe(true);
+      expect(resources(obs, "aws_cloudwatch_event_target").some((b) => b.name === r), r).toBe(true);
+    }
+    expect(obs).toMatch(/\/shrincs\/protocol-signing\//);
+  });
 });
 
 describe("providers pinned exactly", () => {

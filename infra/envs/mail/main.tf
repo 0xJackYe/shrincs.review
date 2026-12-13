@@ -82,6 +82,28 @@ resource "aws_s3_bucket_public_access_block" "mail" {
   restrict_public_buckets = true
 }
 
+resource "aws_s3_bucket_lifecycle_configuration" "mail" {
+  bucket = aws_s3_bucket.mail.id
+  rule {
+    id     = "inbound-mail-90d"
+    status = "Enabled"
+    filter {
+      prefix = var.mail_object_prefix
+    }
+    expiration {
+      days = 90
+    }
+  }
+  rule {
+    id     = "abort-incomplete-mpu"
+    status = "Enabled"
+    filter {}
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+}
+
 # SES must keep writing (aws:SourceAccount + aws:SourceArn, the documented confused-deputy guard). TLS only.
 resource "aws_s3_bucket_policy" "mail" {
   bucket = aws_s3_bucket.mail.id
@@ -170,6 +192,11 @@ data "aws_iam_policy_document" "forwarder" {
       variable = "ses:FromAddress"
       values   = [var.forward_from]
     }
+    condition {
+      test     = "ForAllValues:StringEquals"
+      variable = "ses:Recipients"
+      values   = [var.forward_to]
+    }
   }
   dynamic "statement" {
     for_each = var.mail_kms_key_arn == "" ? [] : [1]
@@ -193,15 +220,16 @@ resource "aws_iam_role_policy" "forwarder" {
 }
 
 resource "aws_lambda_function" "forwarder" {
-  function_name    = local.fn
-  role             = aws_iam_role.forwarder.arn
-  filename         = local.zip
-  source_code_hash = fileexists(local.zip) ? filebase64sha256(local.zip) : null
-  handler          = "index.handler"
-  runtime          = "nodejs22.x"
-  architectures    = ["arm64"]
-  memory_size      = 512 # SES inbound accepts up to 40 MB; the message is held in memory
-  timeout          = 60
+  function_name                  = local.fn
+  role                           = aws_iam_role.forwarder.arn
+  filename                       = local.zip
+  source_code_hash               = fileexists(local.zip) ? filebase64sha256(local.zip) : null
+  handler                        = "index.handler"
+  runtime                        = "nodejs22.x"
+  architectures                  = ["arm64"]
+  memory_size                    = 512 # SES inbound accepts up to 40 MB; the message is held in memory
+  timeout                        = 60
+  reserved_concurrent_executions = 5
 
   environment {
     # REQUIRED_ENV of infra/lambdas/mail-forwarder/main.ts plus optional settings (AWS_REGION is set by Lambda).
