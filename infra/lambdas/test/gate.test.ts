@@ -67,6 +67,43 @@ describe("shrincs-gate", () => {
     expect(evaluateGate(base({ lease: { status: "none" } }), policy).close).toBe("no-lease");
     expect(evaluateGate(base({ lease: { status: "active", owns_finding_id: false, task_kind: "area-review" } }), policy).close).toBe("no-lease");
   });
+  describe("graph curation is leased work for every tier (owner decision 2026-12-12)", () => {
+    const gcMsg = (task: string) => `TASK-000001 graph-curation: link two concepts\n\nbody\n\nAgent: claude-code/claude-opus-5-5\nTask: ${task}\nSigned-off-by: A <a@users.noreply.github.com>\n`;
+    const gc = (tier: "T1" | "T2" | "T3", lease: GateInput["lease"], task = "TASK-000001") => base({
+      pr: { ...base().pr, branch: "t/TASK-000001/7", title: "TASK-000001 graph-curation: link two concepts" },
+      commits: [{ sha: "c".repeat(40), message: gcMsg(task) }],
+      files: [{ path: "graph/concepts/CON-example.md", status: "modified", bytes: 800 }],
+      contents: { "graph/concepts/CON-example.md": "A plain node." },
+      author: { tier, open_prs: 1, maintainer: false },
+      lease,
+    });
+    it("passes on the author's own valid graph-curation lease", () => {
+      for (const tier of ["T1", "T2", "T3"] as const) {
+        const d = evaluateGate(gc(tier, { status: "active", lease: "LSE-000007", task_kind: "graph-curation" }), policy);
+        expect(d.issues).toEqual([]);
+        expect(d.conclusion).toBe("success");
+        expect(d.close).toBeNull();
+      }
+    });
+    it("closes with no-lease when a T2 or T3 author's branch names someone else's graph-curation lease", () => {
+      // What the handler reports when /internal/leases/verify finds the lease but not for this author (holder
+      // mismatch) or no longer valid: status none, with the lease's kind. This used to skip the lease check.
+      for (const tier of ["T2", "T3"] as const) {
+        const d = evaluateGate(gc(tier, { status: "none", lease: "LSE-000007", task_kind: "graph-curation" }), policy);
+        expect(d.conclusion).toBe("failure");
+        expect(d.reasons).toEqual(["no-lease"]);
+        expect(d.close).toBe("no-lease");
+      }
+    });
+    it("rejects `Task: none` on a graph-curation branch, whatever the tier", () => {
+      for (const tier of ["T1", "T2", "T3"] as const) {
+        const d = evaluateGate(gc(tier, { status: "active", lease: "LSE-000007", task_kind: "graph-curation" }, "none"), policy);
+        expect(d.conclusion).toBe("failure");
+        expect(d.reasons).toContain("trailers");
+        expect(d.issues).toContainEqual(expect.objectContaining({ rule: "pr.trailer-task" }));
+      }
+    });
+  });
   it("marks but never closes when the Task API is unreachable (REQ-564)", () => {
     const d = evaluateGate(base({ lease: { status: "unreachable", task_kind: "area-review" } }), policy);
     expect(d.close).toBeNull();

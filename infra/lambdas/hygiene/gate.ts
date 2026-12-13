@@ -152,7 +152,6 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
     {
       branch: input.pr.branch, title: input.pr.title, body: input.pr.body, commits: input.commits, files: input.files,
       form: input.form, taskKind: input.lease.task_kind, filesIncomplete: input.filesIncomplete,
-      leaseFreeGraphCuration: input.author.tier === "T2" || input.author.tier === "T3",
     },
     policy,
   );
@@ -180,8 +179,10 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
     notes.push(`limit-open-prs: the author has ${input.author.open_prs} open pull requests and the limit is ${limit}. This pull request stays open. It is checked again when one of the author's pull requests is merged or closed, and on any push or edit.`);
   } else if (input.event === "pull_request") remove.add(OPEN_PR_LIMIT_LABEL);
 
-  // Lease (REQ-564: an unreachable API marks the PR, never closes it).
-  const needsLease = isRecordPr && kind !== undefined && !LEASE_FREE_KINDS.has(kind) && !(kind === "deliverable" && input.lease.task_kind === "graph-curation" && (input.author.tier === "T2" || input.author.tier === "T3") && input.lease.status === "none");
+  // Lease (REQ-564: an unreachable API marks the PR, never closes it). Graph curation is leased work like every
+  // other `t/` deliverable: the branch must name the author's own valid lease, whatever the author's tier (owner
+  // decision 2026-12-12; the old T2+ exemption let a PR pass on someone else's graph-curation lease number).
+  const needsLease = isRecordPr && kind !== undefined && !LEASE_FREE_KINDS.has(kind);
   if (needsLease) {
     if (input.lease.status === "unreachable") {
       reasons.add("lease-unverified");

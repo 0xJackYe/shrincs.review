@@ -128,6 +128,28 @@ describe("hygiene handler", () => {
     expect(r.intake).toEqual([]);
     expect(calls.events).toEqual([]);
   });
+  it("closes a T3 author's graph-curation PR that names someone else's lease (no lease-free graph curation)", async () => {
+    const GC_MSG = "TASK-000001 graph-curation: link two concepts\n\nbody\n\nAgent: claude-code/claude-opus-5-5\nTask: TASK-000001\nSigned-off-by: A <a@users.noreply.github.com>\n";
+    const NODE = "graph/concepts/CON-example.md";
+    const gcPr = (verifyLease: TaskApiPort["verifyLease"]) => fake({
+      pr: { head_ref: "t/TASK-000001/7", title: "TASK-000001 graph-curation: link two concepts", body: FORM.replace("finding: FND-000010", "finding: none") },
+      gh: {
+        listCommits: async () => [{ sha: "c".repeat(40), message: GC_MSG }],
+        listFiles: async () => [{ path: NODE, status: "modified", bytes: 300 }],
+        readFile: async (_sha, path) => (path === NODE ? "A plain node.\n" : undefined),
+      },
+      api: { person: async () => ({ tier: "T3", open_prs: 1 }), verifyLease },
+    });
+    const gcEv = { ...ev(), pr: { ...ev().pr!, head_ref: "t/TASK-000001/7" } };
+    const own = gcPr(async () => ({ valid: true, reason: "ok", in_grace: false, kind: "graph-curation", reserved_ids: [] }));
+    await handleHygiene(gcEv, own.deps);
+    expect(own.calls.checks[0]).toMatchObject({ conclusion: "success" });
+    expect(own.calls.closed).toEqual([]);
+    const foreign = gcPr(async () => ({ valid: false, reason: "holder-mismatch", kind: "graph-curation" }));
+    await handleHygiene(gcEv, foreign.deps);
+    expect(foreign.calls.checks[0]).toMatchObject({ conclusion: "failure" });
+    expect(foreign.calls.closed).toEqual([[5, "no-lease"]]);
+  });
   it("marks lease-unverified and never closes when the Task API is unreachable (REQ-564)", async () => {
     const down = async () => { throw new Error("ECONNREFUSED"); };
     const { deps, calls } = fake({ api: { verifyLease: down, person: down, postEvent: down } });
