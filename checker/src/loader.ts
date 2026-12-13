@@ -51,15 +51,120 @@ export function readRecord<F>(root: string, abs: string): RecordFile<F> {
  */
 let sink: Issue[] | undefined;
 
-function tryRead<F>(root: string, abs: string): RecordFile<F>[] {
-  if (!sink) return [readRecord<F>(root, abs)];
+function tryReadWith<F>(root: string, abs: string, issues?: Issue[]): RecordFile<F>[] {
+  if (!issues) return [readRecord<F>(root, abs)];
   try {
     return [readRecord<F>(root, abs)];
   } catch (e) {
     const rel = repoPath(root, abs);
-    sink.push(err(rel, "schema.front-matter", (e as Error).message.replace(`${rel}: `, "")));
+    issues.push(err(rel, "schema.front-matter", (e as Error).message.replace(`${rel}: `, "")));
     return [];
   }
+}
+
+function tryRead<F>(root: string, abs: string): RecordFile<F>[] {
+  return tryReadWith<F>(root, abs, sink);
+}
+
+const yieldTick = (): Promise<void> => new Promise((r) => setImmediate(r));
+
+function walkFast(dir: string, pred: (p: string) => boolean, out: string[] = []): string[] {
+  if (!existsSync(dir)) return out;
+  const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const ent of entries) {
+    const p = join(dir, ent.name);
+    if (ent.isDirectory()) walkFast(p, pred, out);
+    else if (ent.isFile() && pred(p)) out.push(p);
+    else if (ent.isSymbolicLink()) {
+      if (statSync(p).isDirectory()) walkFast(p, pred, out);
+      else if (pred(p)) out.push(p);
+    }
+  }
+  return out;
+}
+
+async function recordsAsync<F>(root: string, dir: string, re: RegExp, issues: Issue[] | undefined, yieldEvery: number): Promise<RecordFile<F>[]> {
+  const files = walkFast(join(root, dir), nameMatches(re));
+  const out: RecordFile<F>[] = [];
+  for (let i = 0; i < files.length; i++) {
+    for (const rec of tryReadWith<F>(root, files[i] as string, issues)) out.push(rec);
+    if ((i + 1) % yieldEvery === 0) await yieldTick();
+  }
+  return out;
+}
+
+async function loadFindingsAsync(root: string, issues: Issue[] | undefined, yieldEvery: number): Promise<FindingBundle[]> {
+  const base = join(root, "findings");
+  if (!existsSync(base)) return [];
+  const out: FindingBundle[] = [];
+  const names = readdirSync(base).sort();
+  let count = 0;
+  for (const name of names) {
+    if (!/^FND-\d{6,}$/.test(name)) continue;
+    const dir = join(base, name);
+    const findingPath = join(dir, "finding.md");
+    if (!existsSync(findingPath)) continue;
+    const withdrawalPath = join(dir, "withdrawal.md");
+    const findingRec = tryReadWith<FindingFrontMatter>(root, findingPath, issues)[0];
+    if (!findingRec) continue;
+    out.push({
+      dir: repoPath(root, dir),
+      finding: findingRec,
+      reviews: await recordsAsync<ReviewFrontMatter>(root, relative(root, join(dir, "reviews")), /^REV-\d+\.md$/, issues, yieldEvery),
+      decisions: await recordsAsync<DecisionFrontMatter>(root, relative(root, join(dir, "decisions")), /^DEC-\d+\.md$/, issues, yieldEvery),
+      withdrawal: existsSync(withdrawalPath) ? tryReadWith<WithdrawalFrontMatter>(root, withdrawalPath, issues)[0] : undefined,
+      evidence: walkFast(join(dir, "evidence"), () => true).map((p) => repoPath(root, p)),
+    });
+    if (++count % yieldEvery === 0) await yieldTick();
+  }
+  return out;
+}
+
+function loadGovernanceWith(root: string, issues?: Issue[]): GovernanceRoster {
+  const prev = sink;
+  sink = issues;
+  try {
+    return loadGovernance(root);
+  } finally {
+    sink = prev;
+  }
+}
+
+/**
+ * Cooperative async variant of `loadRepo` that yields to the event loop every `yieldEvery` files so large repos
+ * do not stall HTTP request handling on a single-threaded server.
+ */
+export async function loadRepoAsync(root: string, issues?: Issue[], yieldEvery = 25): Promise<RepoContent> {
+  const currentPath = join(root, "baseline", "CURRENT");
+  const baselineCurrent = existsSync(currentPath) ? readFileSync(currentPath, "utf8").trim() : "R0";
+  const adapterFiles = walkFast(join(root, "crosstest/adapters"), isAdapterRecord);
+  const adapters: RecordFile<CommonFrontMatter>[] = [];
+  for (let i = 0; i < adapterFiles.length; i++) {
+    adapters.push(readRecord<CommonFrontMatter>(root, adapterFiles[i] as string));
+    if ((i + 1) % yieldEvery === 0) await yieldTick();
+  }
+  const nodes = [
+    ...(await recordsAsync<CommonFrontMatter>(root, "graph", /^(CON|SPC|COD|IMP|QST)-.+\.md$/, issues, yieldEvery)),
+    ...(await recordsAsync<CommonFrontMatter>(root, "explainer/modules", /^EXP-.+\.md$/, issues, yieldEvery)),
+    ...(await recordsAsync<CommonFrontMatter>(root, "proofs/registry", /^PRF-.+\.md$/, issues, yieldEvery)),
+    ...(await recordsAsync<CommonFrontMatter>(root, "crosstest/vectors", /^TVS-.+\.md$/, issues, yieldEvery)),
+    ...adapters,
+  ];
+  return {
+    root,
+    baselineCurrent,
+    pins: await recordsAsync<PinFrontMatter>(root, "baseline", /^PIN-R\d+-.+\.md$/, issues, yieldEvery),
+    tasks: await recordsAsync<TaskFrontMatter>(root, "tasks", /^TASK-\d+\.md$/, issues, yieldEvery),
+    findings: await loadFindingsAsync(root, issues, yieldEvery),
+    reviews: await recordsAsync<ReviewFrontMatter>(root, "reviews", /^REV-\d+\.md$/, issues, yieldEvery),
+    decisions: await recordsAsync<DecisionFrontMatter>(root, "decisions", /^DEC-\d+\.md$/, issues, yieldEvery),
+    leads: await recordsAsync<LeadFrontMatter>(root, "leads", /^LEAD-\d+\.md$/, issues, yieldEvery),
+    graveyard: await recordsAsync<GraveyardFrontMatter>(root, "graveyard", /^GRV-\d+\.md$/, issues, yieldEvery),
+    nodes,
+    coverage: await recordsAsync<Record<string, unknown>>(root, "findings/coverage", /^COV-.+\.md$/, issues, yieldEvery),
+    people: await recordsAsync<PersonFile>(root, "people", /^u\d+\.md$/, issues, yieldEvery),
+    governance: loadGovernanceWith(root, issues),
+  };
 }
 
 function records<F>(root: string, dir: string, re: RegExp): RecordFile<F>[] {

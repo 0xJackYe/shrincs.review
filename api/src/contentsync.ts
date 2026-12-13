@@ -3,10 +3,11 @@
 // repo at the pushed (or latest main) commit into a versioned directory outside the release, verifies it, imports
 // it, and only then swaps `current` atomically. Any failure keeps the last good content and is audited and logged
 // with the stable marker "ALERT content-sync-failed". Reads only: GitHub's commits, compare and tarball endpoints.
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { loadPolicy, loadRepo } from "@shrincs/checker";
+import { loadPolicy, loadRepoAsync, type RepoContent } from "@shrincs/checker";
 import { appendAudit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
 import { importRepo, type ImportResult } from "./tasks.ts";
@@ -149,6 +150,20 @@ export function bootContentRoot(releaseRoot: string, stateDir: string): { root: 
   return { root: releaseRoot, source: "release", sha: rel.sha ?? null, date: rel.date ?? null };
 }
 
+function runTarExtract(file: string, out: string): Promise<void> {
+  return new Promise((resolveP, rejectP) => {
+    const child = spawn("tar", ["-xzf", file, "-C", out, "--no-same-owner", "--no-same-permissions"], { stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => { if (stderr.length < 500) stderr += chunk; });
+    child.on("error", (err) => rejectP(new Error(`tar: ${err.message.slice(0, 200)}`)));
+    child.on("close", (code) => {
+      if (code === 0) resolveP();
+      else rejectP(new Error(`tar: ${(stderr.trim() || `exit ${code}`).slice(0, 200)}`));
+    });
+  });
+}
+
 export class ContentSync {
   private running: Promise<SyncOutcome> | null = null;
   private queued: string | undefined | null = null; // null: nothing queued; undefined: "latest"
@@ -257,9 +272,10 @@ export class ContentSync {
         this.log(JSON.stringify({ msg: "content-sync.older", sha: target.sha, current: this.currentSha }));
         return { status: "older", sha: target.sha, current: this.currentSha ?? "" };
       }
-      const { dir, repo } = await this.fetchVerified(target.sha);
-      const result = this.importAndSwap(dir, target, repo);
+      const { dir, policy, repo } = await this.fetchVerified(target.sha);
+      const result = this.importAndSwap(dir, target, policy, repo);
       this.log(JSON.stringify({ msg: "content-sync.imported", sha: target.sha, ...result }));
+      void this.prune();
       return { status: "imported", sha: target.sha, result };
     } catch (e) {
       const error = String(e instanceof Error ? e.message : e).slice(0, 500);
@@ -273,49 +289,48 @@ export class ContentSync {
     }
   }
 
-  /** Download, unpack, check the top directory names the commit, and load it with the repo's own loaders. */
-  private async fetchVerified(sha: string): Promise<{ dir: string; repo: ReturnType<typeof loadRepo> }> {
+  /** Download, unpack asynchronously, check the top directory names the commit, and load it once cooperatively. */
+  private async fetchVerified(sha: string): Promise<{ dir: string; policy: Ctx["policy"]; repo: RepoContent }> {
     const { stateDir } = this.opts;
     mkdirSync(stateDir, { recursive: true }); // an unwritable state dir fails this sync (alerted), never the API
     const final = join(stateDir, sha);
     if (existsSync(final)) {
-      loadPolicy(final);
-      return { dir: final, repo: loadRepo(final) };
+      const policy = loadPolicy(final);
+      return { dir: final, policy, repo: await loadRepoAsync(final) };
     }
     const tmp = join(stateDir, `.tmp-${sha}-${process.pid}`);
-    rmSync(tmp, { recursive: true, force: true });
+    await rm(tmp, { recursive: true, force: true });
     mkdirSync(tmp, { recursive: true });
     try {
       const tgz = await this.opts.fetcher.tarball(sha);
       const file = join(tmp, "content.tar.gz");
-      writeFileSync(file, tgz);
+      await writeFile(file, tgz);
       const out = join(tmp, "x");
       mkdirSync(out);
-      const r = spawnSync("tar", ["-xzf", file, "-C", out, "--no-same-owner", "--no-same-permissions"], { encoding: "utf8" });
-      if (r.status !== 0) throw new Error(`tar: ${(r.stderr || r.error?.message || "failed").slice(0, 200)}`);
+      await runTarExtract(file, out);
       const tops = readdirSync(out);
       if (tops.length !== 1 || !statSync(join(out, tops[0] as string)).isDirectory()) throw new Error(`tarball must have one top directory, got ${tops.length}`);
       const m = /-([0-9a-f]{7,40})$/.exec(tops[0] as string);
       if (!m || !sha.startsWith(m[1] as string)) throw new Error(`tarball top directory ${tops[0]} does not name commit ${sha}`);
       const root = join(out, tops[0] as string);
       if (!existsSync(join(root, "config", "project.json"))) throw new Error("content has no config/project.json");
-      loadPolicy(root);
-      const repo = loadRepo(root); // throws on malformed front matter, as CI does; read once and handed to the import
+      const policy = loadPolicy(root);
+      const repo = await loadRepoAsync(root); // throws on malformed front matter, as CI does; read once and handed to the import
       renameSync(root, final);
       repo.root = final; // the directory it was read from has just been renamed
-      return { dir: final, repo };
+      return { dir: final, policy, repo };
     } finally {
-      rmSync(tmp, { recursive: true, force: true });
+      await rm(tmp, { recursive: true, force: true }).catch(() => {});
     }
   }
 
   /** Import first; swap `current` and state.json only after the import succeeded. */
-  private importAndSwap(dir: string, target: CommitInfo, repo: ReturnType<typeof loadRepo>): ImportResult {
+  private importAndSwap(dir: string, target: CommitInfo, policy: Ctx["policy"], repo: RepoContent): ImportResult {
     const { ctx } = this;
     const prev = { root: ctx.repoRoot, policy: ctx.policy, repo: ctx.repo, governance: ctx.governance };
     let result: ImportResult;
     try {
-      ctx.policy = loadPolicy(dir);
+      ctx.policy = policy;
       ctx.repoRoot = dir;
       result = importRepo(ctx, "content-sync", "system:content-sync", repo);
     } catch (e) {
@@ -334,11 +349,10 @@ export class ContentSync {
     appendAudit(ctx.db, { at: iso(ctx.now()), actor: "system:content-sync", op: "content.sync", object: target.sha, prior_state: this.currentSha, new_state: "imported", request_id: "content-sync", data: { ...result, date: target.date } });
     this.currentSha = target.sha;
     this.currentDate = target.date || this.currentDate;
-    this.prune();
     return result;
   }
 
-  private prune(): void {
+  private async prune(): Promise<void> {
     const { stateDir } = this.opts;
     let keep = "";
     try {
@@ -349,7 +363,9 @@ export class ContentSync {
     const dirs = readdirSync(stateDir).filter((d) => SHA40.test(d) && d !== keep)
       .map((d) => ({ d, t: statSync(join(stateDir, d)).mtimeMs })).sort((a, b) => b.t - a.t);
     for (const { d } of dirs.slice(KEEP - 1)) {
-      if (resolve(stateDir, d) !== resolve(this.ctx.repoRoot)) rmSync(join(stateDir, d), { recursive: true, force: true });
+      if (resolve(stateDir, d) !== resolve(this.ctx.repoRoot)) {
+        await rm(join(stateDir, d), { recursive: true, force: true }).catch(() => {});
+      }
     }
   }
 }

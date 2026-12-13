@@ -203,20 +203,28 @@ function repairInPlaceTakeovers(ctx: Ctx, now: string, actor: string, requestId:
 }
 
 function seedCounters(ctx: Ctx, repo: RepoContent): void {
-  const ids: string[] = [
-    ...repo.tasks.map((t) => t.data.id),
-    ...repo.findings.flatMap((f) => [f.finding.data.id, ...f.reviews.map((r) => r.data.id), ...f.decisions.map((d) => d.data.id)]),
-    ...repo.reviews.map((r) => r.data.id),
-    ...repo.decisions.map((d) => d.data.id),
-    ...repo.leads.map((l) => l.data.id),
-    ...repo.graveyard.map((g) => g.data.id),
-    ...repo.nodes.map((n) => n.data.id),
-  ];
-  for (const id of ids) {
-    if (typeof id !== "string") continue;
+  const maxByBucket = new Map<string, { prefix: string; n: number }>();
+  const track = (id: unknown) => {
+    if (typeof id !== "string") return;
     const n = parseIdNumber(id);
-    if (n !== null) bumpCounter(ctx, id.split("-")[0] as string, n);
+    if (n === null) return;
+    const prefix = id.split("-")[0] as string;
+    const bucket = prefix === "TASK" && n > GENERATED_TASK_ID_FLOOR ? GENERATED_COUNTER : prefix;
+    const cur = maxByBucket.get(bucket);
+    if (!cur || n > cur.n) maxByBucket.set(bucket, { prefix, n });
+  };
+  for (const t of repo.tasks) track(t.data.id);
+  for (const f of repo.findings) {
+    track(f.finding.data.id);
+    for (const r of f.reviews) track(r.data.id);
+    for (const d of f.decisions) track(d.data.id);
   }
+  for (const r of repo.reviews) track(r.data.id);
+  for (const d of repo.decisions) track(d.data.id);
+  for (const l of repo.leads) track(l.data.id);
+  for (const g of repo.graveyard) track(g.data.id);
+  for (const n of repo.nodes) track(n.data.id);
+  for (const { prefix, n } of maxByBucket.values()) bumpCounter(ctx, prefix, n);
   repairTaskCounters(ctx);
 }
 
@@ -378,6 +386,7 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
   const pinIds = new Set(repo.pins.map((p) => p.data.id));
   tx(ctx.db, () => {
     seedCounters(ctx, repo);
+    const existingTasks = new Map(all<TaskRow>(ctx.db, "SELECT * FROM tasks").map((t) => [t.id, t]));
     const seen = new Set<string>();
     for (const f of repo.tasks) {
       const d = f.data;
@@ -389,7 +398,7 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
       // issued in between (2026-12-13: the import overwrote ten generated tasks, then failed on tasks_subject and
       // stopped). The repo file gets the ID. The generated task keeps everything else, its leases and notes included,
       // under a fresh ID in the generated range, so the repo task starts with no leases of its own.
-      let prev = taskRow(ctx, d.id);
+      let prev = existingTasks.get(d.id);
       if (prev?.synthetic === 1) {
         moveGeneratedTask(ctx, prev, now, actor, requestId);
         prev = undefined;
@@ -411,13 +420,32 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
         appendAudit(ctx.db, { at: now, actor, op: "task.import", object: d.id, prior_state: null, new_state: base, request_id: requestId, data: { kind: d.kind, slots: d.slots, path: f.path } });
         res.imported++;
       } else {
-        run(ctx.db,
-          `UPDATE tasks SET kind=?, title=?, scope=?, scope_by_maintainer=?, targets=?, baseline=?, pins=?, skill_track=?, min_tier=?, tools=?, slots=?,
-            priority=?, points_basis=?, deliverable=?, base_state=?, path=?, imported_at=? WHERE id = ?`,
-          ...fields, d.id);
-        if (prev.base_state !== base) {
-          appendAudit(ctx.db, { at: now, actor, op: "task.state", object: d.id, prior_state: prev.base_state, new_state: base, request_id: requestId, reason: "reimport" });
-          res.changed++;
+        const unchanged =
+          prev.kind === fields[0] &&
+          prev.title === fields[1] &&
+          prev.scope === fields[2] &&
+          prev.scope_by_maintainer === fields[3] &&
+          prev.targets === fields[4] &&
+          prev.baseline === fields[5] &&
+          prev.pins === fields[6] &&
+          prev.skill_track === fields[7] &&
+          prev.min_tier === fields[8] &&
+          prev.tools === fields[9] &&
+          prev.slots === fields[10] &&
+          prev.priority === fields[11] &&
+          prev.points_basis === fields[12] &&
+          prev.deliverable === fields[13] &&
+          prev.base_state === fields[14] &&
+          prev.path === fields[15];
+        if (!unchanged) {
+          run(ctx.db,
+            `UPDATE tasks SET kind=?, title=?, scope=?, scope_by_maintainer=?, targets=?, baseline=?, pins=?, skill_track=?, min_tier=?, tools=?, slots=?,
+              priority=?, points_basis=?, deliverable=?, base_state=?, path=?, imported_at=? WHERE id = ?`,
+            ...fields, d.id);
+          if (prev.base_state !== base) {
+            appendAudit(ctx.db, { at: now, actor, op: "task.state", object: d.id, prior_state: prev.base_state, new_state: base, request_id: requestId, reason: "reimport" });
+            res.changed++;
+          }
         }
       }
     }

@@ -238,4 +238,17 @@ describe("content sync (ADR 0031)", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(latestCalls).toBe(4); // no gap configured: runs at once, as before
   });
+
+  it("re-import skips no-op task UPDATE writes when task definitions are unchanged", async () => {
+    const { env, f, sync } = setup();
+    const before = taskRow(env.ctx, "TASK-000001")?.imported_at;
+    expect(before).toBeTruthy();
+    env.clock.advance(60_000);
+    f.head = { sha: SHA_B, date: "2026-12-11T03:00:00Z" };
+    f.tars.set(SHA_B, tarOf(contentTree("TASK-000912"), `shrincsnet-shrincs.review-${SHA_B.slice(0, 7)}`));
+    const out = await sync.sync();
+    expect(out.status).toBe("imported");
+    expect(taskRow(env.ctx, "TASK-000912")).toBeTruthy();
+    expect(taskRow(env.ctx, "TASK-000001")?.imported_at).toBe(before);
+  });
 });

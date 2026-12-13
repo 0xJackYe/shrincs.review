@@ -107,9 +107,11 @@ const sweepTimer = setInterval(() => {
   kickDispatch();
 }, 30_000);
 let contentTimer: ReturnType<typeof setInterval> | null = null;
+let contentSyncInst: ContentSync | null = null;
 if (contentSyncOn) {
   const bootInfo = { ...(boot.sha ? { sha: boot.sha } : {}), ...(boot.date ? { date: boot.date } : {}) };
   const sync = new ContentSync(ctx, { stateDir: contentStateDir, fetcher: new GitHubContentFetcher(config.contentRepo, readCredential), minGapMs: Math.max(0, Number(process.env.CONTENT_SYNC_MIN_GAP_SECONDS ?? 300)) * 1000 }, bootInfo);
+  contentSyncInst = sync;
   ctx.contentSync = sync;
   void sync.sync(); // first boot: move to the latest main now if it is newer than what we booted from
   const every = Math.max(30, Number(process.env.CONTENT_SYNC_INTERVAL_SECONDS ?? 150)) * 1000;
@@ -145,6 +147,7 @@ async function shutdown(signal: string): Promise<void> {
   console.log(`task api shutting down (${signal})`);
   clearInterval(sweepTimer);
   if (contentTimer) clearInterval(contentTimer);
+  contentSyncInst?.stop();
   if (exportTimer) clearInterval(exportTimer);
   if (resettleTimer) {
     clearTimeout(resettleTimer);
