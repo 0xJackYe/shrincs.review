@@ -1,7 +1,7 @@
 // The task board's view model (UX audit, KICKOFF19 section 5): one column per task state, at most COLUMN_CAP cards
 // in a column with a "Show all N" link to the state's facet page, and a one-line stub for a state with no tasks.
 // Pure functions over task rows (types only from data.ts), so the cap is unit-tested without loading the repo.
-import { TASK_STATES, type TaskState } from "@shrincs/checker";
+import { TASK_STATES, type SnapshotTaskLive, type TaskState } from "@shrincs/checker";
 import type { TaskRow } from "./data.ts";
 import { plural } from "./format.ts";
 
@@ -70,4 +70,18 @@ const NO_LIMIT = 0;
 export function slotText(t: Pick<TaskRow, "slots" | "active" | "fulfilled">): string {
   const done = t.fulfilled > 0 ? `, ${t.fulfilled} fulfilled` : "";
   return t.slots === NO_LIMIT ? `${t.active} leased${done}, no slot limit` : `${t.active} of ${plural(t.slots, "slot")} leased${done}`;
+}
+
+/**
+ * The board row of a task that has no task file in the repo and is known only from the API snapshot (a generated
+ * review round, for example). The snapshot carries such a task's title, kind and minimum tier (issue 6058). An older
+ * snapshot does not: the row then shows the ID as its title, and an empty `min_tier` means "not known", so the board
+ * never claims T1 for a task whose tier it was not told.
+ */
+export function liveTaskRow(t: SnapshotTaskLive): TaskRow {
+  return {
+    id: t.id, title: t.title ?? t.id, kind: t.kind ?? (t.id.startsWith("FND-") ? "finding-review" : "unknown"), track: t.skill_track ?? "general",
+    min_tier: t.min_tier ?? "", slots: t.slots, active: t.active, fulfilled: t.fulfilled, state: t.state, holders: t.holders ?? [],
+    targets: t.targets ?? (t.id.startsWith("FND-") ? [t.id] : []), priority: t.priority ?? 0, live: true,
+  };
 }

@@ -38,6 +38,18 @@ export interface SnapshotTaskLive {
   fulfilled: number;
   holders: { id: number; login: string; lease: string }[];
   flagged?: boolean; // REQ-555
+  // The fields below are present only on a task the API generated (no task file in the repo), so a reader that has
+  // no file can still label it (issue 6058). A task with a file never carries them: the list stays small. Additive;
+  // absent in older snapshots.
+  title?: string;
+  kind?: string;
+  min_tier?: Tier;
+  /** Left out when "general". */
+  skill_track?: string;
+  /** Left out when empty. */
+  targets?: string[];
+  /** Left out when 0. */
+  priority?: number;
 }
 
 export interface SnapshotAuditEntry {

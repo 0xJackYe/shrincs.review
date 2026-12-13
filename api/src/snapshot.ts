@@ -2,7 +2,7 @@
 import { allDesignations, replayAutoReview } from "./autoreview.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { deriveFollowUps, effectiveKeyring, followUpViews, minisignVerifyKeyring, protocolDate, renderMarkdown, type ApiSnapshot, type SnapshotFollowUp, type SnapshotIntake, type SnapshotLease, type SnapshotLedgerEntry } from "@shrincs/checker";
+import { deriveFollowUps, effectiveKeyring, followUpViews, minisignVerifyKeyring, protocolDate, renderMarkdown, type ApiSnapshot, type SnapshotFollowUp, type SnapshotIntake, type SnapshotLease, type SnapshotLedgerEntry, type Tier } from "@shrincs/checker";
 import { allAudit, auditTail, suppressed, verifyChain, type AuditEntry } from "./audit.ts";
 import type { Ctx } from "./context.ts";
 import { mode, pauses } from "./controls.ts";
@@ -157,8 +157,16 @@ export function buildSnapshot(ctx: Ctx, auditTailSize = 500, opts: { allTasks?: 
     schema: "shrincs-api-snapshot/1",
     generated_at: now,
     status: statusObject(ctx),
+    // One slim entry per task: the site reads the rest from the task file. A generated task has no file, so its
+    // entry also carries the labels the board shows (issue 6058), from the same bulk read; defaults are left out.
     tasks: allTasksPublic(ctx, { backlog: opts.allTasks === true }).map((p) => ({
       id: p.id, state: p.state as ApiSnapshot["tasks"][number]["state"], slots: p.slots, active: p.active, fulfilled: p.fulfilled, holders: p.holders, flagged: p.flagged,
+      ...(p.synthetic && {
+        title: p.title, kind: p.kind, min_tier: p.min_tier as Tier,
+        ...(p.skill_track !== "general" && { skill_track: p.skill_track }),
+        ...(p.targets.length > 0 && { targets: p.targets }),
+        ...(p.priority !== 0 && { priority: p.priority }),
+      }),
     })),
     leases: snapshotLeases(ctx, "state = 'active' OR ended_at >= '" + iso(new Date(ctx.now().getTime() - 7 * 86_400_000)) + "'"),
     audit: auditTail(ctx.db, auditTailSize),

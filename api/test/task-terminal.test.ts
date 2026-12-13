@@ -291,3 +291,31 @@ describe("(b) review tasks close when their subject is decided", () => {
     expect(taskRow(env.ctx, "TASK-999001")?.base_state).toBe("open");
   });
 });
+
+describe("the snapshot labels a task that has no task file (issue 6058)", () => {
+  it("carries title, kind and minimum tier for generated tasks only, and leaves default values out", () => {
+    const env = makeEnv();
+    run(env.ctx.db,
+      `INSERT INTO tasks (id, kind, title, scope, scope_by_maintainer, targets, skill_track, min_tier, slots, priority, points_basis, deliverable, base_state, synthetic, subject, subject_round, available_at, imported_at)
+       VALUES ('TASK-900966', 'finding-review', 'Review FND-005030 (round 1)', 's', 1, '["FND-005030"]', 'engineering', 'T2', 4, 50, 'by-outcome', 'd', 'open', 1, 'FND-005030', 1, ?, ?)`,
+      "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
+    const rows = new Map(all<TaskRow>(env.ctx.db, "SELECT * FROM tasks").map((t) => [t.id, t]));
+    const tasks = buildSnapshot(env.ctx).tasks;
+    expect(tasks.length).toBe(rows.size);
+    expect(tasks.some((t) => rows.get(t.id)?.synthetic === 0)).toBe(true);
+    for (const t of tasks) {
+      const row = rows.get(t.id) as TaskRow;
+      if (row.synthetic === 1) expect(t, t.id).toMatchObject({ title: taskPublic(env.ctx, row).title, kind: row.kind, min_tier: row.min_tier });
+      else expect(Object.keys(t).sort(), t.id).toEqual(["active", "flagged", "fulfilled", "holders", "id", "slots", "state"]);
+    }
+    expect(tasks.find((t) => t.id === "TASK-900966")).toEqual({
+      id: "TASK-900966", state: "open", slots: 4, active: 0, fulfilled: 0, holders: [], flagged: false,
+      title: "Review FND-005030 (round 1)", kind: "finding-review", min_tier: "T2", skill_track: "engineering", targets: ["FND-005030"], priority: 50,
+    });
+    // The standing unsolicited-finding task: general track, no targets, priority 0, so only the three labels are added.
+    expect(tasks.find((t) => t.id === "unsolicited-finding")).toEqual({
+      id: "unsolicited-finding", state: "open", slots: 0, active: 0, fulfilled: 0, holders: [], flagged: false,
+      title: "Unsolicited finding", kind: "unsolicited-finding", min_tier: "T1",
+    });
+  });
+});

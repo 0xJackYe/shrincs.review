@@ -2,7 +2,7 @@
 // (UX audit: the board was about 48,500px tall; KICKOFF19 section 5).
 import { describe, expect, it } from "vitest";
 import { TASK_STATES } from "@shrincs/checker";
-import { COLUMN_CAP, boardColumns, boardTotals, columnCap, facetHref, facetRows, slotText } from "../src/lib/board.ts";
+import { COLUMN_CAP, boardColumns, boardTotals, columnCap, facetHref, facetRows, liveTaskRow, slotText } from "../src/lib/board.ts";
 
 type Row = { id: string; state: (typeof TASK_STATES)[number]; kind: string; track: string; slots: number; active: number; fulfilled: number };
 const row = (n: number, over: Partial<Row> = {}): Row => ({
@@ -107,5 +107,23 @@ describe("totals and slot text", () => {
   it("says so when a task has no slot limit (0 in the task API)", () => {
     expect(slotText({ slots: 0, active: 3, fulfilled: 0 })).toBe("3 leased, no slot limit");
     expect(slotText({ slots: 0, active: 1, fulfilled: 2 })).toBe("1 leased, 2 fulfilled, no slot limit");
+  });
+});
+
+describe("liveTaskRow: a task with no task file, known only from the API snapshot (issue 6058)", () => {
+  const live = { state: "full" as const, slots: 4, active: 4, fulfilled: 0, holders: [] };
+  it("takes the title, kind and minimum tier of a generated T2 review from the snapshot", () => {
+    const r = liveTaskRow({ ...live, id: "TASK-900966", title: "Review FND-005030 (round 1)", kind: "finding-review", min_tier: "T2", targets: ["FND-005030"] });
+    expect(r).toMatchObject({
+      id: "TASK-900966", title: "Review FND-005030 (round 1)", kind: "finding-review", track: "general", min_tier: "T2",
+      targets: ["FND-005030"], priority: 0, state: "full", slots: 4, active: 4, live: true,
+    });
+    expect(facetRows([r], "kind", "finding-review")).toHaveLength(1);
+    expect(liveTaskRow({ ...live, id: "TASK-900967", title: "t", kind: "object-review", min_tier: "T1", skill_track: "engineering", priority: 50 }))
+      .toMatchObject({ track: "engineering", priority: 50, targets: [], min_tier: "T1" });
+  });
+  it("does not claim a minimum tier when an older snapshot has none", () => {
+    const r = liveTaskRow({ ...live, id: "TASK-900966" });
+    expect(r).toMatchObject({ title: "TASK-900966", kind: "unknown", track: "general", min_tier: "", targets: [], priority: 0 });
   });
 });
