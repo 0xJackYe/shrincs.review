@@ -10,7 +10,7 @@ import { StaticTokenSource } from "../lib/broker-client.ts";
 import { FakeInvoker, MemoryObjectStore, StaticSecrets, fakeFetch, jsonResponse, type FakeRequest } from "../lib/fakes.ts";
 import { extractTarGz, safeRelative, TarLimitError } from "../lib/tar.ts";
 import { configFromEnv, makeHygieneHandler, REQUIRED_ENV } from "../hygiene/main.ts";
-import { TrustedConfigLoader } from "../hygiene/adapters.ts";
+import { POST_NETWORK_RETRIES, TrustedConfigLoader } from "../hygiene/adapters.ts";
 import { normalize, type NormalizedEvent } from "../webhook-ingest/core.ts";
 import type { HygieneResult } from "../hygiene/handler.ts";
 
@@ -844,6 +844,22 @@ describe("hygiene main", () => {
       expect(s.gh.checks).toEqual([expect.objectContaining({ head_sha: group, external_id: "merge-group", conclusion: "failure" })]);
       expect((s.gh.checks[0] as { output: { summary: string } }).output.summary).toContain("pr 5: schema");
       expect(f.requests.filter((q) => q.url.pathname.includes("/tarball/")).map((q) => q.url.pathname.split("/").pop()).sort()).toEqual([group, HEAD]);
+    });
+    it.each([[1, 1], [POST_NETWORK_RETRIES + 1, 0]])("after %i dropped connections on the group's check-run post, posts %i run", async (drops, posted) => {
+      const group = "a".repeat(40);
+      const s = setup(true, { extra: [own], mergeExtra: onMain, mergeable: [{ mergeable: null, merge_commit_sha: null }] });
+      const rules = (r: FakeRequest) => (r.url.pathname.endsWith("/rules/branches/main") ? jsonResponse([{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "ci-merge-group", integration_id: 15368 }] } }]) : undefined);
+      let left = drops;
+      const flaky = (r: FakeRequest) => {
+        if (left > 0 && r.method === "POST" && r.url.pathname.endsWith("/check-runs")) { left--; throw new TypeError("fetch failed"); }
+        return undefined;
+      };
+      const f = fakeFetch(rules, flaky, s.gh.route, s.api.route);
+      const h = makeHygieneHandler(configFromEnv(env), { secrets: new StaticSecrets({ "arn:hmac": HMAC }), invoker: new FakeInvoker(), tokens: new StaticTokenSource("ghs_hygiene"), fetch: f, sleep: async () => {}, scratchDir: s.scratchDir, logger: quiet });
+      const run = h({ kind: "merge_group.checks_requested", delivery: "d-mg", repo: REPO, sender: { id: null, login: null }, merge_group: { head_sha: group, head_ref: `refs/heads/gh-readonly-queue/main/pr-5-${MAIN}` } } as NormalizedEvent);
+      if (posted) await run; else await expect(run).rejects.toThrow("fetch failed");
+      expect(s.gh.checks).toHaveLength(posted);
+      expect(f.requests.filter((q) => q.method === "POST" && q.url.pathname.endsWith("/check-runs"))).toHaveLength(Math.min(drops + 1, POST_NETWORK_RETRIES + 1));
     });
   });
 

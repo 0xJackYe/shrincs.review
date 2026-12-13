@@ -211,6 +211,9 @@ export function keepTreeIssues(issues: Issue[], paths: string[]): Issue[] {
 
 // ---------------------------------------------------------------- GithubPort
 
+/** Extra attempts for a check-run post that failed without an HTTP response. */
+export const POST_NETWORK_RETRIES = 3;
+
 export function makeGithubPort(gh: GitHubClient, trees: HeadTrees, trusted: TrustedConfig, event: NormalizedEvent): GithubPort {
   const pulls = new Map<number, Promise<GhPull>>();
   const pull = (n: number) => {
@@ -279,7 +282,19 @@ export function makeGithubPort(gh: GitHubClient, trees: HeadTrees, trusted: Trus
       return maintainers.has(userId);
     },
     async postCheckRun(run) {
-      await gh.createCheckRun({ ...run, status: "completed", completed_at: new Date().toISOString() }, { noRetry: true });
+      const body = { ...run, status: "completed" as const, completed_at: new Date().toISOString() };
+      // A connection-level failure ("fetch failed": no HTTP response) is retried. Without this, one dropped connection
+      // lost a merge group's result and the queue waited out check_response_timeout (2026-12-13). A duplicate completed
+      // run is harmless: GitHub reads the newest run of a name. HTTP errors (rate limits, 4xx, 5xx) are not retried here.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await gh.createCheckRun(body, { noRetry: true });
+          return;
+        } catch (e) {
+          if (!(e instanceof TypeError) || attempt >= POST_NETWORK_RETRIES) throw e;
+          await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
+        }
+      }
     },
     async setLabels(n, change) {
       const p = await pull(n);
