@@ -1,0 +1,2 @@
+shrincs_main_stateful.wit ACCEPT {'key_idx': 1, 'path_len': 1, 'wots_sum': 140}
+shrincs_main_stateless.wit ACCEPT {'fors_idx': [3404207, 3746644, 3499494, 206636, 3170447, 0], 'bits_110_131': 0, 'bits_138_159_of_20B': 2324465, 'ht': [{'layer': 0, 'tree': 2531, 'leaf': 1919, 'wots_sum': 140}, {'layer': 1, 'tree': 0, 'leaf': 2531, 'wots_sum': 140}]}

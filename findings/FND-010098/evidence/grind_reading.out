@@ -1,0 +1,8 @@
+reading A zero bits: 110 .. 131
+reading B zero bits: 138 .. 159
+overlap A/B: 0 bits -> a B-ground digest passes A w.p. 2^-22
+B bits inside hypertree field: 18 of 24 ; B bits beyond k*a+hsl: 4
+reading B: distinct (tree0,leaf0) FORS instances seen in 200000 samples: 64; distinct leaf0: [0]
+reading B samples also passing reading A: 0
+reading A (2^24 instances): per-query success ~ 2^-135.0
+reading B (2^6 instances): per-query success ~ 2^-62.0
