@@ -12,6 +12,7 @@
     "shrincs-check": "./src/cli.ts"
   },
   "dependencies": {
+    "effect": "4.2.1",
     "yaml": "2.9.1",
     "unified": "11.0.5",
     "remark-parse": "11.0.0",

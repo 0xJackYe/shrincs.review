@@ -21,6 +21,25 @@ function write(root: string, path: string, data: unknown, body = "Body.\n") {
 }
 
 describe("validate (REQ-565)", () => {
+  it("derive preserves graph-first errors when adapters are also malformed", () => {
+    const root = tempRepo();
+    for (const path of ["graph/spec/SPC-bad.md", "crosstest/adapters/ADP-a/ADP-a.md"]) {
+      mkdirSync(join(root, path, ".."), { recursive: true });
+      writeFileSync(join(root, path), "bad");
+    }
+    const result = spawnSync("bun", [join(ROOT, "checker/src/cli.ts"), "derive", root], { encoding: "utf8" });
+    expect(result).toMatchObject({ status: 1, stdout: "", stderr: "graph/spec/SPC-bad.md: missing front matter\n" });
+  });
+  it("keeps command errors out of JSON output and distinguishes usage from bad input", () => {
+    const root = tempRepo();
+    const run = (...args: string[]) => spawnSync("bun", [join(ROOT, "checker/src/cli.ts"), ...args, "--json"], { encoding: "utf8" });
+    expect(run("unknown")).toMatchObject({ status: 2, stdout: "", stderr: "unknown command: unknown (expected validate, derive or lint-pr-body)\n" });
+    const context = join(root, "context.json");
+    writeFileSync(context, "{");
+    expect(run("validate", root, `--implementer-context=${context}`)).toMatchObject({ status: 1, stdout: "", stderr: expect.stringMatching(/JSON/i) });
+    writeFileSync(context, "{}");
+    expect(run("validate", root, `--implementer-context=${context}`)).toMatchObject({ status: 0, stderr: "" });
+  });
   it("passes on an empty repo", () => {
     expect(validateRepo(tempRepo()).issues.filter((i) => i.level === "error")).toEqual([]);
   });
