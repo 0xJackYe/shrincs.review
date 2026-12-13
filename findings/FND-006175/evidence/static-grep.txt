@@ -1,0 +1,114 @@
+FND-006175 — static evidence for the stateful size-floor coverage gap
+Pinned tree: jonasnick/shrincs-bench @ 13dd66d11acad092b0bf2dae64c511eb5570bd67
+Read-only inspection; no repository code was built or executed.
+
+1. Documented test command
+   README.md:42
+     ./shrincs_verify test verifier/vectors/official.csv verifier/vectors/bench.csv
+   README.md:20 says `shrincs_verify test FILE...` checks that every signature
+   verifies in every variant and that tampered versions are rejected.
+   verifier/run_bench.sh:68-69 runs the same subcommand per parameter set:
+     CXX=$cxx "$here/build.sh" "$src" "$bin" $flags ... -DALLOW_ANY_SIZES
+     if ! taskset -c "$cpu" "$bin" test "$csv" > "$out/test.log"; then
+
+2. Corpus shape for the documented run
+   $ python3 - <<'EOF'   (reads only the pinned CSVs)
+   ... counts rows, signature byte length and indicator (sig[0]) ...
+   EOF
+     official.csv rows 4
+       sig sizes [548, 580, 612, 5777]
+       indicators [250, 252, 254, 255]
+       stateful rows 3, min size 548
+     bench.csv rows 80
+       sig sizes [548, 5777]
+       indicators [254, 255]
+       stateful rows 64, min size 548
+   => 67 stateful rows, minimum 548 bytes.
+
+3. Constants with the file's own defaults
+   verifier/shrincs_verify.cpp:53-54
+     #ifndef SF_WOTS_BITS
+     #define SF_WOTS_BITS 4
+   verifier/shrincs_verify.cpp:68-69
+     constexpr int C_BITS = SF_WOTS_BITS, C_W = 1 << C_BITS;
+     constexpr int C_LEN = ceildiv(128, C_BITS);
+   => C_LEN = 32.
+   verifier/shrincs_verify.cpp:81-82
+     constexpr int SF_SIG_MIN = 1 + 16 + 1 + 2 + C_LEN * 16 + 16;
+     constexpr int SF_SIG_MAX = 1 + 16 + 8 + 2 + C_LEN * 16 + 16 * FXMSS_HEIGHT;
+   => SF_SIG_MIN = 548, SF_SIG_MAX = 4619.
+   The smallest stateful vector (depth 1) is 17 + 1 + 2 + 16*32 + 16*1 = 548.
+
+4. The floor and what follows it
+   verifier/shrincs_verify.cpp:471-478
+     // Stateful path.
+     if (sig.size() < size_t(SF_SIG_MIN) || sig.size() > size_t(SF_SIG_MAX)) return false;
+     const int leaf_height = indicator, depth = FXMSS_HEIGHT - leaf_height;
+     const int index_bytes = ceildiv(std::min(depth, 64), 8);
+     const uint64_t leaf_index = GetBE(sig.data() + 17, index_bytes);
+     if (depth < 64 && leaf_index >> depth) return false;
+     const uint8_t* fx = sig.data() + 17 + index_bytes;
+     if (sig.size() - 17 - index_bytes != size_t(2 + 16 * C_LEN + 16 * depth)) return false;
+   verifier/shrincs_verify.cpp:104-109
+     uint64_t GetBE(const uint8_t* p, int n)
+     {
+         uint64_t x = 0;
+         for (int i = 0; i < n; ++i) x = x << 8 | p[i];
+         return x;
+     }
+   GetBE has no length argument; the read at L475 precedes the exact-size check at L478.
+
+5. Entry checks that a short row passes
+   verifier/shrincs_verify.cpp:426
+     if (pk.size() != 48 || sig.empty() || ctx.size() > 255) return false;
+   verifier/shrincs_verify.cpp:556-567
+     if (cols.size() != 4 || !Unhex(cols[0], v.pk) || !Unhex(cols[1], v.msg) ||
+         !Unhex(cols[2], v.ctx) || !Unhex(cols[3], v.sig) || v.pk.size() != 48 ||
+         v.sig.empty()) { ... std::exit(2); }
+   A 1-byte signature and a 48-byte pk satisfy both.
+
+6. What the tamper set does to length
+   verifier/shrincs_verify.cpp:604-619
+     ... byte flips every 97 bytes, last byte, msg, pk_seed, sl_root, sf_root, ctx ...
+     t = v; t.sig.pop_back(); bad.emplace_back("truncated", t);
+     t = v; t.sig.push_back(0); bad.emplace_back("extended", t);
+   The only shrinking input is one byte shorter than a corpus row, so the shortest
+   stateful input ever passed to Verify is 547 bytes.
+
+7. Why the suite stays green if L472 is deleted
+   * 547-byte depth-1 row: depth = 1, index_bytes = 1, GetBE reads bytes 17..17
+     (in bounds), then L478 computes 547 - 17 - 1 = 529 against
+     2 + 16*32 + 16*1 = 530, so it returns false. The row is still rejected.
+   * 549-byte depth-1 row: 549 - 17 - 1 = 531 != 530, rejected at L478.
+   * 580/612-byte rows: each is the authorised size for its own depth, so the
+     L478 equality holds without the floor; the +/-1 length variants break the
+     equality at L478 and are rejected there.
+   * stateless rows never reach L472 (indicator 255 at L432).
+   * byte-flip variants keep the length, reach L478 and are rejected there.
+   => Deleting L472, or only the `sig.size() < SF_SIG_MIN` half, changes no
+      tested verdict.
+
+8. The mutant's consequence on an untrusted short row
+   Row: pk 48 bytes, msg empty, ctx empty, sig = bf.
+   * L426: sig is not empty, pk is 48 bytes, ctx is 0 bytes -> passes.
+   * L432: indicator 191 != 255 -> stateful path.
+   * L473: depth = 255 - 191 = 64.
+   * L474: index_bytes = ceildiv(min(64, 64), 8) = 8.
+   * L475: GetBE(sig.data() + 17, 8) reads offsets 17..24 of a 1-byte vector:
+     24 bytes past the end (ASan heap-buffer-overflow; offsets 17..24).
+   * L478: sig.size() - 17 - index_bytes = 1 - 25 in size_t wraps to SIZE_MAX,
+     which is not 2 + 512 + 16*64, so Verify returns false.
+   The pinned L472 returns false before L475. The mutation therefore converts a
+   bounded reject into an out-of-bounds read that still returns false.
+
+9. Prior records checked
+   Merged shrincs-bench findings: FND-002514 (SLH-DSA model), FND-004272
+   (C_SUM/stateful model), FND-005203 (table.py), FND-005212 (vector
+   generators), FND-005401 (block cost). None is about shrincs_verify.cpp's
+   size checks. Graveyard: GRV-000894 ran the pinned verifier under ASan/UBSan
+   over wire lengths 0-6200 and found it clean (the floor is present there);
+   GRV-001822 records that the indicator and exact-length checks precede a
+   signature slice. Neither tests removal of the floor. Open-PR corpus #4135
+   (TASK-003770) observes the offset-17 index read and states SF_SIG_MIN covers
+   it; it does not report the coverage gap. No record in findings/ or
+   graveyard/ on main names this floor, SF_SIG_MIN or this test gap.
