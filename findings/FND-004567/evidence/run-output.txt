@@ -1,0 +1,18 @@
+Rigidity/rue-shrincs at fd732341731364bc2963dcf75276d983432d0a45, crate driver, `cargo test --offline --release --no-default-features` with the test
+targets counter, counter_cwd, mutations, roundtrip, vectors and the library's unit tests, container with no network.
+The Chia-only optional dependencies, the `chia` feature and the Chia dev-dependencies were removed from the copy's
+driver/Cargo.toml (offline-manifest.diff) and Cargo.lock was regenerated offline, because those crates are not
+available offline. No source file was changed for these runs.
+
+as pinned, the tests above (43 tests):
+  unmodified                                         passed=43 failed=0
+  constant-sum check removed from verification only  passed=43 failed=0
+
+with tests/offsum.rs and tests/offsum.csv added (44 tests):
+  unmodified                                         passed=44 failed=0
+  constant-sum check removed from verification only  failed: signatures_whose_digits_miss_the_constant_sum_are_rejected
+
+For comparison, changes the same tests catch: leaf index range check removed (unused_index_bits_are_rejected),
+stateful length relaxed (indicator_and_length_must_agree), context length converted with `as u8`
+(oversized_context_is_an_error). Relaxing the outer stateless length check alone is not caught, but the inner check in
+stateless.rs still rejects, so it is not part of the claim.
