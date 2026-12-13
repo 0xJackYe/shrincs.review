@@ -61,3 +61,11 @@ exceptions:
     granted_by: "Rob1Ham"
     granted_at: "2026-12-12"
     expires: "2027-03-12"
+  - id: 368420792
+    login: "JWest1500"
+    tier: T1
+    reason: "Below the account age requirement (account created 2026-12-13, replacing an earlier account the requester can no longer access); granted by the owner on the request in the issue. Starts with documentation and graph curation."
+    issue: 3151
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"

@@ -4,4 +4,11 @@
 # granted_by, granted_at (YYYY-MM-DD), expires (YYYY-MM-DD, required, at most 366 days after granted_at).
 # The profile applies from granted_at up to, not including, the expires day (UTC); after that the person's tier
 # defaults apply again. One entry per id.
-throughput: []
+throughput:
+  - id: 50266466
+    login: "modl21"
+    profile: high-volume
+    reason: "Asked to raise the open PR limit from 50 to 200 (issue 3737); granted by the owner."
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
