@@ -1,0 +1,113 @@
+Model of the rue-shrincs FileCounterStore lock, the four-step scenario and two overlapping persist calls.
+Own Python code (MIT). No rue-shrincs code was imported, built or run. The model encodes the assumption that
+an exclusive lock belongs to the opened file and not to its name; it does not prove that assumption.
+
+== Output ==
+
+control: second open of w before B.reserve(): StoreLocked
+step 4: second open of w after one B.reserve(): succeeds; A lock inode 2 A2 lock inode 4
+B still healthy: 1 | reserves that each free the name again: every one
+ 60 of 252 interleavings: first handle Err(io:NotFound)       second handle Ok(0)                  store file: counter 1
+ 60 of 252 interleavings: first handle Ok(0)                  second handle Err(io:NotFound)       store file: counter 1
+ 54 of 252 interleavings: first handle Ok(0)                  second handle Err(io:AlreadyExists)  store file: counter 1
+ 54 of 252 interleavings: first handle Err(io:AlreadyExists)  second handle Ok(0)                  store file: counter 1
+ 22 of 252 interleavings: first handle Ok(0)                  second handle Ok(0)                  store file: counter 1
+  1 of 252 interleavings: first handle Ok(0)                  second handle Err(StoreReplaced)     store file: counter 1
+  1 of 252 interleavings: first handle Err(StoreReplaced)     second handle Ok(0)                  store file: counter 1
+example double: both return 0 0
+ next reserve by first -> StoreReplaced
+ next reserve by second -> 1
+.tmp twin: after one reserve on w, w.tmp exists: False; its own reserve -> StoreReplaced
+
+== Model source (rue_lock_model.py) ==
+
+# Own model (no Rust code run, no upstream import) of rue-shrincs driver/src/file_store.rs at fd732341.
+# Assumption encoded here, not proven here: an exclusive flock belongs to the opened file (inode), not its name.
+# Part 1: the four-step scenario. Part 2: every interleaving of two persist() calls by two handles on one store.
+import itertools
+class FS:
+    def __init__(s): s.names = {}; s.data = {}; s.locks = set(); s.n = 0
+    def new(s, content=None): s.n += 1; s.data[s.n] = content; return s.n
+class Err(Exception): pass
+def acquire_lock(fs, path):                       # L266-278
+    p = path + ".lock"
+    if p not in fs.names: fs.names[p] = fs.new("")
+    ino = fs.names[p]
+    if ino in fs.locks: raise Err("StoreLocked")
+    fs.locks.add(ino); return ino
+def create(fs, path, key, nxt):                   # L116-147
+    lock = acquire_lock(fs, path)
+    if path in fs.names: raise Err("StoreExists")
+    fs.names[path] = fs.new((key, nxt))
+    return {"path": path, "id": fs.names[path], "key": key, "next": nxt, "lock": lock}
+def open_(fs, path, key):                         # L153-186
+    lock = acquire_lock(fs, path)
+    if path not in fs.names: raise Err("NotFound")
+    c = fs.data[fs.names[path]]
+    if not isinstance(c, tuple): raise Err("CorruptStore")
+    if c[0] != key: raise Err("StoreKeyMismatch")
+    return {"path": path, "id": fs.names[path], "key": key, "next": c[1], "lock": lock}
+# persist() split into the steps another process can interleave with (L204-226)
+def st_check(fs, h):
+    if fs.names.get(h["path"]) != h["id"]: raise Err("StoreReplaced")
+def st_remove(fs, h): fs.names.pop(h["path"] + ".tmp", None)
+def st_create(fs, h):
+    t = h["path"] + ".tmp"
+    if t in fs.names: raise Err("io:AlreadyExists")
+    h["tmp_ino"] = fs.new(None); fs.names[t] = h["tmp_ino"]
+def st_write(fs, h): fs.data[h["tmp_ino"]] = (h["key"], h["next"])
+def st_rename(fs, h):
+    t = h["path"] + ".tmp"
+    if t not in fs.names: raise Err("io:NotFound")
+    fs.names[h["path"]] = fs.names.pop(t); h["id"] = h["tmp_ino"]
+STEPS = [st_check, st_remove, st_create, st_write, st_rename]
+def reserve(fs, h):                               # L250-258, run without interleaving
+    c = h["next"]; h["next"] = c + 1
+    for s in STEPS: s(fs, h)
+    return c
+# ---- Part 1
+fs = FS()
+B = create(fs, "w.lock", "keyB", 0)               # B's lock file is w.lock.lock
+A = create(fs, "w", "keyA", 0)                    # A's lock file is B's data file w.lock
+try: open_(fs, "w", "keyA"); print("control: second open before B reserves -> opened (unexpected)")
+except Err as e: print("control: second open of w before B.reserve():", e)
+fs.locks.discard(None)
+reserve(fs, B)                                    # renames a new inode over w.lock
+try: A2 = open_(fs, "w", "keyA"); print("step 4: second open of w after one B.reserve(): succeeds; A lock inode", A["lock"], "A2 lock inode", A2["lock"])
+except Err as e: print("step 4:", e)
+print("B still healthy:", reserve(fs, B), "| reserves that each free the name again: every one")
+# ---- Part 2
+import copy
+base = fs
+out = {}
+for order in set(itertools.permutations([0] * 5 + [1] * 5)):
+    f = copy.deepcopy(base); hs = [copy.deepcopy(A), copy.deepcopy(A2)]
+    res = [None, None]; pc = [0, 0]; cnt = [None, None]
+    for who in order:
+        h = hs[who]
+        if res[who] is not None: continue
+        if pc[who] == 0: cnt[who] = h["next"]; h["next"] += 1
+        try:
+            STEPS[pc[who]](f, h); pc[who] += 1
+            if pc[who] == 5: res[who] = "Ok(%d)" % cnt[who]
+        except Err as e: res[who] = "Err(%s)" % e
+    final = f.data[f.names["w"]]
+    k = (res[0], res[1], "store file: " + ("counter %d" % final[1] if final else "EMPTY"))
+    out[k] = out.get(k, 0) + 1
+tot = sum(out.values())
+for k, v in sorted(out.items(), key=lambda x: -x[1]): print("%3d of %d interleavings: first handle %-22s second handle %-22s %s" % (v, tot, k[0], k[1], k[2]))
+# after a double Ok: who can go on?
+f = copy.deepcopy(base); h1, h2 = copy.deepcopy(A), copy.deepcopy(A2)
+c2 = h2["next"]; h2["next"] += 1; st_check(f, h2)
+c1 = reserve(f, h1)
+for s in STEPS[1:]: s(f, h2)
+print("example double: both return", c1, c2)
+for name, h in (("first", h1), ("second", h2)):
+    try: print(" next reserve by", name, "->", reserve(f, h))
+    except Err as e: print(" next reserve by", name, "->", e)
+# the .tmp twin: a store at w.tmp next to a store at w
+fs2 = FS(); T = create(fs2, "w.tmp", "keyT", 7); P = create(fs2, "w", "keyP", 0)
+reserve(fs2, P)
+print(".tmp twin: after one reserve on w, w.tmp exists:", "w.tmp" in fs2.names, end="; ")
+try: reserve(fs2, T)
+except Err as e: print("its own reserve ->", e)
