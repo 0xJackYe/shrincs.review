@@ -1,6 +1,6 @@
 // Directed questions (ADR 0037 amendment of 2026-12-12, policy/dispatch.yaml dispatch-2): while launch_open_tiers is
 // on, a lead-research task at or above dispatch.directed_priority_min ranks right after high/critical finding reviews
-// and before every other review, spread across tasks by active leases per slot, and review debt (REQ-546) does not
+// and before every other review, one holder per question (dispatch-5 `single_answer_kinds`), and review debt (REQ-546) does not
 // withhold it. With the launch switch off, or without the key, the ADR 4005 order and the debt rule are unchanged.
 // Runs on the repository policy. All IDs here are synthetic.
 import { describe, expect, it } from "vitest";
@@ -77,7 +77,7 @@ describe("directed questions in next-task (ADR 0037 amendment, dispatch-2)", () 
     expect(isDirected(env.ctx, { kind: "lead-research", priority: 0 })).toBe(false); // follow-up tasks (ADR 0033)
   });
 
-  it("with 90 open review slots, directed questions come first, after high/critical finding reviews, and spread across tasks", async () => {
+  it("with 90 open review slots, directed questions come first, after high/critical finding reviews, one holder each", async () => {
     const env = makeEnv();
     env.clock.advance(16 * MIN);
     queue(env);
@@ -85,14 +85,15 @@ describe("directed questions in next-task (ADR 0037 amendment, dispatch-2)", () 
     const t = await contributor(env, 9_300_101);
     // High/critical finding reviews keep class 0.
     expect((await nextTask(env, t)).task?.id).toBe("TASK-009650");
-    // Then the directed questions, fewest active leases per slot first, then priority: each gets a lease in turn.
+    // Then the directed questions by priority. Each goes to one person (dispatch-5: one holder at a time), although
+    // both have six slots.
     expect((await nextTask(env, t)).task?.id).toBe("TASK-009701");
     const t2 = await contributor(env, 9_300_102);
     expect((await nextTask(env, t2)).task?.id).toBe("TASK-009702");
+    // Then the ordinary reviews: the held questions are not offered to a third person, and the undirected question
+    // (priority 49) and the area review (95) stay behind the reviews.
     const t3 = await contributor(env, 9_300_103);
-    expect((await nextTask(env, t3)).task?.id).toBe("TASK-009701");
-    expect((await nextTask(env, t)).task?.id).toBe("TASK-009702");
-    // Then the ordinary reviews: the undirected question (priority 49) and the area review (95) stay behind them.
+    expect((await nextTask(env, t3)).task?.kind).toBe("finding-review");
     expect((await nextTask(env, t)).task?.kind).toBe("finding-review");
   });
 
