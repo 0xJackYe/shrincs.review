@@ -1,0 +1,29 @@
+All runs: cargo test --offline --release in ubuntu:26.04, docker --network none, on a copy of XuJiandong/shrincs-rs at f597f7990635e626f0d550fd2ef45decfc6fb2c6 (manifest change: evidence/offline-manifest.diff).
+
+== Existing suites: cargo test --features kat-tests (20 tests: default run, tests/kat.rs, tests/cpp-kat.rs), 700 s timeout
+SURVIVED       baseline                                                passed=20 failed=0 [] 478.5s
+SURVIVED       src/pors_fp.rs:93: if (candidate as usize) < P::T && !uint32_arr_have(&indices, [(?<=\s)<(?=\s)->'<='] passed=20 failed=0 [] 494.9s
+SURVIVED       src/pors_fp.rs:127: if i < 2 * s { [(?<=\s)<(?=\s)->'<='] passed=20 failed=0 [] 482.8s
+SURVIVED       src/pors_fp.rs:409: } else if target_height == 1 && idx >= s { [(?<=\s)>=(?=\s)->'>'] passed=20 failed=0 [] 488.9s
+SURVIVED       src/pors_fp.rs:409: } else if target_height == 1 && idx >= s { [(?<=\s)==(?=\s)->'!='] passed=20 failed=0 [] 461.6s
+SURVIVED       src/pors_fp.rs:675: if k < 2 * s { [(?<=\s)<(?=\s)->'<='] passed=20 failed=0 [] 477.4s
+
+== New tests, unmodified source: cargo test --features kat-tests --no-fail-fast --test pors_signer_vs_cpp --test pors_promoted_boundary --test pors_index_range
+pors_signer_vs_cpp: test result: ok. 2 passed; 0 failed (B-pass, B-fail, L-pass, L-fail stateless records)
+pors_promoted_boundary: test result: ok. 2 passed; 0 failed
+pors_index_range: test result: ok. 2 passed; 0 failed
+
+== New tests against each mutation (evidence/mutations.diff)
+-- pors_signer_vs_cpp alone (--features kat-tests; in the run the file was named sigeq.rs)
+SURVIVED       baseline                                                passed=2 failed=0 [] 35.0s
+KILLED         src/pors_fp.rs:409: } else if target_height == 1 && idx >= s { [>= -> >] passed=0 failed=2 ['pors_signer_matches_cpp_l', 'pors_signer_matches_cpp_b']
+KILLED         src/pors_fp.rs:409: } else if target_height == 1 && idx >= s { [== -> !=] passed=0 failed=2 ['pors_signer_matches_cpp_l', 'pors_signer_matches_cpp_b']
+SURVIVED       src/pors_fp.rs:127 and :675 (< -> <=) passed=2 failed=0 (no reference record has leaf index 2s)
+SURVIVED       src/pors_fp.rs:93 (< -> <=) passed=2 failed=0 (no reference record has an XOF candidate equal to T)
+-- pors_promoted_boundary (with pors_signer_vs_cpp; cargo stops at the first failing test binary)
+KILLED  pors_fp.rs:127 <  -> <=   failed: pors_round_trip_at_promoted_boundary_b32, _b
+KILLED  pors_fp.rs:409 >= -> >    failed: pors_round_trip_at_promoted_boundary_b32, _b
+KILLED  pors_fp.rs:409 == -> !=   failed: pors_round_trip_at_promoted_boundary_b32, _b
+KILLED  pors_fp.rs:675 <  -> <=   failed: pors_round_trip_at_promoted_boundary_b32, _b
+-- pors_index_range
+KILLED  pors_fp.rs:93  <  -> <=   failed: pors_indices_skip_t_b32, pors_indices_skip_t_b
