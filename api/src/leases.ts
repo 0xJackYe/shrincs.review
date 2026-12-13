@@ -12,7 +12,7 @@ import { lintText } from "./lint.ts";
 import {
   effectiveTier, isBadge, isConflicted, limits, personRow, probation, requirePerson, syncException, throughput, type Capability, type PersonRow,
 } from "./people.ts";
-import { UNBOUNDED, UNSOLICITED, allSlotCounts, answerOf, answeredOrPendingTaskIds, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, taskDisplayTitle, taskRow, singleAnswerKinds, withheld, withheldSets, type SlotCounts, type TaskRow, type Withheld } from "./tasks.ts";
+import { ANSWERABLE_KINDS, UNBOUNDED, UNSOLICITED, allSlotCounts, alreadyReportedTaskIds, answerOf, answeredOrPendingTaskIds, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, taskDisplayTitle, taskRow, singleAnswerKinds, withheld, withheldSets, type SlotCounts, type TaskRow, type Withheld } from "./tasks.ts";
 import { ApiError, DAY, HOUR, MIN, SEV_RANK, TIER_RANK, addMs, canonical, iso, isStringArray, parseJson, sha256 } from "./util.ts";
 
 export interface LeaseRow {
@@ -542,6 +542,7 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[])
   const { answered, pending } = answeredOrPendingTaskIds(ctx);
   const strictKinds = singleAnswerKinds(ctx);
   const strict = strictKinds.length ? withheldSets(ctx) : null;
+  const reportedDone = alreadyReportedTaskIds(ctx);
   const launchOpen = ctx.policy.tiers.launch_open_tiers === true;
   const directedMin = typeof ctx.policy.dispatch.directed_priority_min === "number" ? ctx.policy.dispatch.directed_priority_min : null;
   const directedKinds = Array.isArray(ctx.policy.dispatch.directed_kinds) ? ctx.policy.dispatch.directed_kinds : null;
@@ -567,6 +568,12 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[])
       : strict.answered.has(t.id) ? "answered" : strict.inReview.has(t.id) ? "answer-in-review" : strict.held.has(t.id) ? "in-progress" : null;
     if (why) {
       reasons.set(why, (reasons.get(why) ?? 0) + 1);
+      continue;
+    }
+    // Issue 5301: a question that enough different people released as already-reported is answered on `main` by a
+    // record the API cannot link to it. Not offered by next-task; a claim by name still works.
+    if (reportedDone.has(t.id) && ANSWERABLE_KINDS.includes(t.kind)) {
+      reasons.set("already-reported", (reasons.get("already-reported") ?? 0) + 1);
       continue;
     }
     const e = eligibleFor(ctx, p, t, cap, { probation: prob, conflicted: false, preload });

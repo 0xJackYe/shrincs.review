@@ -825,6 +825,30 @@ function retireAfter(ctx: Ctx): number {
 }
 
 /**
+ * How many different people must release a question task as already-reported before next-task stops offering it
+ * (issue 5301): `dispatch.answered_retire_after`, or the default (2) when that is 0, because 0 means "retire as soon
+ * as a linked answer merges" and says nothing about a task with no linked answer.
+ */
+export function alreadyReportedThreshold(ctx: Ctx): number {
+  const n = retireAfter(ctx);
+  return n > 0 ? n : ANSWERED_RETIRE_AFTER_DEFAULT;
+}
+
+/**
+ * Tasks that at least `alreadyReportedThreshold` different people released as already-reported, for the dispatch loop
+ * (one query for all tasks; issue 5301). The answered check is keyed on the task ID (`answerIndex`), so a question
+ * answered by a record that names another task, or no task, stays open and unanswered for the API; each person who is
+ * handed it finds the answer on `main` and releases it, and `no_reoffer_release_reasons` only spares that person the
+ * repeat. Next-task holds such a task back for everyone once enough different people said so. Nothing is stored and
+ * the task stays open: a claim by name still works. The caller applies the set only to `ANSWERABLE_KINDS`.
+ */
+export function alreadyReportedTaskIds(ctx: Ctx): Set<string> {
+  return new Set(all<{ task: string }>(ctx.db,
+    "SELECT task FROM leases WHERE state = 'released' AND release_reason = 'already-reported' GROUP BY task HAVING COUNT(DISTINCT holder) >= ?",
+    alreadyReportedThreshold(ctx)).map((r) => r.task));
+}
+
+/**
  * Why an answered open task is retired now, or null: immediately when `dispatch.answered_retire_after` is 0, once
  * at least `dispatch.answered_retire_after` distinct people released it as already-reported after the answer merged,
  * or when every slot but the answering ones was last released as already-reported.

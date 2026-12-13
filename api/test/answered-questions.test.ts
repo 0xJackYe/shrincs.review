@@ -377,6 +377,58 @@ describe("3. retiring an answered question", () => {
     onMain(env, base, []);
     expect(row(env, id).base_state).toBe("done");
   });
+
+  it("next-task holds back a question that two different people released as already-reported, with no answer linked to the task (issue 5301)", async () => {
+    const env = makeEnv();
+    emptyQueue(env);
+    task(env, { id: "TASK-009895" });
+    const [a, b, c] = [await contributor(env, 9_400_231), await contributor(env, 9_400_232), await contributor(env, 9_400_233)];
+
+    // One person releasing twice counts once: the task is still offered to others.
+    const la = await nextTask(env, a);
+    expect(la.task.id).toBe("TASK-009895");
+    await release(env, a, la.lease.id, "already-reported");
+    await release(env, a, await claim(env, a, "TASK-009895"), "already-reported");
+    const lb = await nextTask(env, b);
+    expect(lb.task.id).toBe("TASK-009895");
+
+    // A second person releases it as already-reported: next-task passes over it for everyone, and says why.
+    await release(env, b, lb.lease.id, "already-reported");
+    task(env, { id: "TASK-009897", priority: 10 });
+    expect((await nextTask(env, c)).task.id).toBe("TASK-009897");
+    env.ctx.db.prepare("UPDATE tasks SET base_state = 'retired' WHERE id = 'TASK-009897'").run();
+    const d = await contributor(env, 9_400_234);
+    const none = await nextTask(env, d);
+    expect(none).toMatchObject({ error: "no-work" });
+    expect(JSON.stringify(none)).toContain("already-reported");
+    // The task is not retired, and a claim by name still works.
+    expect(row(env, "TASK-009895").base_state).toBe("open");
+    expect(stateAudit(env, "TASK-009895")).toEqual([]);
+    expect(await claim(env, d, "TASK-009895")).toMatch(/^LSE-/);
+  });
+
+  it("the number of people is dispatch.answered_retire_after; other release reasons and other kinds are not counted (issue 5301)", async () => {
+    const env = makeEnv({ policy: policyWith({ answered_retire_after: 3 }) });
+    emptyQueue(env);
+    task(env, { id: "TASK-009896" });
+    const [a, b, c, d] = [await contributor(env, 9_400_241), await contributor(env, 9_400_242), await contributor(env, 9_400_243), await contributor(env, 9_400_244)];
+    for (const t of [a, b]) {
+      const r = await nextTask(env, t);
+      expect(r.task.id).toBe("TASK-009896");
+      await release(env, t, r.lease.id, "already-reported");
+    }
+    // 2 of 3: still offered.
+    const rc = await nextTask(env, c);
+    expect(rc.task.id).toBe("TASK-009896");
+    await release(env, c, rc.lease.id, "already-reported");
+    // 3 of 3: held back.
+    expect(await nextTask(env, d)).toMatchObject({ error: "no-work" });
+
+    // premise-doubtful releases never hold a question back for others.
+    task(env, { id: "TASK-009898" });
+    for (const t of [a, b, c]) await release(env, t, await claim(env, t, "TASK-009898"), "premise-doubtful");
+    expect((await nextTask(env, d)).task.id).toBe("TASK-009898");
+  });
 });
 
 describe("4. record IDs: the API reserves each once and tells the gate whose they are (issue 1166)", () => {
