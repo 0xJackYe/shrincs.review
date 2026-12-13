@@ -400,9 +400,12 @@ async function handlePrGate(deps: HygieneDeps, number: number, kind: string): Pr
     res.closed.push(pr.number);
   }
   // Record the PR with the Task API (REQ-1211 intake only once submission-gate passed; never for closed PRs).
-  if (!decision.close && /^pull_request\.(?:opened|reopened|synchronize|edited)$/.test(kind)) {
+  // Skip when the live PR is no longer open, so a delayed webhook never brings it back as failing-pr (issue 4539).
+  if (!decision.close && (pr.state === undefined || pr.state === "open") && /^pull_request\.(?:opened|reopened|synchronize|edited)$/.test(kind)) {
     const ev = await intakeEvent(deps, pr, decision);
     if (kind === "pull_request.synchronize") ev.type = "pr.synchronized";
+    // Only an explicit reopen may flip a PR the Task API has recorded as closed back to open.
+    if (kind === "pull_request.reopened") ev.reopened = true;
     try {
       await deps.api.postEvent(ev);
       if (ev.submission_gate === "passed") res.intake.push(decision.intake!.finding_id);
