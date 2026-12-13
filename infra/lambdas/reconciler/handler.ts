@@ -11,6 +11,10 @@ import type { NormalizedEvent } from "../webhook-ingest/core.ts";
 import { RedeliveryRefusedError, type HookDelivery, type ReconcilerCheckpoint, type ReconcilerDeps } from "./ports.ts";
 
 export const UNVERIFIED_LABEL = "hygiene:lease-unverified";
+/** Maximum GitHub issues pages walked in a resync pass (matches broker's page clamp). */
+export const MAX_ISSUE_PAGES = 10;
+/** Default cooldown before re-triggering hygiene for the same lease-unverified PR (prevents starving later PRs). */
+export const DEFAULT_RESYNC_COOLDOWN_MS = 30 * 60_000;
 /** GitHub statuses after which redelivering the same delivery again cannot succeed. */
 export const PERMANENT_REFUSAL = new Set([404, 410, 422]);
 
@@ -37,14 +41,17 @@ export class ReconcilerRunError extends Error {
 const msg = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e)).slice(0, 300);
 
 export function parseCheckpoint(raw: string | undefined): ReconcilerCheckpoint {
-  if (!raw) return { version: 1, redelivered: {} };
+  if (!raw) return { version: 1, redelivered: {}, resynced: {} };
   try {
     const v = JSON.parse(raw) as ReconcilerCheckpoint;
-    if (v && v.version === 1 && v.redelivered && typeof v.redelivered === "object") return v;
+    if (v && v.version === 1 && v.redelivered && typeof v.redelivered === "object") {
+      const resynced = v.resynced && typeof v.resynced === "object" ? v.resynced : {};
+      return { ...v, resynced };
+    }
   } catch {
     // fall through: a corrupt checkpoint is replaced (worst case: one extra redelivery per guid)
   }
-  return { version: 1, redelivered: {} };
+  return { version: 1, redelivered: {}, resynced: {} };
 }
 
 /** Guids with no successful attempt, oldest first, each with the newest attempt's delivery ID. */
@@ -88,6 +95,7 @@ export async function reconcileOnce(d: ReconcilerDeps): Promise<ReconcilerResult
   const error = d.error ?? d.log;
   const res: ReconcilerResult = { redelivered: [], resynced: [], api_reachable: false, truncated: false, redeliver_refused: 0, redeliver_failed: 0, errors: [] };
   const cp = parseCheckpoint(await d.checkpoint.getObject());
+  const resyncedMap = (cp.resynced ??= {});
   const since = now.getTime() - c.lookbackHours * 3_600_000;
   try {
     const all: HookDelivery[] = [];
@@ -97,11 +105,13 @@ export async function reconcileOnce(d: ReconcilerDeps): Promise<ReconcilerResult
       for (let page = 0; page < c.maxPages; page++) {
         const r = await d.broker.listHookDeliveries({ per_page: c.pageSize, ...(cursor ? { cursor } : {}) });
         all.push(...r.deliveries);
+        if (r.truncated) res.truncated = true;
         cursor = r.next_cursor;
         const oldest = r.deliveries.at(-1);
         if (!cursor || !oldest || Date.parse(oldest.delivered_at) < since) break;
         if (page === c.maxPages - 1) res.truncated = true;
       }
+      if (res.truncated) warn("reconciler.deliveries-truncated", { fetched: all.length, max_pages: c.maxPages });
     } catch (e) {
       listed = false;
       res.errors.push(`list-deliveries: ${msg(e)}`);
@@ -131,34 +141,52 @@ export async function reconcileOnce(d: ReconcilerDeps): Promise<ReconcilerResult
         if (!(e instanceof RedeliveryRefusedError)) break;
       }
     }
+
+    res.api_reachable = await d.taskApiReachable().catch(() => false);
+    if (res.api_reachable) {
+      const maxIssuePages = c.maxIssuePages ?? MAX_ISSUE_PAGES;
+      const cooldownMs = c.resyncCooldownMs ?? DEFAULT_RESYNC_COOLDOWN_MS;
+      const seenPrs = new Set<number>();
+      try {
+        for (let page = 1; page <= maxIssuePages && res.resynced.length < c.maxResyncPerRun; page++) {
+          const items = await d.broker.listIssues({ state: "open", labels: UNVERIFIED_LABEL, per_page: c.pageSize, page });
+          for (const i of items) {
+            if (!i.pull_request || seenPrs.has(i.number)) continue;
+            seenPrs.add(i.number);
+            const prevAt = Date.parse(resyncedMap[String(i.number)] ?? "");
+            if (cooldownMs > 0 && Number.isFinite(prevAt) && now.getTime() - prevAt < cooldownMs) continue;
+            if (res.resynced.length >= c.maxResyncPerRun) {
+              res.truncated = true;
+              break;
+            }
+            try {
+              await d.invokeHygiene(resyncEvent(i.number, now));
+              resyncedMap[String(i.number)] = now.toISOString();
+              res.resynced.push(i.number);
+            } catch (e) {
+              res.errors.push(`resync pr ${i.number}: ${msg(e)}`);
+              error("reconciler.resync-pr-failed", { pr: i.number, error: msg(e) });
+            }
+          }
+          if (items.length < c.pageSize) break;
+          if (page === maxIssuePages || res.resynced.length >= c.maxResyncPerRun) {
+            res.truncated = true;
+            if (page === maxIssuePages) warn("reconciler.resync-pages-capped", { max_issue_pages: maxIssuePages });
+            break;
+          }
+        }
+      } catch (e) {
+        res.errors.push(`resync: ${msg(e)}`);
+        error("reconciler.resync-failed", { error: msg(e) });
+      }
+    }
   } finally {
     // Keep entries a day past the window so a late listing cannot trigger a second redelivery.
     const keep = since - 86_400_000;
     for (const [g, at] of Object.entries(cp.redelivered)) if (Date.parse(at) < keep) delete cp.redelivered[g];
+    for (const [prNum, at] of Object.entries(resyncedMap)) if (Date.parse(at) < keep) delete resyncedMap[prNum];
     cp.last_run = now.toISOString();
     await d.checkpoint.putObject(JSON.stringify(cp));
-  }
-
-  res.api_reachable = await d.taskApiReachable().catch(() => false);
-  if (res.api_reachable) {
-    try {
-      for (let page = 1; res.resynced.length < c.maxResyncPerRun; page++) {
-        const items = await d.broker.listIssues({ state: "open", labels: UNVERIFIED_LABEL, per_page: c.pageSize, page });
-        for (const i of items) {
-          if (!i.pull_request) continue;
-          if (res.resynced.length >= c.maxResyncPerRun) {
-            res.truncated = true;
-            break;
-          }
-          await d.invokeHygiene(resyncEvent(i.number, now));
-          res.resynced.push(i.number);
-        }
-        if (items.length < c.pageSize) break;
-      }
-    } catch (e) {
-      res.errors.push(`resync: ${msg(e)}`);
-      error("reconciler.resync-failed", { error: msg(e) });
-    }
   }
   return res;
 }

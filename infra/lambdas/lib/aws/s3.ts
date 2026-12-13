@@ -1,6 +1,6 @@
 // S3 adapter for ObjectStore. Conditional create uses `If-None-Match: *` (03 §2.3 B/D).
 import {
-  AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectCommand, GetObjectCommand,
+  AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand,
   HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client, UploadPartCommand,
 } from "@aws-sdk/client-s3";
 import type { HeadableObjectStore, ReadableObjectStore, StreamingObjectStore, VersionedObjectStore } from "../ports.ts";
@@ -137,6 +137,34 @@ export class S3ObjectStore implements VersionedObjectStore, StreamingObjectStore
 
   async delete(bucket: string, key: string): Promise<void> {
     await this.client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
+  }
+
+  async deleteIfMatch(bucket: string, key: string, etag: string): Promise<boolean> {
+    try {
+      await this.client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key, IfMatch: etag }));
+      return true;
+    } catch (e) {
+      const s = httpStatus(e);
+      const n = (e as Error).name;
+      if (s === 412 || s === 409 || s === 404 || n === "PreconditionFailed" || n === "ConditionalRequestConflict" || n === "NoSuchKey") return false;
+      throw e;
+    }
+  }
+
+  /** Batch delete in chunks of 1,000 keys via S3 `DeleteObjects`. Throws if any key reports an S3 error. */
+  async deleteBatch(bucket: string, keys: string[]): Promise<void> {
+    for (let i = 0; i < keys.length; i += 1000) {
+      const chunk = keys.slice(i, i + 1000);
+      const r = await this.client.send(new DeleteObjectsCommand({
+        Bucket: bucket,
+        Delete: { Objects: chunk.map((Key) => ({ Key })), Quiet: true },
+      }));
+      const errors = (r.Errors ?? []) as { Key?: string; Code?: string; Message?: string }[];
+      if (errors.length > 0) {
+        const sample = errors.slice(0, 3).map((e) => `${e.Key ?? "?"}:${e.Code ?? e.Message ?? "error"}`).join(", ");
+        throw new Error(`s3: DeleteObjects failed for ${errors.length} key(s): ${sample}`);
+      }
+    }
   }
 
   async list(bucket: string, prefix: string, limit = 10_000): Promise<{ key: string; size: number; lastModified?: Date }[]> {

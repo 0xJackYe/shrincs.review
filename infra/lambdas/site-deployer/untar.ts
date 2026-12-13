@@ -73,19 +73,24 @@ function checksumOk(h: Uint8Array): boolean {
 }
 
 function parsePax(data: Uint8Array): Record<string, string> {
-  const out: Record<string, string> = {};
-  const text = new TextDecoder("utf-8", { fatal: true }).decode(data);
+  const out: Record<string, string> = Object.create(null) as Record<string, string>;
+  const dec = new TextDecoder("utf-8", { fatal: true });
   let i = 0;
-  while (i < text.length) {
-    const sp = text.indexOf(" ", i);
+  while (i < data.length) {
+    const sp = data.indexOf(0x20, i);
     if (sp === -1) throw new UnpackError("bad pax record");
-    const len = Number(text.slice(i, sp));
-    if (!Number.isInteger(len) || len <= 0) throw new UnpackError("bad pax length");
-    const rec = text.slice(sp + 1, i + len - 1); // drop the trailing newline
+    const lenStr = dec.decode(data.subarray(i, sp));
+    if (!/^[1-9]\d*$/.test(lenStr)) throw new UnpackError("bad pax length");
+    const len = Number(lenStr);
+    const end = i + len;
+    if (!Number.isSafeInteger(len) || end > data.length || end <= sp + 1 || data[end - 1] !== 0x0a) {
+      throw new UnpackError("bad pax length");
+    }
+    const rec = dec.decode(data.subarray(sp + 1, end - 1)); // drop the trailing newline
     const eq = rec.indexOf("=");
-    if (eq === -1) throw new UnpackError("bad pax record");
+    if (eq <= 0) throw new UnpackError("bad pax record");
     out[rec.slice(0, eq)] = rec.slice(eq + 1);
-    i += len;
+    i = end;
   }
   return out;
 }
@@ -111,7 +116,12 @@ export function untarGz(tgz: Uint8Array, limits: UntarLimits = DEFAULT_LIMITS): 
     if (h.every((b) => b === 0)) break; // end of archive
     if (!checksumOk(h)) throw new UnpackError("bad header checksum");
     const type = String.fromCharCode(h[156]!);
-    const size = octal(h, 124, 12);
+    let size = octal(h, 124, 12);
+    if (type !== "x" && type !== "g" && type !== "L" && pax.size !== undefined) {
+      if (!/^\d+$/.test(pax.size)) throw new UnpackError("bad pax size");
+      size = Number(pax.size);
+      if (!Number.isSafeInteger(size)) throw new UnpackError("bad pax size");
+    }
     const dataStart = off + 512;
     const dataEnd = dataStart + size;
     if (dataEnd > tar.length) throw new UnpackError("truncated entry");

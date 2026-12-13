@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AnonymousTokenSource, StaticTokenSource } from "../lib/broker-client.ts";
 import type { TokenSource } from "../lib/ports.ts";
 import { fakeFetch, jsonResponse, type FakeRoute } from "../lib/fakes.ts";
-import { API_VERSION, BudgetExhaustedError, endpointShape, assertOrgRepo, assertOrgWrite, GitHubClient, GitHubError, RateLimitedError, USER_AGENT, hookDeliveryId, isJsonBody, parseHookDeliveries, parseLink } from "../lib/github.ts";
+import { API_VERSION, BudgetExhaustedError, DEFAULT_DOWNLOAD_TIMEOUT_MS, DEFAULT_MAX_WAIT_MS, DEFAULT_TIMEOUT_MS, endpointShape, assertOrgRepo, assertOrgWrite, GitHubClient, GitHubError, RateLimitedError, USER_AGENT, hookDeliveryId, isJsonBody, parseHookDeliveries, parseLink } from "../lib/github.ts";
 
 const API = "https://api.github.test";
 const REPO = "shrincsnet/shrincs.review";
@@ -169,11 +169,48 @@ describe("GitHubClient", () => {
     await expect(far.gh.getPr(3)).rejects.toBeInstanceOf(RateLimitedError);
   });
 
-  it("treats a 403 secondary-rate-limit body without headers as a 60 s wait", async () => {
+  it("rejects a 403 secondary-rate-limit 60 s wait under default maxWaitMs (8 s) and waits when maxWaitMs allows it", async () => {
+    expect(DEFAULT_MAX_WAIT_MS).toBe(8_000);
+    expect(DEFAULT_TIMEOUT_MS).toBe(15_000);
+    expect(DEFAULT_DOWNLOAD_TIMEOUT_MS).toBe(30_000);
+    const fast = client([() => jsonResponse({ message: "You have exceeded a secondary rate limit." }, 403)]);
+    await expect(fast.gh.getPr(4)).rejects.toMatchObject({ name: "RateLimitedError", waitMs: 60_000 });
+    expect(fast.sleeps).toEqual([]);
+    const retry59 = client([() => jsonResponse({ message: "rate limited" }, 429, { "retry-after": "59" })]);
+    await expect(retry59.gh.getPr(4)).rejects.toBeInstanceOf(RateLimitedError);
+    expect(retry59.sleeps).toEqual([]);
+    // HTTP-date Retry-After within maxWaitMs is honored.
+    let m = 0;
+    const httpDate = new Date(1_700_000_000_000 + 3000).toUTCString();
+    const dated = client([() => (++m === 1 ? jsonResponse({}, 429, { "retry-after": httpDate }) : jsonResponse({ number: 4 }))]);
+    expect((await dated.gh.getPr(4)).number).toBe(4);
+    expect(dated.sleeps).toEqual([3000]);
+    // Explicit larger maxWaitMs still waits out the 60 s secondary limit.
     let n = 0;
-    const { gh, sleeps } = client([() => (++n === 1 ? jsonResponse({ message: "You have exceeded a secondary rate limit." }, 403) : jsonResponse({ number: 4 }))]);
+    const { gh, sleeps } = client([() => (++n === 1 ? jsonResponse({ message: "You have exceeded a secondary rate limit." }, 403) : jsonResponse({ number: 4 }))], { maxWaitMs: 60_000 });
     await gh.getPr(4);
     expect(sleeps).toEqual([60_000]);
+  });
+
+  it("caps 5xx exponential backoff by maxWaitMs and aborts hung requests via AbortSignal.timeout", async () => {
+    let n = 0;
+    const { gh, sleeps } = client([() => (++n < 4 ? new Response("err", { status: 502 }) : jsonResponse({ number: 1 }))], { backoffMs: 5_000, maxWaitMs: 8_000 });
+    expect((await gh.getPr(1)).number).toBe(1);
+    expect(sleeps).toEqual([5_000, 8_000, 8_000]);
+
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const hungFetch = (_input: string, init?: RequestInit) => {
+      signals.push(init?.signal);
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new Error("aborted")));
+      });
+    };
+    const timed = new GitHubClient({
+      tokens: new StaticTokenSource("ghs_test"), repo: REPO, baseUrl: API, fetch: hungFetch, sleep: async () => {}, timeoutMs: 40, maxRetries: 0,
+    });
+    await expect(timed.getPr(1)).rejects.toThrow(/timed out|abort/i);
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+    expect(signals[0]?.aborted).toBe(true);
   });
 
   it("does not retry a plain 403/404 and reports the status", async () => {

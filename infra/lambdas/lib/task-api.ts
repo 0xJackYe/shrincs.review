@@ -164,4 +164,14 @@ export class TaskApiClient {
     if (!path.startsWith("/api/v1/")) throw new Error("task-api: publicGet is for /api/v1/* only");
     return (await this.call<T>("GET", path, { idempotent: true, signed: false })).data;
   }
+
+  /** Unsigned liveness check (`GET /healthz`). Returns true only on HTTP 200 with `{ ok: true }`. */
+  async healthz(): Promise<boolean> {
+    try {
+      const r = await this.call<{ ok?: unknown }>("GET", "/healthz", { idempotent: false, signed: false });
+      return r.status === 200 && r.data?.ok === true;
+    } catch {
+      return false;
+    }
+  }
 }

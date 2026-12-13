@@ -56,6 +56,15 @@ export class MemoryObjectStore implements VersionedObjectStore, StreamingObjectS
   async delete(bucket: string, key: string) {
     this.objects.delete(this.k(bucket, key));
   }
+  async deleteIfMatch(bucket: string, key: string, etag: string) {
+    const o = this.objects.get(this.k(bucket, key));
+    if (!o || o.etag !== etag) return false;
+    await this.delete(bucket, key);
+    return true;
+  }
+  async deleteBatch(bucket: string, keys: string[]) {
+    for (const key of keys) await this.delete(bucket, key);
+  }
   async list(bucket: string, prefix: string, limit = 10_000) {
     const p = this.k(bucket, prefix);
     return [...this.objects.entries()].filter(([k]) => k.startsWith(p)).slice(0, limit).map(([k, v]) => ({ key: k.slice(bucket.length + 1), size: v.body.length }));
