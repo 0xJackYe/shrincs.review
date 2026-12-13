@@ -1,0 +1,239 @@
+FND-009747 — static evidence that the GEN_KEY 32-byte refusal is unexercised
+Pinned tree: DmitriiKJ/ledger_shrincs @ 197c36ef63aa069c190b3345f74308d382dd31cd (PIN-R1-famB-ledger)
+Read-only inspection; no repository code, harness or build was run, and no device was used.
+
+1. Pin
+   $ git rev-parse HEAD
+197c36ef63aa069c190b3345f74308d382dd31cd
+
+2. The refusal and the copy behind it
+   $ nl -ba src/handlers/gen_key.rs | sed -n '10,21p'
+    10	pub fn handler_gen_key<'a, const BUF: usize>(
+    11	    command: Command<'a, BUF>,
+    12	) -> Result<CommandResponse<'a, BUF>, AppSW> {
+    13	    log::debug!("=> handler_gen_key");
+    14	
+    15	    let data = command.get_data();
+    16	    if data.len() != 32 {
+    17	        return Err(AppSW::WrongApduLength);
+    18	    }
+    19	
+    20	    let mut input = [0u8; 32];
+    21	    input.copy_from_slice(data);
+
+   The guard at L16 is the only thing between an APDU-controlled slice and the
+   fixed-size copy at L21. input has type [u8; 32] (L20).
+
+3. Dispatch: every (INS=7, P1=0, P2=0) reaches the handler, whatever Lc is
+   $ nl -ba src/main.rs | sed -n '67,83p;109,124p'
+    67	impl TryFrom<ApduHeader> for Instruction {
+    68	    type Error = AppSW;
+    69	
+    70	    fn try_from(value: ApduHeader) -> Result<Self, Self::Error> {
+    71	        match (value.ins, value.p1, value.p2) {
+    72	            (7, 0, 0) => Ok(Instruction::GenKey),
+    73	            (6, P1_SIGN_TX_START, P2_SIGN_TX_MORE)
+    74	            | (6, 1..=P1_SIGN_TX_MAX, P2_SIGN_TX_LAST | P2_SIGN_TX_MORE) => {
+    75	                Ok(Instruction::SignTx {
+    76	                    chunk: value.p1,
+    77	                    more: value.p2 == P2_SIGN_TX_MORE,
+    78	                })
+    79	            }
+    80	            (6 | 7, _, _) => Err(AppSW::WrongP1P2),
+    81	            (_, _, _) => Err(AppSW::InsNotSupported),
+    82	        }
+    83	    }
+   109	#[no_mangle]
+   110	extern "C" fn sample_main(_arg0: u32) {
+   111	    let comm = init_comm(&COMM);
+   112	    comm.set_expected_cla(0xe0);
+   113	
+   114	    let mut tx_ctx = TxContext::new();
+   115	    tx_ctx.home = ui_menu_main(comm);
+   116	    tx_ctx.home.show_and_return();
+   117	
+   118	    loop {
+   119	        let command = comm.next_command();
+   120	        let decoded = command.decode::<Instruction>();
+   121	        let Ok(ins) = decoded else {
+   122	            let _ = comm.send(&[], decoded.unwrap_err());
+   123	            continue;
+   124	        };
+
+4. The refusal status and the panic policy
+   $ nl -ba src/main.rs | sed -n '22p;40,46p;126,135p'
+    22	ledger_device_sdk::set_panic!(ledger_device_sdk::exiting_panic);
+    40	    CommError = 0x6F00,
+    41	    TxDisplayFail = 0xB001,
+    42	    TxWrongLength = 0xB004,
+    43	    TxSignFail = 0xB008,
+    44	    KeyGenFail = 0xB00B,
+    45	    WrongApduLength = StatusWords::BadLen as u16,
+    46	    Ok = 0x9000,
+   126	        let status = match handle_apdu(command, &ins, &mut tx_ctx) {
+   127	            Ok(reply) => {
+   128	                let _ = reply.send(AppSW::Ok);
+   129	                AppSW::Ok
+   130	            }
+   131	            Err(sw) => {
+   132	                let _ = comm.send(&[], sw);
+   133	                sw
+   134	            }
+   135	        };
+
+5. Documented invariant
+   $ nl -ba README.md | sed -n '19,31p'
+    19	| INS | Command | Data | Response |
+    20	|------|---------|------|----------|
+    21	| `0x07` | GEN_KEY | 32-byte input | 96-byte flat secret key (`seed ‖ prf ‖ sf ‖ sl ‖ pk.seed ‖ pk.root`, 6 × 16 bytes). Input is hashed with SHA-512; the first 48 bytes seed `shrincs_restore`. |
+    22	| `0x06` | SIGN | BIP32 path, then message (chunked) | SHRINCS signature: `N + WOTS_SIGN_LEN + q·N` bytes (324 for q = 1) |
+    23	
+    24	SIGN chunking: chunk 0 (`P1=0, P2=0x80`) carries the BIP32 path and resets the
+    25	context; chunks `P1=1..=3` append message bytes, with `P2=0x80` meaning "more
+    26	follows" and `P2=0x00` triggering the actual signing. The accumulated message
+    27	is capped at 510 bytes.
+    28	
+    29	Status words: `0x9000` OK, `0x6985` denied, `0xB004` wrong length,
+    30	`0xB008` signing failure, `0xB00B` keygen failure (full list in
+    31	[`src/main.rs`](src/main.rs)).
+
+6. Documented suite
+   $ nl -ba README.md | sed -n '50,58p;62,68p'
+    50	## Test
+    51	
+    52	[`test_shrincs.py`](test_shrincs.py) runs keygen and signing benchmarks against
+    53	a physical device over USB HID:
+    54	
+    55	```bash
+    56	pip install ledgercomm
+    57	python test_shrincs.py
+    58	```
+    62	| Path | Contents |
+    63	|------|----------|
+    64	| `src/` | Rust app: APDU dispatch (`main.rs`), handlers, NBGL UI, FFI bindings (`shrincs_ffi.rs`) |
+    65	| `shrincs/` | SHRINCS C implementation (WOTS+C, XMSS, uXMSS, PORS) + BOLOS SHA-256 shim |
+    66	| `icons/`, `glyphs/` | App icons and NBGL glyphs per device |
+    67	| `test_shrincs.py` | Device benchmark script (keygen + sign) |
+
+   $ nl -ba test_shrincs.py | sed -n '15,23p;28,30p;46,53p;55,73p'
+    15	CLA = 0xE0
+    16	INS_SIGN = 0x06
+    17	INS_GEN_KEY = 0x07
+    18	
+    19	P1_SIGN_START = 0x00
+    20	P2_SIGN_MORE = 0x80
+    21	P2_SIGN_LAST = 0x00
+    22	
+    23	SIG_LEN = 324  # N + WOTS_SIGN_LEN + q*N = 16 + 292 + 16 (q=1)
+    28	def send_apdu(transport, ins, p1, p2, data=b""):
+    29	    sw, response = transport.exchange(CLA, ins, p1, p2, cdata=data)
+    30	    print(f"SW={hex(sw)}, response_len={len(response)}")
+    46	def test_gen_key(transport, rounds=10):
+    47	    print("Generating SHRINCS keys...")
+    48	    t0 = time.perf_counter()
+    49	    for i in range(rounds):
+    50	        _, response = send_apdu(transport, INS_GEN_KEY, 0x00, 0x00, i.to_bytes(32, "big"))
+    51	        dt = time.perf_counter() - t0
+    52	        print(f"SHRINCS keygen: {dt * 1000 / (i + 1):9.1f} ms")
+    53	
+    55	def test_sign(transport, rounds=30):
+    56	    print("Sending chunk 0 (BIP32 path)...")
+    57	    send_apdu(transport, INS_SIGN, P1_SIGN_START, P2_SIGN_MORE, pack_bip32_path(BIP32_PATH))
+    58	
+    59	    print("Sending messages to sign...")
+    60	    t0 = time.perf_counter()
+    61	    for i in range(rounds):
+    62	        _, response = send_apdu(transport, INS_SIGN, 0x01, P2_SIGN_LAST, i.to_bytes(32, "big"))
+    63	        dt = time.perf_counter() - t0
+    64	        if len(response) != SIG_LEN:
+    65	            print(f"WARNING: unexpected length {len(response)} != {SIG_LEN}")
+    66	            sys.exit(1)
+    67	        print(f"SHRINCS-B: {dt * 1000 / (i + 1):9.1f} ms")
+    68	
+    69	
+    70	if __name__ == "__main__":
+    71	    transport = Transport(interface="hid")  # USB HID
+    72	    # test_gen_key(transport, 1)
+    73	    test_sign(transport, 1)
+
+
+7. There is no other test surface
+   $ find . -path ./.git -prune -o -name '*test*' -print
+./.github/instructions/agents/tester.md
+./test_shrincs.py
+
+   $ grep -rn '#\[test\]' src shrincs build.rs | wc -l
+0
+
+   $ find .github -type f -name '*.yml' -o -type f -name '*.yaml' | wc -l
+0
+
+   $ cat ledger_app.toml
+[app]
+build_directory = "./"
+sdk = "Rust"
+devices = ["nanox", "nanos+", "stax", "flex", "apex_p"]
+
+   ledger_app.toml declares no [pytest.standalone] directory, and there is no
+   tests/ directory, so the pytest convention described in the repository's
+   instruction files has no suite to run here. The only runnable harness is
+   test_shrincs.py.
+
+8. Every shipped path into INS 0x07 sends exactly 32 bytes, or is disabled
+   $ grep -rn 'INS_GEN_KEY\|test_gen_key' --include=*.py --include=*.md .
+./test_shrincs.py:17:INS_GEN_KEY = 0x07
+./test_shrincs.py:46:def test_gen_key(transport, rounds=10):
+./test_shrincs.py:50:        _, response = send_apdu(transport, INS_GEN_KEY, 0x00, 0x00, i.to_bytes(32, "big"))
+./test_shrincs.py:72:    # test_gen_key(transport, 1)
+
+   - test_gen_key (L46-52) sends i.to_bytes(32, "big") at L50: always exactly 32.
+   - its only invocation at L72 is commented out, so the documented run
+     executes test_sign only (L73).
+   - test_sign sends INS_SIGN = 0x06 at L57 and L62 and never INS 0x07.
+   - No other file in the tree names INS 0x07 or test_gen_key.
+
+9. Counterexample
+   APDU (the harness's own send_apdu primitive with one byte removed):
+
+     transport.exchange(0xE0, 0x07, 0x00, 0x00, cdata=b"\x00" * 31)
+
+   CLA=E0, INS=07, P1=00, P2=00, Lc=1F, 31 data bytes.
+   (Lc=21 with 33 bytes is the same case.)
+
+   Pinned: data.len() == 31 != 32, so L16-18 returns AppSW::WrongApduLength,
+           which main.rs L45 maps to StatusWords::BadLen and L131-133 sends as
+           the status word. No copy, no panic.
+   Mutant: delete L16-18. L21 runs input.copy_from_slice(data) with a 32-byte
+           destination and a 31-byte source. Rust's slice copy_from_slice panics
+           ("source slice length (31) does not match destination slice length (32)").
+           main.rs L22 installs ledger_device_sdk::exiting_panic, so the app exits
+           instead of answering with a status word; the host sees a disconnect and
+           the app must be restarted.
+
+   The documented suite is green under the mutant because no shipped path ever
+   sends a length other than 32, and the only path that sends INS 0x07 at all is
+   disabled at test_shrincs.py L72.
+
+10. Duplicate screen
+   Findings on PIN-R1-famB-ledger (21): FND-000783, 001676, 003237, 003437,
+   003661, 003662, 003808, 004163, 004236, 004254, 004260, 004400, 005200,
+   005211, 005219, 005963, 005964, 005983, 005985, 005986, 006102.
+     FND-005219  pins gen_key.rs L1-46 but claims the 96-byte secret key is
+                 returned as a 16-byte root, a host-derived seed and NVM wipes.
+                 It does not mention data.len() != 32 or the refusal at L17.
+     FND-006102  says test_shrincs.py ignores APDU status words; WrongApduLength
+                 appears only as a status the harness would ignore. No coverage
+                 claim about this guard.
+     FND-005211  SIGN state machine, P1/path checks and Bip32Path zero components.
+     FND-004236  SIGN sig_buf/q/APDU framing.  FND-004254/005200 hardcoded roots
+                 and the RAND stub.  The rest are verification/spec/tooling.
+   Graveyard: GRV-002114 L250 lists "GEN_KEY input | exactly 32 B" in a buffer
+   inventory; GRV-002309 L161 lists "GEN_KEY | exactly 32 bytes (gen_key.rs
+   L16-18)" in an accepted-APDU table and L127 relies on the guard to say no host
+   length writes past a buffer. Neither claims a test can observe its removal.
+   GRV-001890 covers the Bip32Path length refusal, not GEN_KEY.
+   Open-PR corpus (1,394 records): gen_key/GEN_KEY/handler_gen_key matches are
+   #6376, #6182, #6051, #6016, #5969, #5943, #5937 (FND-005219 reviews,
+   FND-006102, an inventory correction, key-layout and tool findings). None
+   reports this length refusal as untested. "copy_from_slice" and
+   "data.len() != 32" return zero records.
