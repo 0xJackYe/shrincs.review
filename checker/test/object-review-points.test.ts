@@ -87,11 +87,19 @@ describe("matched object reviews (review_matched_object)", () => {
     it("pays the refuting reviewers of a rejected record, and nothing while it is undecided", () => {
       const reviews = [objReview("GRV-000001", 8, "invalid"), objReview("GRV-000001", 9, "not-reproducible"), objReview("GRV-000001", 10)];
       expect(reviewsOnly(objectPoints(emptyRepo({ graveyard: [grv("GRV-000001", "null-result")], reviews }), ctx(), pp))).toEqual([[8, "GRV-000001", CP], [9, "GRV-000001", CP]]);
-      expect(reviewsOnly(objectPoints(emptyRepo({ graveyard: [grv("GRV-000001", "null-result")], reviews: [objReview("GRV-000001", 8)] }), ctx(), pp))).toEqual([]);
+      // Undecided failed-refutation (1 supporting review) or disputed null-result (1 invalid review) pays nothing.
+      expect(reviewsOnly(objectPoints(emptyRepo({ graveyard: [grv("GRV-000002", "failed-refutation")], reviews: [objReview("GRV-000002", 8)] }), ctx(), pp))).toEqual([]);
+      expect(reviewsOnly(objectPoints(emptyRepo({ graveyard: [grv("GRV-000001", "null-result")], reviews: [objReview("GRV-000001", 8, "invalid")] }), ctx(), pp))).toEqual([]);
+      // When null_result_object_reviews_required > 0, a single supporting review leaves a null-result undecided.
+      const base = ctx();
+      const req2 = { ...base, policy: { ...base.policy, quorum: { ...base.policy.quorum, deliverables: { ...base.policy.quorum.deliverables, null_result_object_reviews_required: 2 } } } };
+      expect(reviewsOnly(objectPoints(emptyRepo({ graveyard: [grv("GRV-000001", "null-result")], reviews: [objReview("GRV-000001", 8)] }), req2, pp))).toEqual([]);
+      // When null_result_object_reviews_required is 0, an undisputed null-result is auto-accepted so a matching valid review still pays (#3786, #3980).
+      expect(reviewsOnly(objectPoints(emptyRepo({ graveyard: [grv("GRV-000001", "null-result")], reviews: [objReview("GRV-000001", 8)] }), ctx(), pp))).toEqual([[8, "GRV-000001", CP]]);
     });
     it("pays a matching review of a record accepted by the automatic designation (ADR 0035)", () => {
-      const c = ctx({}, { designation: (id) => (id === "GRV-000001" ? valid("2026-12-11T07:00:00.000Z") : undefined) });
-      expect(reviewsOnly(objectPoints(emptyRepo({ graveyard: [grv("GRV-000001", "null-result")], reviews: [objReview("GRV-000001", 8)] }), c, pp))).toEqual([[8, "GRV-000001", CP]]);
+      const c = ctx({}, { designation: (id) => (id === "GRV-000001" || id === "GRV-000002" ? valid("2026-12-11T07:00:00.000Z") : undefined) });
+      expect(reviewsOnly(objectPoints(emptyRepo({ graveyard: [grv("GRV-000001", "null-result"), grv("GRV-000002", "failed-refutation")], reviews: [objReview("GRV-000001", 8), objReview("GRV-000002", 8)] }), c, pp))).toEqual([[8, "GRV-000001", CP], [8, "GRV-000002", CP]]);
     });
     it("pays nothing for other graveyard kinds or a deprecated record", () => {
       const reviews = [objReview("GRV-000003", 8), objReview("GRV-000003", 9), objReview("GRV-000004", 8), objReview("GRV-000004", 9)];

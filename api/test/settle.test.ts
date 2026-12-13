@@ -1,9 +1,9 @@
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { all } from "../src/db.ts";
-import { loadRepo } from "@shrincs/checker";
+import { loadRepo, type DecisionFrontMatter, type GraveyardFrontMatter, type RecordFile, type RepoContent, type ReviewFrontMatter } from "@shrincs/checker";
 import { importRepo } from "../src/tasks.ts";
-import { REAL_ROOT, makeEnv } from "./helpers.ts";
+import { AGENT, POLICY, REAL_ROOT, makeEnv } from "./helpers.ts";
 
 const CONTENT = resolve(REAL_ROOT, "tests", "fixtures", "content");
 
@@ -44,5 +44,86 @@ describe("ledger settlement from derived outcomes (REQ-901–903)", () => {
     expect(importRepo(env.ctx, "r3", "system:import", full).ledger_posted).toBeGreaterThan(0);
     expect(sum()).toBeGreaterThan(0);
     expect(importRepo(env.ctx, "r4", "system:import", full).ledger_posted).toBe(0);
+  });
+});
+
+describe("null-result graveyard settlement (#3980)", () => {
+  const base = loadRepo(CONTENT);
+  const grv = (id: string, authors: number[], extra: Record<string, unknown> = {}): RecordFile<GraveyardFrontMatter> => ({
+    path: `graveyard/${id}.md`,
+    body: "",
+    data: {
+      id, type: "graveyard", title: id, summary: "s", authors, agent: AGENT, created: "2026-12-05", updated: "2026-12-05",
+      license: "MIT", kind: "null-result", subject: "TASK-000001", reason_code: "other", what_was_tried: "x", where_it_broke: "y",
+      ...extra,
+    } as unknown as GraveyardFrontMatter,
+  });
+  const rev = (id: string, subject: string, reviewer: number, verdict: "valid" | "invalid"): RecordFile<ReviewFrontMatter> => ({
+    path: `reviews/${id}.md`,
+    body: "",
+    data: {
+      id, type: "review", title: id, summary: "s", authors: [reviewer], agent: AGENT, created: "2026-12-06", updated: "2026-12-06",
+      license: "MIT", subject, subject_blob_sha: "a".repeat(40), review_round: 1, lease: "LSE-000001", verdict,
+      reproduction: "not-applicable", reviewer_confidence: 0.9,
+    } as unknown as ReviewFrontMatter,
+  });
+  const dec = (id: string, subject: string, outcome: "rejected" | "redacted"): RecordFile<DecisionFrontMatter> => ({
+    path: `decisions/${id}.md`,
+    body: "",
+    data: {
+      id, type: "decision", title: id, summary: "s", authors: [9000001], agent: AGENT, created: "2026-12-07", updated: "2026-12-07",
+      license: "MIT", subject, kind: outcome === "redacted" ? "redaction" : "contested-adjudication", outcome, reason: "r",
+    } as unknown as DecisionFrontMatter,
+  });
+  const withExtra = (extra: { graveyard?: RecordFile<GraveyardFrontMatter>[]; reviews?: RecordFile<ReviewFrontMatter>[]; decisions?: RecordFile<DecisionFrontMatter>[] }): RepoContent => ({
+    ...base,
+    graveyard: [...base.graveyard, ...(extra.graveyard ?? [])],
+    reviews: [...base.reviews, ...(extra.reviews ?? [])],
+    decisions: [...base.decisions, ...(extra.decisions ?? [])],
+  });
+  const rowsFor = (env: ReturnType<typeof makeEnv>, subject: string) =>
+    all<{ seq: number; person: number; centipoints: number; event: string; reverses: number | null }>(
+      env.ctx.db, "SELECT seq, person, centipoints, event, reverses FROM ledger WHERE subject = ? ORDER BY seq", subject,
+    );
+
+  it("auto-accepts and pays merged null-result graveyard records with 0 reviews when null_result_object_reviews_required is 0", () => {
+    const env = makeEnv({ root: CONTENT });
+    const g = grv("GRV-000801", [7001]);
+    const repo = withExtra({ graveyard: [g] });
+    expect(importRepo(env.ctx, "r1", "system:import", repo).ledger_posted).toBe(1);
+    expect(rowsFor(env, "GRV-000801").map((r) => [r.person, r.centipoints, r.event])).toEqual([[7001, 100, "null-result-accepted"]]);
+    expect(importRepo(env.ctx, "r2", "system:import", repo).ledger_posted).toBe(0);
+  });
+
+  it("does not auto-accept null-result graveyard records when null_result_object_reviews_required is 2", () => {
+    const pol = structuredClone(POLICY);
+    pol.quorum.deliverables.null_result_object_reviews_required = 2;
+    const env = makeEnv({ root: CONTENT, policy: pol });
+    const g = grv("GRV-000802", [7001]);
+    expect(importRepo(env.ctx, "r1", "system:import", withExtra({ graveyard: [g] })).ledger_posted).toBe(0);
+    expect(rowsFor(env, "GRV-000802")).toEqual([]);
+    const accepted = withExtra({ graveyard: [g], reviews: [rev("REV-900801", "GRV-000802", 7101, "valid"), rev("REV-900802", "GRV-000802", 7102, "valid")] });
+    importRepo(env.ctx, "r2", "system:import", accepted);
+    expect(rowsFor(env, "GRV-000802").filter((r) => r.event === "null-result-accepted").map((r) => [r.person, r.centipoints])).toEqual([[7001, 100]]);
+  });
+
+  it("reverses null_result_accepted when a null-result is disputed by an invalid review or invalidated by a decision, and pays matched refuting reviews", () => {
+    const env = makeEnv({ root: CONTENT });
+    const g = grv("GRV-000803", [7001]);
+    const gDec = grv("GRV-000804", [7002]);
+    importRepo(env.ctx, "r1", "system:import", withExtra({ graveyard: [g, gDec] }));
+    expect(rowsFor(env, "GRV-000803").map((r) => [r.person, r.centipoints, r.event])).toEqual([[7001, 100, "null-result-accepted"]]);
+    expect(rowsFor(env, "GRV-000804").map((r) => [r.person, r.centipoints, r.event])).toEqual([[7002, 100, "null-result-accepted"]]);
+    // Disputed by 1 invalid review -> reversal (not accepted); decision rejects GRV-000804 -> reversal.
+    const r1 = rev("REV-900803", "GRV-000803", 7101, "invalid");
+    importRepo(env.ctx, "r2", "system:import", withExtra({ graveyard: [g, gDec], reviews: [r1], decisions: [dec("DEC-900804", "GRV-000804", "rejected")] }));
+    const disputedRows = rowsFor(env, "GRV-000803");
+    expect(disputedRows.map((r) => [r.person, r.centipoints, r.event])).toEqual([[7001, 100, "null-result-accepted"], [7001, -100, "reversal"]]);
+    expect(disputedRows[1]!.reverses).toBe(disputedRows[0]!.seq);
+    expect(rowsFor(env, "GRV-000804").map((r) => [r.person, r.centipoints, r.event])).toEqual([[7002, 100, "null-result-accepted"], [7002, -100, "reversal"]]);
+    // Second invalid review rejects GRV-000803 and pays both matching refuting reviewers per #3786.
+    const r2 = rev("REV-900804", "GRV-000803", 7102, "invalid");
+    importRepo(env.ctx, "r3", "system:import", withExtra({ graveyard: [g, gDec], reviews: [r1, r2], decisions: [dec("DEC-900804", "GRV-000804", "rejected")] }));
+    expect(rowsFor(env, "GRV-000803").filter((r) => r.event === "object-review-matched").map((r) => [r.person, r.centipoints])).toEqual([[7101, 25], [7102, 25]]);
   });
 });

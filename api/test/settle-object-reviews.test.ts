@@ -124,7 +124,7 @@ describe("matched reviews of graveyard records (owner decision 2026-12-12, \"Yes
   it("pays a matching review of a null result or failed refutation and counts it for T3, once", async () => {
     const env = makeEnv({ root: CONTENT });
     await env.signIn(R1, "reviewer-one");
-    const nul = grv(1), fr = grv(2, [A], "failed-refutation"), undecided = grv(3);
+    const nul = grv(1), fr = grv(2, [A], "failed-refutation"), undecided = grv(3, [A], "failed-refutation");
     const repo = withGraveyard([nul, fr, undecided], [
       review(nul.data.id, R1), review(nul.data.id, R2),
       review(fr.data.id, R1, "2026-12-06"), review(fr.data.id, R2),

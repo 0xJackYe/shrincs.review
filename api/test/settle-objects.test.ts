@@ -31,6 +31,8 @@ const R1 = 7101, R2 = 7102; // reviewers
 type Row = { seq: number; person: number; centipoints: number; event: string; subject: string; at: string; reverses: number | null };
 const ledger = (ctx: Ctx) => all<Row>(ctx.db, "SELECT seq, person, centipoints, event, subject, at, reverses FROM ledger ORDER BY seq");
 const objectRows = (ctx: Ctx) => ledger(ctx).filter((r) => !r.subject.startsWith("FND-"));
+/** Object ledger rows excluding the fixture's pre-existing null-result GRV-000001 (auto-accepted on import, #3980). */
+const testObjectRows = (ctx: Ctx) => objectRows(ctx).filter((r) => r.subject !== "GRV-000001");
 const findingRows = (ctx: Ctx) => ledger(ctx).filter((r) => r.subject.startsWith("FND-")).map((r) => [r.person, r.centipoints, r.event, r.subject, r.reverses]);
 /** Net centipoints per person and subject (what a reader of the ledger sees after reversals). */
 const net = (ctx: Ctx) => {
@@ -63,16 +65,17 @@ const withObjects = (extra: { nodes?: RecordFile<CommonFrontMatter>[]; reviews?:
 describe("settlement of accepted graph nodes (issue #584)", () => {
   it("posts graph points to the author when a node is accepted, once", () => {
     const env = makeEnv({ root: CONTENT, policy: CAPPED });
-    expect(objectRows(env.ctx)).toEqual([]); // the fixture's nodes are all drafts
+    expect(testObjectRows(env.ctx)).toEqual([]); // the fixture's graph nodes are all drafts
+    expect(objectRows(env.ctx).map((r) => [r.person, r.centipoints, r.event, r.subject])).toEqual([[9000003, 100, "null-result-accepted", "GRV-000001"]]);
     const node = con("a", [A], 2);
     const merged = withObjects({ nodes: [node] });
     expect(importRepo(env.ctx, "r1", "system:import", merged).ledger_posted).toBe(0); // merged is not accepted (REQ-901)
     const accepted = withObjects({ nodes: [node], reviews: accept("CON-a") });
     expect(importRepo(env.ctx, "r2", "system:import", accepted).ledger_posted).toBe(1);
-    expect(objectRows(env.ctx).map((r) => [r.person, r.centipoints, r.event, r.subject])).toEqual([[A, pp.graph_node + 2 * pp.graph_link, "graph-accepted", "CON-a"]]);
+    expect(testObjectRows(env.ctx).map((r) => [r.person, r.centipoints, r.event, r.subject])).toEqual([[A, pp.graph_node + 2 * pp.graph_link, "graph-accepted", "CON-a"]]);
     for (const id of ["r3", "r4"]) expect(importRepo(env.ctx, id, "system:import", accepted).ledger_posted).toBe(0);
     expect(settleLedger(env.ctx, accepted, "r5")).toBe(0);
-    expect(objectRows(env.ctx)).toHaveLength(1);
+    expect(testObjectRows(env.ctx)).toHaveLength(1);
   });
 
   it("posts on an accepting designation at once (ADR 0035) and reverses when it is cleared", () => {
@@ -84,7 +87,7 @@ describe("settlement of accepted graph nodes (issue #584)", () => {
     expect(net(env.ctx)).toMatchObject({ [`${A}|CON-a`]: 35, [`${B}|CON-a`]: 35 });
     const res = clearDesignation(env.ctx, "CON-a", "operator:test", "wrong", "r3");
     expect(res.ledger_posted).toBe(2);
-    const rows = objectRows(env.ctx);
+    const rows = testObjectRows(env.ctx);
     expect(rows.filter((r) => r.event === "reversal").map((r) => [r.person, r.centipoints, r.reverses])).toEqual([[A, -35, rows[0]!.seq], [B, -35, rows[1]!.seq]]);
     expect(total(env.ctx, A, (r) => r.subject === "CON-a")).toBe(0);
     expect(settleLedger(env.ctx, repo, "r4")).toBe(0);
@@ -106,7 +109,7 @@ describe("settlement of accepted graph nodes (issue #584)", () => {
     expect(total(env.ctx, A)).toBe(70);
     expect(importRepo(env.ctx, "r5", "system:import", deprecated).ledger_posted).toBe(1);
     expect(total(env.ctx, A)).toBe(0);
-    const rows = objectRows(env.ctx);
+    const rows = testObjectRows(env.ctx);
     expect(rows.map((r) => r.event)).toEqual(["graph-accepted", "reversal", "graph-accepted", "reversal"]);
     // Every reversal names the row it reverses, and no row is reversed twice.
     expect(rows.filter((r) => r.event === "reversal").map((r) => r.reverses)).toEqual([rows[0]!.seq, rows[2]!.seq]);
@@ -119,7 +122,7 @@ describe("settlement of accepted graph nodes (issue #584)", () => {
     // A curator adds two links and is added to the authors (protocol: a graph-curation PR adds its curator).
     expect(importRepo(env.ctx, "r2", "system:import", withObjects({ nodes: [con("a", [A, B], 3)], reviews })).ledger_posted).toBe(3);
     expect(net(env.ctx)).toMatchObject({ [`${A}|CON-a`]: 55, [`${B}|CON-a`]: 55 });
-    expect(objectRows(env.ctx).map((r) => [r.person, r.centipoints, r.event])).toEqual([[A, 70, "graph-accepted"], [A, -70, "reconcile-adjust"], [A, 55, "graph-accepted"], [B, 55, "graph-accepted"]]);
+    expect(testObjectRows(env.ctx).map((r) => [r.person, r.centipoints, r.event])).toEqual([[A, 70, "graph-accepted"], [A, -70, "reconcile-adjust"], [A, 55, "graph-accepted"], [B, 55, "graph-accepted"]]);
   });
 });
 
@@ -148,7 +151,7 @@ describe("daily cap and the backfill", () => {
     expect(total(env.ctx, C)).toBe(75);
     expect(posted).toBe(7 + 6 + 1 + 3 + 1);
     // Entries carry the time they were posted (the ledger is never back-dated); the cap alone uses the acceptance day.
-    expect(new Set(objectRows(env.ctx).map((r) => r.at))).toEqual(new Set(["2026-12-13T12:00:00.000Z"]));
+    expect(new Set(testObjectRows(env.ctx).map((r) => r.at))).toEqual(new Set(["2026-12-13T12:00:00.000Z"]));
     expect(importRepo(env.ctx, "again", "system:import", repo).ledger_posted).toBe(0);
   });
 
@@ -234,7 +237,7 @@ describe("deliverables, other events and the finding path", () => {
   it("pays accepted null results, failed refutations and explainer modules; vector sets the locked or by-outcome amount", () => {
     const env = makeEnv({ root: CONTENT, policy: CAPPED });
     const repo = withObjects({
-      nodes: [tvs, exp], graveyard: [grv("GRV-000901", "null-result", [A]), grv("GRV-000902", "failed-refutation", [A, B]), grv("GRV-000903", "null-result", [C])],
+      nodes: [tvs, exp], graveyard: [grv("GRV-000901", "null-result", [A]), grv("GRV-000902", "failed-refutation", [A, B]), grv("GRV-000903", "failed-refutation", [C])],
       reviews: [...accept("TVS-000900"), ...accept("EXP-01-a"), ...accept("GRV-000901"), ...accept("GRV-000902"), review("GRV-000903", R1, "2026-12-05")],
     });
     importRepo(env.ctx, "r1", "system:import", repo);

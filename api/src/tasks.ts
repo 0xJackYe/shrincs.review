@@ -520,7 +520,7 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
   for (const node of repo.nodes) {
     const id = node.data.id;
     if (typeof id !== "string") continue;
-    const status = deriveNodeStatus(node, nodeReviews.filter((r) => r.data.subject === id), dctx);
+    const status = deriveNodeStatus(node, nodeReviews.filter((r) => r.data.subject === id), dctx, undefined, repo.decisions);
     markMatched(ctx, id, status === "accepted" ? "support" : status === "rejected" ? "refute" : null,
       nodeReviews.filter((r) => r.data.subject === id && typeof r.data.authors?.[0] === "number").map((r) => ({ reviewer: r.data.authors?.[0] as number, verdict: r.data.verdict })));
     // Decided (accepted or rejected, by reviews or by the automatic designation, ADR 0035) or deprecated: no review
@@ -548,7 +548,7 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
     const reviews = nodeReviews.filter((r) => r.data.subject === g.data.id);
     // Matched exactly as for a node (owner decision 2026-12-12, ADR 0032): the verdict agrees with the record's
     // derived status, so these reviews count for T3 and are paid `review_matched_object` (`matchedObjectReviews`).
-    const status = deriveNodeStatus(g as RecordFile<CommonFrontMatter>, reviews, dctx);
+    const status = deriveNodeStatus(g as RecordFile<CommonFrontMatter>, reviews, dctx, undefined, repo.decisions);
     markMatched(ctx, g.data.id, status === "accepted" ? "support" : status === "rejected" ? "refute" : null,
       reviews.filter((r) => typeof r.data.authors?.[0] === "number").map((r) => ({ reviewer: r.data.authors?.[0] as number, verdict: r.data.verdict })));
     if (required <= 0 || reviews.length >= required) {
