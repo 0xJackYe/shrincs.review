@@ -1,0 +1,23 @@
+compressions per call: F=1 H=1 T_sl=10 T_k=3 H_grind=1 H_msg_sl=3 H_msg_sf=3
+
+WOTS+C: #vectors with sum 240 = 2^121.9627, p = 2^-6.0373
+WOTS-TW verify: E[F steps] = 267.123, total 277.1 compressions; XMSS layer 286.1; FORS 143
+
+=== Route table (malicious signer, one signature for two messages) ===
+stateful, H_grind vector (FND-000020)                          space 2^121.96  filter 2^6.04  step      4.0 comp | classical rho: 2^67.34 steps = 2^69.34 compressions
+stateless, 175-bit digest (FND-000020)                         space 2^175.00  filter 2^0.00  step      3.0 comp | classical rho: 2^87.83 steps = 2^89.41 compressions
+stateless, grafted at layer-0 root (36 index bits filtered)    space 2^128.00  filter 2^36.00 step 206158430637.1 comp | classical rho: 2^64.33 steps = 2^101.91 compressions
+stateless, grafted at layer-1 root (27 index bits filtered)    space 2^128.00  filter 2^27.00 step 402653899.2 comp | classical rho: 2^64.33 steps = 2^92.91 compressions
+stateless, grafted at layer-2 root (18 index bits filtered)    space 2^128.00  filter 2^18.00 step 787433.4 comp | classical rho: 2^64.33 steps = 2^83.91 compressions
+stateless, grafted at layer-3 root (9 index bits filtered)     space 2^128.00  filter 2^9.00  step   2823.5 comp | classical rho: 2^64.33 steps = 2^75.79 compressions
+
+cheapest stateless graft: layer 3, 9 filtered bits, 2^75.79 compressions classically
+
+=== Quantum (leading order; evaluations of the collided function) ===
+stateful  BHT: 2^43.67 trials (qRAM 2^40.65) = 2^45.67 compressions
+stateful  CNS: 2^51.20 trials, classical memory 2^25.60, no qRAM = 2^53.20 compressions
+stateless direct 175-bit BHT: 2^58.33 = 2^59.92 compressions; CNS: 2^70.00 = 2^71.58 compressions
+stateless graft layer 3: per filtered evaluation 1394.1 compressions (filter 106.6 + root 1287.5)
+stateless graft BHT: 2^42.67 evaluations (qRAM 2^42.67) = 2^53.11 compressions
+stateless graft CNS: 2^51.20 evaluations, classical memory 2^25.60, no qRAM = 2^61.65 compressions
+stateless graft, unfiltered 137-bit CNS: 2^54.80 evaluations = 2^65.13 compressions

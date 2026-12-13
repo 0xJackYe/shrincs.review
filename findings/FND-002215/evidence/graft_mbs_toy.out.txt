@@ -1,0 +1,24 @@
+honest sl_root: 880839
+collision after 3621 digest trials and 925 root evaluations = 2^9.9 (rho mean 2^12.3 for 24-bit nodes); 0 same-digest pairs skipped
+selected digest bits M1: (52705168364, 2, 0)  M2: (35639526325, 2, 2)
+M1 = b'pay 1733' verifies: True
+M2 = b'pay 3620' verifies: True
+control M3 = b'other' verifies: False
+top-layer WOTS keypair used once: 0
+---
+honest sl_root: a9eba0
+collision after 8943 digest trials and 2183 root evaluations = 2^11.1 (rho mean 2^12.3 for 24-bit nodes); 0 same-digest pairs skipped
+selected digest bits M1: (6452483911, 1, 3)  M2: (60193784251, 1, 3)
+M1 = b'pay 2213' verifies: True
+M2 = b'pay 8942' verifies: True
+control M3 = b'other' verifies: False
+top-layer WOTS keypair used once: 0
+---
+honest sl_root: c04a78
+collision after 3866 digest trials and 998 root evaluations = 2^10.0 (rho mean 2^12.3 for 24-bit nodes); 0 same-digest pairs skipped
+selected digest bits M1: (36176085609, 0, 2)  M2: (49686691364, 3, 2)
+M1 = b'pay 1698' verifies: True
+M2 = b'pay 3865' verifies: True
+control M3 = b'other' verifies: False
+top-layer WOTS keypair used once: 0
+---
