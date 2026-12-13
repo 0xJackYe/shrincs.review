@@ -1,0 +1,248 @@
+Model of the replaced-file check in the rue-shrincs FileCounterStore under two inode-number allocators.
+Own Python code (MIT). No rue-shrincs code was imported, built or run. The model encodes the assumptions that
+an inode is freed when its last name and last open handle are gone and that the allocator may reuse its number;
+it does not prove them for any real filesystem.
+
+== Output ==
+
+allocator=lowest fix=None noise_after_B_reserve=None
+  k | stale handle       | counters used twice | on disk | highest used | handed out again after reopen
+  0 | returns 3          | []                  |       4 |            3 | []
+  1 | StoreReplaced      | []                  |       4 |            3 | []
+  2 | returns 3          | [3]                 |       4 |            4 | [4]
+  3 | StoreReplaced      | []                  |       6 |            5 | []
+  4 | returns 3          | [3]                 |       4 |            6 | [4, 5, 6]
+  5 | StoreReplaced      | []                  |       8 |            7 | []
+  6 | returns 3          | [3]                 |       4 |            8 | [4, 5, 6, 7, 8]
+  7 | StoreReplaced      | []                  |      10 |            9 | []
+  8 | returns 3          | [3]                 |       4 |           10 | [4, 5, 6, 7, 8, 9, 10]
+
+allocator=fresh fix=None noise_after_B_reserve=None
+  k | stale handle       | counters used twice | on disk | highest used | handed out again after reopen
+  0 | returns 3          | []                  |       4 |            3 | []
+  1 | StoreReplaced      | []                  |       4 |            3 | []
+  2 | StoreReplaced      | []                  |       5 |            4 | []
+  3 | StoreReplaced      | []                  |       6 |            5 | []
+  4 | StoreReplaced      | []                  |       7 |            6 | []
+  5 | StoreReplaced      | []                  |       8 |            7 | []
+  6 | StoreReplaced      | []                  |       9 |            8 | []
+  7 | StoreReplaced      | []                  |      10 |            9 | []
+  8 | StoreReplaced      | []                  |      11 |           10 | []
+
+allocator=lowest fix=hold noise_after_B_reserve=None
+  k | stale handle       | counters used twice | on disk | highest used | handed out again after reopen
+  0 | returns 3          | []                  |       4 |            3 | []
+  1 | StoreReplaced      | []                  |       4 |            3 | []
+  2 | StoreReplaced      | []                  |       5 |            4 | []
+  3 | StoreReplaced      | []                  |       6 |            5 | []
+  4 | StoreReplaced      | []                  |       7 |            6 | []
+  5 | StoreReplaced      | []                  |       8 |            7 | []
+  6 | StoreReplaced      | []                  |       9 |            8 | []
+  7 | StoreReplaced      | []                  |      10 |            9 | []
+  8 | StoreReplaced      | []                  |      11 |           10 | []
+
+allocator=lowest fix=content noise_after_B_reserve=None
+  k | stale handle       | counters used twice | on disk | highest used | handed out again after reopen
+  0 | returns 3          | []                  |       4 |            3 | []
+  1 | StoreReplaced      | []                  |       4 |            3 | []
+  2 | StoreReplaced      | []                  |       5 |            4 | []
+  3 | StoreReplaced      | []                  |       6 |            5 | []
+  4 | StoreReplaced      | []                  |       7 |            6 | []
+  5 | StoreReplaced      | []                  |       8 |            7 | []
+  6 | StoreReplaced      | []                  |       9 |            8 | []
+  7 | StoreReplaced      | []                  |      10 |            9 | []
+  8 | StoreReplaced      | []                  |      11 |           10 | []
+
+allocator=lowest fix=None noise_after_B_reserve=1
+  k | stale handle       | counters used twice | on disk | highest used | handed out again after reopen
+  0 | returns 3          | []                  |       4 |            3 | []
+  1 | StoreReplaced      | []                  |       4 |            3 | []
+  2 | StoreReplaced      | []                  |       5 |            4 | []
+  3 | StoreReplaced      | []                  |       6 |            5 | []
+  4 | StoreReplaced      | []                  |       7 |            6 | []
+  5 | StoreReplaced      | []                  |       8 |            7 | []
+  6 | StoreReplaced      | []                  |       9 |            8 | []
+  7 | StoreReplaced      | []                  |      10 |            9 | []
+  8 | StoreReplaced      | []                  |      11 |           10 | []
+
+lowest-free allocator: stale handle passes the check for k = [2, 4, 6, 8]
+lowest-free allocator: stale handle fails closed for k = [1, 3, 5, 7]
+checked warm-up 0..5 x k 1..8: passes exactly when k is even
+all controls passed
+
+== Model source (store_identity_inode_reuse.py) ==
+
+"""Own model of the identity check in a rename-based counter store.
+
+Written from a reading of rue-shrincs driver/src/file_store.rs at fd732341
+(open L153-186, check_unchanged L196-202, persist L204-226, check_store_file
+L231-243, reserve L250-258). No upstream code is imported or run.
+
+Question modelled: two handles are open on one store (exclusivity already lost
+by a known route). The other handle reserves k times, with no overlap in time.
+Does this handle's next reserve fail with StoreReplaced, as the doc comment at
+L44-46 implies, or can it pass the (device, inode, single link) check?
+
+The answer depends only on whether the filesystem gives a freed inode number
+to the next file created. Two allocators are modelled:
+  lowest  - lowest free number (ext4 with a journal: find_inode_bit takes the
+            first zero bit and skips the recently-deleted test)
+  fresh   - never reuse a number (control)
+"""
+import itertools
+
+
+class FS:
+    def __init__(self, policy, first=12):
+        self.policy = policy
+        self.names = {}          # name -> inode number
+        self.inodes = {}         # inode number -> [content, open_count]
+        self.free = set()
+        self.high = first
+
+    def alloc(self):
+        if self.policy == "lowest" and self.free:
+            n = min(self.free)
+            self.free.discard(n)
+            return n
+        n = self.high
+        self.high += 1
+        return n
+
+    def release(self, ino):
+        # an inode number is free once no name and no open handle refers to it
+        if ino not in self.names.values() and self.inodes[ino][1] == 0:
+            del self.inodes[ino]
+            self.free.add(ino)
+
+    def create_new(self, name, content):
+        assert name not in self.names
+        ino = self.alloc()
+        self.inodes[ino] = [content, 0]
+        self.names[name] = ino
+        return ino
+
+    def remove(self, name):
+        ino = self.names.pop(name, None)
+        if ino is not None:
+            self.release(ino)
+
+    def rename(self, src, dst):
+        ino = self.names.pop(src)
+        old = self.names.get(dst)
+        self.names[dst] = ino
+        if old is not None:
+            self.release(old)
+
+    def read(self, name):
+        return self.inodes[self.names[name]][0]
+
+
+class Replaced(Exception):
+    pass
+
+
+class Handle:
+    """One open store. fix: None, 'hold' (keep the store file open),
+    'content' (compare the stored counter with the one in memory)."""
+
+    def __init__(self, fs, path, fix=None):
+        self.fs, self.path, self.fix = fs, path, fix
+        self.store_id = fs.names[path]          # L171
+        self.next = fs.read(path)               # L174
+        self.held = None
+        if fix == "hold":
+            self._hold(self.store_id)
+
+    def _hold(self, ino):
+        if self.held is not None:
+            self.fs.inodes[self.held][1] -= 1
+            self.fs.release(self.held)
+        self.fs.inodes[ino][1] += 1
+        self.held = ino
+
+    def reserve(self):
+        counter = self.next                     # L251
+        self.next = counter + 1                 # L255
+        # persist
+        if self.fs.names.get(self.path) != self.store_id:   # L205, L236
+            raise Replaced()
+        if self.fix == "content" and self.fs.read(self.path) != counter:
+            raise Replaced()
+        self.fs.remove(self.path + ".tmp")      # L209
+        new = self.fs.create_new(self.path + ".tmp", counter + 1)   # L214-218
+        if self.fix == "hold":
+            self._hold(new)
+        self.fs.rename(self.path + ".tmp", self.path)       # L222
+        self.store_id = new                     # L223
+        return counter
+
+
+def scenario(policy, k, fix=None, warm=3, noise_at=None):
+    """A warms the store up, B opens, B reserves k times, then A reserves once.
+    noise_at=j: an unrelated file is created after B's j-th reserve."""
+    fs = FS(policy)
+    fs.create_new("w", 0)
+    a = Handle(fs, "w", fix)
+    used = [("A", a.reserve()) for _ in range(warm)]
+    b = Handle(fs, "w", fix)                    # exclusivity already lost
+    for j in range(1, k + 1):
+        used.append(("B", b.reserve()))
+        if noise_at == j:
+            fs.create_new("other%d" % j, "x")
+    try:
+        used.append(("A", a.reserve()))
+        a_result = "returns %d" % used[-1][1]
+    except Replaced:
+        a_result = "StoreReplaced"
+    counters = [c for _, c in used]
+    dup = sorted({c for c in counters if counters.count(c) > 1})
+    on_disk = fs.read("w")
+    highest_used = max(counters)
+    # a later open reads the file; counters it would hand out again
+    replay = [c for c in range(on_disk, highest_used + 1)]
+    return a_result, dup, on_disk, highest_used, replay
+
+
+def table(policy, fix=None, noise_at=None, ks=range(0, 9)):
+    print("allocator=%s fix=%s noise_after_B_reserve=%s" % (policy, fix, noise_at))
+    print("  k | stale handle       | counters used twice | on disk | highest used | handed out again after reopen")
+    out = []
+    for k in ks:
+        r, dup, disk, hi, replay = scenario(policy, k, fix, noise_at=noise_at)
+        out.append((k, r, dup, replay))
+        print("  %d | %-18s | %-19s | %7d | %12d | %s" % (k, r, dup, disk, hi, replay))
+    return out
+
+
+if __name__ == "__main__":
+    base = table("lowest")
+    print()
+    ctl = table("fresh")
+    print()
+    hold = table("lowest", fix="hold")
+    print()
+    cont = table("lowest", fix="content")
+    print()
+    noisy = table("lowest", noise_at=1)
+    print()
+
+    # controls and summary
+    assert base[0][1].startswith("returns") and base[0][2] == []            # k=0: sole user, no reuse
+    assert all(r == "StoreReplaced" for k, r, _, _ in ctl if k >= 1)        # no number reuse: always fails closed
+    assert all(d == [] for _, _, d, _ in ctl)
+    assert all(r == "StoreReplaced" for k, r, _, _ in hold if k >= 1)       # fix 1 closes it
+    assert all(r == "StoreReplaced" for k, r, _, _ in cont if k >= 1)       # fix 2 closes it
+    passing = [k for k, r, _, _ in base if k >= 1 and r.startswith("returns")]
+    failing = [k for k, r, _, _ in base if k >= 1 and r == "StoreReplaced"]
+    print("lowest-free allocator: stale handle passes the check for k =", passing)
+    print("lowest-free allocator: stale handle fails closed for k =", failing)
+    assert passing == [2, 4, 6, 8] and failing == [1, 3, 5, 7]
+    assert all(d for k, r, d, _ in base if k in passing)                    # every pass reuses a counter
+
+    # warm-up length and k together: the result depends only on the parity of k
+    for warm, k in itertools.product(range(0, 6), range(1, 9)):
+        r = scenario("lowest", k, warm=warm)[0]
+        assert r.startswith("returns") == (k % 2 == 0), (warm, k, r)
+    print("checked warm-up 0..5 x k 1..8: passes exactly when k is even")
+    print("all controls passed")
