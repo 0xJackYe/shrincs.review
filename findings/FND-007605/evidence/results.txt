@@ -1,0 +1,17 @@
+=== BASELINE (PIN-R1-impl-mpc @ 431a0145) ===
+  leaves_after_disconnect: 1
+  leaves_after_retry: 2
+  journal_entries: 2
+  write_errors_discarded: 1
+  skipped_disconnected: 0
+  retry_reply: {"ok":true,"leaf":1,"sig":"sig_leaf_1_deadbeef"}
+
+=== FIXED (pre-proposal disconnect check + idempotency cache) ===
+  leaves_after_disconnect: 0
+  leaves_after_retry: 1
+  journal_entries: 1
+  write_errors_discarded: 1
+  skipped_disconnected: 1
+  retry_reply: {"ok":true,"leaf":0,"sig":"sig_leaf_0_deadbeef"}
+
+ALL ASSERTIONS PASSED.
