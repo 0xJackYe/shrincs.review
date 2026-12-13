@@ -1,0 +1,20 @@
+seed     = 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f
+sl_root  = 017bd5a63a0ec4689a6e7ab02a58182b
+
+[Unbalanced depth=0] structure=0000
+  sf_root (height=255, index=0 leaf) = 5e9f327b1a1f0911749bd72e9c504663
+  seckey (82 B) matches keygen_depth_zero.csv: YES
+  pubkey (48 B) matches keygen_depth_zero.csv: YES
+  yuvadm keygen / sign(Some(0)) / sign(None) : Ok (stateless 5777 B, indicator 0xff)
+  R1 shrincs_keygen / shrincs_sign(Some(0)|None): Err(InvalidFxmssStructure())
+  R1 shrincs_verify on emitted 0xff signature: True (verify ignores sf_structure)
+
+[Balanced depth=0] structure=0100
+  sf_root (height=255, index=0 leaf) = 1a5628a3c141988717bd7a07da7c149f
+  seckey (82 B) matches keygen_depth_zero.csv: YES
+  pubkey (48 B) matches keygen_depth_zero.csv: YES
+  yuvadm keygen / sign(Some(0)) / sign(None) : Ok (stateless 5777 B, indicator 0xff)
+  R1 shrincs_keygen / shrincs_sign(Some(0)|None): Err(InvalidFxmssStructure())
+  R1 shrincs_verify on emitted 0xff signature: True (verify ignores sf_structure)
+
+ALL ASSERTIONS PASSED
