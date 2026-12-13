@@ -10,7 +10,8 @@ import { DEFAULT_REPO, makeLogger, readEnv, type Logger } from "../lib/env.ts";
 import { GitHubClient, GitHubError } from "../lib/github.ts";
 import type { FetchLike, FunctionInvoker, TokenSource } from "../lib/ports.ts";
 import { MergeQueue, type MergeQueueEvent, type MergeQueueResult } from "./handler.ts";
-import type { CheckRun, MergeQueueConfig, MergeQueueGithubPort, OpenPull, PullDetail, PullSummary } from "./ports.ts";
+import type { CheckRun, MergeQueueConfig, MergeQueueGithubPort, OpenPull, PullDetail, PullSummary, QueueGroup } from "./ports.ts";
+import type { NormalizedEvent } from "../webhook-ingest/core.ts";
 
 export const REQUIRED_ENV = ["AWS_REGION", "CONTENT_REPO", "BROKER_FUNCTION_NAME"] as const; // broker-merge
 
@@ -72,6 +73,30 @@ export const openPullsQuery = (gate: boolean) => `query($owner: String!, $name: 
   }
 }`;
 
+// The head of the merge queue with, per entry, whether the gate App has a gate run on the merge group commit.
+export const QUEUE_GROUPS_QUERY = `query($owner: String!, $name: String!, $base: String!, $gate: String!, $first: Int!) {
+  repository(owner: $owner, name: $name) {
+    mergeQueue(branch: $base) {
+      entries(first: $first) {
+        nodes {
+          pullRequest { number }
+          baseCommit { oid }
+          headCommit { oid checkSuites(first: 20) { pageInfo { hasNextPage } nodes {
+            createdAt
+            app { slug }
+            checkRuns(first: 1, filterBy: {checkName: $gate}) { totalCount }
+          } } }
+        }
+      }
+    }
+  }
+}`;
+interface QueueGroupNode {
+  pullRequest: { number: number } | null;
+  baseCommit: { oid: string } | null;
+  headCommit: { oid: string; checkSuites: { pageInfo: { hasNextPage: boolean }; nodes: { createdAt: string; app: { slug: string } | null; checkRuns: { totalCount: number } | null }[] } | null } | null;
+}
+
 function gateRuns(n: OpenPullNode): OpenPull["gateRuns"] {
   const suites = n.commits?.nodes[0]?.commit.oid === n.headRefOid ? n.commits.nodes[0].commit.checkSuites : undefined;
   if (!suites || suites.pageInfo.hasNextPage || suites.nodes.some((s) => !s.checkRuns || s.checkRuns.pageInfo.hasNextPage)) return undefined;
@@ -124,6 +149,24 @@ export function githubPort(gh: GitHubClient, repo: string, warn: (msg: string, d
       const { node } = await gh.graphql<{ node: History | null }>(query, { id });
       return node && { queued: !!node.mergeQueueEntry, removed: node.timelineItems.nodes.map((e) => ({ at: e.createdAt, reason: e.reason ?? null })) };
     },
+    listQueueGroups: async (q) => {
+      type Page = { repository: { mergeQueue: { entries: { nodes: QueueGroupNode[] } } | null } | null };
+      const page = await gh.graphql<Page>(QUEUE_GROUPS_QUERY, { owner, name, base: q.base, gate: q.gateCheckName, first: q.first });
+      const groups: QueueGroup[] = [];
+      for (const n of page.repository?.mergeQueue?.entries.nodes ?? []) {
+        if (!n.pullRequest || !n.headCommit || !n.baseCommit) continue;
+        const suites = n.headCommit.checkSuites;
+        // More suites than one page, or unreadable runs: unknown, never "missing".
+        const readable = !!suites && !suites.pageInfo.hasNextPage && suites.nodes.every((s) => !!s.checkRuns);
+        const gate = readable ? suites.nodes.some((s) => s.app?.slug === q.gateAppSlug && s.checkRuns!.totalCount > 0) : undefined;
+        // The commit's own date is the pull request's, not the group's. The first check suite on the group commit
+        // appears when GitHub asks for checks, which is when hygiene was asked too. No suite yet: too new to judge.
+        const first = (suites?.nodes ?? []).map((s) => s.createdAt).sort()[0];
+        if (!first) continue;
+        groups.push({ number: n.pullRequest.number, head_sha: n.headCommit.oid, base_sha: n.baseCommit.oid, created_at: first, gate });
+      }
+      return groups;
+    },
     enqueuePullRequest: async (i) => {
       try {
         const entry = await gh.enqueuePullRequest(i.pullRequestId, i.expectedHeadOid);
@@ -134,6 +177,17 @@ export function githubPort(gh: GitHubClient, repo: string, warn: (msg: string, d
         throw e;
       }
     },
+  };
+}
+
+/**
+ * The `merge_group.checks_requested` event GitHub sent for this group, rebuilt for hygiene. Hygiene takes the PRs of
+ * the group from `head_ref` and from the commits between `base_sha` and `head_sha`, and reads everything else itself.
+ */
+export function groupGateEvent(g: QueueGroup, baseRef: string, repo: string): NormalizedEvent {
+  return {
+    kind: "merge_group.checks_requested", delivery: `merge-queue-gate-${g.head_sha}`, repo, sender: { id: null, login: null },
+    merge_group: { head_sha: g.head_sha, head_ref: `refs/heads/gh-readonly-queue/${baseRef}/pr-${g.number}-${g.base_sha}`, base_sha: g.base_sha, base_ref: `refs/heads/${baseRef}` },
   };
 }
 
@@ -150,6 +204,9 @@ export function makeMergeQueueHandler(env: Record<string, string | undefined>, p
   const config = configFromEnv({ ...env, CONTENT_REPO: e.CONTENT_REPO });
   const log = ports.logger ?? makeLogger({ fn: "merge-queue" });
   const tokens = ports.tokens ?? new BrokerTokenSource(ports.invoker, e.BROKER_FUNCTION_NAME);
+  // Gate backstop (ADR 5034): only when the deployment names the hygiene function and lets this role invoke it.
+  const hygiene = env.HYGIENE_FUNCTION_NAME;
+  const requestGroupGate = hygiene ? (g: QueueGroup) => ports.invoker.invokeAsync(hygiene, groupGateEvent(g, config.baseRef, e.CONTENT_REPO)) : undefined;
   return async (event: MergeQueueEvent) => {
     const failedOrForeignGate = event?.kind === "check_run.completed" &&
       (event.check?.conclusion !== "success" || event.check.app_slug !== config.gateAppSlug);
@@ -168,7 +225,7 @@ export function makeMergeQueueHandler(env: Record<string, string | undefined>, p
     // Fail closed: without a readable platform list every path counts as platform, so nothing is enqueued.
     const globs = Array.isArray(platform) && platform.every((g) => typeof g === "string") ? (platform as string[]) : ["**"];
     const policy = { paths: { platform: globs } } as unknown as Policy;
-    const r = await new MergeQueue({ config, github: githubPort(gh, e.CONTENT_REPO, (m, d) => log.warn(m, d)), isPlatformPath: (p) => isPlatformPath(p, policy), log: (m, d) => log.info(m, d), sleep: ports.sleep }).run(event ?? {});
+    const r = await new MergeQueue({ config, github: githubPort(gh, e.CONTENT_REPO, (m, d) => log.warn(m, d)), isPlatformPath: (p) => isPlatformPath(p, policy), log: (m, d) => log.info(m, d), sleep: ports.sleep, requestGroupGate }).run(event ?? {});
     log.info("merge-queue.done", { enqueued: r.enqueued, skipped: r.skipped, calls: r.calls, truncated: r.truncated, github_calls: gh.used });
     return r;
   };

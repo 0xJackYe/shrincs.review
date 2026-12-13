@@ -4,7 +4,7 @@ import { gzipSync, zstdCompressSync } from "node:zlib";
 import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { verifyInternal } from "../../../checker/src/internal-hmac.ts";
 import { silentLogger } from "../lib/env.ts";
 import { FakeCompute, FakeInvoker, FakeKmsSigner, MemoryObjectStore, MemoryQueue, MemoryTable, StaticSecrets, fakeFetch, jsonResponse, type FakeRequest } from "../lib/fakes.ts";
@@ -234,6 +234,55 @@ describe("merge-queue main", () => {
     await expect(h({})).rejects.toThrow(/FORBIDDEN/);
     errors = [{ message: "UNPROCESSABLE" }];
     await expect(h({})).rejects.toThrow(/UNPROCESSABLE/);
+  });
+
+  it("with HYGIENE_FUNCTION_NAME, a scan asks hygiene for the gate of a head merge group that has none", async () => {
+    const group = (n: number, suites: unknown) => ({ pullRequest: { number: n }, baseCommit: { oid: `${n}`.repeat(40).slice(0, 40) }, headCommit: { oid: `${n + 1}`.repeat(40).slice(0, 40), checkSuites: suites } });
+    const old = "2026-12-12T23:29:39Z";
+    const actions = { createdAt: old, app: { slug: "github-actions" }, checkRuns: { totalCount: 0 } };
+    const entries = [
+      // No gate run from the bot: asked.
+      group(1, { pageInfo: { hasNextPage: false }, nodes: [actions, { createdAt: "2026-12-12T23:29:41Z", app: { slug: "shrincs-review-bot" }, checkRuns: { totalCount: 0 } }] }),
+      // The bot's gate is there, a gate-named run from another App is not the gate, more suites than a page is unknown, no suite yet is too new.
+      group(3, { pageInfo: { hasNextPage: false }, nodes: [actions, { createdAt: old, app: { slug: "shrincs-review-bot" }, checkRuns: { totalCount: 1 } }] }),
+      group(5, { pageInfo: { hasNextPage: false }, nodes: [{ createdAt: old, app: { slug: "other-app" }, checkRuns: { totalCount: 1 } }] }),
+      group(7, { pageInfo: { hasNextPage: true }, nodes: [actions] }),
+      group(8, { pageInfo: { hasNextPage: false }, nodes: [] }),
+    ];
+    const seen: Record<string, unknown>[] = [];
+    const f = fakeFetch(
+      gh("GET", `/repos/${REPO}/contents/policy/paths.yaml`, () => new Response("platform: ['api/**']")),
+      gh("POST", "/graphql", (r) => {
+        const { query, variables } = JSON.parse(r.body);
+        if (query.includes("mergeQueue(branch:")) {
+          seen.push(variables);
+          return jsonResponse({ data: { repository: { mergeQueue: { entries: { nodes: entries } } } } });
+        }
+        return jsonResponse(openPullsPage([]));
+      }),
+    );
+    const invoker = new FakeInvoker({ "broker-merge": brokerToken });
+    const env = { AWS_REGION: "us-east-1", CONTENT_REPO: REPO, BROKER_FUNCTION_NAME: "broker-merge", GITHUB_API_BASE: GH };
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-12T23:43:00Z"));
+    try {
+      const h = makeMergeQueueHandler({ ...env, HYGIENE_FUNCTION_NAME: "hygiene-fn" }, { invoker, fetch: f, sleep: async () => {}, logger: silentLogger });
+      expect(await h({})).toMatchObject({ enqueued: [], gate_requested: [1, 5] });
+      expect(seen).toEqual([{ owner: REPO.split("/")[0], name: REPO.split("/")[1], base: "main", gate: "shrincs-gate", first: 3 }]);
+      expect(invoker.calls.filter((c) => c.async)).toEqual([1, 5].map((n) => ({
+        name: "hygiene-fn", async: true,
+        payload: {
+          kind: "merge_group.checks_requested", delivery: `merge-queue-gate-${`${n + 1}`.repeat(40)}`, repo: REPO, sender: { id: null, login: null },
+          merge_group: { head_sha: `${n + 1}`.repeat(40), head_ref: `refs/heads/gh-readonly-queue/main/pr-${n}-${`${n}`.repeat(40)}`, base_sha: `${n}`.repeat(40), base_ref: "refs/heads/main" },
+        },
+      })));
+      // A webhook-driven run does not look, and without the variable the scan does not either.
+      await h({ kind: "pull_request.labeled", pr: { number: 99 } }).catch(() => {});
+      const plain = makeMergeQueueHandler(env, { invoker, fetch: f, sleep: async () => {}, logger: silentLogger });
+      expect((await plain({})).gate_requested).toBeUndefined();
+      expect(seen).toHaveLength(1);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it.each([

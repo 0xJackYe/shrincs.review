@@ -39,6 +39,17 @@ merge-queue endpoint.
   undo a maintainer's decision. Removals for any other reason, or with none given, keep the wait-then-stop rule.
   A new head or a fresh PR evaluation can clear every one of these holds. Check the group's per-PR reason codes first. PR gate runs carry `external_id: pr:<number>` so
   a different PR with the same commit cannot clear the hold. Older untagged gates remain eligible.
+- Gate backstop for merge groups. Hygiene posts `shrincs-gate` on a merge group commit once, when GitHub sends
+  `merge_group.checks_requested`. If that one evaluation is lost or late, the group never gets its required
+  check; at the head of the queue it then blocks every entry behind it until the queue's 60-minute check timeout.
+  On 2026-12-12 the head group of #1297 passed `ci-merge-group` at 23:31 UTC and still had no gate run at 23:43;
+  nothing merged in between and about 100 entries waited. Each scheduled scan now reads the first three queue
+  entries in one GraphQL call. For a group whose first check suite is at least three minutes old and that has no
+  gate run from the gate App, it sends hygiene the same `merge_group.checks_requested` event again, rebuilt from
+  the entry's base and head commits. Hygiene decides as it always does; the backstop posts no check itself and
+  cannot make a group pass. Only the head is looked at, because only the head blocks merging and a rebuild is
+  when hygiene is busiest. It needs `HYGIENE_FUNCTION_NAME` and permission to invoke hygiene; without them, or
+  if the queue cannot be read, the scan runs as before.
 - Review and check webhooks target the named PRs. A fork check carries no PR numbers, and GitHub lists no
   PRs for a commit that exists only in a fork, so a gate check names its PR through `external_id: pr:<number>`
   (carried in the normalized event). The tag is only a pointer: the gate, the head SHA and every other

@@ -3,9 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { BudgetExhaustedError } from "../lib/github.ts";
 import { isPlatformPath } from "../../../checker/src/pr.ts";
 import { loadPolicy } from "../../../checker/src/policy.ts";
-import { CALLS_TO_ENQUEUE, CALLS_TO_UNKNOWN, MERGEABLE_WAIT_MS, MergeQueue, QUEUE_RETRY_COOLDOWN_MS, SCAN_INTERVAL_MS, failedChecks, makeHandler, pendingChecks, removalHold, touchesPlatform } from "../merge-queue/handler.ts";
-import { REQUIRED_ENV, configFromEnv } from "../merge-queue/main.ts";
-import type { CheckRun, MergeQueueDeps, PullDetail } from "../merge-queue/ports.ts";
+import { CALLS_TO_ENQUEUE, CALLS_TO_UNKNOWN, GATE_BACKSTOP_ENTRIES, GATE_BACKSTOP_GRACE_MS, MERGEABLE_WAIT_MS, MergeQueue, QUEUE_RETRY_COOLDOWN_MS, SCAN_INTERVAL_MS, failedChecks, makeHandler, pendingChecks, removalHold, touchesPlatform } from "../merge-queue/handler.ts";
+import { REQUIRED_ENV, configFromEnv, groupGateEvent } from "../merge-queue/main.ts";
+import type { CheckRun, MergeQueueDeps, PullDetail, QueueGroup } from "../merge-queue/ports.ts";
 
 const policy = loadPolicy(new URL("../../..", import.meta.url).pathname);
 const sha = (n: number) => String(n).padStart(40, "0");
@@ -625,6 +625,108 @@ describe("merge-queue", () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  describe("gate backstop for merge groups", () => {
+    const NOW = Date.parse("2026-12-12T23:45:00Z");
+    const group = (n: number, ageMs: number, gate: boolean | undefined): QueueGroup =>
+      ({ number: n, head_sha: sha(700 + n), base_sha: sha(600 + n), created_at: new Date(NOW - ageMs).toISOString(), gate });
+    function backstop(groups: QueueGroup[] | Error, request: (g: QueueGroup) => Promise<void> = async () => {}) {
+      const s = setup([pr(1)]);
+      const asked: QueueGroup[] = [];
+      const listed: unknown[] = [];
+      s.deps.github.listQueueGroups = async (q) => {
+        listed.push(q);
+        if (groups instanceof Error) throw groups;
+        return groups;
+      };
+      s.deps.requestGroupGate = async (g) => {
+        asked.push(g);
+        await request(g);
+      };
+      return { ...s, asked, listed, log: vi.spyOn(s.deps, "log") };
+    }
+    const at = async <T>(f: () => Promise<T>): Promise<T> => {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
+      try {
+        return await f();
+      } finally {
+        clock.mockRestore();
+      }
+    };
+
+    it("a scan asks hygiene again for a head group that still has no gate after the grace period", async () => {
+      const stuck = group(1297, 14 * 60_000, false);
+      const { mq, asked, listed, log } = backstop([stuck, group(1298, 14 * 60_000, true), group(1300, GATE_BACKSTOP_GRACE_MS - 1, false), group(1301, 14 * 60_000, undefined)]);
+      const r = await at(() => mq.run({ source: "aws.events", time: "2026-12-12T23:45:00Z" }));
+      expect(asked).toEqual([stuck]);
+      expect(r.gate_requested).toEqual([1297]);
+      expect(r.enqueued).toEqual([1]);
+      expect(listed).toEqual([{ base: "main", first: GATE_BACKSTOP_ENTRIES, gateCheckName: "shrincs-gate", gateAppSlug: "shrincs-review-bot" }]);
+      expect(log).toHaveBeenCalledWith("merge-queue.group-gate-requested", { pr: 1297, group_sha: stuck.head_sha, age_s: 840 });
+      expect(GATE_BACKSTOP_ENTRIES).toBe(3);
+      expect(GATE_BACKSTOP_GRACE_MS).toBe(3 * 60_000);
+    });
+
+    it("asks at exactly the grace period, and for every head group that lacks a gate", async () => {
+      const { mq, asked } = backstop([group(1, GATE_BACKSTOP_GRACE_MS, false), group(2, 60 * 60_000, false)]);
+      expect((await at(() => mq.run())).gate_requested).toEqual([1, 2]);
+      expect(asked.map((g) => g.number)).toEqual([1, 2]);
+    });
+
+    it("runs only on a scan: a webhook-driven run does not read the queue", async () => {
+      const { mq, asked, listed } = backstop([group(1297, 14 * 60_000, false)]);
+      for (const ev of [
+        { kind: "pull_request.labeled", pr: { number: 1 } },
+        { kind: "pull_request_review.submitted", review: { pr: 1 } },
+        { kind: "check_run.completed", check: { head_sha: sha(1), pull_requests: [1] } },
+      ]) {
+        expect((await at(() => mq.run(ev))).gate_requested).toBeUndefined();
+      }
+      expect(asked).toEqual([]);
+      expect(listed).toEqual([]);
+    });
+
+    it("is off without the hygiene hook or the queue listing, and costs no call then", async () => {
+      const plain = setup([pr(1)]);
+      const calls = (await plain.mq.run()).calls;
+      const { mq, deps, asked } = backstop([group(1297, 14 * 60_000, false)]);
+      delete deps.requestGroupGate;
+      const r = await at(() => mq.run());
+      expect(r.gate_requested).toBeUndefined();
+      expect(r.calls).toBe(calls);
+      expect(asked).toEqual([]);
+      const none = backstop([group(1297, 14 * 60_000, false)]);
+      delete none.deps.github.listQueueGroups;
+      expect((await at(() => none.mq.run())).gate_requested).toBeUndefined();
+      expect(none.asked).toEqual([]);
+    });
+
+    it("never fails the scan: an unreadable queue or a failed request is logged and the PRs are still queued", async () => {
+      const unreadable = backstop(new Error("Resource not accessible by integration"));
+      const r = await at(() => unreadable.mq.run());
+      expect(r.enqueued).toEqual([1]);
+      expect(r.gate_requested).toBeUndefined();
+      expect(unreadable.log).toHaveBeenCalledWith("merge-queue.gate-backstop-unavailable", { error: "Resource not accessible by integration" });
+
+      const flaky = backstop([group(1, 14 * 60_000, false), group(2, 14 * 60_000, false)], async (g) => {
+        if (g.number === 1) throw new Error("TooManyRequestsException");
+      });
+      const r2 = await at(() => flaky.mq.run());
+      expect(r2.enqueued).toEqual([1]);
+      expect(r2.gate_requested).toEqual([2]);
+      expect(flaky.log).toHaveBeenCalledWith("merge-queue.group-gate-request-failed", { pr: 1, group_sha: sha(701), error: "TooManyRequestsException" });
+    });
+
+    it("groupGateEvent rebuilds the event hygiene needs to find the group's pull requests", () => {
+      const g = group(1297, 0, false);
+      expect(groupGateEvent(g, "main", "shrincsnet/shrincs.review")).toEqual({
+        kind: "merge_group.checks_requested", delivery: `merge-queue-gate-${g.head_sha}`, repo: "shrincsnet/shrincs.review", sender: { id: null, login: null },
+        merge_group: { head_sha: g.head_sha, head_ref: `refs/heads/gh-readonly-queue/main/pr-1297-${g.base_sha}`, base_sha: g.base_sha, base_ref: "refs/heads/main" },
+      });
+      // The pattern hygiene's adapter uses to take the tip PR from the branch name.
+      expect(/\/pr-(\d+)-[0-9a-f]+$/.exec(groupGateEvent(g, "main", "x/y").merge_group!.head_ref)?.[1]).toBe("1297");
+    });
   });
 
   it("main parses configuration", async () => {

@@ -88,7 +88,8 @@ locals {
       DISCUSSION_RATE_PER_HOUR   = tostring(var.discussion_rate_per_hour)
     }
     "merge-queue" = {
-      BROKER_FUNCTION_NAME = "${var.name_prefix}-broker-merge"
+      BROKER_FUNCTION_NAME  = "${var.name_prefix}-broker-merge"
+      HYGIENE_FUNCTION_NAME = "${var.name_prefix}-hygiene"
     }
     reconciler = {
       BROKER_FUNCTION_NAME  = "${var.name_prefix}-broker-reconciler"
@@ -444,6 +445,8 @@ resource "aws_iam_role_policy" "merge_queue" {
     Version = "2012-10-17"
     Statement = [
       { Sid = "BrokerMergeOnly", Effect = "Allow", Action = "lambda:InvokeFunction", Resource = aws_lambda_function.broker["merge"].arn },
+      # Gate backstop (ADR 5034): ask hygiene again for the gate of a merge group at the head of the queue.
+      { Sid = "GroupGateViaHygiene", Effect = "Allow", Action = "lambda:InvokeFunction", Resource = aws_lambda_function.fn["hygiene"].arn },
       { Sid = "Logs", Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.fn["merge-queue"].arn}:*" }
     ]
   })

@@ -8,7 +8,7 @@
 // merge. Idempotent: PRs already in the queue are skipped, and the enqueue is pinned to the head SHA that was
 // checked (`expectedHeadOid`).
 import { BudgetExhaustedError } from "../lib/github.ts";
-import type { CheckRun, MergeQueueDeps, OpenPull, PullSummary, QueueRemoval } from "./ports.ts";
+import type { CheckRun, MergeQueueDeps, OpenPull, PullSummary, QueueGroup, QueueRemoval } from "./ports.ts";
 
 // Matches merge_queue_schedule in infra/modules/github-app-broker/variables.tf (a test compares the two). It only
 // paces the scan rotation: one turn per scheduled scan.
@@ -19,6 +19,13 @@ export const CALLS_TO_UNKNOWN = 3;
 export const CALLS_TO_ENQUEUE = 5;
 // Wait after a queue removal before the one retry (ADR 5034). Real time, independent of the scan schedule.
 export const QUEUE_RETRY_COOLDOWN_MS = 15 * 60_000;
+// Gate backstop (ADR 5034): hygiene posts the gate on a merge group once, when GitHub announces the group. If that
+// one run is lost or late, the entry waits for the queue's check timeout with everything behind it. A scheduled
+// scan asks again for the groups at the head that are older than the grace period and still have no gate run. Only
+// the head can block merging, so only the head is looked at: asking for every group would add load to hygiene just
+// when a rebuild has it busiest.
+export const GATE_BACKSTOP_ENTRIES = 3;
+export const GATE_BACKSTOP_GRACE_MS = 3 * 60_000;
 // GitHub computes `mergeable` in the background after the first read (and again whenever the base moves). Wait
 // once per run, then look a second time at the PRs that read as unknown.
 export const MERGEABLE_WAIT_MS = 2_000;
@@ -41,6 +48,8 @@ export interface MergeQueueResult {
   truncated: boolean;
   /** Set by main when the base branch does not exist yet; nothing was looked at (ADR 5062). */
   base_missing?: true;
+  /** PRs whose merge group had no gate run and for which the scan asked hygiene again (ADR 5034 backstop). */
+  gate_requested?: number[];
 }
 
 export interface MergeQueueEvent {
@@ -254,12 +263,42 @@ export class MergeQueue {
         }
       }
       if (!capped) await this.secondLook(res);
+      // Only the scan: an event-driven run stays as cheap as it was.
+      if (!ev.kind && !ev.check && !ev.pr && !ev.review) await this.gateBackstop(res);
     } catch (e) {
       if (!(e instanceof BudgetExhaustedError)) throw e;
       res.truncated = true;
     }
     res.calls = this.calls;
     return res;
+  }
+
+  private async gateBackstop(res: MergeQueueResult): Promise<void> {
+    const { config: c, github } = this.d;
+    const request = this.d.requestGroupGate;
+    if (!request || !github.listQueueGroups) return;
+    let groups: QueueGroup[];
+    try {
+      groups = await this.call(() => github.listQueueGroups!({ base: c.baseRef, first: GATE_BACKSTOP_ENTRIES, gateCheckName: c.gateCheckName, gateAppSlug: c.gateAppSlug }));
+    } catch (e) {
+      if (e instanceof BudgetExhaustedError) throw e;
+      // The backstop must never fail the scan that feeds the queue.
+      this.d.log("merge-queue.gate-backstop-unavailable", { error: e instanceof Error ? e.message.slice(0, 200) : String(e) });
+      return;
+    }
+    const now = Date.now();
+    for (const g of groups) {
+      const age = now - Date.parse(g.created_at);
+      // `gate === undefined`: the checks could not be read in full; asking again is not worth a wrong guess.
+      if (g.gate !== false || !(age >= GATE_BACKSTOP_GRACE_MS)) continue;
+      try {
+        await request(g);
+        (res.gate_requested ??= []).push(g.number);
+        this.d.log("merge-queue.group-gate-requested", { pr: g.number, group_sha: g.head_sha, age_s: Math.round(age / 1000) });
+      } catch (e) {
+        this.d.log("merge-queue.group-gate-request-failed", { pr: g.number, group_sha: g.head_sha, error: e instanceof Error ? e.message.slice(0, 200) : String(e) });
+      }
+    }
   }
 
   /**

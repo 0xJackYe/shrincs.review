@@ -53,6 +53,18 @@ export interface CheckRun {
   app: { slug: string } | null;
 }
 
+/** One entry of the merge queue and its merge group, as the gate backstop sees it (ADR 5034). */
+export interface QueueGroup {
+  number: number;
+  /** The merge group commit GitHub tests for this entry, and the commit it was built on (the entry before it, or the base branch). */
+  head_sha: string;
+  base_sha: string;
+  /** When GitHub first asked for checks on the group commit (its earliest check suite). */
+  created_at: string;
+  /** Whether the gate App has posted a `gateCheckName` run on the group commit, finished or not. Undefined: unreadable. */
+  gate?: boolean;
+}
+
 export interface MergeQueueGithubPort {
   /** GraphQL `repository.pullRequests(states: OPEN, baseRefName:, orderBy: CREATED_AT ASC)`, one page per call. */
   listOpenPulls(q: { base: string; gateCheckName: string; first: number; after?: string }): Promise<{ pulls: OpenPull[]; next?: string }>;
@@ -66,6 +78,8 @@ export interface MergeQueueGithubPort {
   listCheckRunsForRef(ref: string, q: { check_name?: string }): Promise<CheckRun[]>;
   /** Current queue membership and the last two removals for this PR, in one GraphQL read. */
   getQueueHistory(pullRequestId: string): Promise<{ queued: boolean; removed: QueueRemoval[] } | null>;
+  /** GraphQL `repository.mergeQueue(branch:).entries(first:)`, in queue order. Optional: without it there is no gate backstop. */
+  listQueueGroups?(q: { base: string; first: number; gateCheckName: string; gateAppSlug: string }): Promise<QueueGroup[]>;
   /** GraphQL `enqueuePullRequest(input: {pullRequestId, expectedHeadOid})`. The repo's queue is squash-only. */
   enqueuePullRequest(input: { pullRequestId: string; expectedHeadOid: string }): Promise<"enqueued" | "unprocessable">;
 }
@@ -94,4 +108,9 @@ export interface MergeQueueDeps {
   log(msg: string, data?: Record<string, unknown>): void;
   /** Wait before the second look at PRs whose mergeability was still unknown. Defaults to a real timer. */
   sleep?(ms: number): Promise<void>;
+  /**
+   * Ask `hygiene` to evaluate a merge group again and post its gate (ADR 5034 backstop). Absent: no backstop.
+   * It must not throw for a group that is gone; hygiene decides from GitHub.
+   */
+  requestGroupGate?(group: QueueGroup): Promise<void>;
 }
