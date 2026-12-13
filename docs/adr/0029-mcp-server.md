@@ -82,7 +82,7 @@ The server stays read-only except for one tool, `report_bug`, which files platfo
 - **Auth.** Files only with an `Authorization: Bearer` agent access token (cookies are not read on the MCP route, so
   there is no CSRF path; orchestrator sessions cannot file). Without auth it validates, redacts and formats, and
   returns the markdown and a prefilled form URL. It never files anonymously.
-- **Limits.** The per-person mutation bucket, 5 reports per person per UTC day, 60 per day in total, one +1 comment per
+- **Limits.** The per-person mutation bucket, 5 reports per person per UTC day, 60 new issues per day in total (since 2026-12-13 a report matching an open issue is not refused by this limit), one +1 comment per
   issue per person per day (at most 10). Each report writes an audit row (`report.bug.filed|plus-one|manual`).
 - **Redaction** of tokens, keys, cookies, session IDs, private keys, seed phrases and emails before formatting;
   `@` mentions are defused so a filed report notifies nobody.

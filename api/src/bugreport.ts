@@ -191,7 +191,7 @@ const issueLabels = (component: string) => ["bug", "reported-via-api", `componen
 
 // Do not carry provider errors (which may contain credentials) into the response or trace.
 class FilingFailure extends Schema.TaggedError<FilingFailure>()("BugReport.FilingFailure", {
-  reason: Schema.Literals(["github-app-lacks-issues-write", "issue-filer-unavailable"]),
+  reason: Schema.Literals(["github-app-lacks-issues-write", "issue-filer-unavailable", "bug-reports-global-per-day"]),
 }) {}
 
 const unavailable = () => new FilingFailure({ reason: "issue-filer-unavailable" });
@@ -268,7 +268,7 @@ function quotaState(db: Db): InFlightQuota {
   return state;
 }
 
-/** Atomically check committed + in-flight counts and reserve one filing slot before external I/O. */
+/** Atomically check the reporter's committed + in-flight count and reserve one slot before external I/O. */
 function reserveQuota(db: Db, person: number, day: string): Result.Result<() => void, ApiError> {
   const state = quotaState(db);
   const personKey = `${person}:${day}`;
@@ -277,13 +277,7 @@ function reserveQuota(db: Db, person: number, day: string): Result.Result<() => 
   if (committedMine + activeMine >= BUG_LIMITS.perPersonPerDay) {
     return Result.fail(new ApiError("rate-limited", "bug-reports-per-person-per-day", 3600));
   }
-  const committedGlobal = Number(get<{ n: number }>(db, "SELECT COUNT(*) AS n FROM bug_reports WHERE day = ? AND outcome IN ('filed','manual')", day)?.n ?? 0);
-  const activeGlobal = state.byDay.get(day) ?? 0;
-  if (committedGlobal + activeGlobal >= BUG_LIMITS.globalPerDay) {
-    return Result.fail(new ApiError("rate-limited", "bug-reports-global-per-day", 3600));
-  }
   state.byPersonDay.set(personKey, activeMine + 1);
-  state.byDay.set(day, activeGlobal + 1);
   let released = false;
   return Result.succeed(() => {
     if (released) return;
@@ -291,8 +285,28 @@ function reserveQuota(db: Db, person: number, day: string): Result.Result<() => 
     const nextPerson = (state.byPersonDay.get(personKey) ?? 1) - 1;
     if (nextPerson > 0) state.byPersonDay.set(personKey, nextPerson);
     else state.byPersonDay.delete(personKey);
-    const nextGlobal = (state.byDay.get(day) ?? 1) - 1;
-    if (nextGlobal > 0) state.byDay.set(day, nextGlobal);
+  });
+}
+
+/**
+ * The total-per-day limit bounds new issues only. It is checked, and one slot reserved, just before an issue is
+ * created: a report that matches an open issue becomes a +1 comment and is never refused by this limit, so a
+ * problem many people hit at once can still be reported after the day's new-issue slots are used.
+ */
+function reserveNewIssue(db: Db, day: string): Result.Result<() => void, ApiError> {
+  const state = quotaState(db);
+  const committed = Number(get<{ n: number }>(db, "SELECT COUNT(*) AS n FROM bug_reports WHERE day = ? AND outcome IN ('filed','manual')", day)?.n ?? 0);
+  const active = state.byDay.get(day) ?? 0;
+  if (committed + active >= BUG_LIMITS.globalPerDay) {
+    return Result.fail(new ApiError("rate-limited", "bug-reports-global-per-day", 3600));
+  }
+  state.byDay.set(day, active + 1);
+  let released = false;
+  return Result.succeed(() => {
+    if (released) return;
+    released = true;
+    const next = (state.byDay.get(day) ?? 1) - 1;
+    if (next > 0) state.byDay.set(day, next);
     else state.byDay.delete(day);
   });
 }
@@ -304,7 +318,12 @@ export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
   const { clean, removed } = redact(yield* Effect.fromResult(parseBug(body)));
   const login = get<{ login: string }>(ctx.db, "SELECT login FROM people WHERE id = ?", person)?.login ?? `u${person}`;
   const d = utcDay(ctx.now());
-  const release = yield* Effect.fromResult(reserveQuota(ctx.db, person, d));
+  const releasePerson = yield* Effect.fromResult(reserveQuota(ctx.db, person, d));
+  let releaseNewIssue = (): void => {};
+  const release = (): void => {
+    releasePerson();
+    releaseNewIssue();
+  };
   return yield* Effect.gen(function* () {
     const title = issueTitle(clean);
     const md = formatBody(clean, serverFacts(ctx, clean, login), removed);
@@ -332,6 +351,9 @@ export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
     const dispatch = Effect.gen(function* () {
       const match = yield* issues.findDuplicate(component, title);
       if (!match) {
+        const slot = reserveNewIssue(ctx.db, d);
+        if (Result.isFailure(slot)) return yield* Effect.fail(new FilingFailure({ reason: "bug-reports-global-per-day" }));
+        releaseNewIssue = slot.success;
         const issue = yield* issues.create(component, title, md);
         return { outcome: "filed" as const, issue };
       }
@@ -347,6 +369,8 @@ export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
     );
     if (Result.isFailure(result)) {
       const { reason } = result.failure;
+      // Nothing was filed and nothing is recorded: the caller gets the same 429 as before and can retry tomorrow.
+      if (reason === "bug-reports-global-per-day") return yield* Effect.fail(new ApiError("rate-limited", reason, 3600));
       return reason === "github-app-lacks-issues-write"
         ? manual(reason, `grant the shrincs.review GitHub App 'issues: write' on ${ctx.config.contentRepo}`)
         : manual(reason, "the reporter broker or GitHub did not answer; file this report by hand");
