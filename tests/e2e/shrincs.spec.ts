@@ -568,6 +568,13 @@ test("phone, 390px: one column in reading order, the step buttons are 44px targe
   // The two controls of the page itself that a thumb has to hit: the "On this page" fold and "All pinned versions".
   expect((await page.locator("details[data-toc='top'] > summary").boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect((await page.locator(".primer-more a").boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // Definition-term pin links in "What is under review" must stay >= 44px on phones (issue 2725).
+  const pinDtLinks = await page.locator(".primer-pins dt a").evaluateAll((as) => as.map((a) => ({
+    text: (a.textContent ?? "").trim(),
+    height: Math.min(...[...a.getClientRects()].map((r) => r.height)),
+  })));
+  expect(pinDtLinks.length).toBeGreaterThanOrEqual(2);
+  expect(pinDtLinks.filter((l) => l.height < 44)).toEqual([]);
   // A fold inside a figure is a 44px target too.
   const folds = await page.locator("main#main figure.fig details.fx-more > summary").evaluateAll((ss) => ss.map((el) => el.getBoundingClientRect().height));
   for (const h of folds) expect(h).toBeGreaterThanOrEqual(44);
