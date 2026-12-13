@@ -1,0 +1,110 @@
+# Mutation 1: src/shrincs.rs:66: guard removed: if bytes.len() != PUBLIC_KEY_SIZE
+--- a/src/shrincs.rs
++++ b/src/shrincs.rs
+@@ -64,5 +64,5 @@
+ impl ShrincsPublicKey {
+     pub fn from_bytes(bytes: &[u8]) -> Result<Self, ShrincsError> {
+-        if bytes.len() != PUBLIC_KEY_SIZE {
++        if false {
+             return Err(ShrincsError::PublicKeyLength(bytes.len()));
+         }
+
+# Mutation 2: src/shrincs.rs:152: guard removed: if leaf_depth > FXMSS_HEIGHT
+--- a/src/shrincs.rs
++++ b/src/shrincs.rs
+@@ -150,5 +150,5 @@
+         }
+         let leaf_depth = (self.bytes.len() - STATEFUL_SIGNATURE_FIXED_SIZE) / HASH_SIZE;
+-        if leaf_depth > FXMSS_HEIGHT {
++        if false {
+             return Err(ShrincsError::SignatureLength(self.bytes.len()));
+         }
+
+# Mutation 3: src/shrincs.rs:156: guard removed: if leaf_depth < 64 && leaf_index >= (1u64 << leaf_depth)
+--- a/src/shrincs.rs
++++ b/src/shrincs.rs
+@@ -154,5 +154,5 @@
+         }
+         let leaf_index = u64::from_be_bytes(self.bytes[16..24].try_into().unwrap());
+-        if leaf_depth < 64 && leaf_index >= (1u64 << leaf_depth) {
++        if false {
+             return Err(ShrincsError::LeafIndex);
+         }
+
+# Mutation 4: src/shrincs.rs:260: guard removed: if signature.bytes.len() != STATELESS_SIGNATURE_SIZE
+--- a/src/shrincs.rs
++++ b/src/shrincs.rs
+@@ -258,5 +258,5 @@
+         return Err(ShrincsError::ContextLength(context.len()));
+     }
+-    if signature.bytes.len() != STATELESS_SIGNATURE_SIZE {
++    if false {
+         return Err(ShrincsError::StatelessSignatureLength(
+             signature.bytes.len(),
+
+# Mutation 5: src/shrincs.rs:156: if leaf_depth < 64 && leaf_index >= (1u64 << leaf_depth) {
+--- a/src/shrincs.rs
++++ b/src/shrincs.rs
+@@ -154,5 +154,5 @@
+         }
+         let leaf_index = u64::from_be_bytes(self.bytes[16..24].try_into().unwrap());
+-        if leaf_depth < 64 && leaf_index >= (1u64 << leaf_depth) {
++        if leaf_depth <= 64 && leaf_index >= (1u64 << leaf_depth) {
+             return Err(ShrincsError::LeafIndex);
+         }
+
+# Mutation 6: src/shrincs.rs:156: if leaf_depth < 64 && leaf_index >= (1u64 << leaf_depth) {
+--- a/src/shrincs.rs
++++ b/src/shrincs.rs
+@@ -154,5 +154,5 @@
+         }
+         let leaf_index = u64::from_be_bytes(self.bytes[16..24].try_into().unwrap());
+-        if leaf_depth < 64 && leaf_index >= (1u64 << leaf_depth) {
++        if leaf_depth < 64 && leaf_index > (1u64 << leaf_depth) {
+             return Err(ShrincsError::LeafIndex);
+         }
+
+# Mutation 7: src/shrincs.rs:176: if context.len() > u8::MAX as usize {
+--- a/src/shrincs.rs
++++ b/src/shrincs.rs
+@@ -174,5 +174,5 @@
+     signature: &StatefulSignature,
+ ) -> Result<StatefulMetadata, ShrincsError> {
+-    if context.len() > u8::MAX as usize {
++    if context.len() >= u8::MAX as usize {
+         return Err(ShrincsError::ContextLength(context.len()));
+     }
+
+# Mutation 8: src/shrincs.rs:225: let parent_index = parsed.leaf_index.checked_shr((k + 1) as 
+--- a/src/shrincs.rs
++++ b/src/shrincs.rs
+@@ -223,5 +223,5 @@
+     for k in 0..parsed.leaf_depth {
+         adrs[0] = adrs[0].wrapping_add(1);
+-        let parent_index = parsed.leaf_index.checked_shr((k + 1) as u32).unwrap_or(0);
++        let parent_index = parsed.leaf_index.checked_shr((k) as u32).unwrap_or(0);
+         adrs[1..9].copy_from_slice(&parent_index.to_be_bytes());
+         let sibling = &parsed.authentication_path[k * HASH_SIZE..(k + 1) * HASH_SIZE];
+
+# Mutation 9: src/signer.rs:91: context.len() <= u8::MAX as usize,
+--- a/src/signer.rs
++++ b/src/signer.rs
+@@ -89,5 +89,5 @@
+     ) -> Result<StatefulSignature> {
+         ensure!(
+-            context.len() <= u8::MAX as usize,
++            context.len() < u8::MAX as usize,
+             "SHRINCS context is too long"
+         );
+
+# Mutation 10: src/trace.rs:497: let parent_index = parsed.leaf_index.checked_shr((k + 1) as 
+--- a/src/trace.rs
++++ b/src/trace.rs
+@@ -495,5 +495,5 @@
+     for k in 0..parsed.leaf_depth {
+         adrs[0] = adrs[0].wrapping_add(1);
+-        let parent_index = parsed.leaf_index.checked_shr((k + 1) as u32).unwrap_or(0);
++        let parent_index = parsed.leaf_index.checked_shr((k) as u32).unwrap_or(0);
+         adrs[1..9].copy_from_slice(&parent_index.to_be_bytes());
+         let sibling =
+
