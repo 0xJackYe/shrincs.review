@@ -1,0 +1,103 @@
+Local regtest benchmark evidence for FND-001143 (TASK-003244 / LSE-002000)
+===========================================================================
+
+Environment
+-----------
+- Repository: shrincsnet/bitcoin-dev (first-party, MIT)
+- Pin: PIN-R1-net-node, commit d8b78453361927175ce9c3c4465bd9294659f26a
+- Binary: Release build of bitcoind v32.1.0 compiled from pinned source
+- Hardware: Apple M2 Max (12 cores, ARM64, unsigned __int128, ARMv8 SHA-256)
+- Node flags: -regtest -listen=1 -server=1 -acceptnonstdtxn=0
+  -testactivationheight=p2mr@1 -testp2mrtripwirekey=<deterministic_test_pk>
+  -debug=mempoolrej -printtoconsole=0 -fallbackfee=0.0001
+- Network: local-regtest only (ephemeral temp datadir, random loopback ports,
+  stopped cleanly after run).
+- Funding tx (height 106): 53aa490c9bfab32427f1333a80b09901c569308f5bf7432c43804cdc28afe571
+  (15 UTXOs of 100,000 sat each; Tripwire tripped at height 107).
+
+Benchmark 1: Single-Invalid-Signature Standardness & Reject Reasons (testmempoolaccept)
+---------------------------------------------------------------------------------------
+All transactions below pass IsStandardTx, ValidateInputsStandardness,
+IsWitnessStandard, GetTransactionSigOpCost (0 for P2MR), and CheckFeeRate
+(declared fee 1,000-2,000 sat, never collected), then fail in PolicyScriptChecks:
+
+- Taproot 0xc0 BIP 340 key-path: wire=150 B, weight=396 WU (99 vB)
+  reject: mempool-script-verify-flag-failed (Invalid Schnorr signature)
+- P2MR 0xc4 P-521 (66B pk): wire=321 B, weight=567 WU (142 vB)
+  reject: mempool-script-verify-flag-failed (Invalid P-521 Schnorr signature)
+- P2MR 0xc2 0x03 (SHRINCS+P-521, min 548B dummy SHRINCS): wire=922 B, weight=1,168 WU (292 vB)
+  reject: mempool-script-verify-flag-failed (Invalid P-521 Schnorr signature)
+- P2MR 0xc2 0x07 Stage 1 (invalid secp256k1): wire=1,018 B, weight=1,264 WU
+  reject: mempool-script-verify-flag-failed (Invalid secp256k1 Schnorr signature of a P2MR hybrid key)
+- P2MR 0xc2 0x07 Stage 2 (1 cached secp256k1 + invalid P-521 + 548B dummy SHRINCS): wire=1,018 B, weight=1,264 WU
+  reject: mempool-script-verify-flag-failed (Invalid P-521 Schnorr signature)
+- P2MR 0xc2 0x07 Stage 3 (cached secp256k1 + cached P-521 + invalid 5,777B stateless SHRINCS, indicator 0xff):
+  wire=6,247 B, weight=6,493 WU
+  reject: mempool-script-verify-flag-failed (Invalid SHRINCS signature)
+- P2MR 0xc2 0x01 (pure SHRINCS, invalid 5,777B stateless, indicator 0xff): wire=5,952 B, weight=6,198 WU
+  reject: mempool-script-verify-flag-failed (Invalid SHRINCS signature)
+
+Benchmark 2: Live P2P Unsolicited `tx` Stream (1 loopback peer, synchronized via ping/pong)
+------------------------------------------------------------------------------------------
+Each tx mutates 4 bytes in the failing signature (same txid, fresh wtxid):
+
+Case                              |    N | Total(ms) |  us/tx |   us/B | 100%-core BW
+----------------------------------+------+-----------+--------+--------+--------------
+Taproot 0xc0 BIP 340 inv-sig      | 1000 |      44.9 |   44.9 |  0.300 |  3,259.6 KiB/s
+P2MR 0xc4 P-521 inv-sig           |  500 |     154.2 |  308.4 |  0.961 |  1,016.5 KiB/s
+P2MR 0xc2 0x03 inv-P521           |  500 |     159.5 |  319.0 |  0.346 |  2,822.6 KiB/s
+P2MR 0xc2 0x07 S1 inv-secp        |  500 |      23.3 |   46.7 |  0.046 | 21,307.5 KiB/s
+P2MR 0xc2 0x07 S2 inv-P521        |  500 |     151.8 |  303.5 |  0.298 |  3,275.1 KiB/s
+P2MR 0xc2 0x07 S3 inv-SL-SHRINCS  |  500 |      43.7 |   87.5 |  0.014 | 69,730.7 KiB/s
+P2MR 0xc2 0x01 inv-SL-SHRINCS     |  500 |      44.1 |   88.2 |  0.015 | 65,921.0 KiB/s
+
+Ratios vs Taproot 0xc0 BIP 340 baseline (M2 Max):
+- P2MR 0xc4 P-521:      6.9x per tx, 3.2x per wire byte
+- P2MR 0xc2 0x03:       7.1x per tx, 1.15x per wire byte
+- P2MR 0xc2 0x07 S2:    6.8x per tx, 1.0x per wire byte
+- P2MR 0xc2 0x07 S3:    1.9x per tx, 0.05x per wire byte (ARMv8 SHA-256 hardware)
+
+After 4,000 invalid txs over P2P from one peer:
+- Connected peers: 1 (not disconnected, zero misbehavior penalty)
+- Mempool size: 0 (zero fees collected)
+
+Benchmark 3: Single <=400,000 WU Standard Rejected TX cs_main Lockup
+--------------------------------------------------------------------
+Construction: 3-input P2MR 0xc4 tx (inputs 0-1 spend 980-sig leaf ending OP_DROP OP_1;
+input 2 spends 980-sig leaf ending OP_DROP OP_0; total 2,940 distinct valid P-521 sigs
+on witness stacks, 20,000 sat declared fee).
+- Size/weight: wire=397,393 B, weight=397,885 WU (<= 400,000), vsize=99,472 vB
+- One-time precomputation of 980 sequential nonces R_i=(k0+i)G (Python): 67.8 ms
+- Per-tx EC-free re-signing for new nLockTime (2,940 SHA-512 + mulmod, Python): 98.2 ms
+- P2P tx #1 (nLockTime=1): wall=913.2 ms (310.6 us/sig)
+  Concurrent RPC getblockcount (acquires cs_main): baseline 0.58 ms -> max blocked 901.4 ms
+- P2P tx #2 (nLockTime=2, fresh sighashes, sigcache bypassed): wall=926.0 ms
+- RPC testmempoolaccept (nLockTime=3): wall=944.2 ms, allowed=False,
+  reject: mempool-script-verify-flag-failed (Script evaluated without error but finished with a false/empty top stack element)
+- RPC testmempoolaccept (same nLockTime=3, last sig mutated -> sigcache HIT on 2,939 sigs):
+  wall=19.2 ms, reject: mempool-script-verify-flag-failed (Invalid P-521 Schnorr signature)
+
+Apples-to-apples baseline: 6-input Taproot 0xc0 tx (5,880 distinct valid BIP 340 sigs):
+- Size/weight: wire=394,891 B, weight=395,752 WU (<= 400,000)
+- P2P tx wall: 153.0 ms (26.0 us/sig)
+- Single-tx cs_main lockup ratio (0xc4 P-521 vs 0xc0 BIP 340 on M2 Max): 6.0x
+  (raw per-sig ratio: 310.6 / 26.0 = 11.9x; scales to ~15x at doc/p2mr-pqc.md's 30x ratio)
+- Bandwidth to continuously saturate cs_main with 0xc4 2,940-sig txs:
+  ~422 KiB/s on M2 Max (~147 KiB/s at 0.9 ms/sig).
+
+Benchmark 4: Post-Tripwire Behavior (Tripwire tripped at height 107)
+--------------------------------------------------------------------
+- Post-TW 0xc4 (disabled):      N=500, total= 12.0 ms,  23.9 us/tx, 0.075 us/B, 13,101.3 KiB/s
+  reject: mempool-script-verify-flag-failed (The ECC leaf version of P2MR is disabled)
+- Post-TW 0xc2 0x03 inv-P521:   N=500, total=156.6 ms, 313.1 us/tx, 0.340 us/B,  2,875.4 KiB/s
+  reject: mempool-script-verify-flag-failed (Invalid P-521 Schnorr signature)
+- Post-TW 0xc2 0x07 S2 inv-P521: N=500, total=153.4 ms, 306.7 us/tx, 0.301 us/B,  3,241.1 KiB/s
+  reject: mempool-script-verify-flag-failed (Invalid P-521 Schnorr signature)
+
+debug.log [mempoolrej] rejection counts (proving m_recent_rejects wtxid bypass):
+- Invalid P-521 Schnorr signature: 2,500
+- Invalid SHRINCS signature: 1,000
+- Invalid secp256k1 Schnorr signature of a P2MR hybrid key: 500
+- Invalid Schnorr signature (Taproot baseline): 1,000
+- Script evaluated without error but finished with a false/empty top stack element: 3
+- The ECC leaf version of P2MR is disabled: 500
