@@ -69,3 +69,11 @@ exceptions:
     granted_by: "Rob1Ham"
     granted_at: "2026-12-13"
     expires: "2027-03-13"
+  - id: 334278725
+    login: "asynchronousstate"
+    tier: T1
+    reason: "Below the account age requirement (account created 2026-09-26); granted by the owner directly, recorded in the issue."
+    issue: 6649
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
