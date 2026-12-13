@@ -34,8 +34,10 @@ prefix and invalidates CloudFront HTML paths. Everything below that line was lef
   `WORKFLOW_PATH`; `ATTESTATION_REF` must be `refs/heads/main`. Accepted build triggers: `push`, `workflow_dispatch`, `schedule`.
 - **Alarm:** every rejection is one JSON log line `{"level":"warn","msg":"site-deployer.rejected","code":…,"reason":…}`
   (metric filter `{ $.msg = "site-deployer.rejected" }`).
-- **Unpacking:** in memory (peak: the compressed buffer plus one decompressed tar; file bodies are views, not copies); gunzip output capped (`maxOutputLength`); caps of 100 MiB compressed, 512 MiB
-  unpacked, 64 MiB per file, 20,000 files, 512-byte paths. Only regular files and directories; links, devices
+- **Unpacking:** in memory (peak: the compressed buffer plus one decompressed tar; file bodies are views, not copies); gunzip output capped (`maxOutputLength`); caps of 1 GiB compressed, 3 GiB
+  unpacked (gunzip's output cap may not pass 4 GiB), 1 GiB per file, 250,000 files, 512-byte paths (raised 2026-12-13 from 100 MiB, 512 MiB, 64 MiB and 20,000
+  when the site outgrew them; the Lambda now has 10,240 MB and 900 s, Lambda's maximums, so the compressed archive
+  and the whole tar fit together). Only regular files and directories; links, devices
   and FIFOs are rejected; paths must be relative, without `..`, `.`, empty segments, backslashes or control
   characters; duplicates rejected; pax `path` and GNU long names are validated the same way.
 - **Sync:** upload only objects whose sha256 changed versus the state manifest, non-HTML first and HTML last,
