@@ -1,0 +1,19 @@
+tree: t = 9245141, root at level 24; s = 856533
+  node (23, 0) covers leaves 0..5050836 (0.5463 of t); all six indices there with probability 0.02659 before grinding
+  node (22, 0) covers leaves 0..2953684 (0.3195 of t); all six indices there with probability 0.00106 before grinding
+  node (21, 0) covers leaves 0..1905108 (0.2061 of t); all six indices there with probability 0.00008 before grinding
+KAT SHRINCS-B stateless mlen=33 (result Pass): indices [2248595, 2251776, 5518662, 5550193, 5573625, 5573775]; |A| = 90; loop stops at node (24, 0); certified key is the root
+KAT SHRINCS-L stateless mlen=33 (result Pass): indices [1752653, 2628973, 2642370, 3447712, 4438537, 4438538]; |A| = 91; loop stops at node (23, 0); certified key is NOT the root
+Monte Carlo, 2000000 random digests (pre-grinding): stop level shares
+  all (n = 2000000): below the root 0.027; levels {24: 0.973, 23: 0.026, 22: 0.001, 21: 0.0, 20: 0.0}; two such signatures certify different keys with probability 0.052
+  |A| <= 110 (n = 32135): below the root 0.246; levels {24: 0.754, 23: 0.203, 22: 0.038, 21: 0.004, 20: 0.0}; two such signatures certify different keys with probability 0.388
+  |A| <= 105 (n = 2840): below the root 0.347; levels {24: 0.653, 23: 0.247, 22: 0.076, 21: 0.022, 20: 0.001}; two such signatures certify different keys with probability 0.506
+  |A| <= 100 (n = 202): below the root 0.416; levels {24: 0.584, 23: 0.282, 22: 0.074, 21: 0.05, 20: 0.01}; two such signatures certify different keys with probability 0.571
+leaf collisions among q stateless signatures over 2^24 bottom leaves: q(q-1)/2^25 pairs
+  q = 2^12: 0.50 expected colliding pairs
+  q = 2^13: 2.00 expected colliding pairs
+  q = 2^16: 128.00 expected colliding pairs
+  q = 2^20: 32767.97 expected colliding pairs
+forgery step: probability that a fresh constant-sum digit vector dominates the minimum of two independent ones (exact count per pair; 300 pairs)
+  SHRINCS-B (w = 256, l = 16, S_wn = 2040): log2 P median -19.1, 10th percentile -24.3, 90th percentile -14.6
+  SHRINCS-L (w = 4, l = 64, S_wn = 140): log2 P median -44.2, 10th percentile -48.4, 90th percentile -40.3
