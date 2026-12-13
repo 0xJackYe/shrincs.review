@@ -1,0 +1,287 @@
+FND-010600 — static evidence that p2tr_output_key's is_p2tr gate is unexercised
+Pinned tree: shrincsnet/bdk-dev @ 88a2202a87c4cce92db474c5c0c4997ada2d4cab (PIN-R1-net-wallet)
+Read-only inspection; no crate test or build was run.
+
+1. Pin
+   $ git rev-parse HEAD
+88a2202a87c4cce92db474c5c0c4997ada2d4cab
+
+2. The gate and its only callers
+   $ nl -ba src/shrincs/signer.rs | sed -n '26,62p'
+    26	/// The leaves of version `0xc2` of a PSBT input which follow a known template and are committed to
+    27	/// by the output the input spends. Anything else is ignored, so that a signer is never led to
+    28	/// sign, and to spend state, for a leaf which cannot be used.
+    29	pub(crate) fn input_mux_leaves<C: Verification>(
+    30	    secp: &Secp256k1<C>,
+    31	    psbt: &Psbt,
+    32	    input_index: usize,
+    33	    prevout: &TxOut,
+    34	) -> Vec<InputMuxLeaf> {
+    35	    let Some(input) = psbt.inputs.get(input_index) else {
+    36	        return Vec::new();
+    37	    };
+    38	    let Some(output_key) = p2tr_output_key(&prevout.script_pubkey) else {
+    39	        return Vec::new();
+    40	    };
+    41	    input
+    42	        .tap_scripts
+    43	        .iter()
+    44	        .filter(|(_, (_, version))| version.to_consensus() == TAPROOT_LEAF_MUX)
+    45	        .filter(|(control_block, (script, _))| {
+    46	            control_block.verify_taproot_commitment(secp, output_key, script)
+    47	        })
+    48	        .filter_map(|(_, (script, version)): (&ControlBlock, &(ScriptBuf, _))| {
+    49	            Some(InputMuxLeaf {
+    50	                leaf: MuxLeaf::parse_script(script)?,
+    51	                leaf_hash: TapLeafHash::from_script(script, *version),
+    52	            })
+    53	        })
+    54	        .collect()
+    55	}
+    56	
+    57	pub(crate) fn p2tr_output_key(script_pubkey: &bitcoin::Script) -> Option<XOnlyPublicKey> {
+    58	    if !script_pubkey.is_p2tr() {
+    59	        return None;
+    60	    }
+    61	    XOnlyPublicKey::from_slice(&script_pubkey.as_bytes()[2..]).ok()
+    62	}
+
+   $ nl -ba src/shrincs/verify.rs | sed -n '129,155p'
+   129	    let txin = tx
+   130	        .input
+   131	        .get(input_index)
+   132	        .ok_or(SighashError::InputIndexOutOfRange(input_index))?;
+   133	    let prevout = prevouts
+   134	        .get(input_index)
+   135	        .ok_or(SighashError::MissingPrevout(input_index))?;
+   136	    let output_key = p2tr_output_key(&prevout.script_pubkey).ok_or(VerifyError::NotTaproot)?;
+   137	
+   138	    let items: Vec<&[u8]> = txin.witness.iter().collect();
+   139	    if items.len() < 2 {
+   140	        return Err(VerifyError::NotMuxSpend);
+   141	    }
+   142	    if items[items.len() - 1].first() == Some(&TAPROOT_ANNEX_PREFIX) {
+   143	        return Err(VerifyError::AnnexUnsupported);
+   144	    }
+   145	    let control_block =
+   146	        ControlBlock::decode(items[items.len() - 1]).map_err(|_| VerifyError::NotMuxSpend)?;
+   147	    if control_block.leaf_version.to_consensus() != TAPROOT_LEAF_MUX {
+   148	        return Err(VerifyError::NotMuxSpend);
+   149	    }
+   150	    let script = Script::from_bytes(items[items.len() - 2]);
+   151	    if !control_block.verify_taproot_commitment(secp, output_key, script) {
+   152	        return Err(VerifyError::InvalidCommitment);
+   153	    }
+   154	    let leaf = MuxLeaf::parse_script(script).ok_or(VerifyError::UnsupportedScript)?;
+   155	    let leaf_hash = TapLeafHash::from_script(script, control_block.leaf_version);
+
+3. The documented invariant
+   $ nl -ba src/shrincs/verify.rs | sed -n '28,40p;62,73p'
+    28	    /// The input index is out of range, or a previous output is missing.
+    29	    Sighash(SighashError),
+    30	    /// The spent output is not a taproot output.
+    31	    NotTaproot,
+    32	    /// The witness is not a script path spend through a leaf of version `0xc2`.
+    33	    NotMuxSpend,
+    34	    /// The witness has an annex, which this verifier does not support.
+    35	    AnnexUnsupported,
+    36	    /// The control block does not commit the leaf script to the spent output.
+    37	    InvalidCommitment,
+    38	    /// The leaf script is not one of the templates this crate knows how to evaluate.
+    39	    UnsupportedScript,
+    40	    /// The witness does not have exactly one stack element per key.
+    62	impl fmt::Display for VerifyError {
+    63	    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    64	        match self {
+    65	            Self::Sighash(e) => write!(f, "{e}"),
+    66	            Self::NotTaproot => f.write_str("the spent output is not a taproot output"),
+    67	            Self::NotMuxSpend => f.write_str("not a spend through a leaf of version 0xc2"),
+    68	            Self::AnnexUnsupported => f.write_str("witnesses with an annex are not supported"),
+    69	            Self::InvalidCommitment => {
+    70	                f.write_str("the control block does not commit to the spent output")
+    71	            }
+    72	            Self::UnsupportedScript => f.write_str("unsupported leaf script"),
+    73	            Self::WrongStackSize { expected, found } => {
+
+4. The prevout is taken verbatim from the PSBT
+   $ nl -ba src/shrincs/sighash.rs | sed -n '85,105p'
+    85	/// The previous outputs of all inputs of a PSBT, which taproot signatures commit to.
+    86	pub(crate) fn psbt_prevouts(psbt: &Psbt) -> Result<Vec<TxOut>, SighashError> {
+    87	    psbt.unsigned_tx
+    88	        .input
+    89	        .iter()
+    90	        .enumerate()
+    91	        .map(|(i, txin)| {
+    92	            let input = psbt.inputs.get(i).ok_or(SighashError::MissingPrevout(i))?;
+    93	            if let Some(txout) = &input.witness_utxo {
+    94	                return Ok(txout.clone());
+    95	            }
+    96	            input
+    97	                .non_witness_utxo
+    98	                .as_ref()
+    99	                .filter(|tx| tx.compute_txid() == txin.previous_output.txid)
+   100	                .and_then(|tx| tx.output.get(txin.previous_output.vout as usize))
+   101	                .cloned()
+   102	                .ok_or(SighashError::MissingPrevout(i))
+   103	        })
+   104	        .collect()
+   105	}
+
+
+5. Test census: every prevout supplied to these functions is P2TR
+   $ grep -rn '#\[test\]' tests/shrincs.rs
+63:#[test]
+119:#[test]
+202:#[test]
+231:#[test]
+254:#[test]
+339:#[test]
+407:#[test]
+444:#[test]
+493:#[test]
+530:#[test]
+
+   $ grep -rn '#\[test\]' src/shrincs/
+src/shrincs/sighash.rs:131:    #[test]
+src/shrincs/state.rs:398:    #[test]
+src/shrincs/state.rs:403:    #[test]
+src/shrincs/state.rs:418:    #[test]
+
+   $ grep -rn 'NotTaproot|p2tr_output_key|is_p2tr|witness_utxo =' tests/
+tests/build_fee_bump.rs:1016:    let witness_utxo = TxOut {
+tests/p2mr_vectors.rs:253:            psbt.inputs[input_index].witness_utxo = Some(prevouts[input_index].clone());
+tests/psbt.rs:129:    wpkh_psbt.inputs[0].witness_utxo = None;
+tests/psbt.rs:130:    wpkh_psbt.inputs[0].non_witness_utxo = None;
+tests/psbt.rs:143:    pkh_psbt.inputs[0].non_witness_utxo = None;
+tests/shrincs.rs:82:    assert!(a0.script_pubkey().is_p2tr());
+tests/shrincs.rs:511:    forged.inputs[0].witness_utxo = psbt.inputs[0].witness_utxo.clone();
+tests/shrincs.rs:512:    forged.inputs[0].non_witness_utxo = None;
+tests/shrincs.rs:521:    incomplete.inputs[0].witness_utxo = None;
+tests/shrincs.rs:522:    incomplete.inputs[0].non_witness_utxo = None;
+tests/wallet.rs:2288:    let witness_utxo = psbt.inputs[0].witness_utxo.take();
+tests/wallet.rs:2299:    psbt.inputs[0].witness_utxo = witness_utxo;
+tests/wallet.rs:2318:    psbt.inputs[0].witness_utxo = None;
+tests/wallet.rs:2319:    psbt.inputs[0].non_witness_utxo =
+
+   The ten tests in tests/shrincs.rs build their PSBTs with build() at L45-54,
+   which uses wallet.build_tx() from a tr() wallet (fallback_wallet at L39-43);
+   the resulting witness_utxo is a real P2TR output. The nearest negative test,
+   signer_ignores_leaves_it_cannot_use at L493-528, points the PSBT at another
+   wallet's P2TR output (L511), so p2tr_output_key still returns Some and the
+   rejection comes from verify_taproot_commitment at signer.rs L45-47. The
+   missing-prevout case at L519-523 errors in psbt_prevouts before the guard.
+
+   $ nl -ba tests/shrincs.rs | sed -n '45,54p;493,528p'
+    45	fn build(wallet: &mut Wallet, shrincs_sig_size: Option<usize>, fee_rate: FeeRate) -> Psbt {
+    46	    let mut builder = wallet.build_tx();
+    47	    builder
+    48	        .add_recipient(recipient(), Amount::from_sat(20_000))
+    49	        .fee_rate(fee_rate);
+    50	    if let Some(size) = shrincs_sig_size {
+    51	        builder.shrincs_signature_size(size);
+    52	    }
+    53	    builder.finish().unwrap()
+    54	}
+   493	#[test]
+   494	fn signer_ignores_leaves_it_cannot_use() {
+   495	    let secp = Secp256k1::new();
+   496	    let mut signer =
+   497	        ShrincsSigner::generate(&seed(10), Structure::unbalanced(8), MemoryStateStore::new())
+   498	            .unwrap();
+   499	    let pk = signer.public_key();
+   500	    let (_, other_pk) = shrincs::scheme::keygen(&seed(11), Structure::unbalanced(8)).unwrap();
+   501	
+   502	    // A wallet for another SHRINCS key: nothing to sign, no state consumed.
+   503	    let mut wallet = fallback_wallet(&other_pk);
+   504	    let mut psbt = build(&mut wallet, None, FeeRate::from_sat_per_vb(1).unwrap());
+   505	    assert!(signer.sign_psbt(&mut psbt, &secp).unwrap().is_empty());
+   506	
+   507	    // A leaf with our key which the spent output does not commit to must not cost us a one-time
+   508	    // key: here the PSBT of a wallet for our key is pointed at an output of the other wallet.
+   509	    let mut ours = fallback_wallet(&pk);
+   510	    let mut forged = build(&mut ours, None, FeeRate::from_sat_per_vb(1).unwrap());
+   511	    forged.inputs[0].witness_utxo = psbt.inputs[0].witness_utxo.clone();
+   512	    forged.inputs[0].non_witness_utxo = None;
+   513	    assert!(signer.sign_psbt(&mut forged, &secp).unwrap().is_empty());
+   514	    assert_eq!(
+   515	        signer.store().unwrap().state(&pk).unwrap(),
+   516	        Some(KeyState::Next(0))
+   517	    );
+   518	
+   519	    // A missing previous output is an error, again without consuming state.
+   520	    let mut incomplete = build(&mut ours, None, FeeRate::from_sat_per_vb(1).unwrap());
+   521	    incomplete.inputs[0].witness_utxo = None;
+   522	    incomplete.inputs[0].non_witness_utxo = None;
+   523	    assert!(signer.sign_psbt(&mut incomplete, &secp).is_err());
+   524	    assert_eq!(
+   525	        signer.store().unwrap().state(&pk).unwrap(),
+   526	        Some(KeyState::Next(0))
+   527	    );
+   528	}
+
+   $ grep -rn 'sign_psbt|verify_mux_input' tests/p2mr.rs tests/p2mr_vectors.rs tests/p2mr_regtest.rs
+   (no match)
+
+   $ grep -n 'ignore' tests/shrincs_regtest.rs | head -3
+11://! The tests are ignored by default. To run them, start a node:
+21://!     cargo test --features test-utils --test shrincs_regtest -- --ignored
+190:#[ignore = "needs a regtest bitcoind, see the module documentation"]
+
+
+6. Counterexample and mutation
+   Mutation: delete src/shrincs/signer.rs L58-60, so p2tr_output_key becomes
+     XOnlyPublicKey::from_slice(&script_pubkey.as_bytes()[2..]).ok()
+
+   (a) Verifier verdict flip. Take a 34-byte prevout script OP_0 <P>, where P is
+       32 bytes: it is witness v0 (P2WSH), not OP_1 <32> (P2TR). Let the attacker
+       choose an internal key I and the 0xc2 script S = <KEY> OP_CHECKSIG, compute
+       P = taptweak(I, S), and build a witness [sig, S, control_block(I, S)] with
+       a signature by the key in S.
+       Pinned: verify.rs L136 calls p2tr_output_key on OP_0 <P>; is_p2tr() is
+       false, the helper returns None, and L136 returns Err(NotTaproot).
+       Mutated: L136 returns Some(P); L151 accepts the commitment because P is
+       exactly the tweaked key; L154 parses S; the signature checks out and
+       verify_mux_input returns Ok(MuxSpend).
+       A public verifier thus reports a P2WSH spend as a valid 0xc2 Taproot spend,
+       and VerifyError::NotTaproot (verify.rs L30-31, L66) is never produced.
+
+   (b) Signer panic. A PSBT may carry witness_utxo = TxOut { script_pubkey:
+       <0 or 1 byte>, .. } and one tap_scripts entry with version 0xc2, which is
+       all the cheap pre-check at signer.rs L304-310 requires. psbt_prevouts
+       returns the TxOut verbatim (sighash.rs L93-94), and with the guard deleted
+       &script_pubkey.as_bytes()[2..] on a slice of length 0 or 1 panics
+       ("range start index 2 out of range for slice of length 1").
+       sign_psbt and sign_psbt_input are pub (signer.rs L275, L288).
+
+   (c) Signer counter burn. A 34-byte OP_0 <P> prevout with a committed
+       pk_mux(shrincs(<victim pk>)) script lets input_mux_leaves return the leaf;
+       L316 keeps it because it holds the victim's public key, L347 calls
+       sign_message, and L254-256 reserves a counter before signing. The signed
+       message is for an output that can never be spent as a SHRINCS leaf, which
+       is what the doc comment at L26-28 says must not happen.
+
+   Why the suite is green: no test supplies a non-P2TR prevout at all. The ten
+   tests in tests/shrincs.rs use wallets and another wallet's P2TR output; the
+   four unit tests in src/shrincs are in sighash.rs and state.rs and never call
+   p2tr_output_key; tests/p2mr.rs and tests/p2mr_vectors.rs never call the
+   SHRINCS signer or verifier; the regtest tests are #[ignore = ...] and P2TR.
+
+7. Duplicate screen
+   FND-000186 reports that the signers trust the PSBT prevout, so one hostile
+   PSBT can spend a small key's whole compact budget. It assumes the supplied
+   prevout commits to the leaf; it does not report the is_p2tr gate, and its
+   counterexample is a P2TR prevout. This finding is the guard at L58-60 and the
+   NotTaproot branch; the signer-burn case (c) is a consequence of removing it,
+   not a re-report of FND-000186's claim.
+   GRV-001159 (null result on control-block checks) records that
+   "No pinned test mutates a control block against verify_mux_input" and says
+   "Non-P2TR or invalid output points return NotTaproot (verify.rs L136;
+   signer.rs L57-62)"; it asserts the guard works and notes a control-block test
+   gap, but does not claim this arm is unexercised.
+   GRV-001204 L51 lists "Spent output is P2TR ... enforced; otherwise NotTaproot".
+   COV-LSE-001269 lists p2tr_output_key among the code examined, with no coverage
+   claim for L58-60.
+   FND-000785, FND-004480, FND-004995 and FND-005991 are other wallet guards.
+   Open-PR corpus (1,394 records): p2tr_output_key and NotTaproot return no
+   record; is_p2tr returns only #4594 (FND-004363, Wallet::complete_transaction
+   and P2MR UTXOs, a different file and predicate).
