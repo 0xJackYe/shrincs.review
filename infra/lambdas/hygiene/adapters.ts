@@ -15,7 +15,7 @@ import { FOLLOW_UP_TREE_RULES } from "../../../checker/src/follow-ups.ts";
 import { err, type Issue } from "../../../checker/src/issues.ts";
 import type { GovernanceRoster, Tier } from "../../../checker/src/model.ts";
 import type { CommitInput, PrFile } from "../../../checker/src/pr.ts";
-import { BudgetExhaustedError, GitHubError, RateLimitedError, type CheckRunInput, type GitHubClient, type GhPull } from "../lib/github.ts";
+import type { GitHubClient, GhPull } from "../lib/github.ts";
 import type { TaskApiClient } from "../lib/task-api.ts";
 import { realSleep, type Sleep } from "../lib/ports.ts";
 import { extractTarGz, type TarLimits } from "../lib/tar.ts";
@@ -211,26 +211,8 @@ export function keepTreeIssues(issues: Issue[], paths: string[]): Issue[] {
 
 // ---------------------------------------------------------------- GithubPort
 
-/**
- * Post one completed check run. An HTTP answer (4xx, 5xx, rate limit) is final: `noRetry` keeps GitHub from
- * seeing the write twice. A failure with no HTTP answer at all gets one more attempt. A gate evaluation spends
- * tens of seconds between its last read and this write, and the write then often fails with `fetch failed`
- * (755 merge-group gates on 2026-12-12 from 23:00 to 23:49 UTC; the whole evaluation was replayed each time by
- * the asynchronous invocation retry). If the first request did arrive, the second creates an identical completed
- * run with the same name, head and conclusion.
- */
-export async function postCompletedCheck(
-  gh: Pick<GitHubClient, "createCheckRun">,
-  run: Pick<CheckRunInput, "name" | "head_sha" | "external_id" | "conclusion" | "output">,
-): Promise<void> {
-  const input: CheckRunInput = { ...run, status: "completed", completed_at: new Date().toISOString() };
-  try {
-    await gh.createCheckRun(input, { noRetry: true });
-  } catch (e) {
-    if (e instanceof GitHubError || e instanceof RateLimitedError || e instanceof BudgetExhaustedError) throw e;
-    await gh.createCheckRun(input, { noRetry: true });
-  }
-}
+/** Extra attempts for a check-run post that failed without an HTTP response. */
+export const POST_NETWORK_RETRIES = 3;
 
 export function makeGithubPort(gh: GitHubClient, trees: HeadTrees, trusted: TrustedConfig, event: NormalizedEvent): GithubPort {
   const pulls = new Map<number, Promise<GhPull>>();
@@ -300,7 +282,19 @@ export function makeGithubPort(gh: GitHubClient, trees: HeadTrees, trusted: Trus
       return maintainers.has(userId);
     },
     async postCheckRun(run) {
-      await postCompletedCheck(gh, run);
+      const body = { ...run, status: "completed" as const, completed_at: new Date().toISOString() };
+      // A connection-level failure ("fetch failed": no HTTP response) is retried. Without this, one dropped connection
+      // lost a merge group's result and the queue waited out check_response_timeout (2026-12-13). A duplicate completed
+      // run is harmless: GitHub reads the newest run of a name. HTTP errors (rate limits, 4xx, 5xx) are not retried here.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await gh.createCheckRun(body, { noRetry: true });
+          return;
+        } catch (e) {
+          if (!(e instanceof TypeError) || attempt >= POST_NETWORK_RETRIES) throw e;
+          await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
+        }
+      }
     },
     async setLabels(n, change) {
       const p = await pull(n);
