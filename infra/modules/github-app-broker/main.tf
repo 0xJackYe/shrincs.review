@@ -25,7 +25,7 @@ locals {
 
   # Fixed scope per broker; the broker never trusts a scope requested in the caller's event.
   # `enabled` uses only plan-time-known values; caller ARNs may be unknown until apply.
-  broker_defs = {
+  fixed_broker_defs = {
     hygiene = { enabled = true, app = "bot", caller = aws_iam_role.fn["hygiene"].arn, mode = "installation-token", permissions = local.hygiene_permissions }
     # The merge-queue Lambda mints from its own App once one is configured, so its GitHub calls do not spend the
     # hourly limit the gate needs (2026-12-13: one shared installation limit ran out and the queue froze). The gate
@@ -47,10 +47,17 @@ locals {
     orchestrator = { enabled = var.enable_orchestrator, app = "orchestrator", caller = var.callers.orchestrator, mode = "installation-token", permissions = { contents = "write", pull_requests = "write", issues = "write", discussions = "write" } }
     # broker-backup is disabled (owner decision): no caller exists.
   }
-  brokers = { for k, v in local.broker_defs : k => v if v.enabled }
+  # One read-only broker per extra reader App (var.reader_apps): the gate spreads its reads over all of them.
+  reader_broker_defs = { for app, ids in var.reader_apps : "hygiene-read-${app}" => { enabled = true, app = app, caller = aws_iam_role.fn["hygiene"].arn, mode = "installation-token", permissions = { contents = "read", pull_requests = "read" } } }
+  broker_defs        = merge(local.fixed_broker_defs, local.reader_broker_defs)
+  # Brokers the gate may ask for a read token, in the order it lists them.
+  hygiene_read_brokers = [for k in concat(["hygiene-read"], sort(keys(local.reader_broker_defs))) : k if contains(keys(local.brokers), k)]
+  app_keys             = merge(var.app_keys, { for app, ids in var.reader_apps : "${app}-1" => { app = app } })
+  active_keys          = merge(var.active_keys, { for app, ids in var.reader_apps : app => "${app}-1" })
+  brokers              = { for k, v in local.broker_defs : k => v if v.enabled }
 
   # Key-policy principals allowed to sign with each App's key.
-  signers = { for app in ["bot", "orchestrator", "queue"] : app => [for k, r in aws_iam_role.broker : r.arn if local.brokers[k].app == app] }
+  signers = { for app in concat(["bot", "orchestrator", "queue"], keys(var.reader_apps)) : app => [for k, r in aws_iam_role.broker : r.arn if local.brokers[k].app == app] }
   # Everything an administrator needs, including GetParametersForImport/ImportKeyMaterial; no Sign/Verify.
   kms_admin_actions = [
     "kms:Create*", "kms:Describe*", "kms:Enable*", "kms:List*", "kms:Put*", "kms:Update*", "kms:Revoke*",
@@ -58,11 +65,11 @@ locals {
     "kms:ScheduleKeyDeletion", "kms:CancelKeyDeletion", "kms:ImportKeyMaterial",
   ]
 
-  app_ids = {
+  app_ids = merge({
     bot          = { app_id = var.bot_app_id, installation_id = var.bot_installation_id }
     orchestrator = { app_id = var.orchestrator_app_id, installation_id = var.orchestrator_installation_id }
     queue        = { app_id = var.queue_app_id, installation_id = var.queue_installation_id }
-  }
+  }, var.reader_apps)
 
   fn_names = toset(["webhook-ingest", "hygiene", "merge-queue", "reconciler", "sweeper"])
   zips     = merge({ for n in local.fn_names : n => "${var.lambda_dist_dir}/${n}.zip" }, { broker = "${var.lambda_dist_dir}/broker.zip" })
@@ -92,7 +99,7 @@ locals {
       DISCUSSION_RATE_PER_MINUTE = tostring(var.discussion_rate_per_minute)
       DISCUSSION_RATE_PER_HOUR   = tostring(var.discussion_rate_per_hour)
       # Empty when no queue App is configured: the gate then reads with its own token.
-      READ_BROKER_FUNCTION_NAME = local.queue_app == "queue" ? "${var.name_prefix}-broker-hygiene-read" : ""
+      READ_BROKER_FUNCTION_NAME = join(",", [for k in local.hygiene_read_brokers : "${var.name_prefix}-broker-${k}"])
     }
     "merge-queue" = {
       BROKER_FUNCTION_NAME  = "${var.name_prefix}-broker-merge"
@@ -126,7 +133,7 @@ locals {
 
 # The owner imports key material from /dev/shm on the admin box (runbook key-rotation.md). IaC never sees it.
 resource "aws_kms_external_key" "app" {
-  for_each    = var.app_keys
+  for_each    = local.app_keys
   description = "${var.name_prefix} GitHub App ${each.value.app} key (${each.key}), imported, non-exportable"
   key_spec    = "RSA_2048"
   key_usage   = "SIGN_VERIFY"
@@ -177,7 +184,7 @@ resource "aws_kms_external_key" "app" {
 }
 
 resource "aws_kms_alias" "app" {
-  for_each      = var.active_keys
+  for_each      = local.active_keys
   name          = "alias/${var.name_prefix}-${each.key}-app"
   target_key_id = aws_kms_external_key.app[each.value].id
 }
@@ -347,7 +354,7 @@ resource "aws_iam_role_policy" "broker" {
         Sid      = "SignWithOwnAppKeyOnly"
         Effect   = "Allow"
         Action   = ["kms:Sign", "kms:DescribeKey"]
-        Resource = [for k, key in aws_kms_external_key.app : key.arn if var.app_keys[k].app == each.value.app]
+        Resource = [for k, key in aws_kms_external_key.app : key.arn if local.app_keys[k].app == each.value.app]
       },
       {
         Sid      = "Logs"
@@ -438,7 +445,7 @@ resource "aws_iam_role_policy" "hygiene" {
     Version = "2012-10-17"
     Statement = concat(
       [
-        { Sid = "BrokerHygieneOnly", Effect = "Allow", Action = "lambda:InvokeFunction", Resource = [for k in ["hygiene", "hygiene-read"] : aws_lambda_function.broker[k].arn if contains(keys(local.brokers), k)] },
+        { Sid = "BrokerHygieneOnly", Effect = "Allow", Action = "lambda:InvokeFunction", Resource = [for k in concat(["hygiene"], local.hygiene_read_brokers) : aws_lambda_function.broker[k].arn] },
         { Sid = "InternalHmac", Effect = "Allow", Action = "secretsmanager:GetSecretValue", Resource = aws_secretsmanager_secret.internal_hmac.arn },
         { Sid = "DiscussionBucket", Effect = "Allow", Action = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], Resource = aws_sqs_queue.discussions.arn },
         { Sid = "Logs", Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.fn["hygiene"].arn}:*" },

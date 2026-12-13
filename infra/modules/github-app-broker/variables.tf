@@ -81,6 +81,12 @@ variable "queue_installation_id" {
   default     = ""
 }
 
+variable "reader_apps" {
+  description = "Extra read-only GitHub Apps the gate reads with, each with its own hourly limit: name (letters and digits) => App ID and installation ID (not secret). Each gets a KMS key <name>-1 (import the private key, key-rotation runbook) and a broker hygiene-read-<name> with contents and pull requests read."
+  type        = map(object({ app_id = string, installation_id = string }))
+  default     = {}
+}
+
 variable "callers" {
   description = "Caller role ARN for brokers whose caller lives in another module. null when that caller is disabled."
   type = object({

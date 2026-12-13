@@ -243,6 +243,12 @@ variable "orchestrator_installation_id" {
   default = ""
 }
 
+variable "reader_apps" {
+  description = "Extra read-only GitHub Apps for the gate's reads: name => App ID and installation ID (not secret)."
+  type        = map(object({ app_id = string, installation_id = string }))
+  default     = {}
+}
+
 variable "queue_app_id" {
   description = "shrincs-review-queue App ID. Empty keeps the merge-queue broker on the bot App."
   type        = string

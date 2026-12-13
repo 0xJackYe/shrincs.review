@@ -55,7 +55,8 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
   const tokens = ports.tokens ?? new BrokerTokenSource(ports.invoker, cfg.BROKER_FUNCTION_NAME);
   // Reads go through a second broker when one is configured (another App's installation, so another hourly limit).
   // Check runs, comments and every other write stay on `tokens`: Ruleset M accepts `shrincs-gate` only from that App.
-  const readTokens = cfg.READ_BROKER_FUNCTION_NAME ? new BrokerTokenSource(ports.invoker, cfg.READ_BROKER_FUNCTION_NAME) : undefined;
+  // One broker name, or several separated by commas: one per App the gate may read with.
+  const readTokens = (cfg.READ_BROKER_FUNCTION_NAME ?? "").split(",").map((n) => n.trim()).filter(Boolean).map((n) => new BrokerTokenSource(ports.invoker, n));
   const api = new TaskApiClient({ base: cfg.TASK_API_BASE, secret: () => ports.secrets.getString(cfg.INTERNAL_HMAC_SECRET_ARN), fetch: ports.fetch, sleep: ports.sleep });
   const trustedLoader = new TrustedConfigLoader(cfg.DEFAULT_BRANCH ?? "main", 5 * 60_000, Date.now, ports.scratchDir);
   const people = new PeopleCache();
@@ -107,7 +108,7 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
       const res = checkpoint && (event.merge_group || event.workflow_run)
         ? await reconcileQueueGate(gh, event, loadDeps, checkpoint)
         : await handleHygiene(event, await loadDeps());
-      log.info("hygiene.done", { delivery: event.delivery, kind: event.kind, ...res, github_calls: gh.used, rate_limit: gh.rateLimit });
+      log.info("hygiene.done", { delivery: event.delivery, kind: event.kind, ...res, github_calls: gh.used, rate_limit: gh.rateLimit, calls_by: gh.callsBy, read_refused: Object.keys(gh.readRefused).length ? gh.readRefused : undefined });
       return res;
     } catch (e) {
       if (e instanceof BaseBranchMissingError) {
@@ -116,7 +117,7 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
         log.warn("hygiene.base-missing", { delivery: event.delivery, kind: event.kind, pr: event.pr?.number ?? null, branch: e.branch, status: e.status, github_calls: gh.used });
         return { evaluated: [], closed: [], intake: [], skipped: "base-missing" };
       }
-      log.error("hygiene.failed",{ delivery: event.delivery, kind: event.kind, error: e, github_calls: gh.used });
+      log.error("hygiene.failed",{ delivery: event.delivery, kind: event.kind, error: e, github_calls: gh.used, calls_by: gh.callsBy, read_refused: Object.keys(gh.readRefused).length ? gh.readRefused : undefined });
       throw e; // async invoke: Lambda retries, then the reconciler's sweep catches up (REQ-741)
     } finally {
       trees.cleanup();

@@ -74,15 +74,22 @@ export class RateLimitedError extends Error {
   }
 }
 
+/** A request path with numbers and hashes replaced, for counting by endpoint. */
+export function endpointShape(pathname: string): string {
+  return pathname.replace(/\/[0-9a-f]{40}(?=\/|$)/g, "/:sha").replace(/\/\d+(?=\/|$)/g, "/:n").replace(/^\/repos\/[^/]+\/[^/]+/, "/repos/:repo");
+}
+
 export interface GitHubClientOptions {
   tokens: TokenSource;
   /**
-   * Optional second token source, used for GET and HEAD requests only. It lets a caller read with another App's
-   * installation token, so reads spend that installation's hourly limit and writes keep the first one's (the gate,
-   * 2026-12-13: one limit of 15,000 calls an hour was not enough). A read this token cannot make (no token to be had,
-   * 401, 403, or its own rate limit) is made again with `tokens`, and the rest of this client's reads then stay on `tokens`.
+   * Optional further token sources, used for GET and HEAD requests only. They let a caller read with other Apps'
+   * installation tokens, so reads spend those installations' hourly limits and writes keep the first one's (the
+   * gate, 2026-12-13: one limit of 15,000 calls an hour was not enough). With several, each client starts at one
+   * chosen at random, so that many clients spread their reads over all of them. A source that has no token to give
+   * or is at its rate limit is dropped for the rest of this client's life and the next one is used; with none
+   * left, reads use `tokens`. A read refused with 401 or 403 is made again with `tokens`, that read only.
    */
-  readTokens?: TokenSource;
+  readTokens?: TokenSource | readonly TokenSource[];
   /** `owner/name`; repository-scoped methods use it. */
   repo: string;
   baseUrl?: string;
@@ -262,6 +269,9 @@ export class GitHubClient {
     this.fetchFn = opts.fetch ?? ((u, i) => fetch(u, i));
     this.sleep = opts.sleep ?? realSleep;
     this.budget = opts.budget ?? 200;
+    const readers = opts.readTokens === undefined ? [] : "token" in opts.readTokens ? [opts.readTokens] : [...opts.readTokens];
+    const start = readers.length > 1 ? Math.floor((opts.random ?? Math.random)() * readers.length) % readers.length : 0;
+    this.readers = [...readers.slice(start), ...readers.slice(0, start)];
     this.maxRetries = opts.maxRetries ?? 4;
     this.maxWaitMs = opts.maxWaitMs ?? 60_000;
     this.backoffMs = opts.backoffMs ?? 500;
@@ -299,7 +309,14 @@ export class GitHubClient {
   }
 
   /** False once the read token was limited or refused; reads then use `tokens`. */
-  private readTokensUsable = true;
+  /** The read token sources still usable, the one in use first. */
+  private readonly readers: TokenSource[];
+  /** Set for the one retry after the read token was refused a read. */
+  private readRefusedOnce = false;
+  /** Responses by who paid: the read token, or `tokens` for a read or for a write (POST, PATCH, PUT, DELETE). */
+  readonly callsBy = { read: 0, main_read: 0, main_write: 0 };
+  /** Reads the read token could not make, by status ("limited" for its rate limit) and endpoint shape. */
+  readonly readRefused: Record<string, number> = {};
   /** Hourly limit and calls left for `tokens` (not `readTokens`), from the latest response that carried the headers. */
   rateLimit: { limit: number; remaining: number } | undefined;
 
@@ -317,15 +334,18 @@ export class GitHubClient {
     for (let attempt = 0; ; attempt++) {
       if (this.calls >= this.budget) throw new BudgetExhaustedError(this.budget);
       this.calls++;
-      let viaRead = this.readTokensUsable && this.opts.readTokens !== undefined && READ_METHODS.has(method.toUpperCase());
-      let token: string;
-      try {
-        token = await (viaRead ? this.opts.readTokens! : this.opts.tokens).token();
-      } catch (e) {
-        if (!viaRead) throw e;
-        this.readTokensUsable = viaRead = false; // no read token to be had (its broker failed): read with `tokens`
-        token = await this.opts.tokens.token();
+      let viaRead = this.readers.length > 0 && !this.readRefusedOnce && READ_METHODS.has(method.toUpperCase());
+      this.readRefusedOnce = false;
+      let token: string | undefined;
+      while (viaRead && token === undefined) {
+        try {
+          token = await this.readers[0]!.token();
+        } catch {
+          this.readers.shift(); // no token to be had from this reader (its broker failed): try the next one
+          viaRead = this.readers.length > 0;
+        }
       }
+      token ??= await this.opts.tokens.token();
       const headers: Record<string, string> = {
         ...(token ? { authorization: `Bearer ${token}` } : {}), // "" = anonymous (public repo, AnonymousTokenSource)
         accept: o.accept ?? "application/vnd.github+json",
@@ -341,6 +361,9 @@ export class GitHubClient {
         await this.sleep(this.backoff(attempt));
         continue;
       }
+      if (viaRead) this.callsBy.read++;
+      else if (READ_METHODS.has(method.toUpperCase())) this.callsBy.main_read++;
+      else this.callsBy.main_write++;
       if (!viaRead) this.noteRateLimit(res);
       if (res.ok || o.allow?.includes(res.status)) {
         if (o.raw) return { status: res.status, headers: res.headers, data: res as unknown as T };
@@ -352,7 +375,14 @@ export class GitHubClient {
       const text = await res.text().catch(() => "");
       const wait = this.rateLimitWait(res, text);
       if (viaRead && (wait !== undefined || res.status === 401 || res.status === 403)) {
-        this.readTokensUsable = false; // the read token is limited or refused: this read and the later ones use `tokens`
+        // This reader is out of calls: this read and the later ones use the next reader, or `tokens` when none is
+        // left. One refused read (401, 403) is only made again with `tokens`: the next reads still try the reader,
+        // so a single endpoint a reader may not see does not move the rest of the invocation onto the first
+        // installation's limit.
+        if (wait !== undefined) this.readers.shift();
+        else this.readRefusedOnce = true;
+        const key = `${wait !== undefined ? "limited" : res.status} ${endpointShape(new URL(url).pathname)}`;
+        this.readRefused[key] = (this.readRefused[key] ?? 0) + 1;
         continue;
       }
       if (wait !== undefined) {
