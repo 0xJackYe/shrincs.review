@@ -211,6 +211,18 @@ describe("checkPr", () => {
     expect(m.issues).toEqual([]);
     expect(m.platform).toBe(true);
   });
+
+  it("omits paths.kind when taskKind is unknown because lease verification is unavailable (issue 3913)", () => {
+    const base = {
+      branch: "t/TASK-000001/12/FND-000003",
+      title: "FND-000003 sec: a claim",
+      body: "- [x] No writes outside the `shrincsnet` organisation",
+      commits: [{ message: msg() }],
+      files: [{ path: "findings/FND-000003/finding.md", bytes: 100 }],
+    };
+    expect(rules(checkPr(base, policy).issues)).toEqual(["paths.kind"]);
+    expect(rules(checkPr({ ...base, taskKindUnverified: true }, policy).issues)).toEqual([]);
+  });
 });
 
 describe("org-only tick (protocol F4, ADR 0018)", () => {

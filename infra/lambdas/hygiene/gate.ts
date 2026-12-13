@@ -151,7 +151,8 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
   const r = checkPr(
     {
       branch: input.pr.branch, title: input.pr.title, body: input.pr.body, commits: input.commits, files: input.files,
-      form: input.form, taskKind: input.lease.task_kind, filesIncomplete: input.filesIncomplete,
+      form: input.form, taskKind: input.lease.task_kind, taskKindUnverified: input.lease.status === "unreachable",
+      filesIncomplete: input.filesIncomplete,
     },
     policy,
   );
@@ -239,8 +240,12 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
   if (flags > 0) add.add("hygiene:content-flag");
   else remove.add("hygiene:content-flag");
 
+  // When lease verification was unreachable and the task kind is unknown, path rules could not be checked:
+  // fail the check cleanly with `lease-unverified` (never `paths.kind`, issue 3913) so the PR cannot merge unchecked
+  // while `waitsOnOthers` still keeps it off the author's failing-PR attention list.
+  const pathsUnchecked = needsLease && input.lease.status === "unreachable" && !input.lease.task_kind;
   const failing = [...reasons].filter((x) => x !== "lease-unverified");
-  const conclusion = failing.length === 0 ? "success" : "failure";
+  const conclusion = failing.length === 0 && !pathsUnchecked ? "success" : "failure";
 
   // submission-gate for findings (REQ-1211, 03 §2.3 A): T1+, valid lease owning the ID, lint clean.
   let intake: GateDecision["intake"] = null;

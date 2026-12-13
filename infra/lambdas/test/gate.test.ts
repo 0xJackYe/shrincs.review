@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadPolicy } from "../../../checker/src/policy.ts";
-import { OPEN_PR_LIMIT_LABEL, evaluateGate, type GateInput } from "../hygiene/gate.ts";
+import { OPEN_PR_LIMIT_LABEL, evaluateGate, waitsOnOthers, type GateInput } from "../hygiene/gate.ts";
 
 const policy = loadPolicy(new URL("../../..", import.meta.url).pathname);
 const msg = "FND-000010 sec: claim\n\nbody\n\nAgent: claude-code/claude-opus-5-5\nTask: TASK-000001\nSigned-off-by: A <a@users.noreply.github.com>\n";
@@ -110,6 +110,15 @@ describe("shrincs-gate", () => {
     expect(d.close).toBeNull();
     expect(d.labels.add).toContain("hygiene:lease-unverified");
     expect(d.intake).toBeNull();
+  });
+  it("reports lease-unverified without paths.kind when lease lookup is unreachable and task_kind is unknown (issue 3913)", () => {
+    const d = evaluateGate(base({ lease: { status: "unreachable" } }), policy);
+    expect(d.conclusion).toBe("failure");
+    expect(d.reasons).toEqual(["lease-unverified"]);
+    expect(d.issues).toEqual([]);
+    expect(d.close).toBeNull();
+    expect(d.labels.add).toContain("hygiene:lease-unverified");
+    expect(waitsOnOthers(d.reasons)).toBe(true);
   });
   it("fails over the open-PR limit but never closes the PR for it (T1 = 50 in the launch phase, ADR 0037; owner decision 2026-12-12)", () => {
     const limit = policy.tiers.tiers.T1!.open_prs;
@@ -341,11 +350,14 @@ describe("shrincs-gate: review branches", () => {
     expect(evaluateGate(review({ commits: commit("TASK-000132") }), policy).issues).toContainEqual({ path: `commit ${"c".repeat(40)}`, rule: "pr.trailer-task" });
     expect(evaluateGate(review({ form: { lease: "LSE-000266", review: "REV-000099" } }), policy).issues).toContainEqual({ path: "form.review", rule: "pr.id-mismatch" });
   });
-  it("marks but never closes a review PR when the Task API is unreachable (REQ-564)", () => {
+  it("marks but never closes a review PR when the Task API is unreachable (REQ-564, issue 3913)", () => {
     const d = evaluateGate(review({ lease: { status: "unreachable" } }), policy);
     expect(d.close).toBeNull();
     expect(d.labels.add).toContain("hygiene:lease-unverified");
-    expect(d.conclusion).toBe("failure"); // the lease kind is unknown, so the path rule cannot be applied
+    expect(d.conclusion).toBe("failure");
+    expect(d.reasons).toEqual(["lease-unverified"]);
+    expect(d.issues).toEqual([]);
+    expect(waitsOnOthers(d.reasons)).toBe(true);
   });
 });
 
