@@ -85,8 +85,9 @@ async function writeQueueState(checkpoint: QueueCheckpoint, sha: string, update:
 async function advanceQueueAttempt(checkpoint: QueueCheckpoint, sha: string, attempt: QueueAttempt, owner: string | null) {
   if (!validAttempt(attempt)) throw new Error("hygiene: invalid queue attempt");
   const { id, run_number, run_attempt } = attempt;
-  // Longer than hygiene's 60 s invocation timeout; a crashed writer cannot block the second retry.
-  const reservation: Reservation = { id, run_number, run_attempt, owner, until: owner ? Date.now() + 90_000 : 0 };
+  // Longer than hygiene's 180 s invocation timeout (infra/modules/github-app-broker, fn_settings); a crashed writer
+  // cannot block a retry for longer than this.
+  const reservation: Reservation = { id, run_number, run_attempt, owner, until: owner ? Date.now() + 240_000 : 0 };
   const key = await writeQueueState(checkpoint, sha, reservation);
   return key ? { key, reservation } : undefined;
 }

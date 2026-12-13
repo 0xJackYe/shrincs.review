@@ -194,9 +194,9 @@ describe("queue attempt high-water mark", () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
     try {
       const old = await reserveQueueAttempt(cp, sha, first);
-      now.mockReturnValue(90_999);
+      now.mockReturnValue(240_999);
       await expect(reserveQueueAttempt(cp, sha, first)).rejects.toThrow("already being verified");
-      now.mockReturnValue(91_000);
+      now.mockReturnValue(241_000);
       expect(await old!.current()).toBe(false);
       const results = await Promise.allSettled([reserveQueueAttempt(cp, sha, first), reserveQueueAttempt(cp, sha, first)]);
       expect(results.filter(r => r.status === "rejected")).toHaveLength(1);

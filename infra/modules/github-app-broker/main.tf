@@ -111,8 +111,11 @@ locals {
   fn_settings = {
     # hygiene has 2048 MB: at 512 MB a gate evaluation took 30 to 50 s on 2026-12-12, some reached the 60 s
     # timeout, and memory peaked at 373 MB. Lambda CPU scales with memory.
+    # hygiene has 180 s: an evaluation reads and validates the whole tree, which grew from 419 to 1,319 tasks on
+    # 2026-12-13. From 04:00 to 04:30 UTC the median evaluation ended at the 60 s timeout (about 550 timeouts),
+    # each one a gate that was never posted. hygiene/queue-attempt.ts holds its reservation longer than this.
     "webhook-ingest" = { memory = 256, timeout = 30, reserved = var.webhook_reserved_concurrency }
-    hygiene          = { memory = 2048, timeout = 60, reserved = -1 }
+    hygiene          = { memory = 2048, timeout = 180, reserved = -1 }
     "merge-queue"    = { memory = 256, timeout = 120, reserved = 1 }
     reconciler       = { memory = 256, timeout = 120, reserved = 1 }
     sweeper          = { memory = 256, timeout = 300, reserved = 1 }
