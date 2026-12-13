@@ -1,0 +1,336 @@
+FND-014884 - static evidence: the w.len() == 3 conjunct at op.rs L63 is never exercised
+Pinned tree: pGerhart/SHRINCS-MPC @ 431a01456b2376fb9bb0082ba7da2b19af1822e0 (PIN-R1-impl-mpc, paths empty)
+Read-only inspection: no cargo build, test, lint or run was performed and no network traffic was sent.
+
+1. Pin and pinned blob ids
+   $ git rev-parse HEAD
+   431a01456b2376fb9bb0082ba7da2b19af1822e0
+   node/src/op.rs f2d2b93a2bde2988d3b18f6ad8ce0de0670ece97
+   node/src/agreement.rs 4b1a101571a4ee793790ff27a66ff8e6e9b33d11
+   node/src/lib.rs eec759de2c2d1a466844e374157ed988af2884e7
+   node/src/net.rs c311c12570b758e0278b9fa02c2c09693870ac2a
+   node/tests/op.rs 95b2a13b77f79454972a739fa1ad8f452c6e54b3
+   node/tests/agreement.rs f76e0bf41526ef02ef99f54ec5ea4f68b84078c8
+   README.md bb4b3b146b18d2a9d4ca550f787aeb44433f4c31
+   .github/workflows/ci.yml 89b7deb35b091a6c0573500abcc7a4b91dc3d8d3
+
+2. The parser and the guard
+   $ nl -ba node/src/op.rs | sed -n '41,89p'
+    41	impl Op {
+    42	    pub fn encode(op: &Option<Op>) -> Vec<u64> {
+    43	        let mut out = Vec::new();
+    44	        match op {
+    45	            None => out.push(0),
+    46	            Some(Op::Keygen { structure }) => {
+    47	                out.extend([1, u64::from(structure.depth), u64::from(structure.balanced)])
+    48	            }
+    49	            Some(Op::Sign { msg, ctx, exact, cache }) | Some(Op::SignStateless { msg, ctx, exact, cache }) => {
+    50	                out.push(if matches!(op, Some(Op::Sign { .. })) { 2 } else { 3 });
+    51	                out.push(u64::from(*exact) | u64::from(*cache) << 1);
+    52	                pack_bytes(&mut out, msg);
+    53	                pack_bytes(&mut out, ctx);
+    54	            }
+    55	        }
+    56	        out
+    57	    }
+    58	
+    59	    /// None on malformed input.
+    60	    pub fn decode(w: &[u64]) -> Option<Option<Op>> {
+    61	        match *w.first()? {
+    62	            0 if w.len() == 1 => Some(None),
+    63	            1 if w.len() == 3 && w[2] <= 1 => Some(Some(Op::Keygen {
+    64	                structure: Structure {
+    65	                    depth: u8::try_from(w[1]).ok()?,
+    66	                    balanced: w[2] == 1,
+    67	                },
+    68	            })),
+    69	            k @ (2 | 3) => {
+    70	                let flags = *w.get(1)?;
+    71	                if flags > 3 {
+    72	                    return None;
+    73	                }
+    74	                let (exact, cache) = (flags & 1 == 1, flags & 2 == 2);
+    75	                let mut at = 2;
+    76	                let msg = unpack_bytes(w, &mut at)?;
+    77	                let ctx = unpack_bytes(w, &mut at)?;
+    78	                if at != w.len() {
+    79	                    return None;
+    80	                }
+    81	                Some(Some(if k == 2 {
+    82	                    Op::Sign { msg, ctx, exact, cache }
+    83	                } else {
+    84	                    Op::SignStateless { msg, ctx, exact, cache }
+    85	                }))
+    86	            }
+    87	            _ => None,
+    88	        }
+    89	    }
+
+3. The control-frame path
+   $ nl -ba node/src/agreement.rs | sed -n '39,64p;118,131p'
+    39	    pub fn receive(&mut self, p: usize, m: Vec<u64>) -> Result<(), Error> {
+    40	        let bad = Error::Agreement {
+    41	            peer: p,
+    42	            slot: self.slot,
+    43	        };
+    44	        if m.len() < 2 {
+    45	            return Err(bad);
+    46	        }
+    47	        if m[1] == self.slot + 1 {
+    48	            // A peer is at most one slot ahead.
+    49	            if self.next.iter().filter(|(q, _)| *q == p).count() >= 2 {
+    50	                return Err(bad);
+    51	            }
+    52	            self.next.push((p, m));
+    53	            return Ok(());
+    54	        }
+    55	        if m[1] != self.slot {
+    56	            return Err(bad);
+    57	        }
+    58	        match m[0] {
+    59	            PROPOSE if self.props[p].is_none() => self.props[p] = Some(Op::decode(&m[2..]).ok_or(bad)?),
+    60	            ECHO if self.echoes[p].is_none() && m.len() == 6 => self.echoes[p] = Some(m[2..].to_vec()),
+    61	            _ => return Err(bad),
+    62	        }
+    63	        Ok(())
+    64	    }
+   118	                        let _ = reply.send(out);
+   119	                    }
+   120	                    if let Some(e) = fatal {
+   121	                        return Err(e);
+   122	                    }
+   123	                }
+   124	            }
+   125	            self.slot += 1;
+   126	            self.echoes = Default::default();
+   127	            self.digest = None;
+   128	            self.proposed = false;
+   129	            for (p, m) in std::mem::take(&mut self.next) {
+   130	                self.receive(p, m)?;
+   131	            }
+   $ nl -ba node/src/lib.rs | sed -n '126,146p'
+   126	    let mut step = |e: Event, agree: &mut agreement::Agreement| -> Result<(), Error> {
+   127	        match e {
+   128	            Event::Local(None, reply) => {
+   129	                let _ = reply.send(format!("{{\"ok\":true,{}}}", node.status()));
+   130	            }
+   131	            Event::Local(Some(op), reply) => agree.queue.push_back((op, reply)),
+   132	            Event::Peer(p, m) => agree.receive(p, m)?,
+   133	            Event::Gone(p) => return Err(Error::Protocol(ff4::Error::PeerGone(p))),
+   134	        }
+   135	        agree.progress(&mut node, &send_all)
+   136	    };
+   137	    loop {
+   138	        if let Err(e) = step(inbox.recv().expect("senders live as long as the loop"), &mut agree) {
+   139	            for (_, reply) in agree.queue.drain(..) {
+   140	                let _ = reply.send(format!("{{\"ok\":false,\"error\":\"{e}\"}}"));
+   141	            }
+   142	            // Let the HTTP threads write the answers before the process exits.
+   143	            thread::sleep(std::time::Duration::from_millis(500));
+   144	            return Err(e);
+   145	        }
+   146	    }
+   $ nl -ba node/src/net.rs | sed -n '21,23p;207,231p'
+    21	const MAX_MESSAGE_WORDS: u64 = 1 << 27;
+    22	/// Receive buffers grow in steps of 8 MiB.
+    23	const READ_WORDS: usize = 1 << 20;
+   207	        let mut r = s;
+   208	        let wr = wire_recv.clone();
+   209	        let (rtx, rrx) = channel::<Vec<u64>>();
+   210	        thread::spawn(move || loop {
+   211	            let mut header = [0u64];
+   212	            if r.read_exact(as_bytes_mut(&mut header)).is_err() {
+   213	                return;
+   214	            }
+   215	            if header[0] > MAX_MESSAGE_WORDS {
+   216	                return;
+   217	            }
+   218	            let n = header[0] as usize;
+   219	            let mut part = Vec::new();
+   220	            while part.len() < n {
+   221	                let at = part.len();
+   222	                part.resize(n.min(at + READ_WORDS), 0);
+   223	                if r.read_exact(as_bytes_mut(&mut part[at..])).is_err() {
+   224	                    return;
+   225	                }
+   226	            }
+   227	            wr.fetch_add(8 * (1 + header[0]), Ordering::Relaxed);
+   228	            if rtx.send(part).is_err() {
+   229	                return;
+   230	            }
+   231	        });
+
+4. Every direct decode test
+   $ nl -ba node/tests/op.rs | sed -n '1,39p'
+     1	use node::op::Op;
+     2	
+     3	#[test]
+     4	fn round_trip() {
+     5	    for op in [
+     6	        None,
+     7	        Some(Op::Keygen {
+     8	            structure: shrincs::Structure::balanced(11),
+     9	        }),
+    10	        Some(Op::Keygen {
+    11	            structure: shrincs::Structure::unbalanced(255),
+    12	        }),
+    13	        Some(Op::Sign {
+    14	            msg: b"abcdefghij".to_vec(),
+    15	            ctx: vec![],
+    16	            exact: true,
+    17	            cache: false,
+    18	        }),
+    19	        Some(Op::SignStateless {
+    20	            msg: vec![],
+    21	            ctx: b"ctx".to_vec(),
+    22	            exact: false,
+    23	            cache: true,
+    24	        }),
+    25	    ] {
+    26	        assert_eq!(Op::decode(&Op::encode(&op)), Some(op));
+    27	    }
+    28	}
+    29	
+    30	#[test]
+    31	fn rejects_malformed() {
+    32	    assert_eq!(Op::decode(&[]), None);
+    33	    assert_eq!(Op::decode(&[9]), None);
+    34	    assert_eq!(Op::decode(&[1, 256, 1]), None);
+    35	    assert_eq!(Op::decode(&[1, 2, 2]), None);
+    36	    assert_eq!(Op::decode(&[2, 4, 0, 0]), None);
+    37	    assert_eq!(Op::decode(&[2, 100, 0]), None);
+    38	    assert_eq!(Op::decode(&[2, u64::MAX]), None);
+    39	}
+
+5. The only control-frame test
+   $ nl -ba node/tests/agreement.rs | sed -n '1,16p'
+     1	use node::agreement::Agreement;
+     2	
+     3	#[test]
+     4	fn rejects_malformed_control_messages() {
+     5	    let bad: [Vec<u64>; 5] = [vec![], vec![1], vec![1, 0, 9], vec![2, 0, 1, 2], vec![1, 2, 0]];
+     6	    for m in bad {
+     7	        assert!(Agreement::new(0).receive(1, m.clone()).is_err(), "{m:?}");
+     8	    }
+     9	    let mut a = Agreement::new(0);
+    10	    assert!(a.receive(1, vec![1, 0, 0]).is_ok());
+    11	    assert!(a.receive(1, vec![1, 0, 0]).is_err(), "second proposal for one slot");
+    12	    let mut a = Agreement::new(0);
+    13	    assert!(a.receive(2, vec![1, 1, 0]).is_ok());
+    14	    assert!(a.receive(2, vec![2, 1, 0, 0, 0, 0]).is_ok());
+    15	    assert!(a.receive(2, vec![1, 1, 0]).is_err(), "too far ahead");
+    16	}
+
+6. The other node tests use well-formed ops or kill a process
+   $ grep -n 'Op::decode' node/tests/*.rs node/src/*.rs
+node/tests/op.rs:26:        assert_eq!(Op::decode(&Op::encode(&op)), Some(op));
+node/tests/op.rs:32:    assert_eq!(Op::decode(&[]), None);
+node/tests/op.rs:33:    assert_eq!(Op::decode(&[9]), None);
+node/tests/op.rs:34:    assert_eq!(Op::decode(&[1, 256, 1]), None);
+node/tests/op.rs:35:    assert_eq!(Op::decode(&[1, 2, 2]), None);
+node/tests/op.rs:36:    assert_eq!(Op::decode(&[2, 4, 0, 0]), None);
+node/tests/op.rs:37:    assert_eq!(Op::decode(&[2, 100, 0]), None);
+node/tests/op.rs:38:    assert_eq!(Op::decode(&[2, u64::MAX]), None);
+node/src/agreement.rs:59:            PROPOSE if self.props[p].is_none() => self.props[p] = Some(Op::decode(&m[2..]).ok_or(bad)?),
+   $ grep -n 'vec!\[\|Op::encode' node/tests/cluster.rs node/tests/failure.rs
+
+7. Documented suite
+   $ nl -ba README.md | sed -n '1,28p'
+     1	# Distributed SHRINCS Signing with Fantastic Four
+     2	
+     3	[![CI](https://github.com/pGerhart/shrincs-mpc/actions/workflows/ci.yml/badge.svg)](https://github.com/pGerhart/shrincs-mpc/actions/workflows/ci.yml)
+     4	[![MSRV](https://img.shields.io/badge/MSRV-1.89-blue.svg)](rust-toolchain.toml)
+     5	[![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success.svg)](https://github.com/rust-secure-code/safety-dance/)
+     6	
+     7	This repository runs [SHRINCS](https://github.com/SHRINCS/shrincs-bip/blob/main/SHRINCS.md) key generation and signing distributed across four parties, one of which may be malicious.
+     8	As MPC protocol we use [Fantastic Four](https://eprint.iacr.org/2020/1330).
+     9	See 
+    10	[`OVERVIEW`](OVERVIEW.md) for details on key generation and signing.
+    11	
+    12	> [!WARNING]
+    13	> **Prototype.** This is research code and it has **not** been security-audited.  
+    14	> It must not be used in production.
+    15	
+    16	## Workspace
+    17	
+    18	| crate | contents |
+    19	|---|---|
+    20	| [`shrincs`](shrincs) | SHRINCS in plaintext, byte-compatible with the BIP, for the public steps and as the test oracle |
+    21	| [`ff4`](ff4) | the Fantastic Four parties, distributed key generation, stateful and stateless signing |
+    22	| [`node`](node) | one party as a server, the TCP mesh, the coordinator-free ordering of requests |
+    23	
+    24	## Build and test
+    25	
+    26	```bash
+    27	cargo test --workspace --release
+    28	```
+   $ nl -ba .github/workflows/ci.yml | sed -n '15,44p'
+    15	    name: fmt / clippy / test / doc (${{ matrix.rust }})
+    16	    runs-on: ubuntu-latest
+    17	    timeout-minutes: 45
+    18	    strategy:
+    19	      fail-fast: false
+    20	      matrix:
+    21	        # 1.89.0 is the rust-version in Cargo.toml, so that leg is the MSRV check.
+    22	        rust: ["1.89.0", "stable"]
+    23	    env:
+    24	      # Overrides rust-toolchain.toml, which would pin both legs to 1.89.0.
+    25	      RUSTUP_TOOLCHAIN: ${{ matrix.rust }}
+    26	    steps:
+    27	      - uses: actions/checkout@v4
+    28	      - uses: dtolnay/rust-toolchain@master
+    29	        with:
+    30	          toolchain: ${{ matrix.rust }}
+    31	          components: clippy, rustfmt
+    32	      - uses: Swatinem/rust-cache@v2
+    33	      - if: matrix.rust == '1.89.0'
+    34	        run: cargo fmt --all --check
+    35	      # Allowed lints are intentional and kept for readability; everything else is denied.
+    36	      - if: matrix.rust == '1.89.0'
+    37	        run: >
+    38	          cargo clippy --all-targets --locked --
+    39	          -D warnings
+    40	          -A clippy::needless_range_loop
+    41	          -A clippy::type_complexity
+    42	          -A clippy::too_many_arguments
+    43	      - run: cargo test --locked --release
+    44	      - run: cargo doc --no-deps --locked
+
+8. Mutation and counterexample
+   Mutation (one conjunct deleted): node/src/op.rs L63
+
+     1 if w.len() == 3 && w[2] <= 1 => Some(Some(Op::Keygen {
+   ->
+     1 if w[2] <= 1 => Some(Some(Op::Keygen {
+
+   No documented test passes a slice whose first word is 1 with fewer than
+   three words:
+     node/tests/op.rs: [], [9] (no first word 1), [1,256,1], [1,2,2]
+       (three words, reach the depth and w[2] <= 1 conjuncts), [2,...] arms.
+     node/tests/agreement.rs: [], [1] (m.len() < 2), [1,0,9] (Op slice [9]),
+       [1,2,0] (slot check), and well-formed [1,0,0], [1,1,0], [2,1,0,0,0,0].
+     cluster.rs and failure.rs: well-formed HTTP ops and a killed process.
+
+   Counterexample frame: [PROPOSE=1, slot, 1]  (Op slice [1])
+
+   Path: net.rs L211-218 reads a peer-controlled word count (cap 2^27) and
+   forwards the words; lib.rs L132 calls agree.receive; agreement.rs L44
+   checks m.len() >= 2, L55 checks the slot, L59 calls Op::decode(&m[2..]).
+   A peer can send the frame for slot + 1; agreement.rs L47-53 buffers it and
+   L129-131 replays it through receive when the slot advances.
+
+   Pinned : w.len() == 3 is false, the arm is skipped, k @ (2 | 3) does not
+            match, _ => None; ok_or(bad)? returns Error::Agreement.
+   Mutant : w[2] on a one-element slice panics:
+            index out of bounds: the len is 1 but the index is 2
+            at node/src/op.rs L63, in release and debug.
+
+   Duplicate screen: findings, reviews, coverage notes and graveyard on main
+   for Op::decode, w.len() == 3, op.rs, Agreement::receive,
+   rejects_malformed_control and the panic text. GRV-000437 covers the
+   w[2] <= 1 shape check, GRV-000436 and GRV-003661 cover authorization and
+   replay, FND-001719 covers agreement liveness, FND-006011 covers the
+   sign_stateless ctx guard. No record of the length conjunct.
+   Open-PR corpus (1,394 records): Op::decode 0, op.rs L63 0, panic text 0,
+   rejects_malformed_control 0; Agreement::receive once (TASK-003744).
+
