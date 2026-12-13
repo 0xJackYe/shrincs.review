@@ -1,0 +1,33 @@
+=== Part 1: Rigidity/rue-shrincs vectors/vectors.json (15 stateful + 3 stateless) ===
+  0-255-0                stateful(h=254,d=1)  len=548  | pad=4: ACCEPT             | pad=8: grind-sum=238!=240
+  0-255-7                stateful(h=247,d=8)  len=660  | pad=4: ACCEPT             | pad=8: grind-sum=287!=240
+  0-255-8                stateful(h=246,d=9)  len=677  | pad=4: ACCEPT             | pad=8: grind-sum=252!=240
+  0-255-63               stateful(h=191,d=64) len=1563 | pad=4: ACCEPT             | pad=8: grind-sum=284!=240
+  0-255-64               stateful(h=190,d=65) len=1579 | pad=4: ACCEPT             | pad=8: grind-sum=233!=240
+  0-255-254              stateful(h=0,d=255)  len=4619 | pad=4: ACCEPT             | pad=8: grind-sum=228!=240
+  0-255-255              stateful(h=0,d=255)  len=4619 | pad=4: ACCEPT             | pad=8: grind-sum=237!=240
+  0-255-None             stateless            len=5777 | pad=4: ACCEPT             | pad=8: ACCEPT
+  1-3-0                  stateful(h=252,d=3)  len=580  | pad=4: ACCEPT             | pad=8: grind-sum=264!=240
+  1-3-7                  stateful(h=252,d=3)  len=580  | pad=4: ACCEPT             | pad=8: grind-sum=238!=240
+  stateless-0            stateless            len=5777 | pad=4: ACCEPT             | pad=8: ACCEPT
+  stateless-255          stateless            len=5777 | pad=4: ACCEPT             | pad=8: ACCEPT
+  sparse-8-max-index     stateful(h=247,d=8)  len=660  | pad=4: ACCEPT             | pad=8: grind-sum=263!=240
+  sparse-9-max-index     stateful(h=246,d=9)  len=677  | pad=4: ACCEPT             | pad=8: grind-sum=239!=240
+  sparse-63-max-index    stateful(h=192,d=63) len=1547 | pad=4: ACCEPT             | pad=8: grind-sum=276!=240
+  sparse-64-max-index    stateful(h=191,d=64) len=1563 | pad=4: ACCEPT             | pad=8: grind-sum=272!=240
+  sparse-65-max-index    stateful(h=190,d=65) len=1579 | pad=4: ACCEPT             | pad=8: grind-sum=223!=240
+  sparse-255-max-index   stateful(h=0,d=255)  len=4619 | pad=4: ACCEPT             | pad=8: grind-sum=217!=240
+Summary Part 1: stateful pad=4 accept=15/15, pad=8 reject=15/15; stateless pad=4 accept=3/3, pad=8 accept=3/3
+
+=== Part 2: Bidirectional signing on 32-byte messages (empty ctx) ===
+  UXMSS d=1 ctr=0    | R1 sig -> pad=8:ACCEPT, pad=4:grind-sum=276!=240 | Rue sig -> pad=4:ACCEPT, pad=8:grind-sum=238!=240
+  UXMSS d=8 ctr=7    | R1 sig -> pad=8:ACCEPT, pad=4:grind-sum=233!=240 | Rue sig -> pad=4:ACCEPT, pad=8:grind-sum=272!=240
+  UXMSS d=8 ctr=8    | R1 sig -> pad=8:ACCEPT, pad=4:grind-sum=247!=240 | Rue sig -> pad=4:ACCEPT, pad=8:grind-sum=227!=240
+  UXMSS d=64 ctr=63  | R1 sig -> pad=8:ACCEPT, pad=4:grind-sum=234!=240 | Rue sig -> pad=4:ACCEPT, pad=8:grind-sum=226!=240
+  UXMSS d=255 ctr=255 | R1 sig -> pad=8:ACCEPT, pad=4:grind-sum=271!=240 | Rue sig -> pad=4:ACCEPT, pad=8:grind-sum=205!=240
+  BXMSS d=3 ctr=0    | R1 sig -> pad=8:ACCEPT, pad=4:grind-sum=219!=240 | Rue sig -> pad=4:ACCEPT, pad=8:grind-sum=275!=240
+  BXMSS d=3 ctr=7    | R1 sig -> pad=8:ACCEPT, pad=4:grind-sum=223!=240 | Rue sig -> pad=4:ACCEPT, pad=8:grind-sum=249!=240
+
+=== Part 3: Static check of compiled CLVM bytecode (build/*.rue.hex) ===
+  build/verify.rue.hex     bytes=2558 contains (q . 22): True, contains (q . 0x00000000): True
+  build/p2_shrincs.rue.hex bytes=2728 contains (q . 22): True, contains (q . 0x00000000): True
