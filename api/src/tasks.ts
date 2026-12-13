@@ -277,6 +277,8 @@ export interface SynthSpec {
   priority?: number;
   /** False when title/scope embeds contributor-written text (forces Part 8 envelope). Default true. */
   scopeByMaintainer?: boolean;
+  /** Extra fields for the `task.synthesize` audit entry, for tasks a rebuild restores from it (question sourcing, ADR 0040). */
+  audit?: Record<string, unknown>;
 }
 
 export function ensureSynthetic(ctx: Ctx, spec: SynthSpec, requestId: string, actor: string): boolean {
@@ -327,7 +329,7 @@ export function ensureSynthetic(ctx: Ctx, spec: SynthSpec, requestId: string, ac
     spec.subject, spec.round, JSON.stringify(spec.authors), spec.severity, available, iso(now));
   appendAudit(ctx.db, {
     at: iso(now), actor, op: "task.synthesize", object: id, prior_state: null, new_state: "open", request_id: requestId,
-    reason: `${spec.kind} for ${spec.subject} round ${spec.round}`, data: { kind: spec.kind, subject: spec.subject, round: spec.round, slots: spec.slots, available_at: available },
+    reason: `${spec.kind} for ${spec.subject} round ${spec.round}`, data: { kind: spec.kind, subject: spec.subject, round: spec.round, slots: spec.slots, available_at: available, ...(spec.audit ?? {}) },
   });
   return true;
 }

@@ -27,6 +27,7 @@ import {
 } from "./implementers.ts";
 import { RateLimiter } from "./ratelimit.ts";
 import { askQuestion, howToAsk, questionViews } from "./questions.ts";
+import { sourcingDone } from "./replenish.ts";
 import { INTAKE_CSP, buildSnapshot, followUpItems, protocolInfo, renderIntake, snapshotLeases, statusObject } from "./snapshot.ts";
 import { importRepo, taskDisplayTitle, taskPublic, taskRow, type TaskRow } from "./tasks.ts";
 import { all } from "./db.ts";
@@ -461,6 +462,8 @@ export function createApp(deps: Deps): App {
   app.post("/api/v1/leases/:id/extend", (c) => mutate(c, (a, b) => extend(ctx, a.person, c.req.param("id"), b, c.get("requestId"))));
   app.post("/api/v1/leases/:id/notes", (c) => mutate(c, (a, b) => postNote(ctx, a.person, c.req.param("id"), b, c.get("requestId"))));
   app.post("/api/v1/leases/:id/release", (c) => mutate(c, (a, b) => release(ctx, a.person, c.req.param("id"), b, c.get("requestId"))));
+  // ADR 0040: the holder of a question-sourcing lease says the part has no more good questions.
+  app.post("/api/v1/leases/:id/sourcing-done", (c) => mutate(c, (a) => sourcingDone(ctx, a.person, c.req.param("id"), c.get("requestId"))));
   app.post("/api/v1/leases/:id/submissions", (c) => mutate(c, (a, b) => {
     sweep(ctx);
     const l = leaseRow(ctx, c.req.param("id"));

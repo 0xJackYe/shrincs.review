@@ -10,6 +10,7 @@ import type { Ctx } from "./context.ts";
 import { all, get, tx } from "./db.ts";
 import { askPolicy, asksToday, contributorText, QUESTION_ASK, storeAsk, type EntryRow } from "./implementers.ts";
 import { effectiveTier, requirePerson, syncException } from "./people.ts";
+import { afterSourcedQuestion, checkSourcedQuestion, requireSourcingRoom, sourcedDuplicateOf, sourcingLeaseFor, SOURCED_SUBJECT_PREFIX } from "./replenish.ts";
 import { liveState, taskRow } from "./tasks.ts";
 import { ApiError, TIER_RANK } from "./util.ts";
 
@@ -19,7 +20,7 @@ export const QUESTION_MAX = 1000;
 export const WHY_MAX = 1000;
 const TARGETS_MAX = 20;
 const TARGET_RE = /^[A-Z]{3,5}-[A-Za-z0-9.-]{1,120}$/;
-const FIELDS = new Set(["title", "question", "why", "targets"]);
+const FIELDS = new Set(["title", "question", "why", "targets", "lease"]);
 /** Task states after which a question no longer counts as open (for duplicates and on the site). */
 const CLOSED = new Set(["done", "retired"]);
 
@@ -78,11 +79,16 @@ function secondsToNextUtcDay(now: Date): number {
 /**
  * POST /api/v1/questions `{title, question, why?, targets?}`. Opens a lead-research task at once (no approval step),
  * up to `questions.auto_tasks_per_person_per_day` per person per UTC day; past that the request is refused, not queued.
+ *
+ * With `lease` (ADR 0040) the question is part of a question-sourcing batch: `lease` is the caller's active sourcing
+ * lease. Such a question names the part the lease is about in `targets`, is written in plain words with no project
+ * identifiers, is checked against all existing work (not only open questions), does not count toward the caller's
+ * daily limit, and counts toward the batch (`dispatch.replenish.questions_per_task`), which ends the lease when full.
  */
 export function askQuestion(ctx: Ctx, person: number, body: Record<string, unknown>, requestId: string): Record<string, unknown> {
   requireAsker(ctx, person, requestId);
   const unknown = Object.keys(body).filter((k) => !FIELDS.has(k));
-  if (unknown.length) throw new ApiError("invalid-input", `unknown field ${unknown[0]}: send title, question, why (optional), targets (optional)`);
+  if (unknown.length) throw new ApiError("invalid-input", `unknown field ${unknown[0]}: send title, question, why (optional), targets (optional), lease (only under a question-sourcing lease)`);
   const title = contributorText(ctx, body.title, "title", 3, TITLE_MAX);
   if (/[\r\n]/.test(title)) throw new ApiError("invalid-input", "title: one line");
   const question = contributorText(ctx, body.question, "question", 3, QUESTION_MAX);
@@ -90,14 +96,21 @@ export function askQuestion(ctx: Ctx, person: number, body: Record<string, unkno
   const targets = targetsOf(body.targets);
   const pol = askPolicy(ctx, QUESTION_ASK);
   if (!pol.auto_task) throw new ApiError("not-eligible", "questions-closed: policy/rates.yaml questions.auto_task is off");
+  const hasLease = body.lease !== undefined && body.lease !== null;
   return tx(ctx.db, () => {
-    if (asksToday(ctx, QUESTION_ASK, person) >= pol.auto_tasks_per_person_per_day) {
+    const src = hasLease ? sourcingLeaseFor(ctx, person, body.lease) : null;
+    if (src) {
+      checkSourcedQuestion(src, title, question, targets);
+      requireSourcingRoom(ctx, src);
+    } else if (asksToday(ctx, QUESTION_ASK, person) >= pol.auto_tasks_per_person_per_day) {
       throw new ApiError("limit-reached", `questions-per-day: at most ${pol.auto_tasks_per_person_per_day} questions per person per UTC day (policy/rates.yaml questions)`, secondsToNextUtcDay(ctx.now()));
     }
-    const dup = duplicateOf(ctx, title, question);
+    const dup = duplicateOf(ctx, title, question) ?? (src ? sourcedDuplicateOf(ctx, title, question) : null);
+    if (dup && src) throw new ApiError("invalid-input", `duplicate-of ${dup}: existing work already asks or answers this (follow_ups.similarity); it is not counted toward the batch`, undefined, 409);
     if (dup) throw new ApiError("invalid-input", `duplicate-of ${dup}: an open question or follow-up already asks this (follow_ups.similarity); add to that one instead`, undefined, 409);
-    const { entry, task } = storeAsk(ctx, QUESTION_ASK, person, { title, question, why, targets, subject: "general" }, true, requestId);
+    const { entry, task } = storeAsk(ctx, QUESTION_ASK, person, { title, question, why, targets, subject: src ? `${SOURCED_SUBJECT_PREFIX}${src.lease.id}` : "general" }, true, requestId);
     return {
+      ...(src ? { sourcing: afterSourcedQuestion(ctx, src, requestId) } : {}),
       question: questionView(ctx, entry), state: "open", task,
       approval: "none needed: the task is open for the swarm to claim",
       you: "You cannot claim this task. If someone else's finding from it is accepted you earn the follow-up credit (ADR 0033).",
@@ -130,7 +143,7 @@ export function howToAsk(ctx: Ctx): Record<string, unknown> {
     route: "POST /api/v1/questions",
     auth: "Authorization: Bearer <access token> (protocol Part 3 device sign-in) and an Idempotency-Key header",
     who: "any signed-in person at T1 or above (maintainers and eligibility exceptions included); not T0",
-    body: { title: `required, one line, at most ${TITLE_MAX} characters`, question: `required, at most ${QUESTION_MAX} characters`, why: `optional, at most ${WHY_MAX} characters`, targets: "optional list of record IDs" },
+    body: { title: `required, one line, at most ${TITLE_MAX} characters`, question: `required, at most ${QUESTION_MAX} characters`, why: `optional, at most ${WHY_MAX} characters`, targets: "optional list of record IDs", lease: "only under a question-sourcing lease (ADR 0040): your lease ID; the question then counts toward that batch, not toward your daily limit" },
     limits: { per_person_per_utc_day: pol.auto_tasks_per_person_per_day, open: pol.auto_task },
     result: "an open lead-research task at once; the asker cannot claim it; near-duplicates of open questions and follow-ups are refused with the existing ID",
   };
