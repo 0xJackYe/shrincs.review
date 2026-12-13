@@ -16,7 +16,7 @@ import { err, type Issue } from "../../../checker/src/issues.ts";
 import type { GovernanceRoster, Tier } from "../../../checker/src/model.ts";
 import type { CommitInput, PrFile } from "../../../checker/src/pr.ts";
 import type { GitHubClient, GhPull } from "../lib/github.ts";
-import type { TaskApiClient } from "../lib/task-api.ts";
+import { TaskApiError, type TaskApiClient } from "../lib/task-api.ts";
 import { realSleep, type Sleep } from "../lib/ports.ts";
 import { extractTarGz, type TarLimits } from "../lib/tar.ts";
 import type { NormalizedEvent } from "../webhook-ingest/core.ts";
@@ -387,11 +387,38 @@ export class PersonNotFoundError extends Error {
   }
 }
 
-export function makeTaskApiPort(api: TaskApiClient, gh: GitHubClient, people: PeopleCache, trusted: TrustedConfig, event: NormalizedEvent): TaskApiPort {
+/**
+ * Waits between further lease lookups when the Task API gives no answer. The client's own retries are over in
+ * under a second (250 ms, 500 ms), and the API's stalls last longer: on 2026-12-13 it answered 504 for up to a
+ * minute at a time and took 5 to 20 s at others, and 180 of 634 gate evaluations between 08:00 and 08:35 UTC
+ * ended `lease-unverified` although the lease was fine. A gate evaluation already takes 25 to 40 s of a 180 s
+ * invocation, so 17 s more in the worst case is affordable.
+ */
+export const LEASE_RETRY_WAITS_MS: readonly number[] = [2_000, 5_000, 10_000];
+
+/**
+ * A lease lookup that outlasts a short Task API stall. An answer from the API is final, whatever it says: only a
+ * failure without one (network error, timeout, 5xx, 429) is tried again. After the last wait the error is thrown
+ * as before and the gate reports `lease-unverified`.
+ */
+export async function verifyLeasePatiently<T>(lookup: () => Promise<T>, sleep: Sleep = realSleep, waits: readonly number[] = LEASE_RETRY_WAITS_MS): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await lookup();
+    } catch (e) {
+      const answered = e instanceof TaskApiError && e.status < 500 && e.status !== 429;
+      const wait = waits[attempt];
+      if (answered || wait === undefined) throw e;
+      await sleep(wait);
+    }
+  }
+}
+
+export function makeTaskApiPort(api: TaskApiClient, gh: GitHubClient, people: PeopleCache, trusted: TrustedConfig, event: NormalizedEvent, sleep: Sleep = realSleep): TaskApiPort {
   const maintainers = new Set(trusted.governance.maintainers.map((m) => m.id));
   return {
     async verifyLease(q) {
-      return api.verifyLease(q);
+      return verifyLeasePatiently(() => api.verifyLease(q), sleep);
     },
     async postEvent(ev) {
       // Same webhook delivery → same internal delivery, so redeliveries are no-ops at the API.
