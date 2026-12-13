@@ -1,0 +1,16 @@
+shrincsnet/rust-miniscript-dev at 5365f5e14b8cd98ed564e226441faf93ed03565c, `cargo test --offline --release` in a
+container with no network. Cargo.lock regenerated offline. Each change is one hunk of mutations.diff, applied alone to
+src/psbt/finalizer.rs (mux_spend_commitment_check).
+
+as pinned (144 tests):
+  unmodified                                                       passed=144 failed=0
+  witness item count check removed (line 357)                      passed=144 failed=0
+  leaf version check removed (line 361)                            passed=144 failed=0
+
+with tests/mux_check_scope.rs added, that file alone (2 tests):
+  unmodified                          passed=2 failed=0
+  item count check removed            failed: a_one_item_witness_that_decodes_as_a_0xc2_control_block_does_not_panic
+                                      panicked at src/psbt/finalizer.rs:364:42:
+                                      index out of bounds: the len is 1 but the index is 18446744073709551615
+  leaf version check removed          failed: a_0xc0_leaf_spend_with_a_bad_signature_fails_the_check
+                                      (interpreter_check returns Ok for a 0xc0 leaf spend with a 64-byte signature of 0x01 bytes)

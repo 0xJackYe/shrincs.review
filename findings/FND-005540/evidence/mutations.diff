@@ -1,0 +1,21 @@
+# src/psbt/finalizer.rs: if items.len() < 2
+--- a/src/psbt/finalizer.rs
++++ b/src/psbt/finalizer.rs
+@@ -355,5 +355,5 @@
+         items.pop();
+     }
+-    if items.len() < 2 {
++    if false {
+         return None;
+     }
+
+# src/psbt/finalizer.rs: if control_block.leaf_version != crate::descriptor::mux::mux_leaf_version
+--- a/src/psbt/finalizer.rs
++++ b/src/psbt/finalizer.rs
+@@ -359,5 +359,5 @@
+     }
+     let control_block = bitcoin::taproot::ControlBlock::decode(items[items.len() - 1]).ok()?;
+-    if control_block.leaf_version != crate::descriptor::mux::mux_leaf_version() {
++    if false {
+         return None;
+     }
