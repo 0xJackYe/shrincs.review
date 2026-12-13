@@ -1,0 +1,11 @@
+AppliedPQC/shrincs-rs at e4b37e8c7536ae54f616f55d7e5f73970ad18918, `cargo test --offline --release`, container with no
+network. The change is mutation.diff (the depth-zero guard of leaf_select removed), applied alone.
+
+as pinned (24 tests):
+  unmodified                         passed=24 failed=0
+  depth-zero guard removed           passed=24 failed=0
+
+with tests/depth_zero.rs added, that file alone (1 test):
+  unmodified                         passed=1 failed=0
+  depth-zero guard removed           failed: a_depth_zero_tree_signs_statelessly_at_every_counter
+    (printed with a probe build: at counter 0, sign returns 531 bytes whose first byte is 255; verify rejects it)

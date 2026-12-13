@@ -1,0 +1,11 @@
+--- a/src/fxmss.rs
++++ b/src/fxmss.rs
+@@ -150,7 +150,7 @@
+ /// leaf, so the bound `2^depth` is only computed below it.
+ pub fn leaf_select(structure: Structure, state_ctr: u64) -> Option<(u64, u8)> {
+     let (shape, depth) = (structure.0[0], structure.0[1]);
+-    if depth == 0 {
++    if false {
+         return None;
+     }
+     match shape {
