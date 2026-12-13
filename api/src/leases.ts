@@ -11,7 +11,7 @@ import { lintText } from "./lint.ts";
 import {
   effectiveTier, isBadge, isConflicted, limits, personRow, probation, requirePerson, syncException, throughput, type Capability, type PersonRow,
 } from "./people.ts";
-import { UNBOUNDED, UNSOLICITED, answerOf, liveState, nextId, recordReviewHistory, settleAnswered, slotCounts, taskDisplayTitle, taskRow, type TaskRow } from "./tasks.ts";
+import { UNBOUNDED, UNSOLICITED, answerOf, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, slotCounts, taskDisplayTitle, taskRow, type TaskRow } from "./tasks.ts";
 import { ApiError, DAY, HOUR, MIN, SEV_RANK, TIER_RANK, addMs, canonical, iso, isStringArray, parseJson, sha256 } from "./util.ts";
 
 export interface LeaseRow {
@@ -431,7 +431,7 @@ export function isDirected(ctx: Ctx, t: Pick<TaskRow, "kind" | "priority"> & Par
   if (typeof min !== "number" || t.priority < min) return false;
   const kinds = ctx.policy.dispatch.directed_kinds;
   if (Array.isArray(kinds) && !kinds.includes(t.kind)) return false;
-  return t.id === undefined || answerOf(ctx, { id: t.id, kind: t.kind }) === null;
+  return t.id === undefined || (answerOf(ctx, { id: t.id, kind: t.kind }) === null && !hasPendingAnswer(ctx, { id: t.id, kind: t.kind }));
 }
 
 /** Default for `dispatch.no_reoffer_release_reasons`. */
@@ -471,8 +471,10 @@ interface Candidate {
   ratio: number;
   priority: number;
   sameFamily: number;
-  /** Share of the task's slots already fulfilled: reviews closer to quorum are preferred on a tie (issue 356). */
+  /** Share of the task's slots already fulfilled: reviews closer to quorum are preferred on a tie (issue 356);
+   *  non-review tasks prefer fewer fulfilled slots so untouched questions are offered first. */
   done: number;
+  review: boolean;
 }
 
 /** Eligible open tasks for `p`, best first (REQ-591 order), plus exclusion counts. Takes no lease. */
@@ -502,7 +504,8 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[])
     // Classes: 0 high/critical finding review, 1 directed question, 2 other review, 3 newcomer track, 4 the rest.
     const cls = highReview ? 0 : isDirected(ctx, t) ? 1 : review ? 2 : newcomer && t.skill_track === newcomerTrack ? 3 : 4;
     const onTask = all<{ agent: string }>(ctx.db, "SELECT agent FROM leases WHERE task = ? AND state IN ('active','fulfilled')", t.id).map((r) => parseJson<AgentDeclaration>(r.agent, { model: "" } as AgentDeclaration));
-    eligible.push({ t, cls, ratio: t.slots ? counts.active / t.slots : 0, priority: t.priority, sameFamily: familyClash(fams, onTask), done: t.slots ? counts.fulfilled / t.slots : 0 });
+    const load = review ? counts.active : counts.active + counts.fulfilled;
+    eligible.push({ t, cls, ratio: t.slots ? load / t.slots : 0, priority: t.priority, sameFamily: familyClash(fams, onTask), done: t.slots ? counts.fulfilled / t.slots : 0, review });
   }
   // Review debt (REQ-546): finding-producing kinds blocked until debt is paid, unless waived. The eligible review
   // candidates are exactly the set `openReviewSlotsFor` counts for a claim. Directed questions are never withheld.
@@ -511,7 +514,14 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[])
     eligible = eligible.filter((c) => !isFindingKind(ctx, c.t.kind) || isDirected(ctx, c.t));
     if (before !== eligible.length) reasons.set("review-debt", before - eligible.length);
   }
-  eligible.sort((a, b) => a.cls - b.cls || a.ratio - b.ratio || b.priority - a.priority || a.sameFamily - b.sameFamily || b.done - a.done || a.t.id.localeCompare(b.t.id));
+  eligible.sort((a, b) =>
+    a.cls - b.cls
+    || a.ratio - b.ratio
+    || b.priority - a.priority
+    || a.sameFamily - b.sameFamily
+    || (a.review && b.review ? b.done - a.done : a.done - b.done)
+    || a.t.id.localeCompare(b.t.id),
+  );
   return { eligible, reasons };
 }
 

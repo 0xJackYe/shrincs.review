@@ -476,16 +476,20 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
       targets: [id], baseline: node.data.baseline ?? repo.baselineCurrent, pins: pinIdsOf(node.data),
     }, requestId, actor) ? 1 : 0;
   }
+  const nullResultRequired = q.deliverables.null_result_object_reviews_required;
   for (const g of repo.graveyard) {
     if (g.data.kind !== "failed-refutation" && g.data.kind !== "null-result") continue;
+    const required = g.data.kind === "null-result" && typeof nullResultRequired === "number"
+      ? nullResultRequired
+      : ((q.deliverables.object_reviews_required as number) ?? 2);
     const reviews = nodeReviews.filter((r) => r.data.subject === g.data.id);
-    if (reviews.length >= (q.deliverables.object_reviews_required as number ?? 2)) {
+    if (required <= 0 || reviews.length >= required) {
       closeSubjectReviewTasks(ctx, g.data.id, requestId, actor);
       continue;
     }
     reopenSubjectReviewTasks(ctx, g.data.id, requestId, actor);
     n += ensureSynthetic(ctx, {
-      kind: "object-review", subject: g.data.id, round: 1, title: `Object review of ${g.data.id}`, slots: (q.deliverables.object_reviews_required as number) ?? 2,
+      kind: "object-review", subject: g.data.id, round: 1, title: `Object review of ${g.data.id}`, slots: required,
       badgeSlots: 0, minTier: "T1", track: "general", authors: g.data.authors ?? [], severity: null, targets: [g.data.id], baseline: g.data.baseline ?? repo.baselineCurrent, pins: pinIdsOf(g.data),
     }, requestId, actor) ? 1 : 0;
   }
@@ -644,28 +648,50 @@ export function answerOf(ctx: Ctx, t: Pick<TaskRow, "id" | "kind">): Answer | nu
   return { records: [...records].sort(), leases: list.sort(), merged_at };
 }
 
+/**
+ * Whether an answerable question task already has an open (unmerged) closing or finding pull request.
+ * Keeps next-task from re-dispatching remaining slots on a question whose answer is already waiting in the PR queue;
+ * if that PR closes without merging, the task automatically returns to the directed queue.
+ */
+export function hasPendingAnswer(ctx: Ctx, t: Pick<TaskRow, "id" | "kind">): boolean {
+  if (!ANSWERABLE_KINDS.includes(t.kind)) return false;
+  return !!get<{ n: number }>(
+    ctx.db,
+    `SELECT 1 AS n FROM submissions s
+     JOIN leases l ON l.id = s.lease
+     LEFT JOIN prs p ON p.pr = s.pr
+     WHERE l.task = ? AND (s.closing = 1 OR s.finding_id IS NOT NULL) AND COALESCE(p.state, 'open') = 'open'
+     LIMIT 1`,
+    t.id,
+  );
+}
+
 /** Whether the task's last recorded state change is its retirement as answered (so a revert of the answer reopens it). */
 export function retiredAsAnswered(ctx: Ctx, taskId: string): boolean {
   return get<{ reason: string | null }>(ctx.db, "SELECT reason FROM audit WHERE object = ? AND op = 'task.state' ORDER BY seq DESC LIMIT 1", taskId)?.reason === ANSWERED_RETIRED;
 }
 
 function retireAfter(ctx: Ctx): number {
-  const n = Number(ctx.policy.dispatch.answered_retire_after ?? ANSWERED_RETIRE_AFTER_DEFAULT);
-  return Number.isInteger(n) && n >= 1 ? n : ANSWERED_RETIRE_AFTER_DEFAULT;
+  const raw = ctx.policy.dispatch.answered_retire_after;
+  if (raw === undefined || raw === null) return ANSWERED_RETIRE_AFTER_DEFAULT;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : ANSWERED_RETIRE_AFTER_DEFAULT;
 }
 
 /**
- * Why an answered open task is retired now, or null: at least `dispatch.answered_retire_after` distinct people
- * released it as already-reported after the answer merged, or every slot but the answering ones was last released
- * as already-reported (whoever answered holds the other slots; everyone else who looked found the answer).
+ * Why an answered open task is retired now, or null: immediately when `dispatch.answered_retire_after` is 0, once
+ * at least `dispatch.answered_retire_after` distinct people released it as already-reported after the answer merged,
+ * or when every slot but the answering ones was last released as already-reported.
  */
 function retireRule(ctx: Ctx, t: TaskRow, ans: Answer): { rule: string; already_reported_by: number } | null {
+  const target = retireAfter(ctx);
+  if (target === 0) return { rule: "answered-merged", already_reported_by: 0 };
   const rows = all<{ id: string; slot: number; holder: number; state: string; release_reason: string | null; ended_at: string | null }>(ctx.db,
     "SELECT id, slot, holder, state, release_reason, ended_at FROM leases WHERE task = ? ORDER BY issued_at, id", t.id);
   const reported = (r: (typeof rows)[number]) => r.state === "released" && r.release_reason === "already-reported";
   const since = ans.merged_at;
   const after = new Set(rows.filter((r) => reported(r) && since !== null && (r.ended_at ?? "") > since).map((r) => r.holder));
-  if (after.size >= retireAfter(ctx)) return { rule: "already-reported-after-answer", already_reported_by: after.size };
+  if (after.size >= target) return { rule: "already-reported-after-answer", already_reported_by: after.size };
   if (t.slots <= 0) return null;
   const answering = new Set(rows.filter((r) => r.state === "fulfilled" || ans.leases.includes(r.id)).map((r) => r.slot));
   const last = new Map<number, (typeof rows)[number]>();

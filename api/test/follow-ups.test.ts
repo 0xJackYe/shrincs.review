@@ -1,16 +1,21 @@
 // ADR 0033: follow-up questions become tasks for others on import; the asker cannot claim them; asker credit.
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { autoTaskFollowUps, DEFAULT_FOLLOW_UP_POLICY, deriveFollowUps, followUpViews, isEnvelope, loadRepo, type DerivedLead, type RepoContent } from "@shrincs/checker";
+import { autoTaskFollowUps, DEFAULT_FOLLOW_UP_POLICY, deriveFollowUps, followUpViews, isEnvelope, loadRepo, type DerivedLead, type Policy, type RepoContent } from "@shrincs/checker";
 import { all, get, run } from "../src/db.ts";
 import { eligibleFor, peekFirstTask } from "../src/leases.ts";
 import { callTool } from "../src/mcp/tools.ts";
 import { personRow } from "../src/people.ts";
 import { importRepo, taskDisplayTitle, taskRow } from "../src/tasks.ts";
-import { AGENT, REAL_ROOT, makeEnv } from "./helpers.ts";
+import { AGENT, POLICY, REAL_ROOT, makeEnv } from "./helpers.ts";
 
 const CONTENT = resolve(REAL_ROOT, "tests", "fixtures", "content");
 const ASKER = 9000002; // sole author of FND-000004 in the fixture
+function autoTaskOn(): Policy {
+  const p = structuredClone(POLICY) as Policy;
+  ((p.rates as Record<string, unknown>).follow_ups as Record<string, unknown>).auto_task = true;
+  return p;
+}
 
 function withFollowUp(repo: RepoContent, question: string): RepoContent {
   const findings = repo.findings.map((b) => {
@@ -23,7 +28,7 @@ function withFollowUp(repo: RepoContent, question: string): RepoContent {
 
 describe("follow-up auto tasks (ADR 0033)", () => {
   it("keeps contributor titles in envelopes and uses stable IDs for new and historical task views", async () => {
-    const env = makeEnv({ root: CONTENT });
+    const env = makeEnv({ root: CONTENT, policy: autoTaskOn() });
     const marker = "CONTRIBUTOR_TITLE_SENTINEL";
     const base = withFollowUp(loadRepo(CONTENT), "Can a restored signer reuse a stateful counter?");
     const repo = {
@@ -91,8 +96,8 @@ describe("follow-up auto tasks (ADR 0033)", () => {
     expect(JSON.parse(callTool(env.ctx, "list_tasks", { state: "any" })).tasks.find((t: { id: string }) => t.id === rows[0]!.id).title).toBe(labels[0]);
   });
 
-  it("creates one open lead-research task per follow-up, idempotently, that the asker cannot claim", () => {
-    const env = makeEnv({ root: CONTENT });
+  it("creates one open lead-research task per follow-up when auto_task is on, idempotently, that the asker cannot claim", () => {
+    const env = makeEnv({ root: CONTENT, policy: autoTaskOn() });
     const repo = withFollowUp(loadRepo(CONTENT), "Can a restored signer reuse a stateful counter?");
     importRepo(env.ctx, "r1", "system:import", repo);
     const rows = all<{ id: string; subject: string; subject_authors: string; base_state: string; min_tier: string }>(env.ctx.db,
@@ -116,8 +121,19 @@ describe("follow-up auto tasks (ADR 0033)", () => {
     expect(get<{ base_state: string }>(env.ctx.db, "SELECT base_state FROM tasks WHERE id = ?", rows[0]!.id)?.base_state).toBe("done");
   });
 
+  it("repository policy (rates-10) pauses follow-up auto_task and closes existing synthetic follow-up tasks on import", () => {
+    const env = makeEnv({ root: CONTENT, policy: autoTaskOn() });
+    const repo = withFollowUp(loadRepo(CONTENT), "Can a restored signer reuse a stateful counter?");
+    importRepo(env.ctx, "r1", "system:import", repo);
+    const id = get<{ id: string }>(env.ctx.db, "SELECT id FROM tasks WHERE synthetic = 1 AND subject = 'LEAD-auto-FND-000004-1'")!.id;
+    expect(taskRow(env.ctx, id)?.base_state).toBe("open");
+    env.ctx.policy = POLICY;
+    importRepo(env.ctx, "r2", "system:import", repo);
+    expect(taskRow(env.ctx, id)?.base_state).toBe("done");
+  });
+
   it("credits the asker when someone else's accepted finding came from the follow-up task; not an accepted output", () => {
-    const env = makeEnv({ root: CONTENT });
+    const env = makeEnv({ root: CONTENT, policy: autoTaskOn() });
     const base = withFollowUp(loadRepo(CONTENT), "Can a restored signer reuse a stateful counter?");
     importRepo(env.ctx, "r1", "system:import", base);
     const task = get<{ id: string }>(env.ctx.db, "SELECT id FROM tasks WHERE synthetic = 1 AND subject = 'LEAD-auto-FND-000004-1'")!.id;
