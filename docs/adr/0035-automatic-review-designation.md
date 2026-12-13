@@ -23,15 +23,15 @@ designation that can decide the outcome, while human and agent reviews still cou
    foundation-model ARNs only, and `secretsmanager:GetSecretValue` on the internal HMAC secret only
    (`infra/modules/auto-reviewer`, behind `enable_auto_reviewer`, default off). Contributor text and upstream excerpts
    reach the model inside untrusted envelopes (protocol Part 8).
-3. **Budget.** $2 per item, $50 per UTC day, $1,000 per month. The API holds the day and month totals in SQLite and
+3. **Budget.** $2 per item, $2,000 per UTC day, $30,000 per month (owner decision 2026-12-13; previously $500/$5,000, first $50/$1,000). The API holds the day and month totals in SQLite and
    reserves the per-item cap before dispatch [design choice: no DynamoDB ledger]. The Lambda checks every call's
    worst case against the item's remaining budget before the call. Prices are **upper bounds**, at or above the
    Opus 5.5 list price ($4 input, $20 output, $0.20 cache read per million tokens); Bedrock's own rate is not
    verified, so the guards over-reserve.
-4. **Effect.**
-   - Findings designated informational, low or medium: the designation decides (valid → accepted at the designated
-     severity; invalid or out-of-scope → refuted; duplicate → duplicate).
-   - High or critical: **provisional** until a maintainer confirms (`auto-review confirm`).
+4. **Effect.** (Amended 2026-12-13, owner decision: two-stage cumulative review.)
+   - **Swarm gate (`policy/quorum.yaml` `auto_review_min_swarm_reviews: 2`):** Findings are reviewed first by at least two independent swarm reviewers (dispatched at priority 60, above bulk lead-research capped below 50). Claude only enqueues and runs after ≥2 counted independent swarm reviews have merged, receiving the finding, pinned excerpts, nearest earlier findings, and all cumulative swarm reviews in untrusted envelopes.
+   - Findings designated informational, low or medium (or invalid/out-of-scope/duplicate): Claude's cumulative review makes the **final classification** (`effect: "decides"`).
+   - High or critical (`valid`): **provisional** until a maintainer confirms (`auto-review confirm`).
    - `needs-info` decides nothing.
    - Graph objects: the designation counts as the accepting or rejecting review.
    Points are posted and reversed through the normal ledger re-settle, and tiers are re-checked on every change.

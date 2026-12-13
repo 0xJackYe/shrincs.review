@@ -265,6 +265,7 @@ export function deriveCtx(ctx: Ctx): DeriveContext {
       return { tier: (p?.tier ?? "T1") as Tier, badge: isBadge(ctx, id), conflicted: row ? isConflicted(ctx, row) : isImplementerId(ctx, id) };
     },
     designation: designationLookup(ctx),
+    requireFinalAutoReview: Boolean(ctx.autoReview && Number(ctx.policy.quorum.auto_review_min_swarm_reviews ?? 0) > 0),
     activeReviewLeases: (fid: string) =>
       get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM leases l JOIN tasks t ON t.id = l.task WHERE t.subject = ? AND l.state = 'active'", fid)?.n ?? 0,
     escalationClosed: escalationClosedLookup(ctx),
@@ -302,7 +303,7 @@ export interface SynthSpec {
 }
 
 export function ensureSynthetic(ctx: Ctx, spec: SynthSpec, requestId: string, actor: string): boolean {
-  const existing = get<{ id: string; slots: number; badge_slots: number; base_state: string; subject_authors: string; baseline: string; pins: string }>(ctx.db, "SELECT id, slots, badge_slots, base_state, subject_authors, baseline, pins FROM tasks WHERE synthetic = 1 AND kind = ? AND subject = ? AND subject_round = ?", spec.kind, spec.subject, spec.round);
+  const existing = get<{ id: string; slots: number; badge_slots: number; priority: number; base_state: string; subject_authors: string; baseline: string; pins: string }>(ctx.db, "SELECT id, slots, badge_slots, priority, base_state, subject_authors, baseline, pins FROM tasks WHERE synthetic = 1 AND kind = ? AND subject = ? AND subject_round = ?", spec.kind, spec.subject, spec.round);
   if (existing) {
     // A subject can gain authors after its task was made: a graph-curation PR adds its curator to the node's authors.
     // Keep the stored list current so the own-work check (eligibleFor, protocol 7.1) sees them. Never drop an author:
@@ -325,6 +326,9 @@ export function ensureSynthetic(ctx: Ctx, spec: SynthSpec, requestId: string, ac
     if (existing.base_state === "open" && (existing.slots < spec.slots || existing.badge_slots > spec.badgeSlots)) {
       run(ctx.db, "UPDATE tasks SET slots = ?, badge_slots = ? WHERE id = ?", Math.max(existing.slots, spec.slots), Math.min(existing.badge_slots, spec.badgeSlots), existing.id);
       appendAudit(ctx.db, { at: iso(ctx.now()), actor, op: "task.reslot", object: existing.id, prior_state: "open", new_state: "open", request_id: requestId, reason: "policy", data: { slots: Math.max(existing.slots, spec.slots), badge_slots: Math.min(existing.badge_slots, spec.badgeSlots) } });
+    }
+    if (existing.base_state === "open" && spec.priority !== undefined && existing.priority !== spec.priority) {
+      run(ctx.db, "UPDATE tasks SET priority = ? WHERE id = ?", spec.priority, existing.id);
     }
     return false;
   }
@@ -392,9 +396,11 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
       }
       let base = d.retired ? "retired" : d.paused ? "paused" : stale ? "stale-baseline" : "open";
       if (base === "open" && prev?.base_state === "done") base = "done";
+      const bulkCap = typeof ctx.policy.dispatch.bulk_lead_research_priority_cap === "number" ? ctx.policy.dispatch.bulk_lead_research_priority_cap : null;
+      const priority = d.kind === "lead-research" && bulkCap !== null ? Math.min(d.priority ?? 0, bulkCap) : (d.priority ?? 0);
       const fields = [
         d.kind, d.title, d.scope, d.scope_author_maintainer ? 1 : 0, JSON.stringify(d.targets ?? []), d.baseline ?? repo.baselineCurrent,
-        JSON.stringify(cited), d.skill_track, d.min_tier, JSON.stringify(d.tools_needed ?? []), d.slots, d.priority ?? 0,
+        JSON.stringify(cited), d.skill_track, d.min_tier, JSON.stringify(d.tools_needed ?? []), d.slots, priority,
         String(d.points_basis), d.deliverable ?? "", base, f.path, now,
       ] as const;
       if (!prev) {
@@ -456,18 +462,19 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
     markMatched(ctx, f.id, out.state === "accepted" ? "support" : out.state === "refuted" ? "refute" : out.state === "duplicate" ? "duplicate" : null,
       out.reviews.filter((r) => r.counted).map((r) => ({ reviewer: r.reviewer, verdict: r.verdict })));
     const sev = f.claimed_severity as Severity;
+    const reviewPriority = typeof ctx.policy.dispatch.review_priority === "number" ? ctx.policy.dispatch.review_priority : 60;
     if (out.state === "in-review" || out.state === "reopened") {
       n += ensureSynthetic(ctx, {
         kind: "finding-review", subject: f.id, round: out.review_round, title: `Review ${f.id} (round ${out.review_round})`,
         slots: (q.quorum[sev] ?? 2) + q.spare_review_slots, badgeSlots: badgeSlotAt(q, sev) ? 1 : 0,
         minTier: sev === "informational" || sev === "low" ? "T1" : "T2", track: "general", authors: f.authors ?? [], severity: sev,
-        targets: [f.id], baseline: f.baseline ?? repo.baselineCurrent, pins: pinIdsOf(f),
+        targets: [f.id], baseline: f.baseline ?? repo.baselineCurrent, pins: pinIdsOf(f), priority: reviewPriority,
       }, requestId, actor) ? 1 : 0;
     } else if (out.state === "escalated-review" || out.state === "contested") {
       n += ensureSynthetic(ctx, {
         kind: "finding-review", subject: `${f.id}${ESCALATION_SUFFIX}`, round: out.review_round, title: `Escalation review ${f.id} (round ${out.review_round})`,
         slots: q.escalation.extra_slots, badgeSlots: 0, minTier: q.escalation.slot_min_tier as Tier, track: "general",
-        authors: f.authors ?? [], severity: sev, targets: [f.id], baseline: f.baseline ?? repo.baselineCurrent, pins: pinIdsOf(f),
+        authors: f.authors ?? [], severity: sev, targets: [f.id], baseline: f.baseline ?? repo.baselineCurrent, pins: pinIdsOf(f), priority: reviewPriority,
       }, requestId, actor) ? 1 : 0;
     } else {
       // Decided: close open synthetic finding-review & escalation tasks only (never #second-look).
@@ -522,7 +529,7 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
     }
     reopenSubjectReviewTasks(ctx, g.data.id, requestId, actor);
     n += ensureSynthetic(ctx, {
-      kind: "object-review", subject: g.data.id, round: 1, title: `Object review of ${g.data.id}`, slots: required,
+      kind: "object-review", subject: g.data.id, round: 1, title: `Object review of ${g.data.id}`, slots: required + q.spare_review_slots,
       badgeSlots: 0, minTier: "T1", track: "general", authors: g.data.authors ?? [], severity: null, targets: [g.data.id], baseline: g.data.baseline ?? repo.baselineCurrent, pins: pinIdsOf(g.data),
     }, requestId, actor) ? 1 : 0;
   }
@@ -727,6 +734,54 @@ export function answeredOrPendingTaskIds(ctx: Ctx): { answered: Set<string>; pen
     else if (r.pstate === "open" && (r.closing === 1 || r.finding_id !== null)) pending.add(r.task);
   }
   return { answered, pending };
+}
+
+// ---- strict issue rule: one answer, one holder (ADR 0037 amendment "no duplicate work", dispatch-5) -------------
+
+/** Why a task of a `dispatch.single_answer_kinds` kind is not issued now (`withheld`). */
+export type Withheld = "answered" | "answer-in-review" | "in-progress";
+
+/** `dispatch.single_answer_kinds`: kinds where one good answer settles the task. Absent or empty: the rule is off. */
+export function singleAnswerKinds(ctx: Ctx): string[] {
+  const v = ctx.policy.dispatch.single_answer_kinds;
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+}
+
+/**
+ * The strict issue rule (dispatch-5, owner direction 2026-12-13: only issue work that is new, never duplicative). A
+ * task of a `dispatch.single_answer_kinds` kind is issued to nobody, by next-task or by a claim, while
+ * - `answered`: an answer has merged (`answerOf`, or a lease of the task whose closing pull request is merged);
+ * - `answer-in-review`: an answer waits in an open pull request: one linked to a lease of the task as its closing or
+ *   finding submission (a pull request the API has no record of yet counts as open, as in `hasPendingAnswer`), or one
+ *   the gate recorded under a lease of the task (`prs.lease`) that is not linked yet;
+ * - `in-progress`: someone holds an active lease on it (one holder at a time, whatever `slots` says).
+ * Nothing is stored: each condition is read when a lease is about to be issued, so the task is offered again by itself
+ * when the lease expires or is released without a submission, or the pull request closes unmerged. Review kinds are
+ * never listed: they need several independent holders (quorum). Leases already active are not touched.
+ */
+export function withheld(ctx: Ctx, t: Pick<TaskRow, "id" | "kind">): Withheld | null {
+  if (!singleAnswerKinds(ctx).includes(t.kind)) return null;
+  if (answerOf(ctx, t) !== null || get(ctx.db,
+    "SELECT 1 AS x FROM leases l JOIN submissions s ON s.lease = l.id JOIN prs p ON p.pr = s.pr WHERE l.task = ? AND s.closing = 1 AND p.state = 'merged' LIMIT 1", t.id)) return "answered";
+  if (get(ctx.db,
+    `SELECT 1 AS x FROM leases l JOIN submissions s ON s.lease = l.id LEFT JOIN prs p ON p.pr = s.pr
+     WHERE l.task = ? AND (s.closing = 1 OR s.finding_id IS NOT NULL) AND COALESCE(p.state, 'open') = 'open' LIMIT 1`, t.id)
+    || get(ctx.db, "SELECT 1 AS x FROM leases l JOIN prs p ON p.lease = l.id WHERE l.task = ? AND p.state = 'open' LIMIT 1", t.id)) return "answer-in-review";
+  if (get(ctx.db, "SELECT 1 AS x FROM leases WHERE task = ? AND state = 'active' LIMIT 1", t.id)) return "in-progress";
+  return null;
+}
+
+/**
+ * `withheld` for every task at once, for the dispatch loop (three queries instead of several per task): the tasks with
+ * a merged answer, with an answer waiting in an open pull request, and with an active holder. Same conditions as
+ * `withheld`; the caller applies them only to `singleAnswerKinds`.
+ */
+export function withheldSets(ctx: Ctx): { answered: Set<string>; inReview: Set<string>; held: Set<string> } {
+  const { answered, pending } = answeredOrPendingTaskIds(ctx);
+  const inReview = new Set(pending);
+  for (const r of all<{ task: string }>(ctx.db, "SELECT DISTINCT l.task AS task FROM prs p JOIN leases l ON l.id = p.lease WHERE p.state = 'open'")) inReview.add(r.task);
+  const held = new Set(all<{ task: string }>(ctx.db, "SELECT DISTINCT task FROM leases WHERE state = 'active'").map((r) => r.task));
+  return { answered, inReview, held };
 }
 
 /** Whether the task's last recorded state change is its retirement as answered (so a revert of the answer reopens it). */

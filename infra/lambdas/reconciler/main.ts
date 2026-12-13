@@ -32,7 +32,7 @@ export function configFromEnv(env: Record<string, string | undefined>): Reconcil
   };
   return {
     lookbackHours: int("LOOKBACK_HOURS", 24), maxRedeliveriesPerRun: int("MAX_REDELIVERIES_PER_RUN", 50), maxPages: int("MAX_PAGES", 10),
-    maxResyncPerRun: int("MAX_RESYNC_PER_RUN", 20), pageSize: int("PAGE_SIZE", 100), checkpointKey: env.CHECKPOINT_KEY ?? "reconciler/checkpoint.json",
+    maxResyncPerRun: int("MAX_RESYNC_PER_RUN", 25), pageSize: int("PAGE_SIZE", 100), checkpointKey: env.CHECKPOINT_KEY ?? "reconciler/checkpoint.json",
   };
 }
 
@@ -49,6 +49,7 @@ export interface ReconcilerPorts {
 interface BrokerDeliveries {
   deliveries: HookDelivery[];
   truncated: boolean;
+  next_cursor?: string;
 }
 
 export function makeReconcilerHandler(env: Record<string, string | undefined>, ports: ReconcilerPorts) {
@@ -61,14 +62,28 @@ export function makeReconcilerHandler(env: Record<string, string | undefined>, p
   return async () => {
     const t = now();
     const since = new Date(t.getTime() - config.lookbackHours * 3_600_000).toISOString();
+    let pagesLeft = config.maxPages;
     const deps: ReconcilerDeps = {
       config,
       broker: {
-        // The broker pages internally (≤ 5 pages, stops at `since`); one call returns the whole window.
+        // The broker pages internally (≤ 5 pages per call, stops at `since`) and returns `next_cursor` when
+        // truncated so reconciler can walk past 500 deliveries up to `config.maxPages`.
         listHookDeliveries: async (q) => {
-          if (q.cursor) return { deliveries: [] };
-          const r = await ports.invoker.invoke<BrokerDeliveries>(e.BROKER_FUNCTION_NAME, { action: "list-deliveries", since, max_pages: Math.min(5, config.maxPages) });
-          return { deliveries: r.deliveries ?? [] };
+          if (pagesLeft <= 0) return { deliveries: [], truncated: true };
+          const batch = Math.min(5, pagesLeft);
+          pagesLeft -= batch;
+          const r = await ports.invoker.invoke<BrokerDeliveries>(e.BROKER_FUNCTION_NAME, {
+            action: "list-deliveries",
+            since,
+            max_pages: batch,
+            ...(q.cursor ? { cursor: q.cursor } : {}),
+          });
+          const deliveries = r.deliveries ?? [];
+          if (r.truncated) {
+            if (r.next_cursor && pagesLeft > 0) return { deliveries, next_cursor: r.next_cursor };
+            return { deliveries, truncated: true };
+          }
+          return { deliveries };
         },
         // `id` is a decimal string end to end (an int64 above 2^53 would lose digits as a JSON number).
         redeliverHookDelivery: async (id) => {
@@ -87,11 +102,8 @@ export function makeReconcilerHandler(env: Record<string, string | undefined>, p
         getObject: async () => (await ports.store.get(e.CHECKPOINT_BUCKET, config.checkpointKey))?.toString("utf8"),
         putObject: (b) => ports.store.put(e.CHECKPOINT_BUCKET, config.checkpointKey, b, { contentType: "application/json" }),
       },
-      // Any JSON answer to a signed probe means the API is up (an unknown lease is a normal 200 reply).
-      taskApiReachable: async () => {
-        await api.verifyLease({ lease: "LSE-000000", holder: 0 });
-        return true;
-      },
+      // Check `/healthz` (`ok: true`) before resyncing `hygiene:lease-unverified` PRs.
+      taskApiReachable: () => api.healthz(),
       invokeHygiene: (ev) => ports.invoker.invokeAsync(e.HYGIENE_FUNCTION_NAME, ev),
       now,
       log: (m, d) => log.info(m, d),

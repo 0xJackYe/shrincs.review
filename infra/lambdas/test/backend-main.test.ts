@@ -407,6 +407,29 @@ describe("merge-queue main", () => {
     expect(await h({})).toEqual({ enqueued: [], skipped: {}, calls: 2, truncated: false, base_missing: true });
     expect(lines).toEqual(["merge-queue.base-missing"]);
   });
+
+  it("paginates check runs past 100 and blocks enqueue when a failing check sits on page 2", async () => {
+    const p = { number: 1, node_id: "PR_1", draft: false, state: "open", mergeable: true, mergeable_state: "clean", changed_files: 1, head: { sha: SHA, ref: "t/TASK-000001/1" }, base: { ref: "main" }, labels: [] };
+    const page1 = Array.from({ length: 100 }, (_, i) => ({
+      id: i + 1, name: i === 0 ? "shrincs-gate" : `job-${i}`, head_sha: SHA, status: "completed", conclusion: "success",
+      app: { slug: i === 0 ? "shrincs-review-bot" : "github-actions" },
+    }));
+    const page2 = Array.from({ length: 20 }, (_, i) => ({
+      id: 101 + i, name: i === 14 ? "check" : `job-${100 + i}`, head_sha: SHA, status: "completed", conclusion: i === 14 ? "failure" : "success",
+      app: { slug: "github-actions" },
+    }));
+    const f = fakeFetch(
+      gh("GET", `/repos/${REPO}/contents/policy/paths.yaml`, () => new Response("platform: ['api/**']")),
+      gh("GET", `/repos/${REPO}/pulls/1`, () => jsonResponse(p)),
+      gh("GET", `/repos/${REPO}/commits/${SHA}/check-runs`, (r) => {
+        const pg = Number(r.url.searchParams.get("page") ?? "1");
+        return jsonResponse({ total_count: 120, check_runs: pg === 1 ? page1 : page2 });
+      }),
+    );
+    const h = makeMergeQueueHandler({ ...base, BROKER_FUNCTION_NAME: "broker-merge", GITHUB_API_BASE: GH },
+      { invoker: new FakeInvoker({ "broker-merge": brokerToken }), fetch: f, sleep: async () => {}, logger: silentLogger });
+    expect(await h({ pr: { number: 1 } })).toMatchObject({ enqueued: [], skipped: { 1: "check-failed" } });
+  });
 });
 
 describe("reconciler main", () => {
@@ -418,7 +441,7 @@ describe("reconciler main", () => {
         : { results: (p.ids ?? []).map((id) => ({ id, ok: true })) },
     });
     const store = new MemoryObjectStore();
-    const f = fakeFetch(api("GET", "/internal/leases/verify", (r) => (signed(r) ? jsonResponse({ lease: "LSE-000000", valid: false, reason: "unknown-lease" }) : jsonResponse({}, 401))));
+    const f = fakeFetch(api("GET", "/healthz", () => jsonResponse({ ok: true })));
     const h = makeReconcilerHandler({ ...base, BROKER_FUNCTION_NAME: "broker-reconciler", HYGIENE_FUNCTION_NAME: "hygiene", CHECKPOINT_BUCKET: "audit" },
       { secrets: new StaticSecrets({ "arn:hmac": HMAC }), invoker: broker, store, fetch: f, sleep: async () => {}, now, logger: silentLogger });
     const r = await h();
@@ -446,7 +469,7 @@ describe("reconciler main", () => {
         return jsonResponse({ token: "ghs_internal", expires_at: new Date(NOW.getTime() + 3600_000).toISOString(), permissions: { ...body.permissions, metadata: "read" } }, 201);
       }),
       gh("GET", `/repos/${REPO}/issues`, (r) => (ghCalls.push(`${r.url.pathname}?labels=${r.url.searchParams.get("labels")} ${r.headers.authorization}`), jsonResponse([{ number: 5, pull_request: {} }]))),
-      api("GET", "/internal/leases/verify", () => jsonResponse({ lease: "LSE-000000", valid: false, reason: "unknown-lease" })),
+      api("GET", "/healthz", () => jsonResponse({ ok: true })),
     );
     const real = brokerFromEnv({ BROKER_APP: "bot", BROKER_MODE: "reconciler", KMS_KEY_ID: "alias/bot", GITHUB_APP_ID: "12345", GITHUB_INSTALLATION_ID: "42", CONTENT_REPO: REPO, AWS_REGION: "us-east-1", GITHUB_API_BASE: GH },
       { signer: new FakeKmsSigner(), fetch: ghFetch, sleep: async () => {}, now: () => NOW.getTime() });
@@ -469,11 +492,39 @@ describe("reconciler main", () => {
         : p.action === "list-lease-unverified" ? { issues: [] }
         : { results: (p.ids ?? []).map((id) => (id === "1" ? { id, ok: false, status: 503 } : { id, ok: true })) },
     });
-    const f = fakeFetch(api("GET", "/internal/leases/verify", () => jsonResponse({})));
+    const f = fakeFetch(api("GET", "/healthz", () => jsonResponse({ ok: true })));
     const h = makeReconcilerHandler({ ...base, BROKER_FUNCTION_NAME: "broker-reconciler", HYGIENE_FUNCTION_NAME: "hygiene", CHECKPOINT_BUCKET: "audit" },
       { secrets: new StaticSecrets({ "arn:hmac": HMAC }), invoker: broker, store: new MemoryObjectStore(), fetch: f, sleep: async () => {}, now, logger: silentLogger });
     await expect(h()).rejects.toThrow(/ReconcilerRunError|1 error/);
     expect(broker.calls.filter((c) => (c.payload as { action?: string }).action === "redeliver").map((c) => (c.payload as { ids: string[] }).ids)).toEqual([["1"], ["2"]]);
+  });
+
+  it("pages past 500 deliveries via broker next_cursor and skips resync when /healthz reports ok: false", async () => {
+    const ghFetch = fakeFetch(
+      gh("GET", "/app/hook/deliveries", (r) => {
+        const page = Number(r.url.searchParams.get("cursor") ?? "1");
+        const next = page < 6 ? `<${GH}/app/hook/deliveries?per_page=100&cursor=${page + 1}>; rel="next"` : "";
+        return jsonResponse(
+          [{ id: 1000 - page, guid: `g-${page}`, delivered_at: "2026-12-10T11:00:00Z", redelivery: false, status: "ERR", status_code: page === 6 ? 502 : 200, event: "push", action: null }],
+          200,
+          next ? { link: next } : {},
+        );
+      }),
+      gh("POST", /^\/app\/hook\/deliveries\/\d+\/attempts$/, () => jsonResponse({}, 202)),
+      api("GET", "/healthz", () => jsonResponse({ ok: false }, 503)),
+    );
+    const real = brokerFromEnv(
+      { BROKER_APP: "bot", BROKER_MODE: "reconciler", KMS_KEY_ID: "alias/bot", GITHUB_APP_ID: "12345", GITHUB_INSTALLATION_ID: "42", CONTENT_REPO: REPO, AWS_REGION: "us-east-1", GITHUB_API_BASE: GH },
+      { signer: new FakeKmsSigner(), fetch: ghFetch, sleep: async () => {}, now: () => NOW.getTime() },
+    );
+    const invoker = new FakeInvoker({ "broker-reconciler": (p) => real.handle(p) });
+    const h = makeReconcilerHandler(
+      { ...base, BROKER_FUNCTION_NAME: "broker-reconciler", HYGIENE_FUNCTION_NAME: "hygiene", CHECKPOINT_BUCKET: "audit" },
+      { secrets: new StaticSecrets({ "arn:hmac": HMAC }), invoker, store: new MemoryObjectStore(), fetch: ghFetch, sleep: async () => {}, now, logger: silentLogger },
+    );
+    const r = await h();
+    expect(r).toMatchObject({ redelivered: ["g-6"], resynced: [], api_reachable: false, truncated: false, errors: [] });
+    expect(invoker.calls.filter((c) => c.name === "hygiene")).toHaveLength(0);
   });
 });
 

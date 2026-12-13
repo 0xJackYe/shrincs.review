@@ -519,7 +519,13 @@ export function createApp(deps: Deps): App {
     const delivery = verifyHmac(ctx, hmacHeaders(c), raw, { dedupe: false });
     const ev = parseJsonObject(raw);
     recordDelivery(ctx, delivery);
-    return c.json({ delivery, result: handleEvent(ctx, ev, `delivery:${delivery}`) });
+    try {
+      return c.json({ delivery, result: handleEvent(ctx, ev, `delivery:${delivery}`) });
+    } catch (e) {
+      // Roll back the delivery key if handling failed so a retried delivery is not silently swallowed as a 409 duplicate.
+      ctx.db.prepare("DELETE FROM deliveries WHERE id = ?").run(delivery);
+      throw e;
+    }
   });
   app.post("/internal/quotas/consume", async (c) => {
     const raw = await readBody(c, PUBLIC_BODY_LIMIT);

@@ -127,6 +127,12 @@ variable "enable_auto_reviewer" {
   default     = false
 }
 
+variable "auto_reviewer_reserved_concurrency" {
+  description = "Reserved concurrent executions for auto-reviewer Lambda (default 20, aligned with AUTO_REVIEW_MAX_IN_FLIGHT)."
+  type        = number
+  default     = 20
+}
+
 variable "verify_merge_group_ci" {
   description = "ADR 0036: have hygiene verify CI on the live merge group SHA before passing shrincs-gate."
   type        = bool

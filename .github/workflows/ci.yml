@@ -70,7 +70,7 @@ jobs:
             [[ $change =~ ^:000000\ 100644\ 0+\ [0-9a-f]+\ A$ ]] || exit 0
             if [[ $path =~ ^graph/code/COD-[a-z0-9-]+\.md$ ]]; then
               graph=true
-            elif [[ ! $path =~ ^(graveyard/GRV-[0-9]{6,}|reviews/REV-[0-9]{6,}|findings/coverage/COV-(LSE-)?[0-9]{6,}|findings/FND-[0-9]{6,}/finding)\.md$ ]]; then
+            elif [[ ! $path =~ ^(graveyard/GRV-[0-9]{6,}|reviews/REV-[0-9]{6,}|findings/coverage/COV-(LSE-)?[0-9]{6,}|findings/FND-[0-9]{6,}/finding|findings/FND-[0-9]{6,}/reviews/REV-[0-9]{6,})\.md$ ]]; then
               exit 0
             fi
           done < "$RUNNER_TEMP/changes"
@@ -212,7 +212,7 @@ jobs:
   # `init -backend=false` downloads providers from the public registry; the lock files pin their hashes.
   infra:
     needs: record-pr
-    if: ${{ !cancelled() && needs.record-pr.outputs.records != 'true' }}
+    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

@@ -62,6 +62,14 @@ export interface TrustedRoot {
   timestampAuthorities?: { uri?: string; certChain: { certificates: RawBytes[] }; validFor?: ValidFor }[];
 }
 
+export interface InclusionProof {
+  logIndex: string | number;
+  rootHash: string;
+  treeSize: string | number;
+  hashes: string[];
+  checkpoint?: { envelope: string };
+}
+
 export interface SigstoreBundle {
   mediaType?: string;
   verificationMaterial: {
@@ -71,8 +79,9 @@ export interface SigstoreBundle {
       logIndex: string | number;
       logId: { keyId: string };
       kindVersion?: { kind: string; version: string };
-      integratedTime: string | number;
+      integratedTime?: string | number;
       inclusionPromise?: { signedEntryTimestamp: string };
+      inclusionProof?: InclusionProof;
       canonicalizedBody: string;
     }[];
     timestampVerificationData?: { rfc3161Timestamps?: { signedTimestamp: string }[] };
@@ -256,47 +265,195 @@ export function verifyRfc3161(token: Uint8Array, signature: Uint8Array, tsas: { 
   }
 }
 
-// ---------------------------------------------------------------- Rekor signed entry timestamp
+// ---------------------------------------------------------------- Rekor transparency log (SET & RFC 6962 inclusion proof)
 
 type TlogEntry = NonNullable<SigstoreBundle["verificationMaterial"]["tlogEntries"]>[number];
 
-/** Verify a Rekor inclusion promise and that its `dsse` body binds this envelope; returns integratedTime. */
-export function verifyTlogEntry(entry: TlogEntry, env: SigstoreBundle["dsseEnvelope"], leafDer: Uint8Array, tlogs: NonNullable<TrustedRoot["tlogs"]>): Date {
-  if (!entry.inclusionPromise) fail("tlog", "no inclusion promise");
-  const keyId = b64(entry.logId.keyId);
-  const log = tlogs.find((l) => b64(l.logId.keyId).equals(keyId));
-  if (!log) fail("tlog", "log not in trusted roots");
-  const integrated = Number(entry.integratedTime);
-  const index = Number(entry.logIndex);
-  if (!Number.isSafeInteger(integrated) || !Number.isSafeInteger(index)) fail("tlog", "bad entry numbers");
-  // Canonical JSON with sorted keys, as Rekor signs it.
-  const payload = `{"body":${JSON.stringify(entry.canonicalizedBody)},"integratedTime":${integrated},"logID":${JSON.stringify(keyId.toString("hex"))},"logIndex":${index}}`;
-  const key = createPublicKey({ key: b64(log!.publicKey.rawBytes), format: "der", type: "spki" });
-  if (!cryptoVerify(hashFor(key), Buffer.from(payload), key, b64(entry.inclusionPromise!.signedEntryTimestamp))) fail("tlog", "bad signed entry timestamp");
-  const at = new Date(integrated * 1000);
-  if (!within(at, dateOf(log!.publicKey.validFor?.start), dateOf(log!.publicKey.validFor?.end))) fail("tlog", "log key not valid at integratedTime");
+function parseNonNegativeBigInt(v: string | number, what: string): bigint {
+  const s = typeof v === "number" ? (Number.isSafeInteger(v) && v >= 0 ? String(v) : "") : typeof v === "string" ? v : "";
+  if (!/^(?:0|[1-9]\d*)$/.test(s)) fail("tlog", `bad ${what}`);
+  return BigInt(s);
+}
 
-  // Bind the entry to this envelope (only the `dsse` kind is understood; UNVERIFIED against live Rekor output).
-  let body: { kind?: string; spec?: { payloadHash?: { algorithm?: string; value?: string }; signatures?: { signature?: string; verifier?: string }[] } };
+const hashLeaf = (leaf: Uint8Array) => sha("sha256", Buffer.concat([Buffer.of(0x00), leaf]));
+const hashNode = (left: Uint8Array, right: Uint8Array) => sha("sha256", Buffer.concat([Buffer.of(0x01), left, right]));
+
+function decomposeInclusionProof(index: bigint, size: bigint): { inner: number; border: number } {
+  const x = index ^ (size - 1n);
+  const inner = x === 0n ? 0 : x.toString(2).length;
+  let border = 0;
+  let shifted = index >> BigInt(inner);
+  while (shifted > 0n) {
+    if ((shifted & 1n) === 1n) border++;
+    shifted >>= 1n;
+  }
+  return { inner, border };
+}
+
+/**
+ * Verify an RFC 6962 Merkle inclusion proof and its C2SP Signed Note checkpoint against a pinned Rekor key.
+ * Works with both ECDSA (Rekor v1) and Ed25519 (Rekor v2 `log2025-1`).
+ */
+export function verifyInclusionProof(proof: InclusionProof, leafBytes: Uint8Array, logKey: KeyObject, logKeyId: Buffer): void {
+  const index = parseNonNegativeBigInt(proof.logIndex, "inclusionProof.logIndex");
+  const treeSize = parseNonNegativeBigInt(proof.treeSize, "inclusionProof.treeSize");
+  if (treeSize <= 0n || index >= treeSize) fail("tlog", "inclusionProof index out of tree bounds");
+  const rootHash = b64(proof.rootHash);
+  if (rootHash.length !== 32) fail("tlog", "inclusionProof rootHash must be 32 bytes");
+  if (!Array.isArray(proof.hashes)) fail("tlog", "inclusionProof hashes missing");
+  const hashes = proof.hashes.map((h) => {
+    const buf = b64(h);
+    if (buf.length !== 32) fail("tlog", "inclusionProof hash must be 32 bytes");
+    return buf;
+  });
+
+  const { inner, border } = decomposeInclusionProof(index, treeSize);
+  if (hashes.length !== inner + border) fail("tlog", `inclusionProof expected ${inner + border} hashes, got ${hashes.length}`);
+
+  let h: Buffer = hashLeaf(leafBytes);
+  for (let i = 0; i < inner; i++) {
+    const sibling = hashes[i]!;
+    h = ((index >> BigInt(i)) & 1n) === 0n ? hashNode(h, sibling) : hashNode(sibling, h);
+  }
+  for (let i = inner; i < hashes.length; i++) {
+    h = hashNode(hashes[i]!, h);
+  }
+  if (!h.equals(rootHash)) fail("tlog", "inclusionProof root hash mismatch");
+
+  // Verify C2SP Signed Note checkpoint binding treeSize and rootHash under the pinned transparency log key.
+  const envelope = proof.checkpoint?.envelope;
+  if (typeof envelope !== "string" || !envelope) return fail("tlog", "inclusionProof missing checkpoint envelope");
+  const sep = envelope.indexOf("\n\n");
+  if (sep <= 0) fail("tlog", "malformed checkpoint envelope");
+  const noteBody = envelope.slice(0, sep);
+  const noteText = `${noteBody}\n`;
+  const lines = noteBody.split("\n");
+  if (lines.length < 3 || !lines[0]) fail("tlog", "malformed checkpoint body");
+  if (!/^[1-9]\d*$/.test(lines[1]!) || BigInt(lines[1]!) !== treeSize) fail("tlog", "checkpoint treeSize mismatch");
+  if (!b64(lines[2]!).equals(rootHash)) fail("tlog", "checkpoint rootHash mismatch");
+
+  const sigLines = envelope.slice(sep + 2).split("\n").filter((l) => l.length > 0);
+  if (sigLines.length === 0) fail("tlog", "checkpoint has no signatures");
+  const keyHint = logKeyId.subarray(0, 4);
+  const noteBytes = Buffer.from(noteText, "utf8");
+  let verifiedSig = false;
+  for (const line of sigLines) {
+    if (!line.startsWith("\u2014 ")) continue;
+    const sp = line.indexOf(" ", 2);
+    if (sp <= 2) continue;
+    let decoded: Buffer;
+    try {
+      decoded = b64(line.slice(sp + 1));
+    } catch {
+      continue;
+    }
+    if (decoded.length <= 4 || !decoded.subarray(0, 4).equals(keyHint)) continue;
+    if (cryptoVerify(hashFor(logKey), noteBytes, logKey, decoded.subarray(4))) {
+      verifiedSig = true;
+      break;
+    }
+  }
+  if (!verifiedSig) fail("tlog", "checkpoint signature did not verify");
+}
+
+function verifyTlogBodyBinding(bodyBytes: Buffer, env: SigstoreBundle["dsseEnvelope"], leafDer: Uint8Array): void {
+  let body: {
+    kind?: string;
+    spec?: {
+      payloadHash?: { algorithm?: string; value?: string };
+      signatures?: { signature?: string; verifier?: string }[];
+      dsseV002?: {
+        payloadHash?: { algorithm?: string; digest?: string };
+        signatures?: { content?: string; verifier?: { x509Certificate?: { rawBytes?: string } } }[];
+      };
+    };
+  };
   try {
-    body = JSON.parse(b64(entry.canonicalizedBody).toString("utf8"));
+    body = JSON.parse(bodyBytes.toString("utf8"));
   } catch {
     return fail("tlog", "body is not JSON");
   }
   if (body.kind !== "dsse") fail("tlog", `unsupported entry kind ${String(body.kind)}`);
-  const payloadHash = sha("sha256", b64(env.payload)).toString("hex");
-  if (body.spec?.payloadHash?.algorithm !== "sha256" || body.spec.payloadHash.value !== payloadHash) fail("tlog", "entry does not cover this payload");
+  const expectedHash = sha("sha256", b64(env.payload));
+  const sigBytes = b64(env.signatures[0]!.sig);
+
+  if (body.spec?.dsseV002) {
+    const v2 = body.spec.dsseV002;
+    const alg = (v2.payloadHash?.algorithm ?? "").toUpperCase();
+    if ((alg !== "SHA2_256" && alg !== "SHA256") || !v2.payloadHash?.digest || !b64(v2.payloadHash.digest).equals(expectedHash)) {
+      fail("tlog", "entry does not cover this payload");
+    }
+    const leafBuf = Buffer.from(leafDer);
+    const bound = (v2.signatures ?? []).some((s) => {
+      if (!s.content || !s.verifier?.x509Certificate?.rawBytes) return false;
+      try {
+        return b64(s.content).equals(sigBytes) && b64(s.verifier.x509Certificate.rawBytes).equals(leafBuf);
+      } catch {
+        return false;
+      }
+    });
+    if (!bound) fail("tlog", "entry does not cover this signature and certificate");
+    return;
+  }
+
+  if (body.spec?.payloadHash?.algorithm !== "sha256" || body.spec.payloadHash.value?.toLowerCase() !== expectedHash.toString("hex")) {
+    fail("tlog", "entry does not cover this payload");
+  }
   const leafPem = new X509Certificate(leafDer).toString().trim();
   const bound = (body.spec?.signatures ?? []).some((s) => {
-    if (s.signature !== env.signatures[0]!.sig || !s.verifier) return false;
+    if (!s.signature || !s.verifier) return false;
     try {
-      return b64(s.verifier).toString("utf8").trim() === leafPem;
+      return b64(s.signature).equals(sigBytes) && b64(s.verifier).toString("utf8").trim() === leafPem;
     } catch {
       return false;
     }
   });
   if (!bound) fail("tlog", "entry does not cover this signature and certificate");
-  return at;
+}
+
+export interface VerifiedTlogEntry {
+  /** Signed entry timestamp from inclusionPromise (undefined for Rekor v2 proof-only entries). */
+  at?: Date;
+  validFor?: ValidFor;
+  verifiedProof: boolean;
+  verifiedPromise: boolean;
+}
+
+/** Verify a Rekor entry (SET and/or RFC 6962 Merkle inclusion proof + checkpoint) and bind its `dsse` body to this envelope. */
+export function verifyTlogEntry(entry: TlogEntry, env: SigstoreBundle["dsseEnvelope"], leafDer: Uint8Array, tlogs: NonNullable<TrustedRoot["tlogs"]>): VerifiedTlogEntry {
+  if (!entry.inclusionPromise && !entry.inclusionProof) fail("tlog", "no inclusion promise or inclusion proof");
+  const keyId = b64(entry.logId.keyId);
+  const log = tlogs.find((l) => b64(l.logId.keyId).equals(keyId));
+  if (!log) fail("tlog", "log not in trusted roots");
+  const key = createPublicKey({ key: b64(log!.publicKey.rawBytes), format: "der", type: "spki" });
+  const bodyBytes = b64(entry.canonicalizedBody);
+
+  verifyTlogBodyBinding(bodyBytes, env, leafDer);
+
+  let verifiedProof = false;
+  if (entry.inclusionProof) {
+    if (entry.logIndex !== undefined && parseNonNegativeBigInt(entry.logIndex, "logIndex") !== parseNonNegativeBigInt(entry.inclusionProof.logIndex, "inclusionProof.logIndex")) {
+      fail("tlog", "entry logIndex disagrees with inclusionProof.logIndex");
+    }
+    verifyInclusionProof(entry.inclusionProof, bodyBytes, key, keyId);
+    verifiedProof = true;
+  }
+
+  let at: Date | undefined;
+  let verifiedPromise = false;
+  if (entry.inclusionPromise) {
+    const integrated = Number(entry.integratedTime);
+    const index = Number(entry.logIndex);
+    if (!Number.isSafeInteger(integrated) || !Number.isSafeInteger(index)) fail("tlog", "bad entry numbers");
+    // Canonical JSON with sorted keys, as Rekor signs it.
+    const payload = `{"body":${JSON.stringify(entry.canonicalizedBody)},"integratedTime":${integrated},"logID":${JSON.stringify(keyId.toString("hex"))},"logIndex":${index}}`;
+    if (!cryptoVerify(hashFor(key), Buffer.from(payload), key, b64(entry.inclusionPromise.signedEntryTimestamp))) fail("tlog", "bad signed entry timestamp");
+    at = new Date(integrated * 1000);
+    if (!within(at, dateOf(log!.publicKey.validFor?.start), dateOf(log!.publicKey.validFor?.end))) fail("tlog", "log key not valid at integratedTime");
+    verifiedPromise = true;
+  }
+
+  return { at, validFor: log!.publicKey.validFor, verifiedProof, verifiedPromise };
 }
 
 // ---------------------------------------------------------------- the verifier
@@ -340,10 +497,15 @@ export function verifyAttestation(bundleJson: string, expected: ExpectedAttestat
       errors.push((e as Error).message);
     }
   }
+  const proofValidFors: (ValidFor | undefined)[] = [];
   for (const entry of vm.tlogEntries ?? []) {
     try {
-      times.push({ kind: "tlog", at: verifyTlogEntry(entry, env, leafDer, roots.tlogs) });
+      const verified = verifyTlogEntry(entry, env, leafDer, roots.tlogs);
+      if (verified.at) times.push({ kind: "tlog", at: verified.at });
+      else if (verified.verifiedProof) proofValidFors.push(verified.validFor);
     } catch (e) {
+      // Never ignore a failing inclusion proof even when an RFC 3161 timestamp is also present.
+      if (entry.inclusionProof) throw e;
       errors.push((e as Error).message);
     }
   }
@@ -354,6 +516,9 @@ export function verifyAttestation(bundleJson: string, expected: ExpectedAttestat
 
   // 1. Chain to a pinned Fulcio CA at the signing time.
   const signedAt = times[0]!.at;
+  for (const vf of proofValidFors) {
+    if (!within(signedAt, dateOf(vf?.start), dateOf(vf?.end))) fail("tlog", "log key not valid at signing time");
+  }
   if (!chainsTo(leaf, roots.cas, signedAt)) fail("certificate", "signing certificate does not chain to a pinned CA");
 
   // 3. DSSE signature.

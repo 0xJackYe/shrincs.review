@@ -113,6 +113,34 @@ describe("broker", () => {
     expect(f.requests.every((r) => r.headers.authorization?.startsWith("Bearer eyJ"))).toBe(true);
   });
 
+  it("reconciler mode returns next_cursor when truncated and accepts cursor to continue paging", async () => {
+    const signer = new FakeKmsSigner();
+    const f = fakeFetch((r: FakeRequest) => {
+      if (r.method === "GET" && r.url.pathname === "/app/hook/deliveries") {
+        const page = Number(r.url.searchParams.get("cursor") ?? "1");
+        const next = page < 3 ? `<${API}/app/hook/deliveries?per_page=100&cursor=${page + 1}>; rel="next"` : "";
+        return jsonResponse(
+          [{ id: 100 - page, guid: `g${page}`, delivered_at: new Date(T0 - page * 1000).toISOString(), redelivery: false, status: "OK", status_code: 502, event: "push", action: null }],
+          200,
+          next ? { link: next } : {},
+        );
+      }
+      return undefined;
+    });
+    const broker = new Broker(
+      { app: "bot", mode: "reconciler", scope: {}, keyId: "alias/app", appId: "12345", installationId: "42", contentRepo: "shrincsnet/shrincs.review", apiBase: API },
+      { signer, fetch: f, sleep: async () => {}, now: () => T0 },
+    );
+    const first = (await broker.handle({ action: "list-deliveries", since: new Date(T0 - 3600_000).toISOString(), max_pages: 2 })) as { deliveries: { guid: string }[]; truncated: boolean; next_cursor?: string };
+    expect(first.deliveries.map((d) => d.guid)).toEqual(["g1", "g2"]);
+    expect(first.truncated).toBe(true);
+    expect(first.next_cursor).toBe("3");
+    const second = (await broker.handle({ action: "list-deliveries", since: new Date(T0 - 3600_000).toISOString(), max_pages: 2, cursor: first.next_cursor })) as { deliveries: { guid: string }[]; truncated: boolean; next_cursor?: string };
+    expect(second.deliveries.map((d) => d.guid)).toEqual(["g3"]);
+    expect(second.truncated).toBe(false);
+    expect(second.next_cursor).toBeUndefined();
+  });
+
   it("reads configuration from env only and rejects bad config", () => {
     const env = { BROKER_APP: "bot", KMS_KEY_ID: "alias/k", GITHUB_APP_ID: "1", GITHUB_INSTALLATION_ID: "2", CONTENT_REPO: "shrincsnet/shrincs.review", AWS_REGION: "us-east-1", BROKER_SCOPE: '{"contents":"read"}' };
     const signer = new FakeKmsSigner();

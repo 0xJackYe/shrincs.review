@@ -238,6 +238,7 @@ module "auto_reviewer" {
   api_host_role_name       = module.web_host.role_name
   api_log_group_name       = module.web_host.log_group_name
   alerts_topic_arn         = module.observability.alerts_topic_arn
+  reserved_concurrency     = var.auto_reviewer_reserved_concurrency
 }
 
 module "dns" {

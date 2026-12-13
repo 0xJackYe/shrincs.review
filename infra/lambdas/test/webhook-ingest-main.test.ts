@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { verifyInternal } from "../../../checker/src/internal-hmac.ts";
 import { FakeInvoker, MemoryObjectStore, MemoryQueue, StaticSecrets, fakeFetch, jsonResponse } from "../lib/fakes.ts";
 import { SITE_TRIGGERS, bodyHash, signGithub, sideRoutesFor, toApiEvent } from "../webhook-ingest/core.ts";
+import { S3Dedup } from "../webhook-ingest/dedup.ts";
 import { ALLOWED_TRIGGERS } from "../site-deployer/attestation.ts";
 import { configFromEnv, isDisabledQueue, makeWebhookHandler, parseBotSenderIds, REQUIRED_ENV } from "../webhook-ingest/main.ts";
 import type { Logger } from "../lib/env.ts";
@@ -154,8 +155,9 @@ describe("webhook-ingest main", () => {
     await w.h(event("check_run", { action: "completed", repository, check_run: { ...check, conclusion: "failure", app: { slug: "shrincs-review-bot" } } }, "d-gate-failed"));
     await w.h(event("check_run", { action: "completed", repository, check_run: { ...check, conclusion: "success", external_id: "merge-group" } }, "d-gate-group"));
     expect(w.invoker.calls.filter((c) => c.name === env.MERGE_QUEUE_FUNCTION_NAME)).toEqual([]);
-    expect(w.invoker.calls.filter((c) => c.name === env.HYGIENE_FUNCTION_NAME)).toHaveLength(2);
-    // The other existing consumer's route and the audit remain intact.
+    // Hygiene ignores check_run events on entry, so webhook-ingest skips invoking it for check_run.
+    expect(w.invoker.calls.filter((c) => c.name === env.HYGIENE_FUNCTION_NAME)).toHaveLength(0);
+    // The audit record remains intact.
     expect(w.store.objects.has("audit-bucket/audit/d-gate-failed")).toBe(true);
     expect(w.store.objects.has("audit-bucket/audit/d-gate-group")).toBe(true);
   });
@@ -340,6 +342,69 @@ describe("webhook-ingest dedup and replay protection", () => {
     expect(JSON.parse((await noIds.h(event("pull_request", labeled({ id: 999, login: "shrincs-review-bot[bot]" }), "c-3"))).body).outcome).toBe("ignored-bot-label");
     expect(parseBotSenderIds(undefined)).toBeUndefined();
     expect(() => parseBotSenderIds("12,abc")).toThrow(/numeric/);
+  });
+
+  it("(e) S3Dedup eliminates TOCTOU races on concurrent stale takeover, vanish-during-check, and slow-holder release", async () => {
+    const h = bodyHash('{"race":1}');
+    const key = `dedup/${h}/lock`;
+
+    // Race 1: Two workers concurrently observe the same expired lock; ETag CAS admits strictly one, with zero deletes.
+    let now = 1_000_000;
+    const store = new MemoryObjectStore();
+    let deletes = 0;
+    const origDelete = store.delete.bind(store);
+    store.delete = async (b, k) => {
+      deletes++;
+      return origDelete(b, k);
+    };
+    const holderA = new S3Dedup(store, "b", 120_000, () => now);
+    expect(await holderA.acquire(h)).toBe(true);
+    now += 130_000; // A's lock expired while A is stalled
+    // Interleave B and C so both call getVersioned() before either calls putIfMatch().
+    const origGetV = store.getVersioned.bind(store);
+    let waiting = 2;
+    let releaseBarrier!: () => void;
+    const barrier = new Promise<void>((r) => (releaseBarrier = r));
+    store.getVersioned = async (b, k) => {
+      const res = await origGetV(b, k);
+      if (--waiting === 0) releaseBarrier();
+      await barrier;
+      return res;
+    };
+    const holderB = new S3Dedup(store, "b", 120_000, () => now);
+    const holderC = new S3Dedup(store, "b", 120_000, () => now);
+    const [gotB, gotC] = await Promise.all([holderB.acquire(h), holderC.acquire(h)]);
+    expect([gotB, gotC].filter(Boolean)).toHaveLength(1);
+    expect(deletes).toBe(0); // never deletes during acquire()
+    store.getVersioned = origGetV;
+
+    // Race 3: Slow holder A wakes up and calls release() — must NOT delete the new winner's active lock.
+    await holderA.release(h);
+    expect(store.objects.has(`b/${key}`)).toBe(true);
+    expect(deletes).toBe(0);
+
+    // The real winner can still release its own lock cleanly.
+    await (gotB ? holderB : holderC).release(h);
+    expect(store.objects.has(`b/${key}`)).toBe(false);
+    expect(deletes).toBe(1);
+
+    // Race 2: Lock vanishes between putIfAbsent and getVersioned while another worker acquires it.
+    const store2 = new MemoryObjectStore();
+    await store2.put("b", key, JSON.stringify({ at: now, owner: "old" }));
+    const workerX = new S3Dedup(store2, "b", 120_000, () => now);
+    const workerY = new S3Dedup(store2, "b", 120_000, () => now);
+    const origGetV2 = store2.getVersioned.bind(store2);
+    store2.getVersioned = async (b, k) => {
+      // Simulate A deleting right before X reads, then Y acquiring right after X sees undefined.
+      await store2.delete(b, k);
+      const res = await origGetV2(b, k);
+      expect(res).toBeUndefined();
+      expect(await workerY.acquire(h)).toBe(true);
+      return res;
+    };
+    expect(await workerX.acquire(h)).toBe(false);
+    // Y's lock must still be intact.
+    expect(store2.objects.has(`b/${key}`)).toBe(true);
   });
 });
 

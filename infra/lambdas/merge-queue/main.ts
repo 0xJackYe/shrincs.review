@@ -223,6 +223,8 @@ export function makeMergeQueueHandler(env: Record<string, string | undefined>, p
   // Gate backstop (ADR 5034): only when the deployment names the hygiene function and lets this role invoke it.
   const hygiene = env.HYGIENE_FUNCTION_NAME;
   const requestGroupGate = hygiene ? (g: QueueGroup) => ports.invoker.invokeAsync(hygiene, groupGateEvent(g, config.baseRef, e.CONTENT_REPO)) : undefined;
+  let cachedPolicy: { at: number; globs: string[] } | undefined;
+  const POLICY_CACHE_MS = 5 * 60_000;
   return async (event: MergeQueueEvent) => {
     const failedOrForeignGate = event?.kind === "check_run.completed" &&
       (event.check?.conclusion !== "success" || event.check.app_slug !== config.gateAppSlug);
@@ -231,15 +233,22 @@ export function makeMergeQueueHandler(env: Record<string, string | undefined>, p
     }
     // The policy read and slack for retries; the handler enforces maxApiCalls itself.
     const gh = new GitHubClient({ tokens, repo: e.CONTENT_REPO, baseUrl: e.GITHUB_API_BASE, fetch: ports.fetch, sleep: ports.sleep, budget: config.maxApiCalls + 10 });
-    const text = await gh.getFileContent(config.baseRef, "policy/paths.yaml");
-    // A missing policy file (or base) reads as undefined; one extra call tells "no main yet" apart (ADR 5062).
-    if (text === undefined && !(await gh.branchExists(config.baseRef))) {
-      log.warn("merge-queue.base-missing", { branch: config.baseRef, github_calls: gh.used });
-      return { enqueued: [], skipped: {}, calls: gh.used, truncated: false, base_missing: true } satisfies MergeQueueResult;
+    let globs: string[];
+    const now = Date.now();
+    if (cachedPolicy && now - cachedPolicy.at < POLICY_CACHE_MS) {
+      globs = cachedPolicy.globs;
+    } else {
+      const text = await gh.getFileContent(config.baseRef, "policy/paths.yaml");
+      // A missing policy file (or base) reads as undefined; one extra call tells "no main yet" apart (ADR 5062).
+      if (text === undefined && !(await gh.branchExists(config.baseRef))) {
+        log.warn("merge-queue.base-missing", { branch: config.baseRef, github_calls: gh.used });
+        return { enqueued: [], skipped: {}, calls: gh.used, truncated: false, base_missing: true } satisfies MergeQueueResult;
+      }
+      const platform = (text ? (parseYaml(text) as { platform?: unknown }).platform : undefined);
+      // Fail closed: without a readable platform list every path counts as platform, so nothing is enqueued.
+      globs = Array.isArray(platform) && platform.every((g) => typeof g === "string") ? (platform as string[]) : ["**"];
+      if (text !== undefined) cachedPolicy = { at: now, globs };
     }
-    const platform = (text ? (parseYaml(text) as { platform?: unknown }).platform : undefined);
-    // Fail closed: without a readable platform list every path counts as platform, so nothing is enqueued.
-    const globs = Array.isArray(platform) && platform.every((g) => typeof g === "string") ? (platform as string[]) : ["**"];
     const policy = { paths: { platform: globs } } as unknown as Policy;
     const r = await new MergeQueue({ config, github: githubPort(gh, e.CONTENT_REPO, (m, d) => log.warn(m, d)), isPlatformPath: (p) => isPlatformPath(p, policy), log: (m, d) => log.info(m, d), sleep: ports.sleep, requestGroupGate }).run(event ?? {});
     log.info("merge-queue.done", { enqueued: r.enqueued, skipped: r.skipped, calls: r.calls, truncated: r.truncated, github_calls: gh.used });

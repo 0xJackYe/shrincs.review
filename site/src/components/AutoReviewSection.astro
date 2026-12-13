@@ -20,7 +20,7 @@ const stateNote: Record<string, string> = {
     : "Proof-related: shown as advice only. The outcome stays undecided until a prover verification is recorded.",
   provisional: "High or critical: provisional until a maintainer confirms it.",
   overturned: "Overturned: counted reviews filed within the appeal window reached a different decision.",
-  decided: d.status === "confirmed" ? "Decided; confirmed by a maintainer." : "Decided by the automatic review unless counted reviews overturn it within the appeal window.",
+  decided: d.status === "confirmed" ? "Decided; confirmed by a maintainer." : "Final classification from cumulative automatic review (overturnable within the appeal window).",
 };
 const conf = typeof d.confidence === "number" && Number.isFinite(d.confidence) ? d.confidence.toFixed(2) : "not given";
 // The state is always in the text of the tag; a state that is not final is also marked by a dashed outline.

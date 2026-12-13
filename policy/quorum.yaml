@@ -1,11 +1,16 @@
 # Outcome rule (01 §5.11). Evaluated over counted reviews in the current review_round.
-version: quorum-2
+# quorum-3 (owner direction 2026-12-13): require 2 independent swarm reviewers before automatic Claude review runs on
+# cumulative reviews to make the final classification (high/critical keep 3 + badge / maintainer confirmation).
+version: quorum-3
 quorum:
   informational: 2
   low: 2
-  medium: 3
+  medium: 2
   high: 3
   critical: 3
+# Minimum counted independent swarm reviews required on a finding before automatic Claude review runs to evaluate the
+# cumulative reviews and render the final classification (owner direction 2026-12-13).
+auto_review_min_swarm_reviews: 2
 badge_required_at: [high, critical]
 unanimous_t2_refutation:
   applies_to: [high, critical]

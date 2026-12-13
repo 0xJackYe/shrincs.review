@@ -14,7 +14,7 @@ describe("initial consensus (§5.11 step 2)", () => {
     expect(o.support).toBe(3);
   });
   it("verifies a lower severity when quorum exists only there", () => {
-    const b = bundle(findingData(F), [reviewRec(F, 2, "valid"), reviewRec(F, 3, "valid"), reviewRec(F, 4, "valid", "low")]);
+    const b = bundle(findingData(F), [reviewRec(F, 2, "valid"), reviewRec(F, 3, "valid", "low"), reviewRec(F, 4, "valid", "low")]);
     expect(deriveFinding(b, ctx()).verified_severity).toBe("low");
   });
   it("wait barrier blocks acceptance below the claim while initial leases are active", () => {
@@ -79,9 +79,9 @@ describe("initial consensus (§5.11 step 2)", () => {
     expect(deriveFinding(b2, ctx()).rescope_proposed).toBe(true);
   });
   it("echo-review flag raises the quorum by one", () => {
-    const rs = [reviewRec(F, 2, "valid"), reviewRec(F, 3, "valid"), reviewRec(F, 4, "valid")];
+    const rs = [reviewRec(F, 2, "valid"), reviewRec(F, 3, "valid", "low"), reviewRec(F, 4, "valid", "low")];
     const o = deriveFinding(bundle(findingData(F), rs), ctx({}, { echoReview: (id) => id === rs[2]?.data.id }));
-    // Medium now needs 4; low needs 3, which the three reviews meet.
+    // Medium now needs 3 (only 1 supports medium); low needs 3, which all three reviews meet.
     expect(o.verified_severity).toBe("low");
     expect(o.quorum_needed).toBe(3);
   });

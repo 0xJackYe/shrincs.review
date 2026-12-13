@@ -1,5 +1,5 @@
 // Production entry point: `bun api/src/server.ts`. Configuration via environment (see api/README.md).
-import { asyncLambdaInvoker, autoReviewEnabled, dispatch } from "./autoreview.ts";
+import { asyncLambdaInvoker, autoReviewEnabled, dispatch, resettleForTest } from "./autoreview.ts";
 import { BrokerIssueFiler, brokerReadToken, issueFilerEnabled, lambdaInvoker } from "./issuefiler.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -61,14 +61,50 @@ else ctx.issueFilerAbsence = process.env.ISSUE_FILER === "0" ? "disabled" : "unc
 
 // ADR 0035: automatic AI review. Off with AUTO_REVIEW=0 or without AUTO_REVIEW_FUNCTION_NAME.
 const autoReviewCfg = autoReviewEnabled(process.env);
-if (autoReviewCfg) ctx.autoReview = { ...autoReviewCfg, invoke: await asyncLambdaInvoker(process.env) };
 let dispatching = false;
+let dispatchAgain = false;
+const kickDispatch = () => {
+  if (!ctx.autoReview) return;
+  if (dispatching) {
+    dispatchAgain = true;
+    return;
+  }
+  dispatching = true;
+  void dispatch(ctx)
+    .catch((e) => console.log(`ALERT auto-review-failed ${JSON.stringify({ stage: "dispatch", error: String(e).slice(0, 300) })}`))
+    .finally(() => {
+      dispatching = false;
+      if (dispatchAgain) {
+        dispatchAgain = false;
+        kickDispatch();
+      }
+    });
+};
+let resettleTimer: ReturnType<typeof setTimeout> | null = null;
+let resettleReqId = "auto-review";
+const scheduleResettle = (requestId: string) => {
+  resettleReqId = requestId;
+  if (resettleTimer) return;
+  resettleTimer = setTimeout(() => {
+    resettleTimer = null;
+    try {
+      resettleForTest(ctx, resettleReqId);
+    } catch (e) {
+      console.log(`ALERT auto-review-failed ${JSON.stringify({ stage: "resettle", error: String(e).slice(0, 300) })}`);
+    }
+  }, 2_000);
+};
+if (autoReviewCfg) {
+  ctx.autoReview = {
+    ...autoReviewCfg,
+    invoke: await asyncLambdaInvoker(process.env),
+    onResult: kickDispatch,
+    scheduleResettle,
+  };
+}
 const sweepTimer = setInterval(() => {
   sweep();
-  if (ctx.autoReview && !dispatching) {
-    dispatching = true;
-    void dispatch(ctx).catch((e) => console.log(`ALERT auto-review-failed ${JSON.stringify({ stage: "dispatch", error: String(e).slice(0, 300) })}`)).finally(() => { dispatching = false; });
-  }
+  kickDispatch();
 }, 30_000);
 let contentTimer: ReturnType<typeof setInterval> | null = null;
 if (contentSyncOn) {
@@ -110,6 +146,11 @@ async function shutdown(signal: string): Promise<void> {
   clearInterval(sweepTimer);
   if (contentTimer) clearInterval(contentTimer);
   if (exportTimer) clearInterval(exportTimer);
+  if (resettleTimer) {
+    clearTimeout(resettleTimer);
+    resettleTimer = null;
+    try { resettleForTest(ctx, resettleReqId); } catch {}
+  }
   let drainTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     const drained = await Promise.race([

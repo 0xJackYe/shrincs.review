@@ -35,6 +35,8 @@ export interface QuorumPolicy {
   curated_node: { accept_supporting: number; reject_refuting: number };
   deliverables: Record<string, unknown>;
   appeal_window_days: number;
+  /** Minimum counted independent swarm reviews before automatic Claude review runs to make final classification. */
+  auto_review_min_swarm_reviews?: number;
 }
 
 export interface LeasePolicy {

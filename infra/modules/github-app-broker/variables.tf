@@ -162,9 +162,15 @@ variable "orchestrator_events_queue_url" {
 }
 
 variable "webhook_reserved_concurrency" {
-  description = "03 §2.3 D webhook flow step 1: for example 20 (account limit 400)."
+  description = "03 §2.3 D webhook flow step 1 (raised from 20 to 100 for high-volume review bursts; account limit 400)."
   type        = number
-  default     = 20
+  default     = 100
+}
+
+variable "merge_queue_reserved_concurrency" {
+  description = "Reserved concurrency for merge-queue webhook enqueueing and scheduled scans (raised from 1 to 10 to prevent webhook throttling)."
+  type        = number
+  default     = 10
 }
 
 variable "webhook_max_body_bytes" {

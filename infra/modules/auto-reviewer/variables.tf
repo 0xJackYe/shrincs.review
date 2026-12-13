@@ -60,9 +60,9 @@ variable "bedrock_foundation_model_arns" {
 }
 
 variable "reserved_concurrency" {
-  description = "Upper bound on parallel reviews (the API's budget reservation is the spend guard)."
+  description = "Upper bound on parallel reviews (the API's budget reservation and AUTO_REVIEW_MAX_IN_FLIGHT guard spend and backpressure)."
   type        = number
-  default     = 2
+  default     = 20
 }
 
 variable "lambda_log_retention_days" {

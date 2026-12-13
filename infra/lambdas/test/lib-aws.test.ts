@@ -110,6 +110,38 @@ describe("S3ObjectStore", () => {
     expect(await m.putIfAbsent("b", "k", "2")).toBe(false);
     expect((await m.get("b", "k"))?.toString()).toBe("1");
   });
+
+  it("deleteIfMatch sends If-Match and maps 412/409/404 to false; deleteBatch chunks 1000 keys and surfaces Errors", async () => {
+    let etag = '"v1"';
+    let failBatch = false;
+    const c = sdk((name, i) => {
+      if (name === "DeleteObjectCommand") {
+        if (i.IfMatch !== etag) throw svcErr("PreconditionFailed", 412);
+        etag = "";
+        return {};
+      }
+      if (name === "DeleteObjectsCommand") {
+        if (failBatch) return { Errors: [{ Key: "k/1", Code: "AccessDenied" }] };
+        return {};
+      }
+      throw new Error(name);
+    });
+    const s3 = new S3ObjectStore(c);
+    expect(await s3.deleteIfMatch("b", "lock", '"wrong"')).toBe(false);
+    expect(await s3.deleteIfMatch("b", "lock", '"v1"')).toBe(true);
+    expect(c.seen[1]!.input).toMatchObject({ Bucket: "b", Key: "lock", IfMatch: '"v1"' });
+
+    const keys = Array.from({ length: 1250 }, (_, idx) => `site/p-${idx}.html`);
+    await s3.deleteBatch("b", keys);
+    const batches = c.seen.filter((s) => s.name === "DeleteObjectsCommand");
+    expect(batches).toHaveLength(2);
+    expect(batches[0]!.input.Delete.Objects).toHaveLength(1000);
+    expect(batches[1]!.input.Delete.Objects).toHaveLength(250);
+    expect(batches[0]!.input.Delete.Quiet).toBe(true);
+
+    failBatch = true;
+    await expect(s3.deleteBatch("b", ["k/1"])).rejects.toThrow(/DeleteObjects failed/);
+  });
 });
 
 describe("SqsQueue", () => {

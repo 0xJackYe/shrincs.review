@@ -22,6 +22,8 @@ export const MAX_REDELIVER = 25;
 /** The only label the reconciler broker lists, and the fixed read-only scope it uses for that (ADR 5061). */
 export const RESYNC_LABEL = "hygiene:lease-unverified";
 export const RESYNC_SCOPE: Record<string, "read"> = { issues: "read", pull_requests: "read" };
+/** Maximum GitHub issues page accepted by `list-lease-unverified` (10 × 100 = 1,000 issues). */
+export const MAX_ISSUE_PAGES = 10;
 
 const LEVELS: Record<string, number> = { read: 1, write: 2, admin: 3 };
 const PERMISSION_NAME = /^[a-z_]{1,64}$/;
@@ -46,7 +48,7 @@ export interface BrokerDeps {
   now?: () => number;
 }
 
-export type BrokerEvent = { action?: unknown; ids?: unknown; since?: unknown; max_pages?: unknown; page?: unknown; per_page?: unknown } | null | undefined;
+export type BrokerEvent = { action?: unknown; ids?: unknown; since?: unknown; max_pages?: unknown; cursor?: unknown; page?: unknown; per_page?: unknown } | null | undefined;
 
 export interface TokenResult {
   token: string;
@@ -57,6 +59,7 @@ export interface TokenResult {
 export interface DeliveriesResult {
   deliveries: Pick<GhHookDelivery, "id" | "guid" | "delivered_at" | "redelivery" | "status_code" | "event" | "action">[];
   truncated: boolean;
+  next_cursor?: string;
 }
 
 export interface RedeliverResult {
@@ -177,7 +180,7 @@ export class Broker {
     const int = (v: unknown, d: number, max: number) => (typeof v === "number" && Number.isSafeInteger(v) && v >= 1 ? Math.min(v, max) : d);
     const t = await this.mint(RESYNC_SCOPE);
     const gh = new GitHubClient({ tokens: new StaticTokenSource(t.token), repo: this.config.contentRepo, baseUrl: this.config.apiBase, fetch: this.deps.fetch, sleep: this.deps.sleep, budget: 10, maxWaitMs: 10_000 });
-    const q = { state: "open", labels: RESYNC_LABEL, per_page: int(event?.per_page, 100, 100), page: int(event?.page, 1, 10) };
+    const q = { state: "open", labels: RESYNC_LABEL, per_page: int(event?.per_page, 100, 100), page: int(event?.page, 1, MAX_ISSUE_PAGES) };
     const r = await gh.request<{ number: number; pull_request?: unknown }[]>("GET", `/repos/${this.config.contentRepo}/issues`, { query: q });
     return { issues: (Array.isArray(r.data) ? r.data : []).filter((i) => Number.isSafeInteger(i?.number)).map((i) => ({ number: i.number, pull_request: !!i.pull_request })) };
   }
@@ -187,7 +190,7 @@ export class Broker {
     const maxPages = typeof event?.max_pages === "number" && event.max_pages >= 1 ? Math.min(5, Math.floor(event.max_pages)) : 2;
     const gh = this.appClient();
     const out: DeliveriesResult["deliveries"] = [];
-    let cursor: string | undefined;
+    let cursor: string | undefined = typeof event?.cursor === "string" && event.cursor.length > 0 ? event.cursor : undefined;
     let truncated = false;
     for (let page = 0; page < maxPages; page++) {
       const r = await gh.listHookDeliveries({ perPage: 100, cursor });
@@ -203,7 +206,7 @@ export class Broker {
       if (reachedSince || !cursor) break;
       if (page === maxPages - 1) truncated = true;
     }
-    return { deliveries: out, truncated };
+    return { deliveries: out, truncated, ...(truncated && cursor ? { next_cursor: cursor } : {}) };
   }
 
   private async redeliver(event: BrokerEvent): Promise<RedeliverResult> {

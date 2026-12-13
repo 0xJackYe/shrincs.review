@@ -22,10 +22,14 @@ export const PRICES: Record<string, { input: number; output: number; cache_read:
 
 const MAX_FETCH_BYTES = 2 * 1024 * 1024; // 2 MiB cap to prevent 512 MiB Lambda OOM DoS
 
-async function fetchCappedText(url: string): Promise<string | null> {
+async function fetchCappedTextOnce(url: string): Promise<string | null> {
   const r = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(15_000) });
   if (r.status === 404) return null;
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  if (!r.ok) {
+    const err = new Error(`HTTP ${r.status}`) as Error & { status?: number };
+    err.status = r.status;
+    throw err;
+  }
   const cl = Number(r.headers.get("content-length") ?? "0");
   if (Number.isFinite(cl) && cl > MAX_FETCH_BYTES) throw new Error(`response exceeds ${MAX_FETCH_BYTES} bytes`);
   if (!r.body) return "";
@@ -46,11 +50,25 @@ async function fetchCappedText(url: string): Promise<string | null> {
   return Buffer.concat(chunks, total).toString("utf8");
 }
 
+async function fetchCappedText(url: string): Promise<string | null> {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      return await fetchCappedTextOnce(url);
+    } catch (e) {
+      const status = (e as { status?: number }).status;
+      const retryable = status === undefined || status === 429 || status >= 500;
+      if (!retryable || attempt === 3) throw e;
+      await new Promise((r) => setTimeout(r, 250 * 2 ** (attempt - 1) + Math.floor(Math.random() * 150)));
+    }
+  }
+  return null;
+}
+
 let cachedClients: { region: string; base: string; bedrock: BedrockRuntimeClient; secrets: CachedSecretStore; api: TaskApiClient } | undefined;
 
 function getClients(region: string, base: string, secretArn: string) {
   if (!cachedClients || cachedClients.region !== region || cachedClients.base !== base) {
-    const bedrock = new BedrockRuntimeClient({ region, maxAttempts: 1 });
+    const bedrock = new BedrockRuntimeClient({ region, maxAttempts: 4 });
     const secrets = new CachedSecretStore(new SecretsManagerClient({ region }));
     const api = new TaskApiClient({ base, secret: () => secrets.getString(secretArn) });
     cachedClients = { region, base, bedrock, secrets, api };

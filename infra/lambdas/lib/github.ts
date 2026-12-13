@@ -31,6 +31,12 @@ export function assertOrgWrite(method: string, pathname: string): void {
 }
 export const USER_AGENT = "shrincs-review-bot";
 export const DEFAULT_API = "https://api.github.com";
+/** Default per-request HTTP timeout (ms) so a stalled GitHub connection never burns a Lambda's timeout. */
+export const DEFAULT_TIMEOUT_MS = 15_000;
+/** Default per-hop download timeout (ms) for tarballs and release assets. */
+export const DEFAULT_DOWNLOAD_TIMEOUT_MS = 30_000;
+/** Default cap on a single retry/rate-limit sleep (ms). */
+export const DEFAULT_MAX_WAIT_MS = 8_000;
 
 export class GitHubError extends Error {
   constructor(
@@ -99,10 +105,14 @@ export interface GitHubClientOptions {
   budget?: number;
   /** Retries per request after the first attempt. Default 4. */
   maxRetries?: number;
-  /** Longest single wait for a rate limit before giving up with RateLimitedError. Default 60 s. */
+  /** Longest single wait for a rate limit or retry backoff before giving up. Default 8 s. */
   maxWaitMs?: number;
-  /** Base backoff for 5xx. Default 500 ms (doubles per retry, with jitter). */
+  /** Base backoff for 5xx. Default 500 ms (doubles per retry, with jitter, capped by maxWaitMs). */
   backoffMs?: number;
+  /** Per-request HTTP timeout in milliseconds (`AbortSignal.timeout`). Default 15 s. */
+  timeoutMs?: number;
+  /** Per-hop download timeout in milliseconds (`AbortSignal.timeout`). Default 30 s. */
+  downloadTimeoutMs?: number;
   now?: () => number;
   random?: () => number;
 }
@@ -257,6 +267,8 @@ export class GitHubClient {
   private readonly maxRetries: number;
   private readonly maxWaitMs: number;
   private readonly backoffMs: number;
+  private readonly timeoutMs: number;
+  private readonly downloadTimeoutMs: number;
   private readonly now: () => number;
   private readonly random: () => number;
   private calls = 0;
@@ -273,8 +285,10 @@ export class GitHubClient {
     const start = readers.length > 1 ? Math.floor((opts.random ?? Math.random)() * readers.length) % readers.length : 0;
     this.readers = [...readers.slice(start), ...readers.slice(0, start)];
     this.maxRetries = opts.maxRetries ?? 4;
-    this.maxWaitMs = opts.maxWaitMs ?? 60_000;
+    this.maxWaitMs = opts.maxWaitMs ?? DEFAULT_MAX_WAIT_MS;
     this.backoffMs = opts.backoffMs ?? 500;
+    this.timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.downloadTimeoutMs = opts.downloadTimeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS;
     this.now = opts.now ?? Date.now;
     this.random = opts.random ?? Math.random;
   }
@@ -297,8 +311,12 @@ export class GitHubClient {
   /** Milliseconds to wait before retrying a rate-limited response, or undefined when it is not a rate limit. */
   private rateLimitWait(res: Response, bodyText: string): number | undefined {
     if (res.status !== 403 && res.status !== 429) return undefined;
-    const retryAfter = res.headers.get("retry-after");
-    if (retryAfter && /^\d+$/.test(retryAfter)) return Number(retryAfter) * 1000;
+    const retryAfter = res.headers.get("retry-after")?.trim();
+    if (retryAfter) {
+      if (/^\d+$/.test(retryAfter)) return Number(retryAfter) * 1000;
+      const dateMs = Date.parse(retryAfter);
+      if (Number.isFinite(dateMs)) return Math.max(0, dateMs - this.now());
+    }
     if (res.headers.get("x-ratelimit-remaining") === "0") {
       const reset = Number(res.headers.get("x-ratelimit-reset"));
       if (Number.isFinite(reset) && reset > 0) return Math.max(0, reset * 1000 - this.now()) + 1000;
@@ -355,7 +373,13 @@ export class GitHubClient {
       if (body !== undefined) headers["content-type"] = "application/json";
       let res: Response;
       try {
-        res = await this.fetchFn(url, { method, headers, body, redirect: o.manualRedirect || o.noRetry ? "manual" : "follow" });
+        res = await this.fetchFn(url, {
+          method,
+          headers,
+          body,
+          redirect: o.manualRedirect || o.noRetry ? "manual" : "follow",
+          signal: AbortSignal.timeout(this.timeoutMs),
+        });
       } catch (e) {
         if (attempt >= maxRetries) throw e;
         await this.sleep(this.backoff(attempt));
@@ -376,12 +400,12 @@ export class GitHubClient {
       const wait = this.rateLimitWait(res, text);
       if (viaRead && (wait !== undefined || res.status === 401 || res.status === 403)) {
         // This reader is out of calls: this read and the later ones use the next reader, or `tokens` when none is
-        // left. One refused read (401, 403) is only made again with `tokens`: the next reads still try the reader,
-        // so a single endpoint a reader may not see does not move the rest of the invocation onto the first
-        // installation's limit.
-        if (wait !== undefined) this.readers.shift();
+        // left. Do NOT evict a healthy reader App for a Search API (/search/*) 30/min limit — only fall back to the
+        // main token for that single call so core REST reads keep using the reader pool.
+        const pathname = new URL(url).pathname;
+        if (wait !== undefined && !pathname.startsWith("/search/")) this.readers.shift();
         else this.readRefusedOnce = true;
-        const key = `${wait !== undefined ? "limited" : res.status} ${endpointShape(new URL(url).pathname)}`;
+        const key = `${wait !== undefined ? "limited" : res.status} ${endpointShape(pathname)}`;
         this.readRefused[key] = (this.readRefused[key] ?? 0) + 1;
         continue;
       }
@@ -400,7 +424,7 @@ export class GitHubClient {
   }
 
   private backoff(attempt: number): number {
-    return Math.round(this.backoffMs * 2 ** attempt * (0.5 + this.random() / 2));
+    return Math.min(this.maxWaitMs, Math.round(this.backoffMs * 2 ** attempt * (0.5 + this.random() / 2)));
   }
 
   /** All pages of a list endpoint (`per_page=100`), following `Link: rel="next"`. `pick` extracts the array. */
@@ -536,7 +560,12 @@ export class GitHubClient {
       await res.body?.cancel().catch(() => {});
       if (this.calls >= this.budget) throw new BudgetExhaustedError(this.budget);
       this.calls++;
-      res = await this.fetchFn(target.toString(), { method: "GET", headers: { "user-agent": USER_AGENT, accept }, redirect: "manual" });
+      res = await this.fetchFn(target.toString(), {
+        method: "GET",
+        headers: { "user-agent": USER_AGENT, accept },
+        redirect: "manual",
+        signal: AbortSignal.timeout(this.downloadTimeoutMs),
+      });
     }
     if (!res.ok || !res.body) throw new GitHubError(res.status, "GET", path, "download failed");
     const len = res.headers.get("content-length");

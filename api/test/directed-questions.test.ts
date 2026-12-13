@@ -1,6 +1,6 @@
 // Directed questions (ADR 0037 amendment of 2026-12-12, policy/dispatch.yaml dispatch-2): while launch_open_tiers is
 // on, a lead-research task at or above dispatch.directed_priority_min ranks right after high/critical finding reviews
-// and before every other review, spread across tasks by active leases per slot, and review debt (REQ-546) does not
+// and before every other review, one holder per question (dispatch-5 `single_answer_kinds`), and review debt (REQ-546) does not
 // withhold it. With the launch switch off, or without the key, the ADR 4005 order and the debt rule are unchanged.
 // Runs on the repository policy. All IDs here are synthetic.
 import { describe, expect, it } from "vitest";
@@ -24,10 +24,10 @@ function task(env: TestEnv, o: { id: string; kind: string; priority?: number; sl
     .run(o.id, o.kind, o.minTier ?? "T1", o.slots ?? 3, o.priority ?? 0, review ? `FND-${o.id.slice(5)}` : `ASK-${o.id.slice(5)}#question`, JSON.stringify([ASKER]), review ? (o.severity ?? "low") : null);
 }
 
-/** Many open review slots (30 reviews x 3), two directed questions, an undirected question and a high-priority area review. */
+/** Many open object-review slots (30 x 3), two directed questions, an undirected question and a high-priority area review. */
 function queue(env: TestEnv): void {
   env.ctx.db.prepare("UPDATE tasks SET base_state = 'retired' WHERE id != 'unsolicited-finding'").run();
-  for (let i = 0; i < 30; i++) task(env, { id: `TASK-0096${String(i).padStart(2, "0")}`, kind: "finding-review" });
+  for (let i = 0; i < 30; i++) task(env, { id: `TASK-0096${String(i).padStart(2, "0")}`, kind: "object-review" });
   task(env, { id: "TASK-009701", kind: "lead-research", priority: 90, slots: 6, minTier: "T2" });
   task(env, { id: "TASK-009702", kind: "lead-research", priority: 83, slots: 6, minTier: "T2" });
   task(env, { id: "TASK-009703", kind: "lead-research", priority: 49 });
@@ -63,8 +63,8 @@ const launchOff = (): Policy => {
 };
 
 describe("directed questions in next-task (ADR 0037 amendment, dispatch-2)", () => {
-  it("the repository policy: directed from priority 50 for lead-research; focus and questions sit above batch questions", () => {
-    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-5", directed_priority_min: 50, directed_kinds: ["lead-research"] });
+  it("the repository policy: finding reviews priority 60 above bulk lead-research (<50); directed from priority 50 for explicit questions", () => {
+    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-6", review_priority: 60, bulk_lead_research_priority_cap: 45, directed_priority_min: 50, directed_kinds: ["lead-research"] });
     const r = POLICY.rates as unknown as { version: string; implementer_focus: { priority: number }; questions: { priority: number } };
     expect(r.version).toBe("rates-10");
     expect(r.implementer_focus.priority).toBe(95);
@@ -77,23 +77,26 @@ describe("directed questions in next-task (ADR 0037 amendment, dispatch-2)", () 
     expect(isDirected(env.ctx, { kind: "lead-research", priority: 0 })).toBe(false); // follow-up tasks (ADR 0033)
   });
 
-  it("with 90 open review slots, directed questions come first, after high/critical finding reviews, and spread across tasks", async () => {
+  it("finding reviews (H/C class 0, other finding-review class 1 at priority 60) outrank directed questions (one holder each), which outrank object reviews and bulk lead-research", async () => {
     const env = makeEnv();
     env.clock.advance(16 * MIN);
     queue(env);
-    task(env, { id: "TASK-009650", kind: "finding-review", severity: "high", slots: 1 });
+    task(env, { id: "TASK-009650", kind: "finding-review", severity: "high", slots: 1, priority: 60 });
+    task(env, { id: "TASK-009651", kind: "finding-review", severity: "low", slots: 1, priority: 60 });
     const t = await contributor(env, 9_300_101);
     // High/critical finding reviews keep class 0.
     expect((await nextTask(env, t)).task?.id).toBe("TASK-009650");
-    // Then the directed questions, fewest active leases per slot first, then priority: each gets a lease in turn.
+    // Other finding reviews take class 1 (above directed questions and bulk lead-research).
+    expect((await nextTask(env, t)).task?.id).toBe("TASK-009651");
+    // Then the directed questions by priority. Each goes to one person (single_answer_kinds), although both have six slots.
     expect((await nextTask(env, t)).task?.id).toBe("TASK-009701");
     const t2 = await contributor(env, 9_300_102);
     expect((await nextTask(env, t2)).task?.id).toBe("TASK-009702");
+    // Then object reviews: the held questions are not offered to a third person, and the undirected question
+    // (priority 49) and the area review (95) stay behind the reviews.
     const t3 = await contributor(env, 9_300_103);
-    expect((await nextTask(env, t3)).task?.id).toBe("TASK-009701");
-    expect((await nextTask(env, t)).task?.id).toBe("TASK-009702");
-    // Then the ordinary reviews: the undirected question (priority 49) and the area review (95) stay behind them.
-    expect((await nextTask(env, t)).task?.kind).toBe("finding-review");
+    expect((await nextTask(env, t3)).task?.kind).toBe("object-review");
+    expect((await nextTask(env, t)).task?.kind).toBe("object-review");
   });
 
   it("review debt does not withhold a directed question, at next-task or at claim; it still withholds an undirected one", async () => {
@@ -102,6 +105,8 @@ describe("directed questions in next-task (ADR 0037 amendment, dispatch-2)", () 
     queue(env);
     const t = await contributor(env, 9_300_201);
     await withDebt(env, t);
+    // Retiring the helper finding-review from withDebt leaves directed questions vs object reviews.
+    env.ctx.db.prepare("UPDATE tasks SET base_state = 'retired' WHERE id = 'TASK-009799'").run();
     expect((await nextTask(env, t)).task?.id).toBe("TASK-009701");
     expect((await claim(env, t, "TASK-009702")).lease?.id).toMatch(/^LSE-/);
     expect(await claim(env, t, "TASK-009703")).toMatchObject({ error: "not-eligible", reason: "review-debt" });
@@ -116,7 +121,7 @@ describe("directed questions in next-task (ADR 0037 amendment, dispatch-2)", () 
     expect(isDirected(env.ctx, { kind: "lead-research", priority: 90 })).toBe(false);
     // No debt: reviews first, as before.
     const t = await contributor(env, 9_300_301);
-    expect((await nextTask(env, t)).task?.kind).toBe("finding-review");
+    expect((await nextTask(env, t)).task?.kind).toBe("object-review");
     // Debt: the question is withheld at claim, as before.
     const d = await contributor(env, 9_300_302);
     await withDebt(env, d);
@@ -130,24 +135,26 @@ describe("directed questions in next-task (ADR 0037 amendment, dispatch-2)", () 
     env.clock.advance(16 * MIN);
     queue(env);
     const t = await contributor(env, 9_300_401);
-    expect((await nextTask(env, t)).task?.kind).toBe("finding-review");
+    expect((await nextTask(env, t)).task?.kind).toBe("object-review");
   });
 
-  it("on the repository's own tasks, a T1 newcomer is given a directed question although many review slots are open", async () => {
+  it("on the repository's own tasks, finding reviews (priority 60) are offered ahead of bulk lead-research (capped < 50)", async () => {
     const env = makeEnv({ root: REAL_ROOT });
     env.clock.advance(16 * MIN);
-    const reviewSlots = (env.ctx.db.prepare("SELECT COALESCE(SUM(slots), 0) AS n FROM tasks WHERE base_state = 'open' AND kind IN ('finding-review', 'object-review', 'statement-check')").get() as { n: number }).n;
+    const bulkMax = (env.ctx.db.prepare("SELECT COALESCE(MAX(priority), 0) AS m FROM tasks WHERE synthetic = 0 AND kind = 'lead-research' AND base_state = 'open'").get() as { m: number }).m;
+    expect(bulkMax).toBeLessThan(50);
+    const reviewSlots = (env.ctx.db.prepare("SELECT COALESCE(SUM(slots), 0) AS n FROM tasks WHERE base_state = 'open' AND kind = 'finding-review'").get() as { n: number }).n;
     expect(reviewSlots).toBeGreaterThan(20);
     const seen = new Set<string>();
     for (let i = 0; i < 4; i++) {
       const t = await contributor(env, 9_300_501 + i, "T1");
       const r = await nextTask(env, t);
       const row = env.ctx.db.prepare("SELECT kind, priority FROM tasks WHERE id = ?").get(r.task?.id ?? "") as { kind: string; priority: number };
-      expect(row.kind).toBe("lead-research");
-      expect(row.priority).toBeGreaterThanOrEqual(50);
+      expect(row.kind).toBe("finding-review");
+      expect(row.priority).toBe(60);
       seen.add(r.task?.id ?? "");
     }
-    // Fewest active leases per slot first: four people, four different questions.
+    // Fewest active leases per slot first: four people, four different finding reviews.
     expect(seen.size).toBe(4);
   });
 });

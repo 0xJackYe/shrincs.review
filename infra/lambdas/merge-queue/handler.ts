@@ -98,17 +98,53 @@ function otherChecks(runs: CheckRun[], sha: string, gateCheckName: string, ignor
 }
 
 /**
- * The hold after removals from the queue since the gate passed (ADR 5034). A removal for failed checks, or by a
- * person, is not retried: the same head would fail or be removed again. Any other removal: wait after one, stop
- * after two. A new gate result (a new head, or a re-evaluation) starts the count again.
+ * The hold after removals from the queue since the gate passed (ADR 5034).
+ * - A manual removal is never retried until a fresh gate result (`at >= passedAt`).
+ * - Any other removal (including `failed_checks` from a flaky merge-group run, broken batch predecessor, or silent
+ *   queue timeout) is evaluated against `Math.max(passedAt, greenAt)` so checks turning green on the current head SHA
+ *   clear the hold immediately; otherwise allow one delayed retry after `QUEUE_RETRY_COOLDOWN_MS` and stop at two
+ *   removals (`queue-failed-checks` / `queue-retry-limit`) to avoid infinite thrash.
  */
-export function removalHold(removed: QueueRemoval[], passedAt: number): "queue-failed-checks" | "queue-removed-manually" | "queue-retry-limit" | "queue-cooldown" | undefined {
-  const removals = removed.map((r) => ({ at: Date.parse(r.at), reason: (r.reason ?? "").toLowerCase() })).filter((r) => r.at >= passedAt);
-  if (removals.some((r) => r.reason === "failed_checks")) return "queue-failed-checks";
-  if (removals.some((r) => r.reason === "manual")) return "queue-removed-manually";
-  if (removals.length >= 2) return "queue-retry-limit";
-  if (removals.length && Date.now() - removals[0]!.at < QUEUE_RETRY_COOLDOWN_MS) return "queue-cooldown";
+export function removalHold(
+  removed: QueueRemoval[],
+  passedAt: number,
+  greenAt = passedAt,
+): "queue-failed-checks" | "queue-removed-manually" | "queue-retry-limit" | "queue-cooldown" | undefined {
+  const parsed = removed
+    .map((r) => ({ at: Date.parse(r.at), reason: (r.reason ?? "").toLowerCase() }))
+    .filter((r) => Number.isFinite(r.at))
+    .sort((a, b) => a.at - b.at);
+  if (parsed.some((r) => r.reason === "manual" && r.at >= passedAt)) return "queue-removed-manually";
+  const effectiveAt = Math.max(passedAt, greenAt);
+  const removals = parsed.filter((r) => r.reason !== "manual" && r.at >= effectiveAt);
+  if (!removals.length) return undefined;
+  if (removals.length >= 2) {
+    return removals.some((r) => r.reason === "failed_checks") ? "queue-failed-checks" : "queue-retry-limit";
+  }
+  const latest = removals[removals.length - 1]!;
+  if (Date.now() - latest.at < QUEUE_RETRY_COOLDOWN_MS) return "queue-cooldown";
   return undefined;
+}
+
+/** Latest completion timestamp among the passing gate and any passing non-gate check on this head SHA. */
+export function latestGreenAt(runs: CheckRun[], sha: string, gate: CheckRun, gateCheckName: string, ignored: string[] = []): number {
+  let latest = Date.parse(gate.completed_at ?? "") || 0;
+  for (const r of otherChecks(runs, sha, gateCheckName, ignored)) {
+    if (r.status === "completed" && r.conclusion === "success") {
+      const at = Date.parse(r.completed_at ?? "") || 0;
+      if (at > latest) latest = at;
+    }
+  }
+  return latest;
+}
+
+function relevantRemovals(removed: QueueRemoval[], passedAt: number, greenAt = passedAt): { at: string; reason: string }[] {
+  const effectiveAt = Math.max(passedAt, greenAt);
+  return removed
+    .map((r) => ({ rawAt: r.at, at: Date.parse(r.at), reason: (r.reason ?? "").toLowerCase() }))
+    .filter((r) => Number.isFinite(r.at) && (r.reason === "manual" ? r.at >= passedAt : r.at >= effectiveAt))
+    .sort((a, b) => a.at - b.at)
+    .map((r) => ({ at: r.rawAt, reason: r.reason || "unknown" }));
 }
 
 export class MergeQueue {
@@ -139,8 +175,18 @@ export class MergeQueue {
       if (!green.length) return !p.gateRuns.length ? "gate-missing" : p.gateRuns.some((r) => r.status !== "completed") ? "gate-pending" : "gate-failed";
       if (p.queued) return "queued";
       // The real gate is one of the passing runs, so it passed no later than the latest of them.
-      const hold = removalHold(p.removed, Math.max(...green.map((r) => Date.parse(r.completed_at ?? "") || 0)));
-      if (hold) return hold;
+      const passedAt = Math.max(...green.map((r) => Date.parse(r.completed_at ?? "") || 0));
+      const hold = removalHold(p.removed, passedAt);
+      // Do not screen out `queue-failed-checks` here: the listing only carries `gateRuns`, so a non-gate check
+      // (like CI) may have turned green after the eviction — let consider() evaluate `latestGreenAt` against all checks.
+      if (hold && hold !== "queue-failed-checks") {
+        const recent = relevantRemovals(p.removed, passedAt);
+        this.d.log("merge-queue.evicted-green", {
+          pr: p.number, head_sha: p.head.sha, action: hold, screened: true,
+          removal_count: recent.length, reasons: recent.map((r) => r.reason), latest_removal_at: recent.at(-1)?.at,
+        });
+        return hold;
+      }
     } else if (p.queued) return "queued";
     if (p.mergeable === false) return "not-mergeable";
     return undefined;
@@ -349,10 +395,19 @@ export class MergeQueue {
     const history = await this.call(() => gh.getQueueHistory(p.node_id));
     if (!history) return skip("closed");
     if (history.queued) return skip("queued");
-    // A stale green gate must not keep re-enqueuing an ejected PR. Allow one delayed retry for transient CI,
-    // none after a removal for failed checks or by a person.
-    const hold = removalHold(history.removed, Date.parse(gate.completed_at ?? "") || 0);
-    if (hold) return skip(hold);
+    // A stale green gate must not keep re-enqueuing an ejected PR forever, nor permanently lock out a PR whose
+    // head checks are green after a transient/predecessor queue eviction.
+    const gateAt = Date.parse(gate.completed_at ?? "") || 0;
+    const greenAt = latestGreenAt(runs, sha, gate, c.gateCheckName, c.ignoredChecks);
+    const recent = relevantRemovals(history.removed, gateAt, greenAt);
+    const hold = removalHold(history.removed, gateAt, greenAt);
+    if (hold) {
+      this.d.log("merge-queue.evicted-green", {
+        pr: p.number, head_sha: sha, action: hold,
+        removal_count: recent.length, reasons: recent.map((r) => r.reason), latest_removal_at: recent.at(-1)?.at,
+      });
+      return skip(hold);
+    }
     const detail = await this.call(() => gh.getPull(p.number));
     if (detail.state !== "open") return skip("closed");
     if (detail.head.sha !== sha) return skip("head-moved");
@@ -363,7 +418,16 @@ export class MergeQueue {
       if (!second) this.unknown.push(p);
       return skip("mergeable-unknown");
     }
-    if (!detail.mergeable || detail.mergeable_state === "dirty") return skip("not-mergeable");
+    if (!detail.mergeable || detail.mergeable_state === "dirty") {
+      if (recent.length) {
+        this.d.log("merge-queue.evicted-green", {
+          pr: p.number, head_sha: sha, action: "not-mergeable",
+          mergeable: detail.mergeable, mergeable_state: detail.mergeable_state,
+          removal_count: recent.length, reasons: recent.map((r) => r.reason), latest_removal_at: recent.at(-1)?.at,
+        });
+      }
+      return skip("not-mergeable");
+    }
     const files = await this.call(() => gh.listPullFiles(p.number));
     // A partial listing (GitHub stops at 3000 files) could hide a platform path: leave the PR to a human.
     if (detail.changed_files === undefined || files.length < detail.changed_files) return skip("files-incomplete");
@@ -374,7 +438,21 @@ export class MergeQueue {
     const outcome = await this.call(() => gh.enqueuePullRequest({ pullRequestId: p.node_id, expectedHeadOid: sha }));
     if (outcome === "unprocessable") {
       this.d.log("merge-queue.enqueue-unprocessable", { pr: p.number, head_sha: sha });
+      if (recent.length) {
+        this.d.log("merge-queue.evicted-green", {
+          pr: p.number, head_sha: sha, action: "enqueue-unprocessable",
+          mergeable_state: detail.mergeable_state,
+          removal_count: recent.length, reasons: recent.map((r) => r.reason), latest_removal_at: recent.at(-1)?.at,
+        });
+      }
       return skip("enqueue-unprocessable");
+    }
+    if (recent.length) {
+      this.d.log("merge-queue.evicted-green", {
+        pr: p.number, head_sha: sha, action: "re-enqueued",
+        mergeable_state: detail.mergeable_state,
+        removal_count: recent.length, reasons: recent.map((r) => r.reason), latest_removal_at: recent.at(-1)?.at,
+      });
     }
     res.enqueued.push(p.number);
   }

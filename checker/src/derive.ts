@@ -35,6 +35,12 @@ export interface DeriveContext {
   /** Finding IDs whose PR is merged. Findings in the repo are merged by definition; intake comes from the API. */
   /** Automatic AI designation for a finding or graph object (ADR 0035). Absent = none. */
   designation?: (subjectId: string) => Designation | undefined;
+  /**
+   * Two-stage cumulative classification (owner direction 2026-12-13): when true and `policy.quorum.auto_review_min_swarm_reviews > 0`,
+   * swarm reviews do not finalize a finding before the cumulative automatic Claude review runs; once Claude's designation
+   * lands it makes the final classification (overturnable only by reviews created strictly after the designation or a DEC-).
+   */
+  requireFinalAutoReview?: boolean;
 }
 
 export interface CountedReview {
@@ -311,14 +317,32 @@ export function deriveFinding(bundle: FindingBundle, ctx: DeriveContext): Findin
     decided = { state: "reopened", explanation: `${dec?.data.id} reopened the finding into round ${round}` };
     decidedBy = dec?.data.id;
   }
-  // ADR 0035: the automatic designation decides when the counted reviews filed within the appeal window after it
-  // have not reached a decision of their own (those overturn it). Decisions below still override both.
+  // ADR 0035 + 2026-12-13 two-stage cumulative review:
+  // When `requireFinalAutoReview` is active (API with auto-review enabled and auto_review_min_swarm_reviews > 0),
+  // swarm peer reviews gather evidence first (at least 2 independent reviews) and do NOT finalize the finding on their
+  // own before Claude adjudicates the cumulative reviews. Once Claude's designation lands, only subsequent reviews
+  // created strictly after `des.at` (within appeal_window_days) can overturn it. Decisions (DEC-) override both.
+  const minSwarm = Number(ctx.policy.quorum.auto_review_min_swarm_reviews ?? 0);
+  const twoStage = ctx.requireFinalAutoReview === true && minSwarm > 0;
   let designationInfo: FindingOutcome["designation"];
   const des = ctx.designation?.(f.id);
+  if (twoStage && !des && TERMINAL_BY_REVIEW.has(decided.state)) {
+    decided = {
+      state: "in-review",
+      escalated: decided.escalated,
+      explanation: `awaiting final cumulative automatic review after ${t.total} counted swarm review(s)`,
+    };
+  }
   if (des) {
     const dstate = designationState(des);
+    const desDay = des.at.slice(0, 10);
     const windowEnd = new Date(Date.parse(des.at) + Number(ctx.policy.quorum.appeal_window_days ?? 14) * DAY_MS).toISOString().slice(0, 10);
-    const inWindow = reviews.filter((r) => String(r.created ?? "").slice(0, 10) <= windowEnd);
+    // In two-stage cumulative mode, reviews filed on or before `des.at` were the input swarm reviews Claude just
+    // adjudicated; only post-designation reviews (strictly after `desDay` and within `appeal_window_days`) overturn it.
+    const inWindow = reviews.filter((r) => {
+      const day = String(r.created ?? "").slice(0, 10);
+      return day <= windowEnd && (!twoStage || day > desDay);
+    });
     const byReviews = evaluateRound(f.id, f.claimed_severity, round, inWindow, ctx);
     const reviewsDecided = TERMINAL_BY_REVIEW.has(byReviews.state);
     let applied = false;
@@ -330,13 +354,13 @@ export function deriveFinding(bundle: FindingBundle, ctx: DeriveContext): Findin
         verified: dstate === "accepted" ? (des.severity ?? f.claimed_severity) : undefined,
         duplicate_of: dstate === "duplicate" ? (des.duplicate_of ?? undefined) : undefined,
         escalated: decided.escalated,
-        explanation: `automatic designation ${des.verdict}${des.severity ? ` (${des.severity})` : ""} on ${des.at.slice(0, 10)}${des.effect === "provisional" ? ", confirmed by a maintainer" : ""}`,
+        explanation: `automatic designation ${des.verdict}${des.severity ? ` (${des.severity})` : ""} on ${desDay}${des.effect === "provisional" ? ", confirmed by a maintainer" : ""}`,
       };
       applied = true;
     } else if (designationAdvisory(des)) {
       decided = { ...decided, explanation: `${decided.explanation}; automatic designation ${des.verdict} is advisory: proof-related findings are decided only after a prover verification is recorded` };
-    } else if (des.effect === "provisional" && !des.confirmed && des.verdict === "valid") {
-      decided = { ...decided, explanation: `${decided.explanation}; automatic designation valid (${des.severity}) is provisional until a maintainer confirms it` };
+    } else if (des.effect === "provisional" && !des.confirmed) {
+      decided = { ...decided, explanation: `${decided.explanation}; automatic designation ${des.verdict}${des.severity ? ` (${des.severity})` : ""} is provisional until a maintainer confirms it` };
     }
     designationInfo = { verdict: des.verdict, severity: des.severity, effect: des.effect, confirmed: des.confirmed, at: des.at, applied, overturned: reviewsDecided && dstate !== null && byReviews.state !== dstate, advisory: designationAdvisory(des), proof_related: des.proof_related === true, prover_verified: des.prover_verified === true };
   }

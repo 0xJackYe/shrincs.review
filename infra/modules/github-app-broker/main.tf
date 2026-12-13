@@ -123,7 +123,7 @@ locals {
     # each one a gate that was never posted. hygiene/queue-attempt.ts holds its reservation longer than this.
     "webhook-ingest" = { memory = 256, timeout = 30, reserved = var.webhook_reserved_concurrency }
     hygiene          = { memory = 2048, timeout = 180, reserved = -1 }
-    "merge-queue"    = { memory = 256, timeout = 120, reserved = 1 }
+    "merge-queue"    = { memory = 256, timeout = 120, reserved = var.merge_queue_reserved_concurrency }
     reconciler       = { memory = 256, timeout = 120, reserved = 1 }
     sweeper          = { memory = 256, timeout = 300, reserved = 1 }
   }

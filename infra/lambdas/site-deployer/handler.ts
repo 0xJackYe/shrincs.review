@@ -18,6 +18,8 @@ export const MAX_POINTER_BYTES = 4096;
 export const MAX_BUNDLE_BYTES = 1024 * 1024;
 /** Preserve the asset cache for small edits. CloudFront's 1,000 free invalidation paths are per month, not per publish. */
 export const MAX_INVALIDATION_PATHS = 10;
+/** Bounded concurrency for parallel S3 PutObject uploads so large static builds stay well within Lambda's 300 s timeout. */
+export const PUT_CONCURRENCY = 24;
 
 export interface ReleaseAsset {
   id: number;
@@ -110,6 +112,7 @@ export class DeployError extends Error {
 
 const TYPES: Record<string, string> = {
   html: "text/html; charset=utf-8",
+  htm: "text/html; charset=utf-8",
   css: "text/css; charset=utf-8",
   js: "text/javascript; charset=utf-8",
   mjs: "text/javascript; charset=utf-8",
@@ -194,6 +197,19 @@ function parseState(bytes: Uint8Array): DeployState {
 }
 
 const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+
+async function runBounded<T>(items: readonly T[], concurrency: number, fn: (item: T) => Promise<void>): Promise<void> {
+  if (items.length === 0) return;
+  let nextIndex = 0;
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    for (;;) {
+      const i = nextIndex++;
+      if (i >= items.length) return;
+      await fn(items[i]!);
+    }
+  });
+  await Promise.all(workers);
+}
 
 // ---------------------------------------------------------------- the deploy
 
@@ -287,11 +303,14 @@ async function run(cfg: DeployConfig, deps: DeployDeps, now: () => Date, log: No
   const before = (p: string) => (state && Object.hasOwn(state.files, p) ? state.files[p] : undefined);
   const changed = files.filter((f) => before(f.path) !== next[f.path]);
 
-  // Assets before HTML so a fresh page never points at an object that isn't there yet.
-  const ordered = [...changed.filter((f) => !isHtml(f.path)), ...changed.filter((f) => isHtml(f.path))];
-  for (const f of ordered) {
-    await deps.store.put({ key: prefix + f.path, body: f.body, contentType: contentType(f.path), cacheControl: cacheControl(f.path), sha256: next[f.path]! });
-  }
+  // Assets before HTML so a fresh page never points at an object that isn't there yet; upload each phase in parallel.
+  const assets = changed.filter((f) => !isHtml(f.path));
+  const htmlFiles = changed.filter((f) => isHtml(f.path));
+  const putFile = (f: (typeof changed)[number]) =>
+    deps.store.put({ key: prefix + f.path, body: f.body, contentType: contentType(f.path), cacheControl: cacheControl(f.path), sha256: next[f.path]! });
+  await runBounded(assets, PUT_CONCURRENCY, putFile);
+  await runBounded(htmlFiles, PUT_CONCURRENCY, putFile);
+  const uploaded = assets.length + htmlFiles.length;
 
   // Stale objects last. Never the deployer's own namespace, never outside the prefix.
   const reserved = `${prefix}${RESERVED_TOP}/`;
@@ -304,10 +323,14 @@ async function run(cfg: DeployConfig, deps: DeployDeps, now: () => Date, log: No
   const htmlTouched = scheduledRefresh ? [] : [...changed.map((f) => f.path), ...stale.map((k) => k.slice(prefix.length))].filter(isHtml);
   let paths = [...new Set(htmlTouched.flatMap(htmlPaths))].sort();
   if (paths.length > MAX_INVALIDATION_PATHS) paths = ["/*"];
-  if (paths.length) await deps.cdn.invalidate(paths, `site-${pointer.sha}-${pointer.run_id}`);
+  if (paths.length) {
+    // Hash invalidated paths into CallerReference so a retry after partial deletion never hits BatchAlreadyExists.
+    const pathsHash = sha256(new TextEncoder().encode(paths.join("\0"))).slice(0, 12);
+    await deps.cdn.invalidate(paths, `site-${pointer.sha}-${pointer.run_id}-${pathsHash}`);
+  }
 
   const newState: DeployState = { sha: pointer.sha, run_id: pointer.run_id, digest, deployed_at: now().toISOString(), signed_at: verified.signedAt.toISOString(), files: next };
   await deps.store.putState(stateKey, `${JSON.stringify(newState, null, 2)}\n`, prev?.etag);
-  log("deployed", { sha: pointer.sha, uploaded: ordered.length, deleted: stale.length, invalidated: paths.length });
-  return { outcome: "deployed", sha: pointer.sha, uploaded: ordered.length, deleted: stale.length, invalidated: paths.length };
+  log("deployed", { sha: pointer.sha, uploaded, deleted: stale.length, invalidated: paths.length });
+  return { outcome: "deployed", sha: pointer.sha, uploaded, deleted: stale.length, invalidated: paths.length };
 }

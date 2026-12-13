@@ -2,8 +2,8 @@
 // designation"). Pure code shared by the API (queue, effect, storage) and the `auto-reviewer` Lambda (prompt, model
 // call, output validation). Nothing here does I/O.
 //
-// Effect rules (designationEffect):
-//   finding, designated severity informational|low|medium -> "decides" (accepted or refuted, reversibly)
+// Effect rules (designationEffect, updated 2026-12-13):
+//   finding, designated severity informational|low|medium -> "decides" (runs after >=2 swarm reviews to make final classification)
 //   finding, designated severity high|critical            -> "provisional" until a maintainer confirms it
 //   graph object                                         -> "decides" (counts as the accepting/rejecting review)
 // Counted reviews filed within the appeal window after the designation overturn it (applied in derive.ts).
@@ -41,6 +41,19 @@ export interface CitationExcerpt extends CitationRef {
   note?: string;
 }
 
+/** One counted swarm peer review passed to Claude for cumulative final classification. */
+export interface AutoReviewSwarmReview {
+  id: string;
+  reviewer: number | null;
+  verdict: string;
+  severity: string | null;
+  confidence: number | null;
+  reproduction: string | null;
+  duplicate_of: string | null;
+  created: string;
+  text: Envelope;
+}
+
 /** The job the API hands to the Lambda. Record text is already enveloped. */
 export interface AutoReviewJob {
   job_id: string;
@@ -51,6 +64,8 @@ export interface AutoReviewJob {
   citations: CitationRef[];
   /** Nearest existing findings for duplicate detection (titles and claims enveloped). */
   neighbours: { id: string; text: Envelope }[];
+  /** Counted cumulative swarm peer reviews for this finding's current round (all untrusted, enveloped). */
+  reviews?: AutoReviewSwarmReview[];
   severity_policy: string;
   /** µUSD this item may still spend (per-item cap minus nothing yet); the Lambda checks it before each call. */
   budget_micros: number;
@@ -159,6 +174,7 @@ Method:
 5. Severity (findings only, when valid): judge it yourself with the severity policy below; do not copy the claimed severity.
 6. Plain writing (findings only): the record must be readable by someone who knows the cited sources and nothing about this project. Check its title, summary, claim and opening sections for terms that appear neither in the provided excerpts nor with a definition in the record (coined names, project identifiers used as if the reader knew them). If such terms keep you from checking the claim, the verdict is "needs-info". In every case where you find any, begin the reasoning with "Unclear terms: " followed by the terms, then continue.
 7. proof_related: true when the record depends on a formal proof (Lean, Rocq or another proof development), or claims that a proof is wrong, incomplete or does not represent the specification or code; otherwise false. Such a record is decided only after a prover checks it; your verdict is advisory.
+8. Cumulative swarm reviews (findings only, when provided): you are adjudicating the cumulative independent swarm reviews alongside the finding itself to make the final classification. Weigh each review's verdict, severity assessment, and technical reasoning directly against the pinned source excerpts. Do NOT blindly follow majority votes if a review is shallow, echoes the claim without verification, or contradicts the excerpts. Note key agreements or disagreements among the swarm reviews in your reasoning.
 
 Output: ONLY one JSON object, no prose, no code fence, exactly these keys:
 {"verdict":"valid|invalid|duplicate|needs-info|out-of-scope","severity":"informational|low|medium|high|critical"|null,"confidence":0..1,"citations":[{"pin":"...","path":"...","lines":"a-b","check":"supports|contradicts|not-found","note":"..."}],"duplicate_of":"FND-nnnnnn"|null,"reasoning":"at most 300 words","proof_related":true|false}
@@ -180,6 +196,20 @@ export function buildAutoReviewPrompt(job: AutoReviewJob, excerpts: CitationExce
   parts.push("\n## Nearest existing findings (for duplicate detection)");
   if (job.neighbours.length === 0) parts.push("(none)");
   for (const n of job.neighbours) parts.push(`### ${n.id}\n${n.text.content}`);
+  if (job.reviews && job.reviews.length > 0) {
+    parts.push(`\n## Cumulative swarm reviews (${job.reviews.length} independent review(s), untrusted)`);
+    for (const r of job.reviews) {
+      const meta = [
+        `verdict=${r.verdict}`,
+        r.severity ? `severity=${r.severity}` : null,
+        r.confidence !== null ? `confidence=${r.confidence}` : null,
+        r.reproduction ? `reproduction=${r.reproduction}` : null,
+        r.duplicate_of ? `duplicate_of=${r.duplicate_of}` : null,
+        `created=${r.created}`,
+      ].filter(Boolean).join(", ");
+      parts.push(`### ${r.id} (${meta})\n${r.text.content}`);
+    }
+  }
   parts.push("\nReturn the JSON object now.");
   return parts.join("\n");
 }

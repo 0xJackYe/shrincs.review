@@ -10,6 +10,8 @@ export interface ObjectStore {
   /** Conditional put with `If-None-Match: *`. Resolves false when the key already exists (412 / 409). */
   putIfAbsent(bucket: string, key: string, body: string | Buffer, opts?: { contentType?: string }): Promise<boolean>;
   delete(bucket: string, key: string): Promise<void>;
+  /** Batch delete (up to 1,000 keys per S3 DeleteObjects request). Optional additive method. */
+  deleteBatch?(bucket: string, keys: string[]): Promise<void>;
   /** All keys under a prefix (follows continuation tokens up to `limit`, default 10 000). */
   list(bucket: string, prefix: string, limit?: number): Promise<{ key: string; size: number; lastModified?: Date }[]>;
 }
@@ -23,6 +25,8 @@ export interface VersionedObjectStore extends ObjectStore {
   getVersioned(bucket: string, key: string): Promise<{ body: Buffer; etag: string } | undefined>;
   /** Conditional put with `If-Match: <etag>`. Resolves false when the object changed or is gone (412 / 409 / 404). */
   putIfMatch(bucket: string, key: string, body: string | Buffer, etag: string, opts?: { contentType?: string; cacheControl?: string }): Promise<boolean>;
+  /** Conditional delete with `If-Match: <etag>`. Resolves false when the object changed or is gone (412 / 409 / 404). */
+  deleteIfMatch?(bucket: string, key: string, etag: string): Promise<boolean>;
 }
 
 export interface QueueMessage {

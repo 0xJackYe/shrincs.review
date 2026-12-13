@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BudgetExhaustedError } from "../lib/github.ts";
 import { isPlatformPath } from "../../../checker/src/pr.ts";
 import { loadPolicy } from "../../../checker/src/policy.ts";
-import { CALLS_TO_ENQUEUE, CALLS_TO_UNKNOWN, GATE_BACKSTOP_ENTRIES, GATE_BACKSTOP_GRACE_MS, MERGEABLE_WAIT_MS, MergeQueue, QUEUE_RETRY_COOLDOWN_MS, SCAN_INTERVAL_MS, failedChecks, makeHandler, pendingChecks, removalHold, touchesPlatform } from "../merge-queue/handler.ts";
+import { CALLS_TO_ENQUEUE, CALLS_TO_UNKNOWN, GATE_BACKSTOP_ENTRIES, GATE_BACKSTOP_GRACE_MS, MERGEABLE_WAIT_MS, MergeQueue, QUEUE_RETRY_COOLDOWN_MS, SCAN_INTERVAL_MS, failedChecks, latestGreenAt, makeHandler, pendingChecks, removalHold, touchesPlatform } from "../merge-queue/handler.ts";
 import { REQUIRED_ENV, configFromEnv, groupGateEvent } from "../merge-queue/main.ts";
 import type { CheckRun, MergeQueueDeps, PullDetail, QueueGroup } from "../merge-queue/ports.ts";
 
@@ -585,23 +585,18 @@ describe("merge-queue", () => {
     expect(configFromEnv(Object.fromEntries(REQUIRED_ENV.map((k) => [k, "x"]))).ignoredChecks).toEqual([]);
   });
 
-  it.each([
-    { reason: "failed_checks", hold: "queue-failed-checks" },
-    { reason: "FAILED_CHECKS", hold: "queue-failed-checks" },
-    { reason: "manual", hold: "queue-removed-manually" },
-  ])("does not retry after a removal for $reason, until a fresh gate result", async ({ reason, hold }) => {
-    const p = pr(1, { removed: ["2026-12-12T12:01:00Z"], removedFor: [reason] });
+  it("does not retry after a manual removal until a fresh gate result, even if another CI check finishes green", async () => {
+    const p = pr(1, { removed: ["2026-12-12T12:01:00Z"], removedFor: ["manual"] });
     p.checks[0]!.completed_at = "2026-12-12T12:00:00Z";
+    p.checks.push(ciRun(1, { id: 501, conclusion: "success", completed_at: "2026-12-12T12:05:00Z" }));
     const { mq, listing } = setup([p]);
     const clock = vi.spyOn(Date, "now");
     try {
-      // Long past the cooldown that a transient removal would wait out.
       clock.mockReturnValue(Date.parse("2026-12-12T18:00:00Z"));
-      expect((await mq.run()).skipped).toEqual({ 1: hold });
-      expect((await mq.run({ kind: "pull_request.labeled", pr: { number: 1 } })).skipped).toEqual({ 1: hold });
-      // The listing may be unable to read checks; consider() still holds the PR.
+      expect((await mq.run()).skipped).toEqual({ 1: "queue-removed-manually" });
+      expect((await mq.run({ kind: "pull_request.labeled", pr: { number: 1 } })).skipped).toEqual({ 1: "queue-removed-manually" });
       listing.gate = false;
-      expect((await mq.run()).skipped).toEqual({ 1: hold });
+      expect((await mq.run()).skipped).toEqual({ 1: "queue-removed-manually" });
       listing.gate = true;
       p.checks.push({ ...p.checks[0]!, id: 99, completed_at: "2026-12-12T17:59:00Z" });
       expect((await mq.run()).enqueued).toEqual([1]);
@@ -610,7 +605,63 @@ describe("merge-queue", () => {
     }
   });
 
-  it("removalHold: a failed-checks or manual removal outranks the retry count; other reasons keep the old rule", () => {
+  it.each(["failed_checks", "FAILED_CHECKS", null])("retries once with diagnostic logging after a green eviction (%j), stops after two, and unlocks when head checks turn green", async (reason) => {
+    const p = pr(1, { removed: ["2026-12-12T12:19:00Z"], removedFor: [reason] });
+    p.checks[0]!.completed_at = "2026-12-12T12:00:00Z";
+    p.checks.push(
+      ciRun(1, { id: 501, name: "check", conclusion: "success", completed_at: "2026-12-12T12:01:00Z" }),
+      ciRun(1, { id: 502, name: "record-pr", conclusion: "success", completed_at: "2026-12-12T12:01:30Z" }),
+      ciRun(1, { id: 503, name: "infra", conclusion: "success", completed_at: "2026-12-12T12:02:00Z" }),
+    );
+    const { mq, deps } = setup([p]);
+    const log = vi.spyOn(deps, "log");
+    const clock = vi.spyOn(Date, "now");
+    try {
+      // Immediately after eviction: cooldown hold + structured diagnostic.
+      clock.mockReturnValue(Date.parse("2026-12-12T12:25:00Z"));
+      expect((await mq.run({ pr: { number: 1 } })).skipped).toEqual({ 1: "queue-cooldown" });
+      expect(log).toHaveBeenCalledWith("merge-queue.evicted-green", expect.objectContaining({ pr: 1, head_sha: sha(1), action: "queue-cooldown", removal_count: 1 }));
+
+      // After 15m cooldown: cleanly re-enrolls once and logs re-enqueued diagnostic.
+      clock.mockReturnValue(Date.parse("2026-12-12T12:35:00Z"));
+      expect((await mq.run()).enqueued).toEqual([1]);
+      expect(log).toHaveBeenCalledWith("merge-queue.evicted-green", expect.objectContaining({ pr: 1, head_sha: sha(1), action: "re-enqueued", removal_count: 1 }));
+
+      // Evicted a second time with no newer green check: bounded retry stops thrashing.
+      p.queued = false;
+      p.removed!.push("2026-12-12T12:54:00Z");
+      p.removedFor!.push(reason);
+      clock.mockReturnValue(Date.parse("2026-12-12T18:00:00Z"));
+      const expectedHold = reason ? "queue-failed-checks" : "queue-retry-limit";
+      expect((await mq.run({ pr: { number: 1 } })).skipped).toEqual({ 1: expectedHold });
+      expect(log).toHaveBeenCalledWith("merge-queue.evicted-green", expect.objectContaining({ pr: 1, action: expectedHold, removal_count: 2 }));
+
+      // Once a check on the current head SHA turns green after the removals, lockout clears immediately (no fresh gate needed).
+      p.checks.push(ciRun(1, { id: 900, name: "check", conclusion: "success", completed_at: "2026-12-12T13:00:00Z" }));
+      const suite = { kind: "check_suite.completed", check: { head_sha: sha(1), pull_requests: [1], conclusion: "success", app_slug: "github-actions" } };
+      expect((await mq.run(suite)).enqueued).toEqual([1]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("surfaces exact mergeability state in merge-queue.evicted-green when an evicted green PR is dirty on retry", async () => {
+    const p = pr(1, { removed: ["2026-12-12T12:19:00Z"], removedFor: ["FAILED_CHECKS"], mergeable: false, mergeable_state: "dirty" });
+    p.checks[0]!.completed_at = "2026-12-12T12:00:00Z";
+    const { mq, deps } = setup([p]);
+    const log = vi.spyOn(deps, "log");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-12T12:40:00Z"));
+    try {
+      expect((await mq.run({ pr: { number: 1 } })).skipped).toEqual({ 1: "not-mergeable" });
+      expect(log).toHaveBeenCalledWith("merge-queue.evicted-green", expect.objectContaining({
+        pr: 1, head_sha: sha(1), action: "not-mergeable", mergeable: false, mergeable_state: "dirty", reasons: ["failed_checks"],
+      }));
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("removalHold: manual blocks immediately; failed_checks allows one cooldown retry and unlocks when head checks turn green", () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-12T13:00:00Z"));
     try {
       const at = (hhmm: string, reason?: string | null) => ({ at: `2026-12-12T${hhmm}:00Z`, reason });
@@ -618,10 +669,17 @@ describe("merge-queue", () => {
       expect(removalHold([at("11:00", "failed_checks")], passed)).toBeUndefined();
       expect(removalHold([at("12:01", "merge_conflict")], passed)).toBeUndefined();
       expect(removalHold([at("12:50", "merge_conflict")], passed)).toBe("queue-cooldown");
+      expect(removalHold([at("12:50", "failed_checks")], passed)).toBe("queue-cooldown");
+      expect(removalHold([at("12:01", "failed_checks")], passed)).toBeUndefined(); // 1st failed_checks past cooldown retries once
       expect(removalHold([at("12:01", null), at("12:20")], passed)).toBe("queue-retry-limit");
       expect(removalHold([at("12:01", "merge_conflict"), at("12:20", "failed_checks")], passed)).toBe("queue-failed-checks");
-      expect(removalHold([at("12:01", "manual"), at("12:20", "failed_checks")], passed)).toBe("queue-failed-checks");
+      expect(removalHold([at("12:01", "manual"), at("12:20", "failed_checks")], passed)).toBe("queue-removed-manually");
       expect(removalHold([at("11:00", "failed_checks"), at("12:20", "manual")], passed)).toBe("queue-removed-manually");
+      // Newer green check on the same head clears failed_checks removals, but not manual removals.
+      const green = Date.parse("2026-12-12T12:30:00Z");
+      expect(removalHold([at("12:01", "failed_checks"), at("12:20", "failed_checks")], passed, green)).toBeUndefined();
+      expect(removalHold([at("12:20", "manual")], passed, green)).toBe("queue-removed-manually");
+      expect(latestGreenAt([pr(1).checks[0]!, ciRun(1, { conclusion: "success", completed_at: "2026-12-12T12:30:00Z" })], sha(1), { ...pr(1).checks[0]!, completed_at: "2026-12-12T12:00:00Z" }, "shrincs-gate")).toBe(green);
     } finally {
       clock.mockRestore();
     }

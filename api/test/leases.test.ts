@@ -39,12 +39,13 @@ function rawUserStrings(v: unknown, path = ""): string[] {
 describe("leasing", () => {
   it("imports tasks and synthesizes review slots after jitter (REQ-301, REQ-591)", async () => {
     const env = makeEnv({ policy: LEGACY_POLICY });
-    const tasks = (await (await env.req("GET", "/api/v1/tasks")).json()) as { tasks: { id: string; kind: string; slots: number; subject: string | null; available_at: string }[] };
+    const tasks = (await (await env.req("GET", "/api/v1/tasks")).json()) as { tasks: { id: string; kind: string; slots: number; priority: number; subject: string | null; available_at: string }[] };
     const ids = tasks.tasks.map((t) => t.id);
     expect(ids).toEqual(expect.arrayContaining(["TASK-000001", "TASK-000002", "TASK-000003", "unsolicited-finding"]));
     const fr = tasks.tasks.find((t) => t.kind === "finding-review");
     expect(fr?.subject).toBe("FND-000001");
-    expect(fr?.slots).toBe(4); // Q(medium)=3 + 1 spare
+    expect(fr?.slots).toBe(3); // Q(medium)=2 + 1 spare
+    expect(fr?.priority).toBe(60);
     const delay = new Date(fr?.available_at ?? 0).getTime() - env.clock.now().getTime();
     expect(delay).toBeGreaterThanOrEqual(2 * MIN);
     expect(delay).toBeLessThanOrEqual(15 * MIN);

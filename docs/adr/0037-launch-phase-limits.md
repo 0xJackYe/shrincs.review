@@ -246,3 +246,48 @@ code ignores.
 Owner decision (Rob1Ham, 2026-12-12, issue 1146): a matched review of a null result or failed refutation (`GRV-`)
 earns `review_matched_object` and counts for T3, like a matched review of a node. No point amount or key changes
 (`points-4`). Rule, backfill and code: the amendment of the same date in ADR 0032.
+
+## Amendment 2026-12-13: no duplicate work, one answer and one holder per question (`dispatch-5`)
+
+Owner direction (2026-12-13): "i want to make sure the api when it grants out work is very strict to not do reused
+work or have any issues, we should only be issueing work which is new and not duplicative".
+
+Measured on the live database at 04:48Z: of 1,279 open lead-research tasks, 874 had an answer waiting in an open pull
+request and 448 had an answer already merged. 549 of 1,401 leases issued in two hours were released as
+`already-reported`. `dispatch-4` (some hours earlier) retires a question when its answer merges and ranks a question
+with an answer in an open pull request below the unanswered ones. It still issued that question when nothing ranked
+higher, and a question had two, three or six slots, so several people held the same question at once and wrote the
+same answer. On the public snapshot of 05:19Z, all 442 lead-research tasks in state open or full had an answer in an
+open pull request or an active holder, and 670 free slots on them were still on offer.
+
+Decision:
+
+- **One answer settles a question.** `dispatch.single_answer_kinds` lists the kinds this holds for: `lead-research`
+  (questions in `tasks/`, follow-ups, implementer focus, questions from `POST /api/v1/questions`). This supersedes
+  "a second answer is still welcome" in the `dispatch-3` amendment and the parallel slots of `rates-7`.
+- **The strict issue rule.** A task of such a kind is issued to nobody while
+  (a) an answer has merged: a record on `main` cites it or a lease of it has a merged closing pull request;
+  (b) an answer waits in an open pull request: one linked to a lease of the task as its closing or finding
+  submission, or one the gate recorded under a lease of the task that is not linked yet. A linked pull request the
+  API has no record of counts as open;
+  (c) someone holds an active lease on it. A question has one holder at a time, whatever its `slots` says.
+- **Both doors.** The rule is checked where the lease is inserted, so `POST /leases/next` and `POST /leases/claim`
+  obey it. Next-task does not rank a withheld task (the exclusions `answered`, `answer-in-review` and `in-progress`
+  show in a `no-work` reply). A claim is refused with `task-not-open` and the reason `answered: …` or
+  `answer-in-review: …`, or with `slot-taken` and the reason `in-progress: …`.
+- **It releases itself.** Nothing is stored. Each condition is read when a lease is about to be issued, so the task
+  is offered again when the lease expires or is released without a submission, or when the pull request closes
+  unmerged.
+- **Not covered, on purpose.** Review kinds (`finding-review`, `object-review`, `statement-check`) need several
+  independent people (quorum, `policy/quorum.yaml`). `area-review`, `reproduce` and `crosstest-vectors` ask for
+  independent coverage, reproduction and vectors. Their slots, the independence rules, points, tiers and quorum
+  sizes are unchanged. `unsolicited-finding` stays unbounded.
+- **Leases already active are not touched.** A question that has two holders when the rule turns on keeps both. They
+  heartbeat, submit and are credited as before. Nobody joins them.
+- **Slots stay in the data.** `slots` of a question is no longer the number of people who work on it at once. It is
+  how many leases can be fulfilled on it over time (a slot whose pull request closed unmerged stays used, as before).
+
+Code: `api/src/tasks.ts` (`withheld`), `api/src/leases.ts` (`issueLease`, `rankCandidates`, `claimTask`),
+`api/src/db.ts` (index `prs_lease`, migration v13). Tests: `api/test/no-duplicate-work.test.ts`. Takes effect with
+the next API release. Without the key the rule is off. Protocol 5.3 does not describe it. Until a later protocol
+version does, the API is authoritative.

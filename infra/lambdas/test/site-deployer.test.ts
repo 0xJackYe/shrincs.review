@@ -5,10 +5,10 @@ import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import * as d from "../site-deployer/der.ts";
-import { FULCIO, GITHUB_ACTIONS_ISSUER, IN_TOTO_PAYLOAD_TYPE, IN_TOTO_STATEMENT_V1, SLSA_PROVENANCE_V1, certExtensions, loadTrustedRoots, pae, verifyAttestation, type TrustedRoot } from "../site-deployer/attestation.ts";
-import { BUNDLE_ASSET, POINTER_ASSET, SITE_ASSET, cacheControl, contentType, deploy, htmlPaths, parsePointer, validatePrefix, type DeployConfig, type GithubPort, type ReleaseAsset, type StorePort } from "../site-deployer/handler.ts";
+import { FULCIO, GITHUB_ACTIONS_ISSUER, IN_TOTO_PAYLOAD_TYPE, IN_TOTO_STATEMENT_V1, SLSA_PROVENANCE_V1, certExtensions, loadTrustedRoots, pae, verifyAttestation, verifyInclusionProof, type InclusionProof, type TrustedRoot } from "../site-deployer/attestation.ts";
+import { BUNDLE_ASSET, POINTER_ASSET, PUT_CONCURRENCY, SITE_ASSET, cacheControl, contentType, deploy, htmlPaths, parsePointer, validatePrefix, type DeployConfig, type GithubPort, type ReleaseAsset, type StorePort } from "../site-deployer/handler.ts";
 import { DEFAULT_LIMITS, makeTar, safePath, untarGz } from "../site-deployer/untar.ts";
-import { DEFAULTS, OPTIONAL_ENV, REQUIRED_ENV, handler, loadBundledRoots, loadConfig, makeSiteDeployer, readCapped } from "../site-deployer/main.ts";
+import { DEFAULTS, OPTIONAL_ENV, REQUIRED_ENV, handler, loadBundledRoots, loadConfig, makeSiteDeployer, readCapped, storePort } from "../site-deployer/main.ts";
 import { makeLogger } from "../lib/env.ts";
 import { FakeCdn, FakeInvoker, MemoryObjectStore, fakeFetch, jsonResponse } from "../lib/fakes.ts";
 
@@ -217,6 +217,104 @@ describe("attestation verification", () => {
     expect(() => verifyAttestation("{", expected(DIGEST), ROOTS)).toThrow(/^bundle/);
     expect(() => verifyAttestation("{}", expected(DIGEST), ROOTS)).toThrow(/^bundle/);
   });
+
+  describe("Rekor v2 Ed25519 Merkle inclusion proof and signed checkpoint", () => {
+    const hashLeaf = (b: Uint8Array) => createHash("sha256").update(Buffer.concat([Buffer.of(0x00), b])).digest();
+    const hashNode = (l: Uint8Array, r: Uint8Array) => createHash("sha256").update(Buffer.concat([Buffer.of(0x01), l, r])).digest();
+
+    function makeCheckpoint(origin: string, treeSize: number, rootHash: Buffer, logKey: KeyObject, logKeyId: Buffer, isEd25519: boolean): string {
+      const note = `${origin}\n${treeSize}\n${rootHash.toString("base64")}\n`;
+      const rawSig = sign(isEd25519 ? null : "sha256", Buffer.from(note, "utf8"), logKey);
+      const sigBlob = Buffer.concat([logKeyId.subarray(0, 4), rawSig]).toString("base64");
+      return `${note}\n\u2014 ${origin} ${sigBlob}\n`;
+    }
+
+    const ED_TLOG = generateKeyPairSync("ed25519");
+    const ED_SPKI = new Uint8Array(ED_TLOG.publicKey.export({ type: "spki", format: "der" }));
+    const ED_ID = createHash("sha256").update(ED_SPKI).digest();
+    const ED_ROOTS = loadTrustedRoots([{
+      ...TRUSTED,
+      tlogs: [
+        ...TRUSTED.tlogs!,
+        { baseUrl: "https://log2025-1.rekor.sigstore.dev", hashAlgorithm: "SHA2_256", publicKey: { rawBytes: b64(ED_SPKI), keyDetails: "PKIX_ED25519", validFor: { start: "2025-01-01T00:00:00Z" } }, logId: { keyId: b64(ED_ID) } },
+      ],
+    }]);
+
+    function makeRekorV2Bundle(treeIndex: 2 | 4): { bundle: string; proof: InclusionProof } {
+      const base = JSON.parse(makeBundle({ digest: DIGEST, timestamp: "rfc3161" }));
+      const leafDer = Buffer.from(base.verificationMaterial.certificate.rawBytes, "base64");
+      const payload = Buffer.from(base.dsseEnvelope.payload, "base64");
+      const sig = base.dsseEnvelope.signatures[0].sig as string;
+      const bodyObj = {
+        apiVersion: "0.0.2",
+        kind: "dsse",
+        spec: {
+          dsseV002: {
+            payloadHash: { algorithm: "SHA2_256", digest: createHash("sha256").update(payload).digest("base64") },
+            signatures: [{ content: sig, verifier: { x509Certificate: { rawBytes: b64(leafDer) } } }],
+          },
+        },
+      };
+      const bodyBytes = Buffer.from(JSON.stringify(bodyObj), "utf8");
+      // Build a 5-leaf RFC 6962 tree: root = N(N(N(L0, L1), N(L2, L3)), L4)
+      const leaves = [0, 1, 2, 3, 4].map((i) => (i === treeIndex ? hashLeaf(bodyBytes) : hashLeaf(Buffer.from(`leaf-${i}`))));
+      const n01 = hashNode(leaves[0]!, leaves[1]!);
+      const n23 = hashNode(leaves[2]!, leaves[3]!);
+      const n0123 = hashNode(n01, n23);
+      const root = hashNode(n0123, leaves[4]!);
+      const siblingHashes = treeIndex === 2 ? [leaves[3]!, n01, leaves[4]!] : [n0123];
+      const proof: InclusionProof = {
+        logIndex: String(treeIndex),
+        treeSize: "5",
+        rootHash: root.toString("base64"),
+        hashes: siblingHashes.map((h) => h.toString("base64")),
+        checkpoint: { envelope: makeCheckpoint("log2025-1.rekor.sigstore.dev", 5, root, ED_TLOG.privateKey, ED_ID, true) },
+      };
+      base.verificationMaterial.tlogEntries = [{
+        logIndex: String(treeIndex),
+        logId: { keyId: b64(ED_ID) },
+        kindVersion: { kind: "dsse", version: "0.0.2" },
+        inclusionProof: proof,
+        canonicalizedBody: bodyBytes.toString("base64"),
+      }];
+      return { bundle: JSON.stringify(base), proof };
+    }
+
+    it.each([2, 4] as const)("verifies a Rekor v2 Ed25519 bundle with RFC 6962 inclusion proof (leaf %i of 5) and no SET", (idx) => {
+      const { bundle } = makeRekorV2Bundle(idx);
+      const v = verifyAttestation(bundle, expected(DIGEST), ED_ROOTS);
+      expect(v.sha).toBe(SHA1);
+      expect(v.timestamps).toEqual(["rfc3161"]);
+    });
+
+    it("rejects tampered Merkle sibling hashes, bad checkpoints, or wrong keys even when RFC 3161 is valid", () => {
+      const { bundle } = makeRekorV2Bundle(2);
+
+      // Tamper with a Merkle sibling hash.
+      const badSibling = JSON.parse(bundle);
+      const h0 = Buffer.from(badSibling.verificationMaterial.tlogEntries[0].inclusionProof.hashes[0], "base64");
+      h0[0]! ^= 0xff;
+      badSibling.verificationMaterial.tlogEntries[0].inclusionProof.hashes[0] = h0.toString("base64");
+      expect(() => verifyAttestation(JSON.stringify(badSibling), expected(DIGEST), ED_ROOTS)).toThrow(/root hash mismatch/);
+
+      // Tamper with the checkpoint signature.
+      const badSig = JSON.parse(bundle);
+      const envStr = badSig.verificationMaterial.tlogEntries[0].inclusionProof.checkpoint.envelope as string;
+      badSig.verificationMaterial.tlogEntries[0].inclusionProof.checkpoint.envelope = envStr.replace("log2025-1.rekor.sigstore.dev\n", "evil.example\n");
+      expect(() => verifyAttestation(JSON.stringify(badSig), expected(DIGEST), ED_ROOTS)).toThrow(/checkpoint signature/);
+
+      // Missing checkpoint fails closed.
+      const noCp = JSON.parse(bundle);
+      delete noCp.verificationMaterial.tlogEntries[0].inclusionProof.checkpoint;
+      expect(() => verifyAttestation(JSON.stringify(noCp), expected(DIGEST), ED_ROOTS)).toThrow(/missing checkpoint/);
+
+      // Single-leaf tree direct check.
+      const leaf = Buffer.from("only-leaf");
+      const r0 = hashLeaf(leaf);
+      const cp = makeCheckpoint("log2025-1.rekor.sigstore.dev", 1, r0, ED_TLOG.privateKey, ED_ID, true);
+      expect(() => verifyInclusionProof({ logIndex: 0, treeSize: 1, rootHash: r0.toString("base64"), hashes: [], checkpoint: { envelope: cp } }, leaf, ED_TLOG.publicKey, ED_ID)).not.toThrow();
+    });
+  });
 });
 
 // ---------------------------------------------------------------- unpacking
@@ -260,6 +358,23 @@ describe("safe unpacking", () => {
     t[0] = "b".charCodeAt(0);
     expect(() => untarGz(gzipSync(t))).toThrow(/checksum/);
     expect(() => untarGz(Buffer.from("not gzip"))).toThrow(/gunzip/);
+  });
+
+  it("parses PAX headers with multi-byte UTF-8 paths using byte lengths and rejects malformed PAX lengths", () => {
+    const paxRec = (kv: string) => {
+      const payload = `${kv}\n`;
+      let len = Buffer.byteLength(payload, "utf8") + 2;
+      while (Buffer.byteLength(`${len} ${payload}`, "utf8") !== len) len = Buffer.byteLength(`${len} ${payload}`, "utf8");
+      return `${len} ${payload}`;
+    };
+    const multiBytePath = "café/日本語/index.html";
+    const paxBody = `${paxRec(`path=${multiBytePath}`)}${paxRec("mtime=1700000000.123")}`;
+    const files = untarGz(tgz([{ name: "PaxHeader", type: "x", body: paxBody }, { name: "fallback.html", body: "<h1>ok</h1>" }]));
+    expect(files.map((f) => f.path)).toEqual([multiBytePath]);
+    expect(Buffer.from(files[0]!.body).toString("utf8")).toBe("<h1>ok</h1>");
+    // Using UTF-16 character length instead of UTF-8 byte length must be rejected.
+    const badRec = `${`path=${multiBytePath}\n`.length + 3} path=${multiBytePath}\n`;
+    expect(() => untarGz(tgz([{ name: "PaxHeader", type: "x", body: badRec }, { name: "fallback.html", body: "x" }]))).toThrow(/bad pax length/);
   });
 
   it("normalises safe paths", () => {
@@ -551,6 +666,76 @@ describe("deploy", () => {
       await expect(deploy({ ...CFG, sitePrefix }, s.deps, now)).resolves.toMatchObject({ outcome: "rejected", code: "config" });
     }
     expect(validatePrefix("site/")).toBe("site/");
+  });
+
+  it("uploads assets and HTML in parallel bounded by PUT_CONCURRENCY while keeping all assets before HTML", async () => {
+    const s = setup();
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 40; i++) {
+      files[`_astro/chunk-${i}.js`] = `console.log(${i});`;
+      files[`pages/p-${i}.html`] = `<p>${i}</p>`;
+    }
+    s.github.publish({ sha: SHA1, runId: 4242, files });
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let assetsPending = 40;
+    let htmlStartedWhileAssetsPending = false;
+    const origPut = s.store.put.bind(s.store);
+    s.store.put = async (o) => {
+      if (o.key.endsWith(".html") && assetsPending > 0) htmlStartedWhileAssetsPending = true;
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 2));
+      await origPut(o);
+      inFlight--;
+      if (!o.key.endsWith(".html")) assetsPending--;
+    };
+    const r = await deploy(CFG, s.deps, now);
+    expect(r).toMatchObject({ outcome: "deployed", uploaded: 80 });
+    expect(htmlStartedWhileAssetsPending).toBe(false);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(PUT_CONCURRENCY);
+    expect(PUT_CONCURRENCY).toBe(24);
+  });
+
+  it("hashes invalidated paths into CloudFront CallerReference so a retry after partial delete never collides", async () => {
+    const s = setup();
+    s.store.objects.set("site/stale.html", { body: Buffer.from("old"), etag: "old1" });
+    s.github.publish({ sha: SHA1, runId: 4242, files: { "index.html": "<h1>v1</h1>" } });
+    // First attempt fails when persisting state.json, AFTER deleting stale.html and invalidating.
+    const origPutState = s.store.putState.bind(s.store);
+    let failOnce = true;
+    s.store.putState = async (k, b, m) => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error("transient S3 503");
+      }
+      return origPutState(k, b, m);
+    };
+    await expect(deploy(CFG, s.deps, now)).rejects.toThrow(/transient S3 503/);
+    // Retry with the same sha + runId: stale.html is already gone, so the invalidated paths differ.
+    expect(await deploy(CFG, s.deps, now)).toMatchObject({ outcome: "deployed", sha: SHA1 });
+    expect(s.invalidations).toHaveLength(2);
+    expect(s.invalidations[0]!.paths).not.toEqual(s.invalidations[1]!.paths);
+    expect(s.invalidations[0]!.ref).not.toBe(s.invalidations[1]!.ref);
+    expect(s.invalidations[0]!.ref).toMatch(new RegExp(`^site-${SHA1}-4242-[0-9a-f]{12}$`));
+    expect(s.invalidations[1]!.ref).toMatch(new RegExp(`^site-${SHA1}-4242-[0-9a-f]{12}$`));
+  });
+
+  it("storePort uses deleteBatch when available on the underlying store", async () => {
+    const mem = new MemoryObjectStore();
+    await mem.put("b", "site/a.html", "a");
+    await mem.put("b", "site/b.html", "b");
+    const batches: string[][] = [];
+    const origBatch = mem.deleteBatch.bind(mem);
+    mem.deleteBatch = async (bucket, keys) => {
+      batches.push([...keys]);
+      return origBatch(bucket, keys);
+    };
+    const sp = storePort(mem, "b");
+    await sp.delete(["site/a.html", "site/b.html"]);
+    expect(batches).toEqual([["site/a.html", "site/b.html"]]);
+    expect(mem.objects.size).toBe(0);
   });
 });
 

@@ -70,7 +70,8 @@ export function makeWebhookHandler(cfg: WebhookConfig, ports: WebhookPorts) {
   const api = new TaskApiClient({ base: cfg.TASK_API_BASE, secret: () => ports.secrets.getString(cfg.INTERNAL_HMAC_SECRET_ARN), fetch: ports.fetch, sleep: ports.sleep, now: ports.now });
   const repos = new Set([cfg.CONTENT_REPO, cfg.PLATFORM_REPO]);
   const botSenderIds = parseBotSenderIds(cfg.BOT_SENDER_IDS);
-  const dedup = new S3Dedup(ports.store, cfg.AUDIT_BUCKET, intEnv(cfg.DEDUP_LOCK_TTL_SECONDS, 120, 31, 3600) * 1000, () => (ports.now ? ports.now().getTime() : Date.now()));
+  const lockTtlMs = intEnv(cfg.DEDUP_LOCK_TTL_SECONDS, 120, 31, 3600) * 1000;
+  const nowMs = () => (ports.now ? ports.now().getTime() : Date.now());
 
   async function send(route: Route, ev: NormalizedEvent): Promise<void> {
     const msg = JSON.stringify(ev);
@@ -91,6 +92,9 @@ export function makeWebhookHandler(cfg: WebhookConfig, ports: WebhookPorts) {
         return;
       }
       case "hygiene":
+        // Hygiene only processes pull_request, pull_request_review, merge_group, and workflow_run; avoid invoking it
+        // on noisy check_run/check_suite/comment/discussion events (which it drops immediately on entry).
+        if (!/^(pull_request|pull_request_review|merge_group|workflow_run)\./.test(ev.kind)) return;
         await ports.invoker.invokeAsync(cfg.HYGIENE_FUNCTION_NAME, ev);
         return;
       case "merge-queue":
@@ -111,6 +115,7 @@ export function makeWebhookHandler(cfg: WebhookConfig, ports: WebhookPorts) {
     for (const [k, v] of Object.entries(event.headers ?? {})) headers[k.toLowerCase()] = v;
 
     const webhookSecret = await ports.secrets.getString(cfg.WEBHOOK_SECRET_ARN);
+    const dedup = new S3Dedup(ports.store, cfg.AUDIT_BUCKET, lockTtlMs, nowMs);
     try {
       const r = await ingest({ headers, body }, {
         webhookSecret,

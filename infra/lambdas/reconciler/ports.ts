@@ -16,7 +16,7 @@ export interface HookDelivery {
 
 export interface ReconcilerBrokerPort {
   /** GET /app/hook/deliveries?per_page=&cursor= (newest first). */
-  listHookDeliveries(q: { per_page: number; cursor?: string }): Promise<{ deliveries: HookDelivery[]; next_cursor?: string }>;
+  listHookDeliveries(q: { per_page: number; cursor?: string }): Promise<{ deliveries: HookDelivery[]; next_cursor?: string; truncated?: boolean }>;
   /**
    * POST /app/hook/deliveries/{delivery_id}/attempts. Throws RedeliveryRefusedError when GitHub answered with an
    * error status; any other error means the broker itself could not be used.
@@ -41,15 +41,27 @@ export interface ReconcilerCheckpoint {
   version: 1;
   /** guid → ISO time we asked GitHub to redeliver it. */
   redelivered: Record<string, string>;
+  /** PR number → ISO time we last triggered a hygiene resync (prevents starving later PRs). */
+  resynced?: Record<string, string>;
   last_run?: string;
 }
 
 export interface ReconcilerDeps {
-  config: { lookbackHours: number; maxRedeliveriesPerRun: number; maxPages: number; maxResyncPerRun: number; pageSize: number };
+  config: {
+    lookbackHours: number;
+    maxRedeliveriesPerRun: number;
+    maxPages: number;
+    maxResyncPerRun: number;
+    pageSize: number;
+    /** Hard ceiling on issue-listing pages (matches broker clamp of 10). */
+    maxIssuePages?: number;
+    /** Minimum wait before resyncing the same lease-unverified PR again (default 30m). */
+    resyncCooldownMs?: number;
+  };
   broker: ReconcilerBrokerPort;
   /** S3 GetObject/PutObject of one JSON checkpoint (undefined when absent). */
   checkpoint: { getObject(): Promise<string | undefined>; putObject(body: string): Promise<void> };
-  /** True when the Task API answers a signed `/internal/leases/verify` probe (any JSON reply counts). */
+  /** True when the Task API `/healthz` reports `{ ok: true }`. */
   taskApiReachable(): Promise<boolean>;
   /** Invoke `hygiene` asynchronously with a synthetic event so it re-verifies the lease and re-posts intake. */
   invokeHygiene(ev: NormalizedEvent): Promise<void>;

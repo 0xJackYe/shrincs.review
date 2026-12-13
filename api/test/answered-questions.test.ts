@@ -90,10 +90,16 @@ const policyWith = (dispatch: Record<string, unknown>): Policy => {
   Object.assign(p.dispatch, dispatch);
   return p;
 };
+/**
+ * The strict issue rule off (dispatch-5 `single_answer_kinds`, api/test/no-duplicate-work.test.ts). With it on, an
+ * answered question is never issued again, so nobody can release it as already-reported after the answer merged. The
+ * tests of the release-count retirement rules below describe the API with the key absent, and leases from before it.
+ */
+const SEVERAL_HOLDERS = { single_answer_kinds: [] };
 
-describe("the repository policy (dispatch-4)", () => {
+describe("the repository policy (dispatch-5)", () => {
   it("retires answered questions on merge and does not re-offer after already-reported, premise-doubtful or out-of-scope", () => {
-    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-5", answered_retire_after: 0, no_reoffer_release_reasons: ["already-reported", "premise-doubtful", "out-of-scope"] });
+    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-6", answered_retire_after: 0, no_reoffer_release_reasons: ["already-reported", "premise-doubtful", "out-of-scope"] });
   });
 });
 
@@ -152,7 +158,7 @@ describe("2. a question answered by a merged deliverable is not directed", () =>
     emptyQueue(env);
     task(env, { id: "TASK-009831", priority: 90 });
     task(env, { id: "TASK-009832", priority: 80, slots: 1 });
-    for (let i = 0; i < 3; i++) task(env, { id: `TASK-00984${i}`, kind: "finding-review", slots: 3 });
+    for (let i = 0; i < 3; i++) task(env, { id: `TASK-00984${i}`, kind: "object-review", slots: 3 });
     expect(isDirected(env.ctx, row(env, "TASK-009831"))).toBe(true);
     onMain(env, base, [grv(901, "TASK-009831")]);
     expect(answerOf(env.ctx, row(env, "TASK-009831"))).toMatchObject({ records: ["GRV-000901"] });
@@ -241,12 +247,14 @@ describe("2. a question answered by a merged deliverable is not directed", () =>
 
 describe("3. retiring an answered question", () => {
   it("answered_retire_after: 0 (repo policy) retires immediately on pr.merged while leaving active leases untouched", async () => {
-    const env = makeEnv();
+    // Two leases on one question, as issued before the strict issue rule; then the repository policy.
+    const env = makeEnv({ policy: policyWith(SEVERAL_HOLDERS) });
     emptyQueue(env);
     task(env, { id: "TASK-009870", slots: 3 });
     const [a, b, c] = [await contributor(env, 9_400_170), await contributor(env, 9_400_270), await contributor(env, 9_400_370)];
     const la = await claim(env, a, "TASK-009870");
     const lb = await claim(env, b, "TASK-009870"); // stays active
+    env.ctx.policy = POLICY;
     await mergeAnswer(env, a, 9_400_170, la, 970);
     expect(liveState(env.ctx, row(env, "TASK-009870"))).toBe("done");
     expect(stateAudit(env, "TASK-009870")[0]?.data).toMatchObject({ rule: "answered-merged", retire_after: 0 });
@@ -255,7 +263,7 @@ describe("3. retiring an answered question", () => {
   });
 
   it("two different people release it as already-reported after the answer merged: retired; an active lease is untouched", async () => {
-    const env = makeEnv({ policy: policyWith({ answered_retire_after: 2 }) });
+    const env = makeEnv({ policy: policyWith({ answered_retire_after: 2, ...SEVERAL_HOLDERS }) });
     emptyQueue(env);
     task(env, { id: "TASK-009871" }); // six slots
     const [a, b, c, d, e] = [await contributor(env, 9_400_171), await contributor(env, 9_400_172), await contributor(env, 9_400_173), await contributor(env, 9_400_174), await contributor(env, 9_400_175)];
@@ -293,7 +301,7 @@ describe("3. retiring an answered question", () => {
   });
 
   it("a two-slot question: when the slot that did not answer was last released as already-reported, it is retired at once", async () => {
-    const env = makeEnv({ policy: policyWith({ answered_retire_after: 2 }) });
+    const env = makeEnv({ policy: policyWith({ answered_retire_after: 2, ...SEVERAL_HOLDERS }) });
     emptyQueue(env);
     task(env, { id: "TASK-009881", slots: 2 });
     const [a, b] = [await contributor(env, 9_400_181), await contributor(env, 9_400_182)];
@@ -317,7 +325,7 @@ describe("3. retiring an answered question", () => {
   });
 
   it("answered_retire_after is policy", async () => {
-    const env = makeEnv({ policy: policyWith({ answered_retire_after: 3 }) });
+    const env = makeEnv({ policy: policyWith({ answered_retire_after: 3, ...SEVERAL_HOLDERS }) });
     emptyQueue(env);
     task(env, { id: "TASK-009901" });
     const a = await contributor(env, 9_400_201);
@@ -332,7 +340,7 @@ describe("3. retiring an answered question", () => {
 
   it("the import retires from history; it reopens the task when the answer leaves main; a rebuild restores both", async () => {
     // Releases recorded while the rule could not fire (as before this release), then an import with the rule on.
-    const env = makeEnv({ policy: policyWith({ answered_retire_after: 99 }) });
+    const env = makeEnv({ policy: policyWith({ answered_retire_after: 99, ...SEVERAL_HOLDERS }) });
     const base = env.ctx.repo as RepoContent;
     freshLeases(env);
     const asker = await env.signIn(ASKER, "asker");
@@ -346,7 +354,7 @@ describe("3. retiring an answered question", () => {
     }
     const active = await claim(env, await contributor(env, 9_400_213), id);
     expect(row(env, id).base_state).toBe("open");
-    env.ctx.policy = policyWith({ answered_retire_after: 2 });
+    env.ctx.policy = policyWith({ answered_retire_after: 2, ...SEVERAL_HOLDERS });
     onMain(env, base, [grv(905, id)]);
     expect(row(env, id).base_state).toBe("done");
     expect(stateAudit(env, id).map((e) => [e.actor, e.reason, (e.data as any)?.rule])).toEqual([["system:import", ANSWERED_RETIRED, "already-reported-after-answer"]]);
@@ -377,9 +385,10 @@ describe("4. record IDs: the API reserves each once and tells the gate whose the
     const base = env.ctx.repo as RepoContent;
     emptyQueue(env);
     task(env, { id: "TASK-009911" });
+    task(env, { id: "TASK-009912" }); // a question has one holder at a time (dispatch-5)
     const [a, b] = [await contributor(env, 9_400_221), await contributor(env, 9_400_222)];
     const la = await claim(env, a, "TASK-009911");
-    const lb = await claim(env, b, "TASK-009911");
+    const lb = await claim(env, b, "TASK-009912");
     const reserve = async (t: string, body: Record<string, unknown>) => j(await env.req("POST", "/api/v1/ids/reserve", { token: t, body }));
     const ra = await reserve(a, { prefix: "GRV", lease: la, count: 2 });
     const rb = await reserve(b, { prefix: "GRV", lease: lb });

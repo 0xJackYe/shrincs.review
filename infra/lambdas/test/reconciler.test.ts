@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { NormalizedEvent } from "../webhook-ingest/core.ts";
-import { ReconcilerRunError, failedDeliveries, parseCheckpoint, reconcile, reconcileOnce } from "../reconciler/handler.ts";
+import { DEFAULT_RESYNC_COOLDOWN_MS, MAX_ISSUE_PAGES, ReconcilerRunError, failedDeliveries, parseCheckpoint, reconcile, reconcileOnce } from "../reconciler/handler.ts";
 import { REQUIRED_ENV, configFromEnv } from "../reconciler/main.ts";
 import { RedeliveryRefusedError, type HookDelivery, type ReconcilerDeps } from "../reconciler/ports.ts";
 import { Clock } from "./dispatcher-fakes.ts";
@@ -130,14 +130,64 @@ describe("reconciler", () => {
   });
 
   it("replaces a corrupt checkpoint and prunes old entries", async () => {
-    expect(parseCheckpoint("{nope")).toEqual({ version: 1, redelivered: {} });
+    expect(parseCheckpoint("{nope")).toEqual({ version: 1, redelivered: {}, resynced: {} });
     const { deps, stored } = setup([]);
     deps.checkpoint.getObject = async () => JSON.stringify({ version: 1, redelivered: { old: "2026-12-01T00:00:00Z", recent: "2026-12-10T01:00:00Z" } });
     await reconcile(deps);
     expect(Object.keys(JSON.parse(stored()!).redelivered)).toEqual(["recent"]);
   });
 
-  it("main parses configuration", async () => {
-    expect(configFromEnv(Object.fromEntries(REQUIRED_ENV.map((k) => [k, "x"])))).toMatchObject({ lookbackHours: 24, checkpointKey: "reconciler/checkpoint.json" });
+  it("propagates broker-reported truncation even without next_cursor and logs a warning", async () => {
+    const { deps } = setup([]);
+    const warns: string[] = [];
+    deps.warn = (m) => void warns.push(m);
+    deps.broker.listHookDeliveries = async () => ({
+      deliveries: [d(1, "g1", 200, "2026-12-10T11:00:00Z")],
+      truncated: true,
+    });
+    const r = await reconcile(deps);
+    expect(r.truncated).toBe(true);
+    expect(warns).toContain("reconciler.deliveries-truncated");
+  });
+
+  it("stops listIssues pagination at MAX_ISSUE_PAGES to avoid an infinite loop on broker page clamping", async () => {
+    const { deps } = setup([], { reachable: true, pageSize: 2 });
+    const seenPages: number[] = [];
+    const warns: string[] = [];
+    deps.warn = (m) => void warns.push(m);
+    // Simulate a clamped broker returning 2 non-PR issues forever.
+    deps.broker.listIssues = async ({ page }) => {
+      seenPages.push(page);
+      return [{ number: 1000 + page }, { number: 2000 + page }];
+    };
+    const r = await reconcile(deps);
+    expect(seenPages).toHaveLength(MAX_ISSUE_PAGES);
+    expect(seenPages[0]).toBe(1);
+    expect(seenPages.at(-1)).toBe(MAX_ISSUE_PAGES);
+    expect(r.resynced).toEqual([]);
+    expect(r.truncated).toBe(true);
+    expect(warns).toContain("reconciler.resync-pages-capped");
+  });
+
+  it("caps lease-unverified resyncs per run and avoids starving later PRs across runs via cooldown", async () => {
+    const issues = [1, 2, 3, 4].map((number) => ({ number, pull_request: {} }));
+    const { deps, clock } = setup([], { reachable: true, issues });
+    deps.config.maxResyncPerRun = 2;
+    const r1 = await reconcile(deps);
+    expect(r1.resynced).toEqual([1, 2]);
+    expect(r1.truncated).toBe(true);
+    // 15 minutes later (< 30m cooldown): PRs 1 & 2 are skipped, so PRs 3 & 4 get their turn.
+    clock.advance(15 * 60_000);
+    const r2 = await reconcile(deps);
+    expect(r2.resynced).toEqual([3, 4]);
+    expect(r2.truncated).toBe(false);
+    // Once cooldown expires, still-unverified PRs 1 & 2 are retried again.
+    clock.advance(DEFAULT_RESYNC_COOLDOWN_MS);
+    const r3 = await reconcile(deps);
+    expect(r3.resynced).toEqual([1, 2]);
+  });
+
+  it("main parses configuration with default maxResyncPerRun of 25", async () => {
+    expect(configFromEnv(Object.fromEntries(REQUIRED_ENV.map((k) => [k, "x"])))).toMatchObject({ lookbackHours: 24, maxResyncPerRun: 25, checkpointKey: "reconciler/checkpoint.json" });
   });
 });

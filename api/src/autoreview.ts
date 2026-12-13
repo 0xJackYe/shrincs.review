@@ -14,8 +14,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  designationEffect, isProofRelated, deriveFinding, deriveNodeStatus, envelope, parseAutoReviewOutput, type AutoReviewJob, type AutoReviewKind,
-  type CitationRef, type Designation, type RecordFile, type RepoContent, type Severity,
+  classifyReviews, currentRound, designationEffect, isProofRelated, deriveFinding, deriveNodeStatus, envelope, parseAutoReviewOutput,
+  type AutoReviewJob, type AutoReviewKind, type AutoReviewSwarmReview, type CitationRef, type Designation, type FindingBundle, type RecordFile, type RepoContent, type ReviewFrontMatter, type Severity,
 } from "@shrincs/checker";
 import { appendAudit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
@@ -24,11 +24,17 @@ import { settleLedger } from "./settle.ts";
 import { deriveCtx, refreshAllTiers } from "./tasks.ts";
 import { ApiError, iso } from "./util.ts";
 
-export const AUTO_REVIEW_LIMITS = { perItemUsd: 2, perDayUsd: 50, perMonthUsd: 1000 } as const;
+// Owner decision 2026-12-13: $2,000 a day (raised from $500; $50 initially) and $30,000 a month so auto-review can
+// triage high PR volume without throttling on budget.
+export const AUTO_REVIEW_LIMITS = { perItemUsd: 2, perDayUsd: 2000, perMonthUsd: 30000 } as const;
 export const DEFAULT_AUTO_REVIEW_MODEL = "us.anthropic.claude-opus-5-5";
 const M = 1_000_000;
-/** Jobs dispatched per sweep (keeps a backfill from bursting). */
-const DISPATCH_PER_SWEEP = 3;
+/** Max jobs dispatched per sweep (bounded by maxInFlight backpressure). */
+const DISPATCH_PER_SWEEP = 15;
+/** Default in-flight cap matching Lambda reserved_concurrency so async invocations never pile up into 20-min timeouts. */
+export const DEFAULT_MAX_IN_FLIGHT = 20;
+/** Max serialized async Lambda Event payload size (AWS hard cap is 256 KiB; leave headroom). */
+const MAX_LAMBDA_EVENT_BYTES = 240_000;
 /** A dispatched job with no result after this long is failed (the Lambda timeout is 10 minutes). */
 const DISPATCH_TIMEOUT_MS = 20 * 60_000;
 
@@ -37,14 +43,22 @@ export interface AutoReviewRuntime {
   model: string;
   invoke(functionName: string, payload: AutoReviewJob): Promise<void>;
   limits?: { perItemUsd: number; perDayUsd: number; perMonthUsd: number };
+  /** Max concurrent dispatched jobs in flight (default DEFAULT_MAX_IN_FLIGHT = 20). */
+  maxInFlight?: number;
+  /** Optional server hook: trigger an immediate dispatch sweep when a job finishes. */
+  onResult?: () => void;
+  /** Optional server hook: coalesce/debounce resettle() off the /internal/events request path. */
+  scheduleResettle?: (requestId: string) => void;
   log?: (line: string) => void;
 }
 
-export function autoReviewEnabled(env: Record<string, string | undefined>): { functionName: string; model: string } | null {
+export function autoReviewEnabled(env: Record<string, string | undefined>): { functionName: string; model: string; maxInFlight: number } | null {
   if (env.AUTO_REVIEW === "0") return null;
   const fn = env.AUTO_REVIEW_FUNCTION_NAME?.trim();
   if (!fn) return null;
-  return { functionName: fn, model: env.AUTO_REVIEW_MODEL?.trim() || DEFAULT_AUTO_REVIEW_MODEL };
+  const parsed = Number(env.AUTO_REVIEW_MAX_IN_FLIGHT);
+  const maxInFlight = Number.isFinite(parsed) && parsed >= 1 ? Math.floor(parsed) : DEFAULT_MAX_IN_FLIGHT;
+  return { functionName: fn, model: env.AUTO_REVIEW_MODEL?.trim() || DEFAULT_AUTO_REVIEW_MODEL, maxInFlight };
 }
 
 interface JobRow {
@@ -128,6 +142,23 @@ function hashRecord(r: RecordFile<unknown>): string {
   return createHash("sha256").update(JSON.stringify([r.path, r.data, r.body])).digest("hex");
 }
 
+function countedSwarmReviews(ctx: Ctx, b: FindingBundle): RecordFile<ReviewFrontMatter>[] {
+  const dctx = { ...deriveCtx(ctx), designation: undefined };
+  const round = currentRound(b);
+  const classified = classifyReviews(String(b.finding.data.id), b.finding.data.authors ?? [], b.reviews, round, dctx);
+  const countedIds = new Set(classified.filter((r) => r.counted).map((r) => r.id));
+  return b.reviews
+    .filter((r) => countedIds.has(String(r.data.id)))
+    .sort((a, z) => String(a.data.id).localeCompare(String(z.data.id)));
+}
+
+function hashFindingWithReviews(b: FindingBundle, reviews: RecordFile<ReviewFrontMatter>[]): string {
+  if (reviews.length === 0) return hashRecord(b.finding as RecordFile<unknown>);
+  return createHash("sha256")
+    .update(JSON.stringify([b.finding.path, b.finding.data, b.finding.body, reviews.map((r) => [r.path, r.data, r.body])]))
+    .digest("hex");
+}
+
 interface Candidate {
   kind: AutoReviewKind;
   object: string;
@@ -137,12 +168,18 @@ interface Candidate {
 }
 
 function candidates(ctx: Ctx, repo: RepoContent): Candidate[] {
-  const dctx = { ...deriveCtx(ctx), designation: undefined }; // what the reviews alone say
+  const minSwarm = Number(ctx.policy.quorum.auto_review_min_swarm_reviews ?? 0);
+  const dctx = { ...deriveCtx(ctx), designation: undefined, requireFinalAutoReview: minSwarm > 0 };
   const out: Candidate[] = [];
   for (const b of repo.findings) {
     const id = String(b.finding.data.id);
     const st = deriveFinding(b, dctx).state;
-    out.push({ kind: "finding", object: id, hash: hashRecord(b.finding as RecordFile<unknown>), open: ["in-review", "reopened", "contested", "escalated-review"].includes(st) });
+    const isOpen = ["in-review", "reopened", "contested", "escalated-review"].includes(st);
+    const swarm = countedSwarmReviews(ctx, b);
+    // Owner decision 2026-12-13: for findings, wait until at least `auto_review_min_swarm_reviews` (2) counted
+    // independent swarm reviews have merged before enqueueing Claude to review the cumulative reviews and classify.
+    if (minSwarm > 0 && isOpen && swarm.length < minSwarm) continue;
+    out.push({ kind: "finding", object: id, hash: hashFindingWithReviews(b, swarm), open: isOpen });
   }
   for (const n of repo.nodes as RecordFile<{ id?: string; type?: string }>[]) {
     const id = n.data.id;
@@ -253,7 +290,7 @@ function neighbours(repo: RepoContent, self: string, text: string): AutoReviewJo
     .filter((b) => b.finding.data.id !== self && isEarlierFinding(String(b.finding.data.id), self))
     .map((b) => {
       const f = b.finding.data;
-      const t = `${f.title}\n${f.claim}`;
+      const t = `${String(f.title ?? "").slice(0, 240)}\n${String(f.claim ?? "").slice(0, 800)}`;
       const other = tokens(t);
       let inter = 0;
       for (const w of mine) if (other.has(w)) inter++;
@@ -264,10 +301,30 @@ function neighbours(repo: RepoContent, self: string, text: string): AutoReviewJo
     .map((n) => ({ id: n.id, text: envelope(n.t, n.id, n.author) }));
 }
 
+function swarmReviewsForJob(ctx: Ctx, bundle: FindingBundle): AutoReviewSwarmReview[] {
+  return countedSwarmReviews(ctx, bundle).map((r) => {
+    const d = r.data;
+    const author = Array.isArray(d.authors) && typeof d.authors[0] === "number" ? d.authors[0] : null;
+    const raw = `---\n${JSON.stringify(d, null, 1)}\n---\n${r.body}`.slice(0, 12_000);
+    return {
+      id: String(d.id),
+      reviewer: author,
+      verdict: String(d.verdict ?? ""),
+      severity: typeof d.severity_assessment?.level === "string" ? d.severity_assessment.level : null,
+      confidence: typeof d.reviewer_confidence === "number" ? d.reviewer_confidence : null,
+      reproduction: typeof d.reproduction === "string" ? d.reproduction : null,
+      duplicate_of: typeof d.duplicate_of === "string" ? d.duplicate_of : null,
+      created: String(d.created ?? ""),
+      text: envelope(raw, String(d.id), author),
+    };
+  });
+}
+
 export function buildJob(ctx: Ctx, j: JobRow, budgetMicros: number): AutoReviewJob {
   const repo = ctx.repo;
   if (!repo) throw new Error("no content imported");
-  const rec = (j.kind === "finding" ? repo.findings.find((b) => b.finding.data.id === j.object)?.finding : (repo.nodes as RecordFile<{ id?: string }>[]).find((n) => n.data.id === j.object)) as RecordFile<Record<string, unknown>> | undefined;
+  const findingBundle = j.kind === "finding" ? repo.findings.find((b) => b.finding.data.id === j.object) : undefined;
+  const rec = (findingBundle ? findingBundle.finding : (repo.nodes as RecordFile<{ id?: string }>[]).find((n) => n.data.id === j.object)) as RecordFile<Record<string, unknown>> | undefined;
   if (!rec) throw new Error(`object ${j.object} not in content`);
   const author = Array.isArray(rec.data.authors) && typeof rec.data.authors[0] === "number" ? rec.data.authors[0] : null;
   const text = `---\n${JSON.stringify(rec.data, null, 1)}\n---\n${rec.body}`.slice(0, 120_000);
@@ -277,13 +334,22 @@ export function buildJob(ctx: Ctx, j: JobRow, budgetMicros: number): AutoReviewJ
   } catch {
     severityPolicy = "(policy/severity.yaml unavailable)";
   }
-  return {
+  const reviews = findingBundle ? swarmReviewsForJob(ctx, findingBundle) : undefined;
+  const job: AutoReviewJob = {
     job_id: j.id, kind: j.kind, object: j.object, content_hash: j.content_hash,
     record: envelope(text, j.object, author), citations: citationsFor(repo, rec.data),
     neighbours: j.kind === "finding" ? neighbours(repo, j.object, `${String(rec.data.title)}\n${String(rec.data.claim ?? "")}`) : [],
+    ...(reviews && reviews.length > 0 ? { reviews } : {}),
     severity_policy: severityPolicy, budget_micros: budgetMicros, model: ctx.autoReview?.model ?? DEFAULT_AUTO_REVIEW_MODEL,
     dispatched_at: iso(ctx.now()),
   };
+  const rawBytes = Buffer.byteLength(JSON.stringify(job), "utf8");
+  if (rawBytes > MAX_LAMBDA_EVENT_BYTES) {
+    const trimBy = rawBytes - MAX_LAMBDA_EVENT_BYTES + 2048;
+    const trimmed = text.slice(0, Math.max(4096, text.length - trimBy));
+    job.record = envelope(trimmed, j.object, author);
+  }
+  return job;
 }
 
 // ---------------------------------------------------------------- dispatch (sweep)
@@ -302,7 +368,11 @@ export async function dispatch(ctx: Ctx): Promise<{ dispatched: string[]; refuse
     out.timed_out.push(j.id);
   }
   const perItem = Math.round((rt.limits ?? AUTO_REVIEW_LIMITS).perItemUsd * M);
-  for (const j of all<JobRow>(ctx.db, "SELECT * FROM auto_review_jobs WHERE state = 'queued' ORDER BY created_at, id LIMIT ?", DISPATCH_PER_SWEEP)) {
+  const inFlight = get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM auto_review_jobs WHERE state = 'dispatched'")?.n ?? 0;
+  const maxInFlight = Math.max(1, rt.maxInFlight ?? DEFAULT_MAX_IN_FLIGHT);
+  const limit = Math.min(DISPATCH_PER_SWEEP, Math.max(0, maxInFlight - inFlight));
+  if (limit === 0) return out;
+  for (const j of all<JobRow>(ctx.db, "SELECT * FROM auto_review_jobs WHERE state = 'queued' ORDER BY created_at, id LIMIT ?", limit)) {
     // Enforced BEFORE each call: the item's worst case must fit the day and month caps with everything in flight.
     const refused = budgetCheck(ctx, perItem);
     if (refused) {
@@ -328,9 +398,17 @@ export async function dispatch(ctx: Ctx): Promise<{ dispatched: string[]; refuse
       appendAudit(ctx.db, { at: nowIso, actor: "system:auto-review", op: "auto-review.dispatch", object: j.object, prior_state: "queued", new_state: "dispatched", request_id: "auto-review", data: { job: j.id, reserved_micros: perItem, model: payload.model } });
       out.dispatched.push(j.id);
     } catch (e) {
+      const msg = String((e as Error).message).slice(0, 300);
+      // Permanent client/payload rejection (e.g. >256 KiB RequestEntityTooLargeException): fail this job so it never
+      // wedges the head of the queue; transient errors release the reservation and stop this sweep.
+      if (/RequestEntityTooLarge|InvalidParameter|ValidationException|\b(400|413)\b/i.test(msg)) {
+        run(ctx.db, "UPDATE auto_review_jobs SET reserved_micros = 0, day = NULL, month = NULL WHERE id = ?", j.id);
+        failJob(ctx, { ...j, state: "queued", reserved_micros: 0 }, `invoke rejected: ${msg}`, "auto-review-failed", 0);
+        continue;
+      }
       // Not invoked: release the reservation and keep the job queued for the next sweep.
-      run(ctx.db, "UPDATE auto_review_jobs SET state = 'queued', reserved_micros = 0, day = NULL, month = NULL, error = ?, updated_at = ? WHERE id = ?", String((e as Error).message).slice(0, 300), nowIso, j.id);
-      log(ctx, `ALERT auto-review-failed ${JSON.stringify({ job: j.id, object: j.object, error: String((e as Error).message).slice(0, 300), stage: "invoke" })}`);
+      run(ctx.db, "UPDATE auto_review_jobs SET state = 'queued', reserved_micros = 0, day = NULL, month = NULL, error = ?, updated_at = ? WHERE id = ?", msg, nowIso, j.id);
+      log(ctx, `ALERT auto-review-failed ${JSON.stringify({ job: j.id, object: j.object, error: msg, stage: "invoke" })}`);
       break;
     }
   }
@@ -368,6 +446,7 @@ export function applyResult(ctx: Ctx, ev: Record<string, unknown>, requestId: st
   const cost = typeof ev.cost_micros === "number" && Number.isFinite(ev.cost_micros) && ev.cost_micros >= 0 ? Math.ceil(ev.cost_micros) : j.reserved_micros;
   if (ev.ok !== true) {
     failJob(ctx, j, typeof ev.error === "string" ? ev.error : "auto reviewer reported failure", "auto-review-failed", cost);
+    ctx.autoReview?.onResult?.();
     return { job: j.id, state: "auto-review-failed" };
   }
   // Re-validate here: the API does not trust the Lambda's parse any more than the model's output.
@@ -375,16 +454,19 @@ export function applyResult(ctx: Ctx, ev: Record<string, unknown>, requestId: st
   const parsed = parseAutoReviewOutput(JSON.stringify(ev.result ?? null), j.kind, cits);
   if (!parsed.ok) {
     failJob(ctx, j, `result failed validation: ${parsed.error}`, "auto-review-failed", cost);
+    ctx.autoReview?.onResult?.();
     return { job: j.id, state: "auto-review-failed" };
   }
   const v = parsed.value;
   const repo = ctx.repo;
   if (v.duplicate_of && repo && !repo.findings.some((b) => b.finding.data.id === v.duplicate_of && b.finding.data.id !== j.object)) {
     failJob(ctx, j, `duplicate_of ${v.duplicate_of} is not an existing finding`, "auto-review-failed", cost);
+    ctx.autoReview?.onResult?.();
     return { job: j.id, state: "auto-review-failed" };
   }
   if (v.duplicate_of && j.kind === "finding" && !isEarlierFinding(v.duplicate_of, j.object)) {
     failJob(ctx, j, `duplicate_of ${v.duplicate_of} is not earlier than ${j.object}`, "auto-review-failed", cost);
+    ctx.autoReview?.onResult?.();
     return { job: j.id, state: "auto-review-failed" };
   }
   const now = iso(ctx.now());
@@ -405,7 +487,10 @@ export function applyResult(ctx: Ctx, ev: Record<string, unknown>, requestId: st
       data: { job: j.id, kind: j.kind, content_hash: j.content_hash, verdict: v.verdict, severity: v.severity, confidence: v.confidence, duplicate_of: v.duplicate_of, citations: v.citations, reasoning: v.reasoning, model, cost_micros: cost, effect, at: now, proof_related: proofRelated },
     });
   });
-  const posted = resettle(ctx, requestId);
+  let posted = 0;
+  if (ctx.autoReview?.scheduleResettle) ctx.autoReview.scheduleResettle(requestId);
+  else posted = resettle(ctx, requestId);
+  ctx.autoReview?.onResult?.();
   return { job: j.id, state: "done", object: j.object, verdict: v.verdict, effect, advisory: proofRelated, ledger_posted: posted };
 }
 

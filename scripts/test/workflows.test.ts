@@ -189,7 +189,7 @@ describe("workflow files", () => {
     expect(jobs.check!.needs).toBe("record-pr");
     expect(jobs.infra!.needs).toBe("record-pr");
     expect(jobs.check!.if).toBe("${{ !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' }}");
-    expect(jobs.infra!.if).toBe("${{ !cancelled() && needs.record-pr.outputs.records != 'true' }}");
+    expect(jobs.infra!.if).toBe("${{ !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' }}");
     // The ruleset checklist names these jobs; keep the set stable.
     expect(Object.keys(jobs).sort()).toEqual(["check", "ci-merge-group", "infra", "queue-build", "queue-test", "record-pr"]);
     expect(on, "ci.yml has no manual trigger").not.toHaveProperty("workflow_dispatch");

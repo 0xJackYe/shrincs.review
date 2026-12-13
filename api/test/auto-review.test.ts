@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildAutoReviewPrompt } from "@shrincs/checker";
 import { autoReviewDeliveryKey, deriveFinding, deriveNodeStatus, isProofRelated, loadRepo, parseAutoReviewOutput, type AutoReviewJob, type RecordFile, type ReviewFrontMatter } from "@shrincs/checker";
-import { applyResult, autoReviewStatus, backfill, confirmDesignation, dispatch, failedWithoutUsage, proverVerified, resettleForTest, retryFailed, spend, type AutoReviewRuntime } from "../src/autoreview.ts";
+import { AUTO_REVIEW_LIMITS, applyResult, autoReviewStatus, backfill, confirmDesignation, dispatch, failedWithoutUsage, proverVerified, resettleForTest, retryFailed, spend, type AutoReviewRuntime } from "../src/autoreview.ts";
 import { allAudit } from "../src/audit.ts";
 import { all, get, openDb } from "../src/db.ts";
 import { makeCtx } from "../src/context.ts";
@@ -16,11 +16,20 @@ import { FIXTURE, REAL_ROOT, makeEnv } from "./helpers.ts";
 const CONTENT = resolve(REAL_ROOT, "tests", "fixtures", "content");
 const PRICE = { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 };
 
-function setup(limits?: AutoReviewRuntime["limits"]) {
+function setup(limits?: AutoReviewRuntime["limits"], opts: { minSwarm?: number; maxInFlight?: number } = {}) {
   const env = makeEnv({ root: CONTENT });
+  // Legacy ADR 0035 fixture tests assume FND-000001/002/006 are already peer-decided and only FND-000004 (1 review)
+  // is open; pass `minSwarm: 2` (or omit override in two-stage suite) to exercise the shipped 2-swarm-review gate.
+  env.ctx.policy = structuredClone(env.ctx.policy);
+  env.ctx.policy.quorum.auto_review_min_swarm_reviews = opts.minSwarm ?? 0;
   const jobs: AutoReviewJob[] = [];
   const lines: string[] = [];
-  env.ctx.autoReview = { functionName: "test-auto-reviewer", model: "us.anthropic.claude-opus-5-5", invoke: async (_f, p) => void jobs.push(p), log: (l) => lines.push(l), ...(limits ? { limits } : {}) };
+  env.ctx.autoReview = {
+    functionName: "test-auto-reviewer", model: "us.anthropic.claude-opus-5-5",
+    invoke: async (_f, p) => void jobs.push(p), log: (l) => lines.push(l),
+    ...(limits ? { limits } : {}),
+    ...(opts.maxInFlight !== undefined ? { maxInFlight: opts.maxInFlight } : {}),
+  };
   importRepo(env.ctx, "enable"); // first import after enabling: backlog only
   return { env, jobs, lines };
 }
@@ -375,5 +384,85 @@ describe("auto-review rebuild replay", () => {
     rebuildFromAudit(ctx2, entries);
     const d = get<{ verdict: string; severity: string; confirmed_by: string }>(ctx2.db, "SELECT verdict, severity, confirmed_by FROM designations WHERE object = 'FND-000004'");
     expect(d).toEqual({ verdict: "valid", severity: "critical", confirmed_by: "operator:test" });
+  });
+});
+
+describe("two-stage cumulative swarm + Claude review & scaling guards (2026-12-13)", () => {
+  it("shipped limits allow $2,000/day ($30,000/month) and shipped quorum requires 2 swarm reviews before Claude runs", () => {
+    expect(AUTO_REVIEW_LIMITS).toEqual({ perItemUsd: 2, perDayUsd: 2000, perMonthUsd: 30000 });
+    const env = makeEnv({ root: CONTENT });
+    expect(env.ctx.policy.quorum.auto_review_min_swarm_reviews).toBe(2);
+    expect(env.ctx.policy.quorum.quorum.medium).toBe(2);
+  });
+
+  it("does not enqueue a finding until 2 independent swarm reviews merge, then passes both cumulative reviews to Claude for final classification", async () => {
+    const s = setup(undefined, { minSwarm: 2 });
+    // Findings with >=2 swarm reviews (FND-000001, FND-000002, FND-000006) are eligible for cumulative Claude review,
+    // while FND-000004 (only 1 review: REV-000007) is withheld until a 2nd independent swarm review merges.
+    const dry = backfill(s.env.ctx, { kind: "finding", dryRun: true }, "operator:test", "d1");
+    expect(dry.would_queue).not.toContain("FND-000004");
+    expect(dry.would_queue).toContain("FND-000001");
+
+    // Add a second independent swarm review on FND-000004 (claimed high; medium/low would even hit swarm quorum=2).
+    const repo = s.env.ctx.repo!;
+    const bundle = repo.findings.find((b) => b.finding.data.id === "FND-000004")!;
+    const base = bundle.reviews[0]!;
+    const secondReview: RecordFile<ReviewFrontMatter> = {
+      ...base,
+      path: base.path.replace("REV-000007", "REV-000902"),
+      body: "Second independent swarm review confirming the boundary bug with reproduction.",
+      data: { ...base.data, id: "REV-000902", authors: [9000003], lease: "LSE-000902", verdict: "valid", severity_assessment: { level: "medium", definition: "medium" }, created: "2026-12-02", updated: "2026-12-02" },
+    };
+    bundle.reviews = [...bundle.reviews, secondReview];
+    // Even with 2 swarm reviews on a medium finding (FND-000001), finding stays in-review until Claude runs.
+    const f1 = repo.findings.find((b) => b.finding.data.id === "FND-000001")!;
+    expect(deriveFinding(f1, deriveCtx(s.env.ctx)).state).toBe("in-review");
+    expect(deriveFinding(f1, deriveCtx(s.env.ctx)).explanation).toMatch(/awaiting final cumulative automatic review/);
+    expect(deriveFinding(bundle, deriveCtx(s.env.ctx)).state).toBe("in-review");
+
+    // Next import enqueues FND-000004 automatically now that 2 independent swarm reviews exist.
+    importRepo(s.env.ctx, "import-2", "system:import", repo);
+    await dispatch(s.env.ctx);
+    const job = s.jobs.find((j) => j.object === "FND-000004")!;
+    expect(job).toBeDefined();
+    expect(job.reviews?.map((r) => r.id)).toEqual(["REV-000007", "REV-000902"]);
+    expect(job.reviews?.every((r) => r.text._untrusted)).toBe(true);
+
+    // Prompt passed to Claude includes the Cumulative swarm reviews section inside untrusted envelopes.
+    const r = await runJob(s.env, job, [verdict(job, { verdict: "valid", severity: "medium", reasoning: "Both swarm reviews agree and citations support medium severity." })]);
+    expect(r.provider.users[0]).toContain("## Cumulative swarm reviews (2 independent review(s), untrusted)");
+    expect(r.provider.users[0]).toContain("REV-000007");
+    expect(r.provider.users[0]).toContain("REV-000902");
+
+    // Claude makes the final classification, and the 2 input swarm reviews do NOT overturn it.
+    const post = outcome(s.env);
+    expect(post.state).toBe("accepted");
+    expect(post.verified_severity).toBe("medium");
+    expect(post.designation?.applied).toBe(true);
+    expect(post.designation?.overturned).toBe(false);
+  });
+
+  it("caps in-flight dispatches at maxInFlight and does not wedge the queue on permanent invoke rejections", async () => {
+    const s = setup(undefined, { minSwarm: 0, maxInFlight: 1 });
+    backfill(s.env.ctx, {}, "operator:test", "bf");
+    const first = await dispatch(s.env.ctx);
+    expect(first.dispatched).toHaveLength(1);
+    // Second sweep while 1 job is still in-flight dispatches 0 (backpressure).
+    const second = await dispatch(s.env.ctx);
+    expect(second.dispatched).toHaveLength(0);
+
+    // Simulate a permanent 413 RequestEntityTooLargeException on the next queued job: it fails cleanly and advances.
+    const s2 = setup(undefined, { minSwarm: 0, maxInFlight: 5 });
+    let calls = 0;
+    s2.env.ctx.autoReview!.invoke = async (_f, p) => {
+      calls++;
+      if (calls === 1) throw new Error("RequestEntityTooLargeException: 413 payload exceeds 256 KB");
+      s2.jobs.push(p);
+    };
+    backfill(s2.env.ctx, {}, "operator:test", "bf2");
+    const res = await dispatch(s2.env.ctx);
+    expect(res.dispatched.length).toBeGreaterThanOrEqual(1);
+    const failed = all<{ state: string }>(s2.env.ctx.db, "SELECT state FROM auto_review_jobs WHERE state = 'auto-review-failed'");
+    expect(failed).toHaveLength(1);
   });
 });

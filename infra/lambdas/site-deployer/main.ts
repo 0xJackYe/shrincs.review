@@ -155,6 +155,11 @@ export function storePort(store: VersionedObjectStore, bucket: string): StorePor
     list: async (prefix) => (await store.list(bucket, prefix, 100_000)).map((o) => o.key),
     put: (o) => store.put(bucket, o.key, Buffer.from(o.body.buffer, o.body.byteOffset, o.body.byteLength), { contentType: o.contentType, cacheControl: o.cacheControl }),
     async delete(keys) {
+      if (keys.length === 0) return;
+      if (store.deleteBatch) {
+        await store.deleteBatch(bucket, keys);
+        return;
+      }
       for (const k of keys) await store.delete(bucket, k);
     },
   };

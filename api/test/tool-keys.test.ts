@@ -35,7 +35,7 @@ function setup(): TestEnv {
   const env = makeEnv();
   env.ctx.db.prepare("UPDATE tasks SET base_state = 'retired' WHERE id != 'unsolicited-finding'").run();
   task(env, { id: "TASK-009901", kind: "lead-research", priority: 90, tools: ["regtest node built from PIN-R1-net-node", "Python 3"] });
-  task(env, { id: "TASK-009801", kind: "finding-review" });
+  task(env, { id: "TASK-009801", kind: "object-review" });
   return env;
 }
 

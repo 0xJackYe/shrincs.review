@@ -60,18 +60,34 @@ export async function handle(job: AutoReviewJob, deps: AutoReviewerDeps): Promis
     return ev;
   };
   if (!deps.price) return fail(`no price for ${deps.provider.name}:${deps.provider.model}`);
-  const excerpts: CitationExcerpt[] = [];
-  for (const c of job.citations) {
-    if (!SAFE.test(c.repo) || !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(c.commit) || c.path.includes("..")) {
-      excerpts.push({ ...c, found: false, text: "", note: "unsafe citation reference" });
-      continue;
+  const FETCH_CONCURRENCY = 6;
+  const urlCache = new Map<string, Promise<string | null>>();
+  const cachedFetch = (url: string): Promise<string | null> => {
+    let p = urlCache.get(url);
+    if (!p) {
+      p = deps.fetchText(url);
+      urlCache.set(url, p);
     }
-    try {
-      excerpts.push(excerpt(c, await deps.fetchText(rawUrl(c))));
-    } catch (e) {
-      excerpts.push({ ...c, found: false, text: "", note: `fetch failed: ${String((e as Error).message).slice(0, 100)}` });
+    return p;
+  };
+  const excerpts = Array.from<CitationExcerpt>({ length: job.citations.length });
+  let nextIdx = 0;
+  const worker = async () => {
+    while (nextIdx < job.citations.length) {
+      const i = nextIdx++;
+      const c = job.citations[i]!;
+      if (!SAFE.test(c.repo) || !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(c.commit) || c.path.includes("..")) {
+        excerpts[i] = { ...c, found: false, text: "", note: "unsafe citation reference" };
+        continue;
+      }
+      try {
+        excerpts[i] = excerpt(c, await cachedFetch(rawUrl(c)));
+      } catch (e) {
+        excerpts[i] = { ...c, found: false, text: "", note: `fetch failed: ${String((e as Error).message).slice(0, 100)}` };
+      }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(FETCH_CONCURRENCY, job.citations.length) }, () => worker()));
   const user = buildAutoReviewPrompt(job, excerpts);
   const maxTokens = deps.maxOutputTokens ?? 4000;
   for (let attempt = 1; attempt <= 2; attempt++) {

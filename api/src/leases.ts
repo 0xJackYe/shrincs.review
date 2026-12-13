@@ -12,7 +12,7 @@ import { lintText } from "./lint.ts";
 import {
   effectiveTier, isBadge, isConflicted, limits, personRow, probation, requirePerson, syncException, throughput, type Capability, type PersonRow,
 } from "./people.ts";
-import { UNBOUNDED, UNSOLICITED, allSlotCounts, answerOf, answeredOrPendingTaskIds, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, taskDisplayTitle, taskRow, type SlotCounts, type TaskRow } from "./tasks.ts";
+import { UNBOUNDED, UNSOLICITED, allSlotCounts, answerOf, answeredOrPendingTaskIds, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, taskDisplayTitle, taskRow, singleAnswerKinds, withheld, withheldSets, type SlotCounts, type TaskRow, type Withheld } from "./tasks.ts";
 import { ApiError, DAY, HOUR, MIN, SEV_RANK, TIER_RANK, addMs, canonical, iso, isStringArray, parseJson, sha256 } from "./util.ts";
 
 export interface LeaseRow {
@@ -281,9 +281,9 @@ export function eligibleFor(ctx: Ctx, p: PersonRow, t: TaskRow, cap: Capability,
   if (review) {
     const authors = parseJson<number[]>(t.subject_authors, []);
     if (authors.includes(p.id)) return { ok: false, reason: "independence:own-work" };
-    // A second look needs new reviewers (ADR 0025): nobody who already reviewed this finding, in any round.
-    if (t.subject?.endsWith("#second-look")) {
-      const fid = t.subject.slice(0, -"#second-look".length);
+    // A second look or escalation needs independent reviewers: nobody who already reviewed this finding.
+    if (t.subject?.endsWith("#second-look") || t.subject?.endsWith("#escalation")) {
+      const fid = t.subject.replace(/#(second-look|escalation)$/, "");
       const before = get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM review_history WHERE reviewer = ? AND (subject = ? OR subject LIKE ?)", p.id, fid, `${fid}#%`)?.n ?? 0;
       const inRepo = ctx.repo?.findings.find((b) => b.finding.data.id === fid)?.reviews.some((r) => r.data.authors?.[0] === p.id) ?? false;
       if (before > 0 || inRepo) return { ok: false, reason: "independence:reviewed-before" };
@@ -331,11 +331,28 @@ function chooseSlot(ctx: Ctx, t: TaskRow, badge: boolean): number | null {
   return free.find((s) => s > t.badge_slots) ?? null;
 }
 
+/**
+ * The refusal for a task the strict issue rule withholds (`withheld`, dispatch-5). An answered question or one whose
+ * answer is in review is `task-not-open`; a question someone is working on is `slot-taken`. Next-task skips both.
+ */
+const WITHHELD_REFUSAL: Record<Withheld, [category: "task-not-open" | "slot-taken", text: string]> = {
+  answered: ["task-not-open", "answered: an answer to this task has merged, so it is not issued again"],
+  "answer-in-review": ["task-not-open", "answer-in-review: an answer to this task is waiting in an open pull request; the task is offered again only if that pull request closes unmerged"],
+  "in-progress": ["slot-taken", "in-progress: someone holds an active lease on this task and it has one holder at a time; it is offered again if that lease ends without a submission"],
+};
+export function withheldError(why: Withheld): ApiError {
+  const [category, text] = WITHHELD_REFUSAL[why];
+  return new ApiError(category, `${text} (policy/dispatch.yaml single_answer_kinds)`);
+}
+
 export function issueLease(ctx: Ctx, p: PersonRow, t: TaskRow, agent: AgentDeclaration, requestId: string): LeaseRow {
   return tx(ctx.db, () => {
     const fresh = taskRow(ctx, t.id) as TaskRow;
     const now = ctx.now();
     if (liveState(ctx, fresh) !== "open" || fresh.available_at > iso(now)) throw new ApiError("task-not-open", liveState(ctx, fresh));
+    // Checked here, inside the transaction that inserts the lease, so next-task and claim both obey it.
+    const why = withheld(ctx, fresh);
+    if (why) throw withheldError(why);
     const slot = chooseSlot(ctx, fresh, isBadge(ctx, p.id));
     if (slot === null) throw new ApiError("slot-taken");
     const id = nextId(ctx, "LSE");
@@ -523,6 +540,8 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[])
   const countsMap = allSlotCounts(ctx);
   const preload = preloadEligibility(ctx, p.id);
   const { answered, pending } = answeredOrPendingTaskIds(ctx);
+  const strictKinds = singleAnswerKinds(ctx);
+  const strict = strictKinds.length ? withheldSets(ctx) : null;
   const launchOpen = ctx.policy.tiers.launch_open_tiers === true;
   const directedMin = typeof ctx.policy.dispatch.directed_priority_min === "number" ? ctx.policy.dispatch.directed_priority_min : null;
   const directedKinds = Array.isArray(ctx.policy.dispatch.directed_kinds) ? ctx.policy.dispatch.directed_kinds : null;
@@ -542,15 +561,25 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[])
     }
     const counts = countsMap.get(t.id) ?? ZERO_COUNTS;
     if (t.slots !== UNBOUNDED && counts.active + counts.fulfilled >= t.slots) continue;
+    // Strict issue rule (dispatch-5): a question that is answered, has an answer in review or is being worked on is
+    // not a candidate for anyone. Read from sets built once for the whole loop.
+    const why: Withheld | null = !strict || !strictKinds.includes(t.kind) ? null
+      : strict.answered.has(t.id) ? "answered" : strict.inReview.has(t.id) ? "answer-in-review" : strict.held.has(t.id) ? "in-progress" : null;
+    if (why) {
+      reasons.set(why, (reasons.get(why) ?? 0) + 1);
+      continue;
+    }
     const e = eligibleFor(ctx, p, t, cap, { probation: prob, conflicted: false, preload });
     if (!e.ok) {
       reasons.set(e.reason as string, (reasons.get(e.reason as string) ?? 0) + 1);
       continue;
     }
     const highReview = review && t.kind === "finding-review" && (SEV_RANK[t.subject_severity ?? ""] ?? 0) >= 3;
+    const findingReview = review && t.kind === "finding-review" && !highReview;
     const directed = launchOpen && directedMin !== null && t.priority >= directedMin && (!directedKinds || directedKinds.includes(t.kind)) && !answered.has(t.id) && !pending.has(t.id);
-    // Classes: 0 high/critical finding review, 1 directed question, 2 other review, 3 newcomer track, 4 the rest.
-    const cls = highReview ? 0 : directed ? 1 : review ? 2 : newcomer && t.skill_track === newcomerTrack ? 3 : 4;
+    // Classes: 0 high/critical finding review, 1 other finding review (priority 60), 2 directed question (>= 50),
+    // 3 other review, 4 newcomer track, 5 the rest (incl. bulk lead-research capped < 50).
+    const cls = highReview ? 0 : findingReview ? 1 : directed ? 2 : review ? 3 : newcomer && t.skill_track === newcomerTrack ? 4 : 5;
     const onTask = agentsByTask.get(t.id) ?? [];
     const load = review ? counts.active : counts.active + counts.fulfilled;
     eligible.push({ t, cls, ratio: t.slots ? load / t.slots : 0, priority: t.priority, sameFamily: familyClash(fams, onTask), done: t.slots ? counts.fulfilled / t.slots : 0, review, directed });
@@ -639,6 +668,10 @@ export function claimTask(ctx: Ctx, person: number, body: Record<string, unknown
   const prob = probation(ctx, p).on;
   const e = eligibleFor(ctx, p, t, cap, { probation: prob, conflicted });
   if (!e.ok) throw new ApiError("not-eligible", e.reason);
+  // Strict issue rule (dispatch-5): refused with its own reason (answered, answer-in-review, in-progress) before review
+  // debt is looked at. issueLease checks again inside the transaction that inserts the lease.
+  const why = t.base_state === "open" ? withheld(ctx, t) : null;
+  if (why) throw withheldError(why);
   if (isFindingKind(ctx, t.kind) && !isDirected(ctx, t) && reviewDebtWithholds(ctx, p, () => openReviewSlotsFor(ctx, p, cap, prob))) {
     throw new ApiError("not-eligible", "review-debt");
   }
