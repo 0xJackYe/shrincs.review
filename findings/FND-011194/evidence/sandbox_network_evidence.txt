@@ -1,0 +1,24 @@
+Evidence for the shrincs.golf sandbox claim. Static reading only; nothing from the target repository was run.
+Fetched 2026-12-13 (UTC, before 18:24) with git and gh; blobs recomputed with git hash-object / git rev-parse.
+
+Target: Layr-Labs/shrincs.golf at 248bc2094066e6566975fd8dfd486af571b9af6d
+  README.md (blob dc08187c8ffe5bb626e4e7bbc8d4f9c60c78839f) line 114-116: guest VM, "Verification runs as an unprivileged user under /srv, with Landlock and systemd isolation, no network access".
+  verifier/verify.py (blob ead7062e11cc0bd7745d1b18a6461ba9374df337):
+    line 92: 'RestrictAddressFamilies=~AF_UNIX'
+    lines 98-99: 'SystemCallFilter=~`@network-io` `@debug` ptrace process_vm_readv process_vm_writev pidfd_getfd kill tkill tgkill pidfd_send_signal'
+    No PrivateNetwork= property anywhere in the file (grep).
+  verifier/linux_exec.py (blob ef7845e31dddb6261dbbc8806a99f692484eade4) lines 47-57: the start-up check tries socket.socket() for AF_UNIX/stream, AF_INET/stream, AF_INET/dgram, AF_INET6/stream and refuses to start only if one succeeds.
+  scripts/blacksmith.sh (blob 6a31281c538e2a1b0c6fffe75250e225de0f7fdb) line 45: -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 (no restrict=on).
+
+systemd v257 (tag object 19581ac7710c3095a01a1267c4febdc74881f787), src/shared/seccomp-util.c (blob 9853309bb291a32892eaf3a8aa710cfbaa393567):
+  lines 658-684: `@network-io` = accept accept4 bind connect getpeername getsockname getsockopt listen recv recvfrom recvmmsg recvmmsg_time64 recvmsg send sendmmsg sendmsg sendto setsockopt shutdown socket socketcall socketpair. No io_uring call.
+  lines 387-400: io_uring_enter, io_uring_register, io_uring_setup are in `@aio`, which the verifier does not deny.
+  lines 458-468: `@debug` = lookup_dcookie perf_event_open pidfd_getfd ptrace rtas s390_runtime_instr sys_debug_setcontext. No io_uring call.
+
+Linux v6.8 (tag object 90d1f30371ae3337beb01666b226320728d35c70):
+  io_uring/opdef.c (blob b1ee3a9c38072933dd020848b7f3586af257d912): IORING_OP_SOCKET (line 391), IORING_OP_CONNECT (lines 196, 554), IORING_OP_SENDMSG/RECVMSG/SEND/RECV.
+  io_uring/net.c: io_socket_prep (line 1404) calls __sys_socket_file (line 1437); io_connect at line 1479.
+
+QEMU v10.0.0 (tag object 385b0a7d9785c8f3ac7b116d7f31d61502b55183), qemu-options.hx (blob dc694a99a30a7d1ef1567005f59ece88d13f3455) lines 3060-3064: restrict=on isolates the guest from the host and the outside; without it the user-mode backend gives the guest outbound access.
+
+Not done: no run on a Linux host, no test of io_uring inside the verifier's service, no check of the guest image's kernel.io_uring_disabled value or kernel version, no read of what landrun does about network.
