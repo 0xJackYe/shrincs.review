@@ -1,0 +1,548 @@
+FND-014817 - static evidence: the exact FORS entry-count check at fors_c.rs L251 is never exercised
+Pinned tree: QuipNetwork/hashsigs-rs @ 2aee878ffbe50e43779f0f5b1e2a0af7388a8eee (PIN-R1-famC-quip, paths empty)
+Read-only inspection: no cargo build, test, lint or run was performed.
+
+1. Pin and pinned blob ids
+   $ git rev-parse HEAD
+   2aee878ffbe50e43779f0f5b1e2a0af7388a8eee
+   src/sphincs_plus_c/fors_c.rs e13e53f21f5685c06c572dd99d83cb5db239c55d
+   src/abi.rs 932fa8ffaa423269649e46b75294b37bd047490c
+   src/sphincs_plus_c/signature.rs a502e70c7aecec7113133fc0d129e88f6650ec43
+   src/sphincs_plus_c/verifier.rs 45d8ed1fecfbef6970f04b2b8436a439adc0239b
+   src/sphincs_plus_c/mod.rs 72551741b9ed52de9df191b23e8d8f8ae195eeed
+   src/shrincs/signer.rs c8811aabab824c28f91f6846498296efd7c9fbf9
+   src/shrincs/vector_conformance.rs 14ea0f882c90138966353cd7f6db3a39687914ca
+   src/profiles/p256s.rs 262787a3dcde7fba8d2bdecbaf45354f43643790
+   README.md bf3ddd378b6f6f0dc7d60762f86be6580a95e507
+   .gitlab/ci/test.yml a662e9b23dc54bbb9b4297e6047d121949aa5851
+
+2. The count helper and the guard
+   $ nl -ba src/sphincs_plus_c/fors_c.rs | sed -n '44,52p;194,210p;243,306p'
+    44	};
+    45	use crate::profile::Profile;
+    46	use crate::HASH_LEN;
+    47	use core::marker::PhantomData;
+    48	
+    49	/// Signed FORS trees per signature: the final tree is omitted (FORS-C).
+    50	pub(crate) const fn signed_trees<P: Profile>() -> usize {
+    51	    P::NUM_FORS_TREES as usize - 1
+    52	}
+   194	    /// Decode a FORS signature already located at `base` within a shared
+   195	    /// `AbiReader`. No trailing-bytes check here: `base` commonly sits
+   196	    /// inside a larger encoded envelope, so exhaustion is the calling
+   197	    /// top-level decoder's responsibility (see `from_bytes` for the
+   198	    /// standalone entrypoint that does check).
+   199	    pub(crate) fn decode<P: Profile>(reader: &AbiReader, base: usize) -> Option<Self> {
+   200	        Some(Self {
+   201	            randomizer: reader.decode_bytes32_field(base, base)?,
+   202	            counter: reader.read_u32(base.checked_add(32)?)?,
+   203	            entries: reader.decode_dynamic_array(
+   204	                base,
+   205	                base.checked_add(64)?,
+   206	                P::NUM_FORS_TREES as usize,
+   207	                Entry::decode::<P>,
+   208	            )?,
+   209	        })
+   210	    }
+   243	pub(crate) fn verify_fors_c_and_return_root<P: Profile>(
+   244	    pk_seed: &[u8; HASH_LEN],
+   245	    hypertree_root: &[u8; HASH_LEN],
+   246	    message: &[u8],
+   247	    signature: &Signature,
+   248	) -> Option<([u8; HASH_LEN], u64, u32)> {
+   249	    let () = ForsWidthsFit::<P>::CHECK;
+   250	    let signed_trees = signed_trees::<P>();
+   251	    if signature.entries.len() != signed_trees {
+   252	        return None;
+   253	    }
+   254	
+   255	    let digest = fors_digest::<P>(
+   256	        pk_seed,
+   257	        hypertree_root,
+   258	        message,
+   259	        &signature.randomizer,
+   260	        signature.counter,
+   261	    )?;
+   262	    let fors_tree_height = P::FORS_TREE_HEIGHT as usize;
+   263	    if read_bits32(
+   264	        &digest.digest,
+   265	        signed_trees * fors_tree_height,
+   266	        P::FORS_TREE_HEIGHT as u32,
+   267	    )? != 0
+   268	    {
+   269	        return None;
+   270	    }
+   271	
+   272	    let mut roots = crate::buf::node_buf::<MAX_SIGNED_TREES>();
+   273	    for (fors_tree_index, root_slot) in roots[..signed_trees].iter_mut().enumerate() {
+   274	        let entry = signature.entries.get(fors_tree_index)?;
+   275	        if entry.auth_path.len() != fors_tree_height {
+   276	            return None;
+   277	        }
+   278	        let entry_leaf_index = read_bits32(
+   279	            &digest.digest,
+   280	            fors_tree_index * fors_tree_height,
+   281	            P::FORS_TREE_HEIGHT as u32,
+   282	        )?;
+   283	        *root_slot = fors_entry_root32::<P>(
+   284	            fors_tree_height as u32,
+   285	            pk_seed,
+   286	            ForsLeafCoords {
+   287	                tree_index: digest.tree_index,
+   288	                leaf_index: digest.leaf_index,
+   289	                fors_tree: fors_tree_index as u32,
+   290	                leaf: entry_leaf_index,
+   291	            },
+   292	            entry,
+   293	        )?;
+   294	    }
+   295	
+   296	    Some((
+   297	        fors_public_key_hash::<P>(
+   298	            pk_seed,
+   299	            digest.tree_index,
+   300	            digest.leaf_index,
+   301	            &roots[..signed_trees],
+   302	        ),
+   303	        digest.tree_index,
+   304	        digest.leaf_index,
+   305	    ))
+   306	}
+
+3. The decoder cap that stops the only count test
+   $ nl -ba src/abi.rs | sed -n '247,282p'
+   247	    /// Decode a dynamic `T[]` / `bytes[]`: length capped by `max_len`, then
+   248	    /// element offsets required to be sequential (matches `encode_dynamic_array`,
+   249	    /// rejects aliased or gapped element payloads).
+   250	    pub(crate) fn decode_dynamic_array<T>(
+   251	        &self,
+   252	        base: usize,
+   253	        head: usize,
+   254	        max_len: usize,
+   255	        mut decode_element: impl FnMut(&Self, usize) -> Option<T>,
+   256	    ) -> Option<Vec<T>> {
+   257	        let start = self.decode_offset(base, head)?;
+   258	        let len = self.read_usize(start)?;
+   259	        if len > max_len {
+   260	            return None;
+   261	        }
+   262	        let elements_base = start.checked_add(HASH_LEN)?;
+   263	        let offset_table_end = elements_base.checked_add(len.checked_mul(HASH_LEN)?)?;
+   264	        let mut starts = Vec::with_capacity(len);
+   265	        for index in 0..len {
+   266	            let element_head = elements_base.checked_add(index.checked_mul(HASH_LEN)?)?;
+   267	            starts.push(self.decode_offset(elements_base, element_head)?);
+   268	        }
+   269	        let mut out = Vec::with_capacity(len);
+   270	        for (index, element_start) in starts.into_iter().enumerate() {
+   271	            let expected = if index == 0 {
+   272	                offset_table_end
+   273	            } else {
+   274	                self.high_water.get()
+   275	            };
+   276	            if element_start != expected {
+   277	                return None;
+   278	            }
+   279	            out.push(decode_element(self, element_start)?);
+   280	        }
+   281	        Some(out)
+   282	    }
+
+4. Canonical decode and the wire verdict mapping
+   $ nl -ba src/sphincs_plus_c/signature.rs | sed -n '212,226p'
+   212	    fn from_bytes_rejects_interior_gap() {
+   213	        let encoded = sample_signature().to_bytes();
+   214	        let gapped = crate::test_support::insert_abi_head_gap(&encoded, 1, &[0]);
+   215	        assert!(
+   216	            Signature::from_bytes::<SelectedProfile>(&gapped).is_none(),
+   217	            "an envelope with unread interior bytes must be rejected"
+   218	        );
+   219	    }
+   220	
+   221	    #[test]
+   222	    fn from_bytes_accepts_a_round_trip_and_rejects_truncation() {
+   223	        let signature = sample_signature();
+   224	        let encoded = signature.to_bytes();
+   225	        let decoded = Signature::from_bytes::<SelectedProfile>(encoded.as_slice())
+   226	            .expect("valid encoding must decode");
+   $ nl -ba src/sphincs_plus_c/verifier.rs | sed -n '89,111p'
+    89	impl crate::verifier::VerifierInterface for SphincsPlusCVerifier {
+    90	    /// `key` is the 64-byte `pkSeed || hypertreeRoot`; `signature` is the
+    91	    /// stateless signature envelope (`abi.encode(SPHINCSPlusC.Signature)`).
+    92	    fn verify(
+    93	        &self,
+    94	        key: &[u8],
+    95	        hash: &[u8; 32],
+    96	        signature: &[u8],
+    97	    ) -> crate::verifier::VerifyOutcome {
+    98	        use crate::verifier::VerifyOutcome;
+    99	        if key.len() != 64 {
+   100	            return VerifyOutcome::Invalid;
+   101	        }
+   102	        let Some(decoded) = Signature::from_bytes::<SelectedProfile>(signature) else {
+   103	            return VerifyOutcome::Malformed;
+   104	        };
+   105	        if self.verify_signature(key, hash, &decoded) {
+   106	            VerifyOutcome::Valid
+   107	        } else {
+   108	            VerifyOutcome::Invalid
+   109	        }
+   110	    }
+   111	}
+
+   $ nl -ba src/sphincs_plus_c/mod.rs | sed -n '66,96p'
+    66	/// Core verify: FORS-C then hypertree (byte-identical to prior `verify_stateless_raw`).
+    67	pub(crate) fn verify_raw<P: Profile, const NUM_CHAINS: usize>(
+    68	    pk_seed: &[u8; HASH_LEN],
+    69	    hypertree_root: &[u8; HASH_LEN],
+    70	    message: &[u8],
+    71	    signature: &Signature,
+    72	) -> bool {
+    73	    if signature.hypertree.is_empty() {
+    74	        return false;
+    75	    }
+    76	    let Some((fors_root, seed_tree_index, seed_leaf_index)) =
+    77	        fors_c::verify_fors_c_and_return_root::<P>(
+    78	            pk_seed,
+    79	            hypertree_root,
+    80	            message,
+    81	            &signature.fors,
+    82	        )
+    83	    else {
+    84	        return false;
+    85	    };
+    86	    hypertree::verify_hypertree::<P, NUM_CHAINS>(
+    87	        pk_seed,
+    88	        hypertree_root,
+    89	        fors_root,
+    90	        hypertree::HypertreeSeed {
+    91	            tree_index: seed_tree_index,
+    92	            leaf_index: seed_leaf_index,
+    93	        },
+    94	        &signature.hypertree,
+    95	    )
+    96	}
+
+5. The only test that changes the count writes NUM_FORS_TREES + 1
+   $ nl -ba src/sphincs_plus_c/signature.rs | sed -n '246,262p'
+   246	    #[test]
+   247	    fn oversized_fors_entries_length_is_rejected() {
+   248	        // FORS entries are a dynamic struct array capped at NUM_FORS_TREES.
+   249	        let num_fors_trees = SelectedProfile::NUM_FORS_TREES;
+   250	        let mut encoded = sample_signature().to_bytes();
+   251	        // Outer head: one offset to the signature body.
+   252	        let sig_start = read_abi_usize(&encoded, 0);
+   253	        // Signature body head: fors_off@0, hypertree_off@32.
+   254	        let fors_start = sig_start + read_abi_usize(&encoded, sig_start);
+   255	        // ForsSignature head: randomizer_off@0, counter@32, entries_off@64.
+   256	        let entries_start = fors_start + read_abi_usize(&encoded, fors_start + 64);
+   257	        write_abi_usize(&mut encoded, entries_start, num_fors_trees as usize + 1);
+   258	        assert!(
+   259	            Signature::from_bytes::<SelectedProfile>(&encoded).is_none(),
+   260	            "FORS entries length NUM_FORS_TREES+1 must be rejected"
+   261	        );
+   262	    }
+
+6. Every other reaching test supplies an honest count
+   $ nl -ba src/sphincs_plus_c/fors_c.rs | sed -n '641,712p'
+   641	    /// Direct negative test for `verify_fors_c_and_return_root`: a tampered
+   642	    /// revealed leaf secret, auth-path node, or counter must each recompute a
+   643	    /// root different from the one the honest signature reconstructs. The
+   644	    /// only prior coverage was indirect, through the committed golden vector
+   645	    /// (`shrincs::vector_conformance`'s `tamperedFors` case).
+   646	    #[cfg_attr(
+   647	        any(
+   648	            shrincs_default_profile_128s_q18,
+   649	            shrincs_default_profile_128s_q20,
+   650	            shrincs_default_profile_128s_q18_sha2,
+   651	            shrincs_default_profile_128s_q20_sha2
+   652	        ),
+   653	        ignore = "128s key generation takes minutes; local run with --include-ignored. CI verifies the committed vectors"
+   654	    )]
+   655	    #[test]
+   656	    fn verify_rejects_tampered_secret_auth_path_and_counter() {
+   657	        let key = crate::sphincs_plus_c::keygen::<SelectedProfile, NUM_LAYERS>(
+   658	            [0x33u8; HASH_LEN],
+   659	            [0x44u8; HASH_LEN],
+   660	            [0x55u8; HASH_LEN],
+   661	        );
+   662	        let message = b"fors-c negative test message";
+   663	        let signed =
+   664	            sign_fors_c::<SelectedProfile>(&key, message).expect("sign_fors_c should succeed");
+   665	
+   666	        let pk_seed = key.public_key.pk_seed.as_bytes();
+   667	        let hypertree_root = key.public_key.root.as_bytes();
+   668	
+   669	        // Sanity: the honest signature verifies and reconstructs the signed root.
+   670	        let (root, tree_index, leaf_index) = verify_fors_c_and_return_root::<SelectedProfile>(
+   671	            pk_seed,
+   672	            hypertree_root,
+   673	            message,
+   674	            &signed.signature,
+   675	        )
+   676	        .expect("honest signature verifies");
+   677	        assert_eq!(root, signed.root);
+   678	        assert_eq!(tree_index, signed.tree_index);
+   679	        assert_eq!(leaf_index, signed.leaf_index);
+   680	
+   681	        let recomputed_root = |signature: &Signature| {
+   682	            verify_fors_c_and_return_root::<SelectedProfile>(
+   683	                pk_seed,
+   684	                hypertree_root,
+   685	                message,
+   686	                signature,
+   687	            )
+   688	            .map(|(root, ..)| root)
+   689	        };
+   690	
+   691	        let mut tampered_secret = signed.signature.clone();
+   692	        tampered_secret.entries[0].secret_leaf[0] ^= 0x01;
+   693	        assert_ne!(recomputed_root(&tampered_secret), Some(signed.root));
+   694	
+   695	        let mut tampered_auth = signed.signature.clone();
+   696	        tampered_auth.entries[0].auth_path[0][0] ^= 0x01;
+   697	        assert_ne!(recomputed_root(&tampered_auth), Some(signed.root));
+   698	
+   699	        // Tampering the counter changes the implied tree/leaf indices and
+   700	        // digest, so the whole reconstruction diverges (may also return
+   701	        // `None` if the omitted-final-tree constraint no longer holds).
+   702	        let mut tampered_counter = signed.signature.clone();
+   703	        tampered_counter.counter = tampered_counter.counter.wrapping_add(1);
+   704	        assert_ne!(recomputed_root(&tampered_counter), Some(signed.root));
+   705	
+   706	        // One sibling more than the FORS tree height: the length guard
+   707	        // rejects the signature outright. Checked here so the 128s profiles
+   708	        // do not pay for a second keygen.
+   709	        let mut long_auth = signed.signature.clone();
+   710	        long_auth.entries[0].auth_path.push([0xEEu8; HASH_LEN]);
+   711	        assert_eq!(recomputed_root(&long_auth), None);
+   712	    }
+
+   $ nl -ba src/shrincs/vector_conformance.rs | sed -n '281,312p;443,481p'
+   281	#[test]
+   282	fn stateless_golden_vector_accepts_valid_and_rejects_tampered() {
+   283	    let vectors = load_vectors();
+   284	    let cases = &vectors["stateless"]["cases"];
+   285	
+   286	    assert!(
+   287	        verify_stateless_case(&cases["valid"]),
+   288	        "the valid stateless golden case must verify; a signer regression broke the reference vector"
+   289	    );
+   290	
+   291	    // Every negative case must be rejected. These mirror the mutations the generator
+   292	    // applies (wrong message, tampered FORS entry, tampered hypertree WOTS pk hash,
+   293	    // tampered hypertree auth path, wrong public root, tampered component public key).
+   294	    for name in [
+   295	        "wrongMessage",
+   296	        "tamperedFors",
+   297	        "tamperedHypertreeWotsPkHash",
+   298	        "tamperedHypertreeAuth",
+   299	        "wrongPublicRoot",
+   300	        "tamperedComponentPublicKey",
+   301	    ] {
+   302	        let case = &cases[name];
+   303	        assert!(
+   304	            !case.is_null(),
+   305	            "golden vector is missing expected stateless case '{name}'"
+   306	        );
+   307	        assert!(
+   308	            !verify_stateless_case(case),
+   309	            "tampered stateless golden case '{name}' must be rejected but verified true"
+   310	        );
+   311	    }
+   312	}
+   443	fn stateless_verifier_reject_branches_do_not_panic() {
+   444	    let vectors = load_vectors();
+   445	    let case = &vectors["stateless"]["cases"]["valid"];
+   446	    let public_key = parse_public_key(&case["publicKey"]);
+   447	    let expected = hex_to_hash(&case["publicKey"]["publicKeyCommitment"]);
+   448	    let message = hex_to_vec(&case["message"]);
+   449	    let base = parse_stateless_signature(&case["signature"]);
+   450	    let verifier = ShrincsVerifier::new();
+   451	
+   452	    let rejects = |signature: &StatelessSignature| -> bool {
+   453	        !verifier.verify_stateless_unsafe_raw(expected, &public_key, &message, signature)
+   454	    };
+   455	
+   456	    // Baseline: the untampered signature verifies.
+   457	    assert!(verifier.verify_stateless_unsafe_raw(expected, &public_key, &message, &base));
+   458	
+   459	    // Flip the FORS counter: the recomputed digest reselects the implied
+   460	    // hypertree tree/leaf and FORS leaves, so the revealed openings no longer
+   461	    // reconstruct the committed root.
+   462	    let mut counter_mut = base.clone();
+   463	    counter_mut.fors.counter ^= 1;
+   464	    assert!(
+   465	        rejects(&counter_mut),
+   466	        "mutated FORS counter must be rejected"
+   467	    );
+   468	
+   469	    // Flip a FORS randomizer byte: same digest-derived binding, different seed.
+   470	    let mut randomizer_mut = base.clone();
+   471	    randomizer_mut.fors.randomizer[0] ^= 1;
+   472	    assert!(
+   473	        rejects(&randomizer_mut),
+   474	        "mutated FORS randomizer must be rejected"
+   475	    );
+   476	
+   477	    // Wrong-length hash fields (31/33-byte pk hashes, secret leaves, chain
+   478	    // values) are no longer representable: the wire types use [u8; HASH_LEN],
+   479	    // so malformed lengths fail at the decode boundary instead of in verify.
+   480	    let _ = base;
+   481	}
+
+   $ nl -ba src/sphincs_plus_c/verifier.rs | sed -n '183,232p'
+   183	    #[test]
+   184	    fn verify_accepts_valid_64_byte_key_and_stateless_envelope() {
+   185	        let hash = [0x42u8; HASH_LEN];
+   186	        let (key, envelope) = signed_stateless_envelope(b"verify-envelope valid", hash);
+   187	
+   188	        let outcome = SphincsPlusCVerifier::new().verify(&key, &hash, &envelope);
+   189	        assert_eq!(outcome, VerifyOutcome::Valid);
+   190	    }
+   191	
+   192	    #[cfg(not(any(
+   193	        shrincs_default_profile_128s_q18,
+   194	        shrincs_default_profile_128s_q20,
+   195	        shrincs_default_profile_128s_q18_sha2,
+   196	        shrincs_default_profile_128s_q20_sha2
+   197	    )))]
+   198	    #[test]
+   199	    fn verify_rejects_wrong_length_key() {
+   200	        let hash = [0x43u8; HASH_LEN];
+   201	        let (key, envelope) = signed_stateless_envelope(b"verify-envelope wrong key", hash);
+   202	
+   203	        let short_key = &key[..63];
+   204	        let outcome = SphincsPlusCVerifier::new().verify(short_key, &hash, &envelope);
+   205	        assert_eq!(outcome, VerifyOutcome::Invalid);
+   206	
+   207	        let long_key = [&key[..], &[0u8]].concat();
+   208	        let outcome = SphincsPlusCVerifier::new().verify(&long_key, &hash, &envelope);
+   209	        assert_eq!(outcome, VerifyOutcome::Invalid);
+   210	    }
+   211	
+   212	    #[cfg(not(any(
+   213	        shrincs_default_profile_128s_q18,
+   214	        shrincs_default_profile_128s_q20,
+   215	        shrincs_default_profile_128s_q18_sha2,
+   216	        shrincs_default_profile_128s_q20_sha2
+   217	    )))]
+   218	    #[test]
+   219	    fn verify_reports_malformed_envelope() {
+   220	        let hash = [0x44u8; HASH_LEN];
+   221	        let (key, envelope) = signed_stateless_envelope(b"verify-envelope malformed", hash);
+   222	
+   223	        let outcome = SphincsPlusCVerifier::new().verify(
+   224	            &key,
+   225	            &hash,
+   226	            &envelope[..envelope.len().saturating_sub(1)],
+   227	        );
+   228	        assert_eq!(outcome, VerifyOutcome::Malformed);
+   229	
+   230	        let outcome = SphincsPlusCVerifier::new().verify(&key, &hash, &[]);
+   231	        assert_eq!(outcome, VerifyOutcome::Malformed);
+   232	    }
+
+7. The signer emits NUM_FORS_TREES - 1 entries
+   $ nl -ba src/shrincs/signer.rs | sed -n '1390,1400p'
+  1390	        let expected = expected_key(&public_key);
+  1391	        let verifier = ShrincsVerifier::new();
+  1392	
+  1393	        let signature =
+  1394	            ShrincsSigner::sign_stateless_raw::<SelectedProfile, NUM_LAYERS>(&signing_key, &[])
+  1395	                .unwrap();
+  1396	        // FORS-C forces the omitted final tree's leaf to 0: only k - 1 entries.
+  1397	        assert_eq!(signature.fors.entries.len(), NUM_FORS_TREES as usize - 1);
+  1398	        assert!(verifier.verify_stateless_unsafe_raw(expected, &public_key, &[], &signature));
+  1399	
+  1400	        // A signature over `&[]` must not verify a different (1-byte) message.
+   $ nl -ba src/profiles/p256s.rs | sed -n '33,40p'
+    33	    const STATELESS_SIGNATURE_LIMIT: u64 = 1_048_576;
+    34	    const HYPERTREE_HEIGHT: u8 = 64;
+    35	    const NUM_HYPERTREE_LAYERS: u8 = 8;
+    36	    const FORS_TREE_HEIGHT: u8 = 14;
+    37	    const NUM_FORS_TREES: u8 = 22;
+    38	    const WOTS_CHAIN_LEN: u16 = 16;
+    39	    const NUM_WOTS_CHAINS: u16 = 64;
+    40	    const FORS_C_MAX_GRIND_COUNTER: u32 = 1 << 24;
+
+8. Documented suite
+   $ nl -ba README.md | sed -n '478,492p'
+   478	### Testing profiles
+   479	
+   480	Run the default profile (`shrincs-256s-keccak`):
+   481	
+   482	```bash
+   483	cargo test
+   484	```
+   485	
+   486	Run a specific non-default profile:
+   487	
+   488	```bash
+   489	cargo test --no-default-features --features profile-256s-sha2
+   490	cargo test --no-default-features --features profile-128s-q18
+   491	cargo test --no-default-features --features profile-128s-q20
+   492	cargo test --release --lib --no-default-features --features profile-128s-q18-sha2
+   $ nl -ba .gitlab/ci/test.yml | sed -n '1,22p'
+     1	build-test:
+     2	  stage: test
+     3	  image: rust:1.100.0
+     4	  extends: .rust-cache
+     5	  rules:
+     6	    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+     7	    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+     8	  before_script:
+     9	    - rustup target add wasm32-unknown-unknown
+    10	  script:
+    11	    - cargo test --locked --features wasm-bindings
+    12	    # The sha2 profile shares every crypto constant with the default 256s
+    13	    # profile, so its suite costs about the same to test. It gets a full test
+    14	    # run rather than a check: it is the only profile whose scheme hashes are
+    15	    # SHA-256, and its committed vectors anchor the Solidity sha2 verifier.
+    16	    - cargo test --locked --features profile-256s-sha2
+    17	    # All six profiles compile into one build; this is the only job that
+    18	    # proves they coexist, including profiles::tests::profiles_that_differ_only_by_suite_coexist.
+    19	    - cargo test --locked --all-features
+    20	    # Default-profile wasm build (no profile-* feature). ts-conformance rebuilds
+    21	    # only when packaging via npm run build → build-wasm.sh.
+    22	    - cargo build --locked --release --target wasm32-unknown-unknown --features wasm-bindings
+
+9. Mutation and counterexample
+   Mutation (one condition, four lines deleted): src/sphincs_plus_c/fors_c.rs L250-253
+
+     let signed_trees = signed_trees::<P>();
+     if signature.entries.len() != signed_trees {
+         return None;
+     }
+
+   Becomes: no check at all. Every documented test supplies 21 entries for the
+   default 256s profile, so the condition is false in all of them; the only
+   test that writes another count writes 23, which the decoder cap at
+   src/abi.rs L259-261 rejects before this line.
+
+   Counterexample (public API only):
+     let key = sphincs_plus_c::keygen::<SelectedProfile, NUM_LAYERS>(sk, prf, pk);
+     let mut sig = sphincs_plus_c::sign::<SelectedProfile, NUM_LAYERS>(&key, &hash);
+     assert_eq!(sig.fors.entries.len(), 21);       // NUM_FORS_TREES - 1
+     sig.fors.entries.push(sig.fors.entries[0].clone());  // now 22
+     SphincsPlusCVerifier::verify_signature(&key64, &hash, &sig)
+
+   Pinned : L251 returns None; verify_raw returns false (mod.rs L76-85);
+            verify_signature returns false; the wire entry point reports
+            VerifyOutcome::Invalid (verifier.rs L105-108).
+   Mutant : the 22-entry array decodes (cap is exactly 22), the loop at
+            fors_c.rs L272-294 reads roots[..21], L296-305 hashes
+            roots[..21], the untouched hypertree verifies, and the same call
+            returns true / VerifyOutcome::Valid.
+
+   Wire form: sig.to_bytes() re-encodes canonically (count word 22, sequential
+   offset table, 22 consumed elements), so Signature::from_bytes accepts it
+   (signature.rs L216-225) and Envelope verify reaches the same guard.
+
+   Duplicate screen: findings, reviews, coverage notes and graveyard on main
+   for signed_trees, verify_fors_c_and_return_root, fors_c, NUM_FORS_TREES,
+   FORS entries and oversized_fors. No record of this guard. FND-005149 lists
+   the NUM_FORS_TREES decoder cap as Rust hardening, not the exact count.
+   Open-PR corpus (1,394 records): signed_trees 0, verify_fors_c_and_return_root
+   0, NUM_FORS_TREES 0.
+
