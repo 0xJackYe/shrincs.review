@@ -1,0 +1,27 @@
+All runs: cargo test --offline --release in ubuntu:26.04, docker --network none, on a copy of starius/flockroot at 246f2559e7447f2471f5b0cddfb625232b7ce00d (dependencies fetched beforehand with cargo fetch --locked; no source change).
+
+== Existing tests: cargo test (36 tests: unit tests, tests/protocol.rs, recoverable.rs, signer.rs, stateful.rs, stateless.rs)
+SURVIVED       baseline                                                passed=36 failed=0 [] 9.9s
+SURVIVED       src/shrincs.rs: if bytes.len() != PUBLIC_KEY_SIZE       passed=36 failed=0 [] 11.2s
+SURVIVED       src/shrincs.rs: if leaf_depth > FXMSS_HEIGHT            passed=36 failed=0 [] 12.1s
+SURVIVED       src/shrincs.rs: if leaf_depth < 64 && leaf_index >= (1u64 << leaf_depth) passed=36 failed=0 [] 11.4s
+SURVIVED       src/shrincs.rs: if signature.bytes.len() != STATELESS_SIGNATURE_SIZE passed=36 failed=0 [] 12.4s
+SURVIVED       src/shrincs.rs:156: if leaf_depth < 64 && leaf_index >= (1u64 << leaf_depth) { [(?<=\s)<(?=\s)->'<='] passed=36 failed=0 [] 12.2s
+SURVIVED       src/shrincs.rs:156: if leaf_depth < 64 && leaf_index >= (1u64 << leaf_depth) { [(?<=\s)>=(?=\s)->'>'] passed=36 failed=0 [] 12.5s
+SURVIVED       src/shrincs.rs:176: if context.len() > u8::MAX as usize { [(?<=\s)>(?=\s)->'>='] passed=36 failed=0 [] 12.0s
+SURVIVED       src/shrincs.rs:225: let parent_index = parsed.leaf_index.checked_shr((k + 1) as  [ \+ 1\b->''] passed=36 failed=0 [] 13.1s
+SURVIVED       src/signer.rs:91: context.len() <= u8::MAX as usize, [(?<=\s)<=(?=\s)->'<'] passed=36 failed=0 [] 12.5s
+SURVIVED       src/trace.rs:497: let parent_index = parsed.leaf_index.checked_shr((k + 1) as  [ \+ 1\b->''] passed=36 failed=0 [] 11.6s
+
+== evidence/native_edges.rs added as tests/native_edges.rs: cargo test --test native_edges
+SURVIVED       baseline                                                passed=8 failed=0 [] 6.0s
+KILLED         src/shrincs.rs: if bytes.len() != PUBLIC_KEY_SIZE       passed=7 failed=1 ['public_key_must_have_48_bytes'] 5.8s
+KILLED         src/shrincs.rs: if leaf_depth > FXMSS_HEIGHT            passed=7 failed=1 ['stateful_parser_rejects_depth_above_fxmss_height'] 5.9s
+KILLED         src/shrincs.rs: if leaf_depth < 64 && leaf_index >= (1u64 << leaf_depth) passed=7 failed=1 ['stateful_parser_rejects_first_index_outside_the_tree'] 5.7s
+KILLED         src/shrincs.rs: if signature.bytes.len() != STATELESS_SIGNATURE_SIZE passed=7 failed=1 ['stateless_signature_must_have_the_exact_length'] 6.3s
+KILLED         src/shrincs.rs:156: if leaf_depth < 64 && leaf_index >= (1u64 << leaf_depth) { [(?<=\s)<(?=\s)->'<='] passed=7 failed=1 ['stateful_parser_accepts_any_index_at_depth_64'] 5.9s
+KILLED         src/shrincs.rs:156: if leaf_depth < 64 && leaf_index >= (1u64 << leaf_depth) { [(?<=\s)>=(?=\s)->'>'] passed=7 failed=1 ['stateful_parser_rejects_first_index_outside_the_tree'] 6.0s
+KILLED         src/shrincs.rs:176: if context.len() > u8::MAX as usize { [(?<=\s)>(?=\s)->'>='] passed=7 failed=1 ['context_of_255_bytes_verifies_and_256_is_refused'] 5.6s
+KILLED         src/shrincs.rs:225: let parent_index = parsed.leaf_index.checked_shr((k + 1) as  [ \+ 1\b->''] passed=5 failed=3 ['context_of_255_bytes_verifies_and_256_is_refused', 'stateful_signatures_verify_at_every_leaf_of_a_depth_3_key', 'block_proof_accep
+KILLED         src/signer.rs:91: context.len() <= u8::MAX as usize, [(?<=\s)<=(?=\s)->'<'] passed=7 failed=1 ['context_of_255_bytes_verifies_and_256_is_refused'] 5.5s
+KILLED         src/trace.rs:497: let parent_index = parsed.leaf_index.checked_shr((k + 1) as  [ \+ 1\b->''] passed=7 failed=1 ['block_proof_accepts_a_stateful_signature_at_leaf_5'] 5.4s
