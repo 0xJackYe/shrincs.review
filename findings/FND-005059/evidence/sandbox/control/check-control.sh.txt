@@ -1,0 +1,61 @@
+#!/bin/sh
+# network NONE: control run for FND-005059. Same commands as rows 8, 24, 29 (and 2, 7, 4, 23)
+# of the original matrix (check.sh, check2.sh, check4.sh), toolchain 1.95.0.
+#   /src      = pinned tree, unmodified           (baseline rows, prefix B)
+#   /srcctl   = same tree, Cargo.toml L11 crate-type = ["rlib"]   (control rows, prefix C)
+#   /vendor   = vendored deps, /scripts = config.toml, /out = outputs
+export RUSTUP_TOOLCHAIN=1.95.0
+W=wasm32-unknown-unknown; H=x86_64-unknown-linux-gnu
+for v in orig ctl; do
+  s=/src; [ $v = ctl ] && s=/srcctl
+  mkdir -p /work/$v && cp -r $s/. /work/$v/crate && cp -r /vendor /work/$v/crate/vendor
+  mkdir -p /work/$v/crate/.cargo && cp /scripts/config.toml /work/$v/crate/.cargo/config.toml
+done
+S=/out/summary-control.txt
+{ echo "FND-005059 control run: shrincs-rs @ f597f799, cargo check, offline, $(rustc -V)"
+  echo "B = unmodified pinned tree (crate-type = [\"cdylib\", \"rlib\"]); C = same tree with crate-type = [\"rlib\"] (crate-type.diff, the only change)"
+  echo; } > $S
+rec() { # id file rc label
+  id=$1; f=$2; rc=$3; shift 3
+  echo "# exit=$rc" >> $f
+  first=$(grep -m1 -E '^error' $f | cut -c1-140)
+  ecount=$(grep -cE '^error(\[|:)' $f)
+  alloc=$(grep -c 'no global memory allocator' $f); ph=$(grep -c 'panic_handler.*required' $f); unw=$(grep -c 'unwinding panics are not supported' $f)
+  printf '%-4s %-62s exit=%-3s errors=%-3s alloc/panic_handler/unwind=%s/%s/%s\n      first: %s\n' "$id" "$*" "$rc" "$ecount" "$alloc" "$ph" "$unw" "${first:-none}" >> $S
+}
+lib() { # variant id target label args...
+  v=$1; id=$2; tgt=$3; lbl=$4; shift 4; f=/out/out-$id.txt
+  echo "# $id: tree=$v toolchain=1.95.0 cargo check --offline --locked --lib --target $tgt $*" > $f
+  (cd /work/$v/crate && grep -m1 '^crate-type' Cargo.toml) >> $f
+  (cd /work/$v/crate && cargo check --offline --locked --lib --target $tgt --target-dir /work/t-$id "$@") >> $f 2>&1
+  rec $id $f $? "$lbl"
+}
+cons() { # variant id kind(nostd|std) target label
+  v=$1; id=$2; kind=$3; tgt=$4; lbl=$5; f=/out/out-$id.txt; d=/work/cons-$id
+  mkdir -p $d/src $d/.cargo
+  printf '[source.crates-io]\nreplace-with = "v"\n[source.v]\ndirectory = "/work/%s/crate/vendor"\n[net]\noffline = true\n' $v > $d/.cargo/config.toml
+  if [ $kind = nostd ]; then
+    printf '[package]\nname = "consumer"\nversion = "0.0.0"\nedition = "2024"\n[lib]\ncrate-type = ["rlib"]\n[dependencies]\nshrincs-rs = { path = "/work/%s/crate", default-features = false }\n' $v > $d/Cargo.toml
+    printf '#![no_std]\npub fn v(m: &[u8], s: &[u8], pk: &shrincs_rs::shrincs::PublicKey) -> bool { shrincs_rs::shrincs::verify::<shrincs_rs::SHRINCS_B>(m, s, pk) }\n' > $d/src/lib.rs
+  else
+    printf '[package]\nname = "consumer"\nversion = "0.0.0"\nedition = "2024"\n[dependencies]\nshrincs-rs = { path = "/work/%s/crate", default-features = false }\n' $v > $d/Cargo.toml
+    printf 'pub fn v(m: &[u8], s: &[u8], pk: &shrincs_rs::shrincs::PublicKey) -> bool { shrincs_rs::shrincs::verify::<shrincs_rs::SHRINCS_B>(m, s, pk) }\n' > $d/src/lib.rs
+  fi
+  { echo "# $id: tree=$v consumer($kind) target=$tgt"; grep -m1 '^crate-type' /work/$v/crate/Cargo.toml; cat $d/Cargo.toml $d/src/lib.rs; } > $f
+  (cd $d && cargo check --offline --target $tgt --target-dir /work/t-$id) >> $f 2>&1
+  rec $id $f $? "$lbl"
+}
+echo "## baseline, unmodified tree (should reproduce the original rows)" >> $S
+lib  orig B8  $H "x86_64 --no-default-features (= row 8)" --no-default-features
+cons orig B24 nostd $H "consumer(rlib,no_std verify) -> x86_64 default-features=false (= row 24)"
+cons orig B29 std   $H "consumer(std, dep default-features=false) -> x86_64 (= row 29)"
+lib  orig B2  $W "wasm32 --no-default-features (= row 2)" --no-default-features
+echo "## control, crate-type = [\"rlib\"]" >> $S
+lib  ctl C8  $H "x86_64 --no-default-features (row 8)" --no-default-features
+cons ctl C24 nostd $H "consumer(rlib,no_std verify) -> x86_64 default-features=false (row 24)"
+cons ctl C29 std   $H "consumer(std, dep default-features=false) -> x86_64 (row 29)"
+lib  ctl C2  $W "wasm32 --no-default-features (row 2)" --no-default-features
+cons ctl C23 nostd $W "consumer(rlib,no_std verify) -> wasm32 default-features=false (row 23)"
+lib  ctl C7  $H "x86_64 default features (row 7, sanity)"
+lib  ctl C4  $W "wasm32 --no-default-features --features wasm-nodejs (row 4, sanity)" --no-default-features --features wasm-nodejs
+echo done

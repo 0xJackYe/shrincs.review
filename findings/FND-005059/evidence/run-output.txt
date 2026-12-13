@@ -1,0 +1,95 @@
+Part A: predicted outcome, all selections of std / wasm-nodejs / wasm-web
+(atomics not visible to cfg, as on a stable toolchain)
+
+  x86_64-unknown-linux-gnu       (none)                       FAIL               cdylib without std: no global allocator, no panic handler
+  x86_64-unknown-linux-gnu       wasm-web                     ok                 
+  x86_64-unknown-linux-gnu       wasm-nodejs                  ok                 
+  x86_64-unknown-linux-gnu       wasm-nodejs,wasm-web         ok                 
+  x86_64-unknown-linux-gnu       std                          ok                 
+  x86_64-unknown-linux-gnu       std,wasm-web                 ok                 
+  x86_64-unknown-linux-gnu       std,wasm-nodejs              ok                 
+  x86_64-unknown-linux-gnu       std,wasm-nodejs,wasm-web     ok                 
+
+  wasm32-unknown-unknown         (none)                       FAIL               src/wasm.rs is compiled but wasm-bindgen is not a dependency; src/wasm.rs calls key_gen, restore, sign_*, which need std; cdylib without std: no global allocator, no panic handler
+  wasm32-unknown-unknown         wasm-web                     FAIL (dependency)  dependency wasm-bindgen-rayon refuses wasm32 without atomics (by design, README L151-L161)
+  wasm32-unknown-unknown         wasm-nodejs                  ok                 
+  wasm32-unknown-unknown         wasm-nodejs,wasm-web         FAIL (dependency)  dependency wasm-bindgen-rayon refuses wasm32 without atomics (by design, README L151-L161) | behind it: both wasm features: pors_grind and wots_grind are defined twice
+  wasm32-unknown-unknown         std                          FAIL (dependency)  dependency getrandom refuses wasm32-unknown-unknown without its js feature (by design) | behind it: src/wasm.rs is compiled but wasm-bindgen is not a dependency; std on wasm32 with neither wasm feature: pors_grind and wots_grind have no definition
+  wasm32-unknown-unknown         std,wasm-web                 FAIL (dependency)  dependency wasm-bindgen-rayon refuses wasm32 without atomics (by design, README L151-L161)
+  wasm32-unknown-unknown         std,wasm-nodejs              ok                 
+  wasm32-unknown-unknown         std,wasm-nodejs,wasm-web     FAIL (dependency)  dependency wasm-bindgen-rayon refuses wasm32 without atomics (by design, README L151-L161) | behind it: both wasm features: pors_grind and wots_grind are defined twice
+
+  riscv64imac-unknown-none-elf   (none)                       ok                 
+  riscv64imac-unknown-none-elf   wasm-web                     ok                 
+  riscv64imac-unknown-none-elf   wasm-nodejs                  ok                 
+  riscv64imac-unknown-none-elf   wasm-nodejs,wasm-web         ok                 
+  riscv64imac-unknown-none-elf   std                          ok                 
+  riscv64imac-unknown-none-elf   std,wasm-web                 ok                 
+  riscv64imac-unknown-none-elf   std,wasm-nodejs              ok                 
+  riscv64imac-unknown-none-elf   std,wasm-nodejs,wasm-web     ok                 
+
+  A wasm feature switches std on (Cargo.toml L16-L23), so 'wasm-web' and 'std,wasm-web' are
+  the same build.
+  The bare-metal row for (none) is 'ok' only under the assumption that rustc drops the
+  cdylib crate type there. It is the one target the crate's CI builds without std.
+
+Part B: prediction against the observed sandbox rows (summary.txt)
+
+  row  1  MATCH     wasm32  std                                    observed exit=101 predicted FAIL: dependency getrandom refuses wasm32-unknown-unknown without its js feature (by design)
+  row  2  MATCH     wasm32  (none)                                 observed exit=101 predicted FAIL: src/wasm.rs is compiled but wasm-bindgen is not a dependency; src/wasm.rs calls key_gen, restore, sign_*, which need std; cdylib without std
+  row  3  MATCH     wasm32  std                                    observed exit=101 predicted FAIL: dependency getrandom refuses wasm32-unknown-unknown without its js feature (by design)
+  row  4  MATCH     wasm32  wasm-nodejs                            observed exit=0   predicted ok
+  row  5  MATCH     wasm32  wasm-web                               observed exit=101 predicted FAIL: dependency wasm-bindgen-rayon refuses wasm32 without atomics (by design, README L151-L161)
+  row  6  MATCH     wasm32  wasm-nodejs,wasm-web                   observed exit=101 predicted FAIL: dependency wasm-bindgen-rayon refuses wasm32 without atomics (by design, README L151-L161)
+  row  7  MATCH     x86_64  std                                    observed exit=0   predicted ok
+  row  8  MATCH     x86_64  (none)                                 observed exit=101 predicted FAIL: cdylib without std
+  row  9  MATCH     x86_64  std,wasm-nodejs,wasm-web,kat-tests     observed exit=0   predicted ok
+  row 10  MATCH     wasm32  std                                    observed exit=101 predicted FAIL: dependency getrandom refuses wasm32-unknown-unknown without its js feature (by design)
+  row 11  MATCH     wasm32  (none)                                 observed exit=101 predicted FAIL: src/wasm.rs is compiled but wasm-bindgen is not a dependency; src/wasm.rs calls key_gen, restore, sign_*, which need std; cdylib without std
+  row 12  MATCH     wasm32  std                                    observed exit=101 predicted FAIL: dependency getrandom refuses wasm32-unknown-unknown without its js feature (by design)
+  row 13  MATCH     wasm32  wasm-nodejs                            observed exit=0   predicted ok
+  row 14  MATCH     wasm32  wasm-web                               observed exit=101 predicted FAIL: dependency wasm-bindgen-rayon refuses wasm32 without atomics (by design, README L151-L161)
+  row 15  MATCH     wasm32  wasm-nodejs,wasm-web                   observed exit=101 predicted FAIL: dependency wasm-bindgen-rayon refuses wasm32 without atomics (by design, README L151-L161)
+  row 16  MATCH     x86_64  std                                    observed exit=0   predicted ok
+  row 17  MATCH     x86_64  (none)                                 observed exit=101 predicted FAIL: cdylib without std
+  row 18  MATCH     x86_64  std,wasm-nodejs,wasm-web,kat-tests     observed exit=0   predicted ok
+  row 19  MATCH     wasm32  std,getrandom/js                       observed exit=101 predicted FAIL: src/wasm.rs is compiled but wasm-bindgen is not a dependency; std on wasm32 with neither wasm feature
+  row 20  MATCH     wasm32  wasm-web                               observed exit=101 predicted FAIL: dependency wasm-bindgen-rayon refuses wasm32 without atomics (by design, README L151-L161)
+  row 21  MATCH     wasm32  wasm-nodejs,wasm-web                   observed exit=101 predicted FAIL: dependency wasm-bindgen-rayon refuses wasm32 without atomics (by design, README L151-L161)
+  row 22  MATCH     wasm32  std,wasm-nodejs,wasm-web,kat-tests     observed exit=101 predicted FAIL: dependency wasm-bindgen-rayon refuses wasm32 without atomics (by design, README L151-L161)
+  row 23  MATCH     wasm32  (none)                                 observed exit=101 predicted FAIL: src/wasm.rs is compiled but wasm-bindgen is not a dependency; src/wasm.rs calls key_gen, restore, sign_*, which need std; cdylib without std
+  row 24  MATCH     x86_64  (none)                                 observed exit=101 predicted FAIL: cdylib without std
+  row 25  not compared   observed exit=101 (error[E0463]: can't find crate for `core`): target not installed in the image: row is inconclusive
+  row 26  MATCH     wasm32  wasm-web                               observed exit=0   predicted ok
+  row 27  MATCH     wasm32  wasm-nodejs,wasm-web                   observed exit=101 predicted FAIL: both wasm features
+  row 28  MATCH     wasm32  std,wasm-nodejs,wasm-web,kat-tests     observed exit=101 predicted FAIL: both wasm features
+  row 29  MATCH     x86_64  (none)                                 observed exit=101 predicted FAIL: cdylib without std
+
+  rows compared: 28, mismatches: 0, not compared: 1 (row 25)
+
+  all error lines of the rows kept in the package (error-kinds.txt):
+  row  2  MATCH     classes present: 3, predicted: 3
+  row  8  MATCH     classes present: 1, predicted: 1
+  row 19  MATCH     classes present: 2, predicted: 2
+  row 24  MATCH     classes present: 1, predicted: 1
+  row 29  MATCH     classes present: 1, predicted: 1
+
+Part C: the lines the model rests on, read as text from the checkout
+
+  ok    Cargo.toml L11 is crate-type = ["cdylib", "rlib"]
+  ok    Cargo.toml L14 default = ["std"]
+  ok    Cargo.toml L16 wasm-nodejs switches on dep:wasm-bindgen
+  ok    Cargo.toml L31 wasm-bindgen is optional
+  ok    src/lib.rs L39 is #![no_std]
+  ok    src/lib.rs L58-L59 gate the wasm module on target_arch = "wasm32" only
+  ok    src/wasm.rs L5 imports wasm_bindgen unconditionally
+  ok    src/wasm.rs has 22 #[wasm_bindgen...] attributes
+  ok    src/pors_fp.rs L172, L279, L323: the three cfg conditions on pors_grind
+  ok    src/pors_fp.rs: exactly three definitions of pors_grind
+  ok    src/wots_c.rs L125, L205, L233: the three cfg conditions on wots_grind
+  ok    src/wots_c.rs: exactly three definitions of wots_grind
+  ok    no file in src/ contains global_allocator or panic_handler
+
+  checks failed: 0
+
+RESULT: all checks passed

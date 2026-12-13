@@ -1,0 +1,12 @@
+#!/bin/sh
+# network NONE: std consumer (no #![no_std]) depending on shrincs-rs with default-features=false, host target
+export RUSTUP_TOOLCHAIN=1.95.0
+cp -r /src/. /work/crate && cp -r /vendor /work/crate/vendor
+mkdir -p /work/consumer/src /work/consumer/.cargo && cd /work/consumer
+printf '[source.crates-io]\nreplace-with = "v"\n[source.v]\ndirectory = "/work/crate/vendor"\n[net]\noffline = true\n' > .cargo/config.toml
+printf '[package]\nname = "consumer"\nversion = "0.0.0"\nedition = "2024"\n[dependencies]\nshrincs-rs = { path = "/work/crate", default-features = false }\n' > Cargo.toml
+printf 'pub fn v(m: &[u8], s: &[u8], pk: &shrincs_rs::shrincs::PublicKey) -> bool { shrincs_rs::shrincs::verify::<shrincs_rs::SHRINCS_B>(m, s, pk) }\n' > src/lib.rs
+f=/out/out-29.txt; { echo "# std consumer, shrincs-rs default-features=false, x86_64"; cat Cargo.toml src/lib.rs; } > $f
+cargo check --offline >> $f 2>&1; rc=$?; echo "# exit=$rc" >> $f
+first=$(grep -m1 -E '^error' $f | cut -c1-160)
+printf '## std consumer probe, 1.95.0\n29  1.95.0  consumer(std, dep default-features=false) -> x86_64       exit=%s\n      first: %s\n' "$rc" "${first:-none}" >> /out/summary.txt

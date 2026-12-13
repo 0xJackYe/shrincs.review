@@ -1,0 +1,16 @@
+# wasm32 build-check sandbox for shrincs-rs. Run only with: podman run --rm --network none ...
+# (network is used only while building this image and for one `cargo vendor` step)
+# clang/llvm: needed by the ckb-opt-sha256 build script (clang-finder, cc) to compile sha256.c for wasm32
+FROM docker.io/library/ubuntu:24.04
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ca-certificates curl gcc libc6-dev clang llvm lld && rm -rf /var/lib/apt/lists/*
+RUN useradd -m runner
+USER runner
+ENV PATH=/home/runner/.cargo/bin:$PATH
+# stable (requested) plus 1.95.0 (the crate's rust-toolchain.toml pin), both with wasm32-unknown-unknown
+RUN curl -sSf --proto '=https' --tlsv1.2 https://sh.rustup.rs -o /tmp/rustup-init.sh \
+ && sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain stable --no-modify-path \
+ && rustup target add wasm32-unknown-unknown --toolchain stable \
+ && rustup toolchain install 1.95.0 --profile minimal --target wasm32-unknown-unknown \
+ && rm /tmp/rustup-init.sh
+WORKDIR /work

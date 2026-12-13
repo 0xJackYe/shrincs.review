@@ -1,0 +1,71 @@
+# C2: tree=ctl toolchain=1.95.0 cargo check --offline --locked --lib --target wasm32-unknown-unknown --no-default-features
+crate-type = ["rlib"]
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.11
+   Compiling clang-finder v0.1.3
+   Compiling cc v1.4.4
+   Compiling ckb-opt-sha256 v0.1.0
+    Checking shrincs-rs v1.1.0 (/work/ctl/crate)
+error[E0433]: cannot find module or crate `wasm_bindgen` in this scope
+ --> src/wasm.rs:5:5
+  |
+5 | use wasm_bindgen::prelude::*;
+  |     ^^^^^^^^^^^^ use of unresolved module or unlinked crate `wasm_bindgen`
+  |
+  = help: if you wanted to use a crate named `wasm_bindgen`, use `cargo add wasm_bindgen` to add it to your `Cargo.toml`
+
+error: cannot find attribute `wasm_bindgen` in this scope
+  --> src/wasm.rs:19:3
+   |
+19 | #[wasm_bindgen]
+   |   ^^^^^^^^^^^^
+
+error: cannot find attribute `wasm_bindgen` in this scope
+  --> src/wasm.rs:27:3
+   |
+27 | #[wasm_bindgen(js_name = publicKeyLen)]
+   |   ^^^^^^^^^^^^
+
+error: cannot find attribute `wasm_bindgen` in this scope
+  --> src/wasm.rs:32:3
+   |
+32 | #[wasm_bindgen(js_name = secretKeyLen)]
+   |   ^^^^^^^^^^^^
+
+error: cannot find attribute `wasm_bindgen` in this scope
+  --> src/wasm.rs:37:3
+   |
+37 | #[wasm_bindgen(js_name = keypairLen)]
+   |   ^^^^^^^^^^^^
+
+error: cannot find attribute `wasm_bindgen` in this scope
+  --> src/wasm.rs:42:3
+   |
+42 | #[wasm_bindgen(js_name = stateLen)]
+   |   ^^^^^^^^^^^^
+
+error: cannot find attribute `wasm_bindgen` in this scope
+  --> src/wasm.rs:47:3
+   |
+47 | #[wasm_bindgen(js_name = statelessSignatureLen)]
+   |   ^^^^^^^^^^^^
+
+error: cannot find attribute `wasm_bindgen` in this scope
+  --> src/wasm.rs:56:3
+   |
+56 | #[wasm_bindgen(js_name = preparedStatelessKeyLen)]
+   |   ^^^^^^^^^^^^
+
+error: cannot find attribute `wasm_bindgen` in this scope
+  --> src/wasm.rs:65:3
+# [... 545 lines omitted here (lines 61-605 of 615); the kinds of error they contain are counted in error-kinds-control.txt ...]
+error[E0433]: cannot find type `JsValue` in this scope
+   --> src/wasm.rs:406:5
+    |
+406 |     JsValue::from_str(&alloc::format!(
+    |     ^^^^^^^ use of undeclared type `JsValue`
+
+Some errors have detailed explanations: E0425, E0433.
+For more information about an error, try `rustc --explain E0425`.
+error: could not compile `shrincs-rs` (lib) due to 66 previous errors
+# exit=101

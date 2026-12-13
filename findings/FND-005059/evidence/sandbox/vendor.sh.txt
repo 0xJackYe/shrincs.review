@@ -1,0 +1,9 @@
+#!/bin/sh
+# network ON: downloads crate sources only; cargo vendor runs no build scripts and compiles nothing.
+set -e
+cp -r /src/. /tmp/w && cd /tmp/w
+export RUSTUP_TOOLCHAIN=1.95.0
+cargo vendor --locked vendor > /tmp/config-snippet.toml
+cp -r vendor /out/vendor
+cp /tmp/config-snippet.toml /out/vendor-config-snippet.toml
+cmp Cargo.lock /src/Cargo.lock && echo "Cargo.lock unchanged by vendor"

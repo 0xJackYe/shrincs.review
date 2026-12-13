@@ -1,0 +1,1 @@
+podman run --rm --network none --cap-drop all --security-opt no-new-privileges --memory 6g --memory-swap 6g --pids-limit 2048 -v <wasm-check>/src:/src:ro -v <wasm-check>/control/src:/srcctl:ro -v <wasm-check>/out-vendor/vendor:/vendor:ro -v <wasm-check>/control/scripts:/scripts:ro -v <wasm-check>/control/out:/out localhost/shrincs-wasm sh /scripts/check-control.sh

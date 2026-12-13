@@ -1,0 +1,22 @@
+# C24: tree=ctl consumer(nostd) target=x86_64-unknown-linux-gnu
+crate-type = ["rlib"]
+[package]
+name = "consumer"
+version = "0.0.0"
+edition = "2024"
+[lib]
+crate-type = ["rlib"]
+[dependencies]
+shrincs-rs = { path = "/work/ctl/crate", default-features = false }
+#![no_std]
+pub fn v(m: &[u8], s: &[u8], pk: &shrincs_rs::shrincs::PublicKey) -> bool { shrincs_rs::shrincs::verify::<shrincs_rs::SHRINCS_B>(m, s, pk) }
+     Locking 6 packages to latest Rust 1.95.0 compatible versions
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.11
+   Compiling clang-finder v0.1.3
+   Compiling cc v1.4.4
+   Compiling ckb-opt-sha256 v0.1.0
+    Checking shrincs-rs v1.1.0 (/work/ctl/crate)
+    Checking consumer v0.0.0 (/work/cons-C24)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.69s
+# exit=0

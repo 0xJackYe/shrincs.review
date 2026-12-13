@@ -1,0 +1,50 @@
+== out-B2.txt: 619 lines in full, 71 kept; # B2: tree=orig toolchain=1.95.0 cargo check --offline --locked --lib --target wasm32-unknown-unknown --no-default-features
+     28 error[E0425]: cannot find type `JsValue` in this scope
+     22 error: cannot find attribute `wasm_bindgen` in this scope
+      5 error[E0433]: cannot find type `JsValue` in this scope
+      4 error[E0433]: cannot find `PreparedStatelessKey` in `shrincs`
+      1 error: `#[panic_handler]` function required, but not found
+      1 error: could not compile `shrincs-rs` (lib) due to 68 previous errors
+      1 error: no global memory allocator found but one is required; link to std or add `#[global_allocator]` to a static item that implements the GlobalAlloc trait
+      1 error[E0425]: cannot find function `key_gen` in module `shrincs`
+      1 error[E0425]: cannot find function `restore` in module `shrincs`
+      1 error[E0425]: cannot find function `sign_stateful` in module `shrincs`
+      1 error[E0425]: cannot find function `sign_stateless_prepare` in module `shrincs`
+      1 error[E0425]: cannot find function `sign_stateless_with_prepare` in module `shrincs`
+      1 error[E0425]: cannot find function `sign_stateless` in module `shrincs`
+      1 error[E0433]: cannot find module or crate `wasm_bindgen` in this scope
+   primary location of each error (first --> after the error line):
+     66 src/wasm.rs
+
+== out-C2.txt: 615 lines in full, 71 kept; # C2: tree=ctl toolchain=1.95.0 cargo check --offline --locked --lib --target wasm32-unknown-unknown --no-default-features
+     28 error[E0425]: cannot find type `JsValue` in this scope
+     22 error: cannot find attribute `wasm_bindgen` in this scope
+      5 error[E0433]: cannot find type `JsValue` in this scope
+      4 error[E0433]: cannot find `PreparedStatelessKey` in `shrincs`
+      1 error: could not compile `shrincs-rs` (lib) due to 66 previous errors
+      1 error[E0425]: cannot find function `key_gen` in module `shrincs`
+      1 error[E0425]: cannot find function `restore` in module `shrincs`
+      1 error[E0425]: cannot find function `sign_stateful` in module `shrincs`
+      1 error[E0425]: cannot find function `sign_stateless_prepare` in module `shrincs`
+      1 error[E0425]: cannot find function `sign_stateless_with_prepare` in module `shrincs`
+      1 error[E0425]: cannot find function `sign_stateless` in module `shrincs`
+      1 error[E0433]: cannot find module or crate `wasm_bindgen` in this scope
+   primary location of each error (first --> after the error line):
+     66 src/wasm.rs
+
+== out-C23.txt: 626 lines in full, 71 kept; # C23: tree=ctl consumer(nostd) target=wasm32-unknown-unknown
+     28 error[E0425]: cannot find type `JsValue` in this scope
+     22 error: cannot find attribute `wasm_bindgen` in this scope
+      5 error[E0433]: cannot find type `JsValue` in this scope
+      4 error[E0433]: cannot find `PreparedStatelessKey` in `shrincs`
+      1 error: could not compile `shrincs-rs` (lib) due to 66 previous errors
+      1 error[E0425]: cannot find function `key_gen` in module `shrincs`
+      1 error[E0425]: cannot find function `restore` in module `shrincs`
+      1 error[E0425]: cannot find function `sign_stateful` in module `shrincs`
+      1 error[E0425]: cannot find function `sign_stateless_prepare` in module `shrincs`
+      1 error[E0425]: cannot find function `sign_stateless_with_prepare` in module `shrincs`
+      1 error[E0425]: cannot find function `sign_stateless` in module `shrincs`
+      1 error[E0433]: cannot find module or crate `wasm_bindgen` in this scope
+   primary location of each error (first --> after the error line):
+     66 /work/ctl/crate/src/wasm.rs
+

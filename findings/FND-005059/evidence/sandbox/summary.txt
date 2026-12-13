@@ -1,0 +1,69 @@
+shrincs-rs @ f597f7990635e626f0d550fd2ef45decfc6fb2c6 -- offline `cargo check --lib` matrix (podman, --network none, cap-drop all).
+Toolchains: see versions.txt (1.95.0 = repo's rust-toolchain.toml pin, forced via RUSTUP_TOOLCHAIN; stable = 1.100.1).
+Deps vendored once (cargo vendor --locked, network on, no compile); Cargo.lock present in repo and unchanged.
+Image needs clang/llvm: ckb-opt-sha256's build.rs compiles sha256.c with clang (also for wasm32).
+out-<n>.txt = full output of row n. Rows 19-29 are extra probes.
+
+## toolchain 1.95.0 (rustc 1.95.0 (59807616e 2026-04-14))
+1   1.95.0  wasm32                                                  exit=101  errors=2  codes=
+      first: error: the wasm*-unknown-unknown targets are not supported by default, you may need to enable the "js" feature. For more information see: https://docs.rs/getran
+2   1.95.0  wasm32 --no-default-features                            exit=101  errors=69  codes= 34 error[E0425]; 10 error[E0433];
+      first: error[E0433]: cannot find module or crate `wasm_bindgen` in this scope
+3   1.95.0  wasm32 --no-default-features --features std             exit=101  errors=2  codes=
+      first: error: the wasm*-unknown-unknown targets are not supported by default, you may need to enable the "js" feature. For more information see: https://docs.rs/getran
+4   1.95.0  wasm32 --no-default-features --features wasm-nodejs     exit=0  errors=0  codes=
+      first: none
+5   1.95.0  wasm32 --no-default-features --features wasm-web        exit=101  errors=2  codes=
+      first: error: Did you forget to enable `atomics` and `bulk-memory` features as outlined in wasm-bindgen-rayon README?
+6   1.95.0  wasm32 --no-default-features --features wasm-nodejs,wasm-web exit=101  errors=2  codes=
+      first: error: Did you forget to enable `atomics` and `bulk-memory` features as outlined in wasm-bindgen-rayon README?
+7   1.95.0  x86_64                                                  exit=0  errors=0  codes=
+      first: none
+8   1.95.0  x86_64 --no-default-features                            exit=101  errors=4  codes=
+      first: error: no global memory allocator found but one is required; link to std or add `#[global_allocator]` to a static item that implements the GlobalAlloc trait
+9   1.95.0  x86_64 --all-features                                   exit=0  errors=0  codes=
+      first: none
+## toolchain stable (rustc 1.100.1 (20ddd0171 2026-11-25))
+10  stable  wasm32                                                  exit=101  errors=2  codes=
+      first: error: the wasm*-unknown-unknown targets are not supported by default, you may need to enable the "js" feature. For more information see: https://docs.rs/getran
+11  stable  wasm32 --no-default-features                            exit=101  errors=69  codes= 34 error[E0425]; 10 error[E0433];
+      first: error[E0433]: cannot find module or crate `wasm_bindgen` in this scope
+12  stable  wasm32 --no-default-features --features std             exit=101  errors=2  codes=
+      first: error: the wasm*-unknown-unknown targets are not supported by default, you may need to enable the "js" feature. For more information see: https://docs.rs/getran
+13  stable  wasm32 --no-default-features --features wasm-nodejs     exit=0  errors=0  codes=
+      first: none
+14  stable  wasm32 --no-default-features --features wasm-web        exit=101  errors=2  codes=
+      first: error: Did you forget to enable `atomics` and `bulk-memory` features as outlined in wasm-bindgen-rayon README?
+15  stable  wasm32 --no-default-features --features wasm-nodejs,wasm-web exit=101  errors=2  codes=
+      first: error: Did you forget to enable `atomics` and `bulk-memory` features as outlined in wasm-bindgen-rayon README?
+16  stable  x86_64                                                  exit=0  errors=0  codes=
+      first: none
+17  stable  x86_64 --no-default-features                            exit=101  errors=4  codes=
+      first: error: no global memory allocator found but one is required; link to std or add `#[global_allocator]` to a static item that implements the GlobalAlloc trait
+18  stable  x86_64 --all-features                                   exit=0  errors=0  codes=
+      first: none
+## extra probes, toolchain 1.95.0
+19  1.95.0  wasm32 --no-default-features --features std,getrandom/js     exit=101  errors=59  codes= 30 error[E0425]; 6 error[E0433];
+      first: error[E0433]: cannot find module or crate `wasm_bindgen` in this scope
+20  1.95.0  wasm32 RUSTFLAGS=atomics --no-default-features --features wasm-web exit=101  errors=2  codes=
+      first: error: Did you forget to enable `atomics` and `bulk-memory` features as outlined in wasm-bindgen-rayon README?
+21  1.95.0  wasm32 RUSTFLAGS=atomics --no-default-features --features wasm-nodejs,wasm-web exit=101  errors=2  codes=
+      first: error: Did you forget to enable `atomics` and `bulk-memory` features as outlined in wasm-bindgen-rayon README?
+22  1.95.0  wasm32 RUSTFLAGS=atomics --all-features                      exit=101  errors=2  codes=
+      first: error: Did you forget to enable `atomics` and `bulk-memory` features as outlined in wasm-bindgen-rayon README?
+23  1.95.0  consumer(rlib,no_std verify) -> wasm32 default-features=false exit=101  errors=69  codes= 34 error[E0425]; 10 error[E0433];
+      first: error[E0433]: cannot find module or crate `wasm_bindgen` in this scope
+24  1.95.0  consumer(rlib,no_std verify) -> x86_64 default-features=false exit=101  errors=4  codes=
+      first: error: no global memory allocator found but one is required; link to std or add `#[global_allocator]` to a static item that implements the GlobalAlloc trait
+25  1.95.0  consumer -> riscv64 (target not installed; expect E0463)     exit=101  errors=2  codes= 1 error[E0463];
+      first: error[E0463]: can't find crate for `core`
+## wasm-web probes, 1.95.0 + RUSTC_BOOTSTRAP=1 + RUSTFLAGS=+atomics,+bulk-memory (check only, no build-std)
+26  1.95.0B wasm32 atomics --no-default-features --features wasm-web     exit=0  errors=0  codes=
+      first: none
+27  1.95.0B wasm32 atomics --no-default-features --features wasm-nodejs,wasm-web exit=101  errors=3  codes= 2 error[E0428];
+      first: error[E0428]: the name `pors_grind` is defined multiple times
+28  1.95.0B wasm32 atomics --all-features                                exit=101  errors=3  codes= 2 error[E0428];
+      first: error[E0428]: the name `pors_grind` is defined multiple times
+## std consumer probe, 1.95.0
+29  1.95.0  consumer(std, dep default-features=false) -> x86_64       exit=101
+      first: error: no global memory allocator found but one is required; link to std or add `#[global_allocator]` to a static item that implements the GlobalAlloc trait

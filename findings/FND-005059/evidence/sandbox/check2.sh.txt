@@ -1,0 +1,41 @@
+#!/bin/sh
+# network NONE: extra probes (pinned toolchain 1.95.0)
+export RUSTUP_TOOLCHAIN=1.95.0
+cp -r /src/. /work/crate && cp -r /vendor /work/crate/vendor && cd /work/crate
+mkdir -p .cargo && cp /scripts/config.toml .cargo/config.toml
+W=wasm32-unknown-unknown; H=x86_64-unknown-linux-gnu
+n=18
+rec() { # file rc label
+  f=$1; rc=$2; shift 2
+  echo "# exit=$rc" >> $f
+  first=$(grep -m1 -E '^error' $f | cut -c1-160)
+  ecount=$(grep -cE '^error(\[|:)' $f)
+  codes=$(grep -oE '^error\[E[0-9]+\]' $f | sort | uniq -c | tr -s ' ' | tr '\n' ';')
+  printf '%-3s %-7s %-60s exit=%s  errors=%s  codes=%s\n      first: %s\n' "$n" "1.95.0" "$*" "$rc" "$ecount" "$codes" "${first:-none}" >> /out/summary.txt
+}
+run() { # rustflags target args...
+  rf=$1; tgt=$2; shift 2; n=$((n+1)); f=/out/out-$n.txt
+  echo "# toolchain=1.95.0 RUSTFLAGS='$rf' target=$tgt cargo check --lib args: $*" > $f
+  RUSTFLAGS="$rf" cargo check --offline --locked --lib --target $tgt --target-dir /work/t$n "$@" >> $f 2>&1
+  rec $f $? "${tgt%%-*} ${rf:+RUSTFLAGS=atomics }$*"
+}
+echo "## extra probes, toolchain 1.95.0" >> /out/summary.txt
+A='-C target-feature=+atomics,+bulk-memory'
+run "" $W --no-default-features --features std,getrandom/js
+run "$A" $W --no-default-features --features wasm-web
+run "$A" $W --no-default-features --features wasm-nodejs,wasm-web
+run "$A" $W --all-features
+# downstream consumer: shrincs-rs as an rlib dependency (crate-type of the consumer only)
+mkdir -p /work/consumer/src /work/consumer/.cargo && cd /work/consumer
+printf '[source.crates-io]\nreplace-with = "v"\n[source.v]\ndirectory = "/work/crate/vendor"\n[net]\noffline = true\n' > .cargo/config.toml
+crun() { # depline target label
+  dep=$1; tgt=$2; lbl=$3; n=$((n+1)); f=/out/out-$n.txt
+  printf '[package]\nname = "consumer"\nversion = "0.0.0"\nedition = "2024"\n[lib]\ncrate-type = ["rlib"]\n[dependencies]\n%s\n' "$dep" > Cargo.toml
+  printf '#![no_std]\npub fn v(m: &[u8], s: &[u8], pk: &shrincs_rs::shrincs::PublicKey) -> bool { shrincs_rs::shrincs::verify::<shrincs_rs::SHRINCS_B>(m, s, pk) }\n' > src/lib.rs
+  { echo "# consumer rlib: $dep target=$tgt"; cat Cargo.toml src/lib.rs; } > $f
+  cargo check --offline --target $tgt --target-dir /work/c$n >> $f 2>&1
+  rec $f $? "$lbl"
+}
+crun 'shrincs-rs = { path = "/work/crate", default-features = false }' $W "consumer(rlib,no_std verify) -> wasm32 default-features=false"
+crun 'shrincs-rs = { path = "/work/crate", default-features = false }' $H "consumer(rlib,no_std verify) -> x86_64 default-features=false"
+crun 'shrincs-rs = { path = "/work/crate", default-features = false }' riscv64imac-unknown-none-elf "consumer -> riscv64 (target not installed; expect E0463)"

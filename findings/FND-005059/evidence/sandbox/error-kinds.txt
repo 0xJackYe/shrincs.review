@@ -1,0 +1,42 @@
+== out-2.txt: 614 lines in full, 71 kept; # toolchain=1.95.0 target=wasm32-unknown-unknown args: --no-default-features
+  28  error[E0425]: cannot find type `JsValue` in this scope
+  22  error: cannot find attribute `wasm_bindgen` in this scope
+   5  error[E0433]: cannot find type `JsValue` in this scope
+   4  error[E0433]: cannot find `PreparedStatelessKey` in `shrincs`
+   1  error: `#[panic_handler]` function required, but not found
+   1  error: could not compile `shrincs-rs` (lib) due to 68 previous errors
+   1  error: no global memory allocator found but one is required; link to std or add `#[global_allocator]` to a static item that implements the GlobalAlloc trait
+   1  error[E0425]: cannot find function `key_gen` in module `shrincs`
+   1  error[E0425]: cannot find function `restore` in module `shrincs`
+   1  error[E0425]: cannot find function `sign_stateful` in module `shrincs`
+   1  error[E0425]: cannot find function `sign_stateless_prepare` in module `shrincs`
+   1  error[E0425]: cannot find function `sign_stateless_with_prepare` in module `shrincs`
+   1  error[E0425]: cannot find function `sign_stateless` in module `shrincs`
+   1  error[E0433]: cannot find module or crate `wasm_bindgen` in this scope
+
+== out-8.txt: 13 lines in full, 13 kept; # toolchain=1.95.0 target=x86_64-unknown-linux-gnu args: --no-default-features
+   1  error: `#[panic_handler]` function required, but not found
+   1  error: could not compile `shrincs-rs` (lib) due to 3 previous errors
+   1  error: no global memory allocator found but one is required; link to std or add `#[global_allocator]` to a static item that implements the GlobalAlloc trait
+   1  error: unwinding panics are not supported without std
+
+== out-19.txt: 522 lines in full, 71 kept; # toolchain=1.95.0 RUSTFLAGS='' target=wasm32-unknown-unknown cargo check --lib args: --no-default-features --features std,getrandom/js
+  28  error[E0425]: cannot find type `JsValue` in this scope
+  22  error: cannot find attribute `wasm_bindgen` in this scope
+   5  error[E0433]: cannot find type `JsValue` in this scope
+   1  error: could not compile `shrincs-rs` (lib) due to 58 previous errors; 2 warnings emitted
+   1  error[E0425]: cannot find function `pors_grind` in this scope
+   1  error[E0425]: cannot find function `wots_grind` in this scope
+   1  error[E0433]: cannot find module or crate `wasm_bindgen` in this scope
+
+== out-24.txt: 28 lines in full, 28 kept; # consumer rlib: shrincs-rs = { path = "/work/crate", default-features = false } target=x86_64-unknown-linux-gnu
+   1  error: `#[panic_handler]` function required, but not found
+   1  error: could not compile `shrincs-rs` (lib) due to 3 previous errors
+   1  error: no global memory allocator found but one is required; link to std or add `#[global_allocator]` to a static item that implements the GlobalAlloc trait
+   1  error: unwinding panics are not supported without std
+
+== out-29.txt: 26 lines in full, 26 kept; # std consumer, shrincs-rs default-features=false, x86_64
+   1  error: `#[panic_handler]` function required, but not found
+   1  error: could not compile `shrincs-rs` (lib) due to 3 previous errors
+   1  error: no global memory allocator found but one is required; link to std or add `#[global_allocator]` to a static item that implements the GlobalAlloc trait
+   1  error: unwinding panics are not supported without std

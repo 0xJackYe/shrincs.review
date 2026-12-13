@@ -1,0 +1,5 @@
+#!/bin/sh
+rustup --version 2>/dev/null
+for t in stable 1.95.0; do
+  echo "== $t"; rustc +$t -V; cargo +$t -V; rustup target list --installed --toolchain $t
+done

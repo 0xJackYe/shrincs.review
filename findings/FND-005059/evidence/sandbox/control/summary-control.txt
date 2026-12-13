@@ -1,0 +1,27 @@
+FND-005059 control run: shrincs-rs @ f597f799, cargo check, offline, rustc 1.95.0 (59807616e 2026-04-14)
+B = unmodified pinned tree (crate-type = ["cdylib", "rlib"]); C = same tree with crate-type = ["rlib"] (crate-type.diff, the only change)
+
+## baseline, unmodified tree (should reproduce the original rows)
+B8   x86_64 --no-default-features (= row 8)                         exit=101 errors=4   alloc/panic_handler/unwind=1/1/1
+      first: error: no global memory allocator found but one is required; link to std or add `#[global_allocator]` to a static item that implements the G
+B24  consumer(rlib,no_std verify) -> x86_64 default-features=false (= row 24) exit=101 errors=4   alloc/panic_handler/unwind=1/1/1
+      first: error: no global memory allocator found but one is required; link to std or add `#[global_allocator]` to a static item that implements the G
+B29  consumer(std, dep default-features=false) -> x86_64 (= row 29) exit=101 errors=4   alloc/panic_handler/unwind=1/1/1
+      first: error: no global memory allocator found but one is required; link to std or add `#[global_allocator]` to a static item that implements the G
+B2   wasm32 --no-default-features (= row 2)                         exit=101 errors=69  alloc/panic_handler/unwind=1/1/0
+      first: error[E0433]: cannot find module or crate `wasm_bindgen` in this scope
+## control, crate-type = ["rlib"]
+C8   x86_64 --no-default-features (row 8)                           exit=0   errors=0   alloc/panic_handler/unwind=0/0/0
+      first: none
+C24  consumer(rlib,no_std verify) -> x86_64 default-features=false (row 24) exit=0   errors=0   alloc/panic_handler/unwind=0/0/0
+      first: none
+C29  consumer(std, dep default-features=false) -> x86_64 (row 29)   exit=0   errors=0   alloc/panic_handler/unwind=0/0/0
+      first: none
+C2   wasm32 --no-default-features (row 2)                           exit=101 errors=67  alloc/panic_handler/unwind=0/0/0
+      first: error[E0433]: cannot find module or crate `wasm_bindgen` in this scope
+C23  consumer(rlib,no_std verify) -> wasm32 default-features=false (row 23) exit=101 errors=67  alloc/panic_handler/unwind=0/0/0
+      first: error[E0433]: cannot find module or crate `wasm_bindgen` in this scope
+C7   x86_64 default features (row 7, sanity)                        exit=0   errors=0   alloc/panic_handler/unwind=0/0/0
+      first: none
+C4   wasm32 --no-default-features --features wasm-nodejs (row 4, sanity) exit=0   errors=0   alloc/panic_handler/unwind=0/0/0
+      first: none

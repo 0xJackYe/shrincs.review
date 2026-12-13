@@ -1,0 +1,16 @@
+#!/bin/sh
+# network NONE: wasm-web probes with RUSTC_BOOTSTRAP=1 so the unstable `atomics` target feature is honoured (stand-in for nightly)
+export RUSTUP_TOOLCHAIN=1.95.0 RUSTC_BOOTSTRAP=1 RUSTFLAGS='-C target-feature=+atomics,+bulk-memory'
+cp -r /src/. /work/crate && cp -r /vendor /work/crate/vendor && cd /work/crate
+mkdir -p .cargo && cp /scripts/config.toml .cargo/config.toml
+W=wasm32-unknown-unknown; n=25
+echo "## wasm-web probes, 1.95.0 + RUSTC_BOOTSTRAP=1 + RUSTFLAGS=+atomics,+bulk-memory (check only, no build-std)" >> /out/summary.txt
+for args in "--no-default-features --features wasm-web" "--no-default-features --features wasm-nodejs,wasm-web" "--all-features"; do
+  n=$((n+1)); f=/out/out-$n.txt
+  echo "# toolchain=1.95.0 RUSTC_BOOTSTRAP=1 RUSTFLAGS='$RUSTFLAGS' cargo check --lib --target $W $args" > $f
+  cargo check --offline --locked --lib --target $W --target-dir /work/t $args >> $f 2>&1; rc=$?
+  echo "# exit=$rc" >> $f
+  first=$(grep -m1 -E '^error' $f | cut -c1-160); ecount=$(grep -cE '^error(\[|:)' $f)
+  codes=$(grep -oE '^error\[E[0-9]+\]' $f | sort | uniq -c | tr -s ' ' | tr '\n' ';')
+  printf '%-3s %-7s %-60s exit=%s  errors=%s  codes=%s\n      first: %s\n' "$n" "1.95.0B" "wasm32 atomics $args" "$rc" "$ecount" "$codes" "${first:-none}" >> /out/summary.txt
+done

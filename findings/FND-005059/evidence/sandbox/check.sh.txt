@@ -1,0 +1,31 @@
+#!/bin/sh
+# network NONE: offline cargo check over feature combos, both toolchains.
+cp -r /src/. /work/crate && cp -r /vendor /work/crate/vendor && cd /work/crate
+mkdir -p .cargo && cp /scripts/config.toml .cargo/config.toml
+W=wasm32-unknown-unknown; H=x86_64-unknown-linux-gnu
+n=0
+run() { # tc target label args...
+  tc=$1; tgt=$2; shift 2
+  n=$((n+1)); f=/out/out-$n.txt
+  echo "# toolchain=$tc target=$tgt args: $*" > $f
+  RUSTUP_TOOLCHAIN=$tc cargo check --offline --locked --lib --target $tgt "$@" >> $f 2>&1; rc=$?
+  echo "# exit=$rc" >> $f
+  first=$(grep -m1 -E '^error' $f | cut -c1-160)
+  ecount=$(grep -cE '^error(\[|:)' $f)
+  codes=$(grep -oE '^error\[E[0-9]+\]' $f | sort | uniq -c | tr -s ' ' | tr '\n' ';')
+  printf '%-3s %-7s %-6s %-48s exit=%s  errors=%s  codes=%s\n      first: %s\n' "$n" "$tc" "${tgt%%-*}" "$*" "$rc" "$ecount" "$codes" "${first:-none}" >> /out/summary.txt
+}
+: > /out/summary.txt
+for tc in 1.95.0 stable; do
+  echo "## toolchain $tc ($(RUSTUP_TOOLCHAIN=$tc rustc -V))" >> /out/summary.txt
+  run $tc $W
+  run $tc $W --no-default-features
+  run $tc $W --no-default-features --features std
+  run $tc $W --no-default-features --features wasm-nodejs
+  run $tc $W --no-default-features --features wasm-web
+  run $tc $W --no-default-features --features wasm-nodejs,wasm-web
+  run $tc $H
+  run $tc $H --no-default-features
+  run $tc $H --all-features
+done
+grep -c . /out/summary.txt
