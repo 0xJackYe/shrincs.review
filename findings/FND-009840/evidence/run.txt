@@ -1,0 +1,29 @@
+[KAT] SHRINCS-B stateless count=0: indices=[2248595, 2251776, 5518662, 5550193, 5573625, 5573775], |A|=90 <= 91, xof_blocks=3 OK
+=== Live Clean-Room SHRINCS-B32 Grinding Measurement ===
+  L=    32 B: attempts=49,252 (ctr=49251, |A|=105), msg_pair_input=9.39 MiB (3.1250 x 2*attempts*L), total_comp=    492,520 (10.0/iter), msg_hash=0.044s (0.0009 ms/iter), wall=1.778s (0.0361 ms/iter)
+  L= 65536 B: attempts=47,494 (ctr=47493, |A|=110), msg_pair_input=5.80 GiB (1.0010 x 2*attempts*L), total_comp= 97,742,652 (2058.0/iter), msg_hash=2.042s (0.0430 ms/iter), wall=3.823s (0.0805 ms/iter)
+  Per-attempt msg-hash time ratio (64 KiB / 32 B): 47.8x
+  Per-attempt compression ratio (64 KiB / 32 B):   205.8x
+
+=== Analytical Scaling Table (per stateless signature) ===
+
+SHRINCS-B/L (spec E[iter] = 2,526,130):
+     msg_len | impl B/iter |  impl total |  spec HMAC* | comp/iter |     total comp |   vs 32B
+          32 |         200 |  481.82 MiB |  510.73 MiB |        10 |     25,261,300 |     1.0x
+       1,024 |       2,184 |    5.14 GiB |    5.17 GiB |        42 |    106,097,460 |     4.2x
+      65,536 |     131,208 |  308.69 GiB |  308.71 GiB |     2,058 |  5,198,775,540 |   205.8x
+   1,048,576 |   2,097,288 |    4.82 TiB |    4.82 TiB |    32,778 | 82,801,489,140 |  3277.8x
+
+SHRINCS-B32 (spec E[iter] = 17,718):
+     msg_len | impl B/iter |  impl total |  spec HMAC* | comp/iter |     total comp |   vs 32B
+          32 |         200 |    3.38 MiB |    3.58 MiB |        10 |        177,180 |     1.0x
+       1,024 |       2,184 |   36.90 MiB |   37.11 MiB |        42 |        744,156 |     4.2x
+      65,536 |     131,208 |    2.17 GiB |    2.17 GiB |     2,058 |     36,463,644 |   205.8x
+   1,048,576 |   2,097,288 |   34.61 GiB |   34.61 GiB |    32,778 |    580,760,604 |  3277.8x
+
+SHRINCS-B32 (complete Octopus, 74,455):
+     msg_len | impl B/iter |  impl total |  spec HMAC* | comp/iter |     total comp |   vs 32B
+          32 |         200 |   14.20 MiB |   15.05 MiB |        10 |        744,550 |     1.0x
+       1,024 |       2,184 |  155.08 MiB |  155.93 MiB |        42 |      3,127,110 |     4.2x
+      65,536 |     131,208 |    9.10 GiB |    9.10 GiB |     2,058 |    153,228,390 |   205.8x
+   1,048,576 |   2,097,288 |  145.43 GiB |  145.43 GiB |    32,778 |  2,440,485,990 |  3277.8x
