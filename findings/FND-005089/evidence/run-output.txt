@@ -1,0 +1,16 @@
+shrincsnet/rust-miniscript-dev at 5365f5e14b8cd98ed564e226441faf93ed03565c, `cargo test --offline --release` (Cargo.lock
+regenerated offline from the local registry), container with no network. The change is mutation.diff, applied alone to
+src/descriptor/mr.rs: the element-count length prefix is computed for elems + 1 instead of elems + 2 items.
+
+as pinned, every test of the crate (144 tests):
+  unmodified                         passed=144 failed=0
+  element count off by one           passed=144 failed=0
+
+with tests/p2mr_weight.rs added, that file alone (1 test, cases n = 250, 251, 252 keys):
+  unmodified                         passed=1 failed=0
+  element count off by one           failed: the_weight_estimate_matches_the_witness_around_the_element_count_boundary
+                                     assertion `left == right` failed: 251 keys; left (estimate): 13642, right (witness): 13644
+
+Also run as pinned and left out of the claim (equivalent): the key push-size boundary `len < 76` changed to `<= 76`
+(no P2MR key is 76 bytes long). Caught by the pinned tests: empty items of non-signers not counted, signature length
+prefix not counted, ECC sighash byte not counted, control-block length prefix not counted.

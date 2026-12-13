@@ -1,0 +1,11 @@
+--- a/src/descriptor/mr.rs
++++ b/src/descriptor/mr.rs
+@@ -1031,7 +1031,7 @@
+         let elems = info.leaf.max_satisfaction_witness_elements();
+         // The difference between the encoding of the number of witness elements and that of an
+         // empty witness, which the transaction weight without witnesses already has.
+-        (varint_len(elems + 2) - varint_len(0))
++        (varint_len(elems + 1) - varint_len(0))
+             + info.leaf.max_satisfaction_size(shrincs_sig_size)
+             + varint_len(script_size)
+             + script_size
