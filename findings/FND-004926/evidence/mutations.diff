@@ -1,0 +1,22 @@
+# input_leaves: leaf commitment to the prevout not checked
+--- a/src/p2mr/mod.rs
++++ b/src/p2mr/mod.rs
+@@ -212,6 +212,5 @@
+         .filter_map(|(key, script)| {
+             let script = Script::from_bytes(script);
+-            let (version, leaf_hash) =
+-                verify_p2mr_commitment(&prevout.script_pubkey, script, &key.key)?;
++            let (version, leaf_hash) = verify_p2mr_commitment(&prevout.script_pubkey, script, &key.key).or_else(|| { let v = MrLeafVersion::from_consensus(key.key[0] & 0xfe)?; Some((v, TapLeafHash::from_script(script, v.to_leaf_version()))) })?;
+             Some(InputLeaf {
+                 leaf: MrLeaf::parse_script(script, version)?,
+
+# sign_pqc: finalized inputs signed again
+--- a/src/p2mr/mod.rs
++++ b/src/p2mr/mod.rs
+@@ -231,5 +231,5 @@
+ fn is_finalized(psbt: &Psbt, input_index: usize) -> bool {
+     let input = &psbt.inputs[input_index];
+-    input.final_script_witness.is_some() || input.final_script_sig.is_some()
++    let _ = input; false
+ }
+ 
