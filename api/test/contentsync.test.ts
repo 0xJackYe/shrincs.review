@@ -120,6 +120,22 @@ describe("content sync (ADR 0031)", () => {
     expect(env.ctx.repoRoot).toBe(FIXTURE);
   });
 
+  it("an earlier commit date does not block main when the content in use does not contain it", async () => {
+    // Merge-queue commits carry the date their group was built, and a release can be cut from a later-dated commit.
+    const { env, f, sync } = setup();
+    f.tars.set(SHA_C, tarOf(contentTree("TASK-000904"), `shrincsnet-shrincs.review-${SHA_C.slice(0, 7)}`));
+    f.head = { sha: SHA_C, date: "2026-12-01T00:00:00Z" };
+    const asked: string[] = [];
+    (f as ContentFetcher).contains = async (head, sha) => { asked.push(`${head}>${sha}`); return false; };
+    expect((await sync.sync()).status).toBe("imported");
+    expect(asked).toHaveLength(1);
+    expect(taskRow(env.ctx, "TASK-000904")).toBeTruthy();
+    // Contained in what is in use: still skipped.
+    f.head = { sha: SHA_B, date: "2026-11-30T00:00:00Z" };
+    (f as ContentFetcher).contains = async () => true;
+    expect((await sync.sync()).status).toBe("older");
+  });
+
   it("a push event to main triggers a sync of the pushed commit", async () => {
     const { env, f, sync } = setup();
     f.tars.set(SHA_B, tarOf(contentTree("TASK-000903"), `shrincsnet-shrincs.review-${SHA_B.slice(0, 7)}`));
