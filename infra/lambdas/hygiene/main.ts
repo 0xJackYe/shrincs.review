@@ -11,7 +11,7 @@ import { BaseBranchMissingError, GitHubClient } from "../lib/github.ts";
 import type { FetchLike, FunctionInvoker, SecretStore, TokenSource } from "../lib/ports.ts";
 import { TaskApiClient } from "../lib/task-api.ts";
 import type { NormalizedEvent } from "../webhook-ingest/core.ts";
-import { HeadTrees, PeopleCache, TrustedConfigLoader, makeGithubPort, makeTaskApiPort, validateMergeTree } from "./adapters.ts";
+import { HeadTrees, PeopleCache, StepTimes, TrustedConfigLoader, makeGithubPort, makeTaskApiPort, validateMergeTree } from "./adapters.ts";
 import { handleHygiene, PR_REEVALUATE, REVIEW_REEVALUATE, type HygieneDeps, type HygieneResult } from "./handler.ts";
 import type { QueueCheckpoint } from "./queue-attempt.ts";
 import { reconcileQueueEligibility, requireNativeQueueCi, reconcileQueueGate } from "./queue-gate.ts";
@@ -57,7 +57,16 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
   // Check runs, comments and every other write stay on `tokens`: Ruleset M accepts `shrincs-gate` only from that App.
   // One broker name, or several separated by commas: one per App the gate may read with.
   const readTokens = (cfg.READ_BROKER_FUNCTION_NAME ?? "").split(",").map((n) => n.trim()).filter(Boolean).map((n) => new BrokerTokenSource(ports.invoker, n));
-  const api = new TaskApiClient({ base: cfg.TASK_API_BASE, secret: () => ports.secrets.getString(cfg.INTERNAL_HMAC_SECRET_ARN), fetch: ports.fetch, sleep: ports.sleep });
+  // Step times of the invocation in progress (a Lambda instance handles one event at a time). `github_http` and
+  // `api_http` run from the request to the response headers; `sleep` is every wait between retries.
+  let times: StepTimes | undefined;
+  const timedFetch = (step: string): FetchLike => {
+    const inner: FetchLike = ports.fetch ?? ((input, init) => fetch(input, init));
+    return (input, init) => (times ? times.time(step, () => inner(input, init)) : inner(input, init));
+  };
+  const innerSleep = ports.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const timedSleep = (ms: number) => (times ? times.time("sleep", () => innerSleep(ms)) : innerSleep(ms));
+  const api = new TaskApiClient({ base: cfg.TASK_API_BASE, secret: () => ports.secrets.getString(cfg.INTERNAL_HMAC_SECRET_ARN), fetch: timedFetch("api_http"), sleep: timedSleep });
   const trustedLoader = new TrustedConfigLoader(cfg.DEFAULT_BRANCH ?? "main", 5 * 60_000, Date.now, ports.scratchDir);
   const people = new PeopleCache();
   // 01 REQ-762: hygiene owns 55% of 5,000/h; one invocation may use at most this many calls.
@@ -85,8 +94,9 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
       && event.kind !== "pull_request.closed" && !PR_REEVALUATE.test(event.kind)) {
       return { evaluated: [], closed: [], intake: [] };
     }
-    const gh = new GitHubClient({ tokens, readTokens, repo: cfg.CONTENT_REPO, baseUrl: cfg.GITHUB_API_BASE, fetch: ports.fetch, sleep: ports.sleep, budget });
-    const trees = new HeadTrees(gh, ports.scratchDir);
+    const steps = times = new StepTimes();
+    const gh = new GitHubClient({ tokens, readTokens, repo: cfg.CONTENT_REPO, baseUrl: cfg.GITHUB_API_BASE, fetch: timedFetch("github_http"), sleep: timedSleep, budget });
+    const trees = new HeadTrees(gh, ports.scratchDir, undefined, steps);
     try {
       if (event.merge_group && event.kind !== "merge_group.checks_requested") return { evaluated: [], closed: [], intake: [] };
       if (event.workflow_run && !checkpoint) return { evaluated: [], closed: [], intake: [] };
@@ -100,15 +110,15 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
           isQueueTip: (sha: string) => isQueueTip(gh, sha),
           reconcileQueueEligibility: checkpoint ? (pr, revoke) => reconcileQueueEligibility(gh, pr, checkpoint, revoke) : undefined,
           github: makeGithubPort(gh, trees, trusted, event),
-          api: makeTaskApiPort(api, gh, people, trusted, event, ports.sleep),
-          validateTree: (pr, paths, groupSha) => validateMergeTree(gh, trees, trusted, pr, paths, { groupSha, sleep: ports.sleep }),
+          api: makeTaskApiPort(api, gh, people, trusted, event, timedSleep),
+          validateTree: (pr, paths, groupSha) => validateMergeTree(gh, trees, trusted, pr, paths, { groupSha, sleep: timedSleep }),
           repoUrl: `https://github.com/${cfg.CONTENT_REPO}`,
         };
       };
       const res = checkpoint && (event.merge_group || event.workflow_run)
         ? await reconcileQueueGate(gh, event, loadDeps, checkpoint)
         : await handleHygiene(event, await loadDeps());
-      log.info("hygiene.done", { delivery: event.delivery, kind: event.kind, ...res, github_calls: gh.used, rate_limit: gh.rateLimit, calls_by: gh.callsBy, read_refused: Object.keys(gh.readRefused).length ? gh.readRefused : undefined });
+      log.info("hygiene.done", { delivery: event.delivery, kind: event.kind, ...res, github_calls: gh.used, step_ms: steps.report(), rate_limit: gh.rateLimit, calls_by: gh.callsBy, read_refused: Object.keys(gh.readRefused).length ? gh.readRefused : undefined });
       return res;
     } catch (e) {
       if (e instanceof BaseBranchMissingError) {
@@ -117,7 +127,7 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
         log.warn("hygiene.base-missing", { delivery: event.delivery, kind: event.kind, pr: event.pr?.number ?? null, branch: e.branch, status: e.status, github_calls: gh.used });
         return { evaluated: [], closed: [], intake: [], skipped: "base-missing" };
       }
-      log.error("hygiene.failed",{ delivery: event.delivery, kind: event.kind, error: e, github_calls: gh.used, calls_by: gh.callsBy, read_refused: Object.keys(gh.readRefused).length ? gh.readRefused : undefined });
+      log.error("hygiene.failed",{ delivery: event.delivery, kind: event.kind, error: e, github_calls: gh.used, step_ms: steps.report(), calls_by: gh.callsBy, read_refused: Object.keys(gh.readRefused).length ? gh.readRefused : undefined });
       throw e; // async invoke: Lambda retries, then the reconciler's sweep catches up (REQ-741)
     } finally {
       trees.cleanup();

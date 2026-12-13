@@ -761,6 +761,11 @@ describe("hygiene main", () => {
     expect(tokens(false)).toEqual(["Bearer ghs_hygiene"]);
     expect(gh.checks).toHaveLength(1);
     expect(logged.find((l) => l.msg === "hygiene.done")).toMatchObject({ rate_limit: { limit: 15000, remaining: 14321 } });
+    // Where the run's time went: one whole number of milliseconds per step, and nothing but numbers.
+    const steps = logged.find((l) => l.msg === "hygiene.done")!.step_ms as Record<string, number>;
+    expect(Object.keys(steps)).toEqual(expect.arrayContaining(["archives", "archive", "extract", "load", "validate", "github_http", "api_http", "total"]));
+    for (const v of Object.values(steps)) expect(Number.isInteger(v) && v >= 0).toBe(true);
+    expect(steps.archives).toBeGreaterThanOrEqual(1);
     // Without the variable (or with it empty, as the module sets it when no queue App is configured) nothing changes.
     expect(() => configFromEnv({ ...env, READ_BROKER_FUNCTION_NAME: "" })).not.toThrow();
   });
