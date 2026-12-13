@@ -1,0 +1,375 @@
+FND-010759 — static evidence that the OP_PUSHDATA1 bounds conjunct at transaction-utils.ts L307 is unexercised
+Pinned tree: shrincsnet/mempool @ 8423dac7a6d3fa7ab3f7f04fa17844443a944d8e (PIN-R1-net-explorer)
+Read-only inspection; no repository code, test or build was run.
+
+1. Pin and pinned blob
+   $ git rev-parse HEAD
+8423dac7a6d3fa7ab3f7f04fa17844443a944d8e
+   $ git hash-object backend/src/api/transaction-utils.ts
+6ea839e2d488036ed6dffb8b3c3ff7c20e815633
+   (pin file records 6ea839e2d488036ed6dffb8b3c3ff7c20e815633 for this path)
+
+2. The three push-length guards
+   $ nl -ba backend/src/api/transaction-utils.ts | sed -n '296,332p'
+   296	  public convertScriptSigAsm(hex: string): string {
+   297	    const buf = Buffer.from(hex, 'hex');
+   298	
+   299	    const b: string[] = [];
+   300	
+   301	    let i = 0;
+   302	    while (i < buf.length) {
+   303	      const op = buf[i];
+   304	      if (op >= 0x01 && op <= 0x4e) {
+   305	        i++;
+   306	        let push: number;
+   307	        if (op === 0x4c && buf.length > i) {
+   308	          push = buf.readUInt8(i);
+   309	          b.push('OP_PUSHDATA1');
+   310	          i += 1;
+   311	        } else if (op === 0x4d && buf.length > i + 1) {
+   312	          push = buf.readUInt16LE(i);
+   313	          b.push('OP_PUSHDATA2');
+   314	          i += 2;
+   315	        } else if (op === 0x4e && buf.length > i + 3) {
+   316	          push = buf.readUInt32LE(i);
+   317	          b.push('OP_PUSHDATA4');
+   318	          i += 4;
+   319	        } else {
+   320	          push = op;
+   321	          b.push('OP_PUSHBYTES_' + push);
+   322	        }
+   323	
+   324	        if (i >= buf.length) {
+   325	          break;
+   326	        }
+   327	        const data = buf.subarray(i, Math.min(i + push, buf.length));
+   328	        b.push(data.toString('hex'));
+   329	        i += data.length;
+   330	        if (data.length !== push) {
+   331	          break;
+   332	        }
+
+3. The callers, including the P2MR one that made the function reachable from a revealed leaf
+   $ nl -ba backend/src/api/transaction-utils.ts | sed -n '268,294p'
+   268	  public addInnerScriptsToVin(vin: IEsploraApi.Vin): void {
+   269	    if (!vin.prevout) {
+   270	      return;
+   271	    }
+   272	
+   273	    if (vin.prevout.scriptpubkey_type === 'p2sh' && vin.scriptsig_asm?.length) {
+   274	      const redeemScript = vin.scriptsig_asm.split(' ').reverse()[0];
+   275	      vin.inner_redeemscript_asm = this.convertScriptSigAsm(redeemScript);
+   276	      if (vin.witness && vin.witness.length > 2) {
+   277	        const witnessScript = vin.witness[vin.witness.length - 1];
+   278	        vin.inner_witnessscript_asm = this.convertScriptSigAsm(witnessScript);
+   279	      }
+   280	    }
+   281	
+   282	    if (vin.prevout.scriptpubkey_type === 'v0_p2wsh' && vin.witness) {
+   283	      const witnessScript = vin.witness[vin.witness.length - 1];
+   284	      vin.inner_witnessscript_asm = this.convertScriptSigAsm(witnessScript);
+   285	    }
+   286	
+   287	    // a P2MR (BIP 360) witness has the layout of a taproot script path spend
+   288	    if ((vin.prevout.scriptpubkey_type === 'v1_p2tr' || vin.prevout.scriptpubkey_type === 'v2_p2mr') && vin.witness) {
+   289	      const witnessScript = this.witnessToP2TRScript(vin.witness);
+   290	      if (witnessScript !== null) {
+   291	        vin.inner_witnessscript_asm = this.convertScriptSigAsm(witnessScript);
+   292	      }
+   293	    }
+   294	  }
+
+   $ grep -rn 'convertScriptSigAsm' backend/src
+backend/src/api/bitcoin/bitcoin-api.ts:312:        scriptpubkey_asm: vout.scriptPubKey.asm ? transactionUtils.convertScriptSigAsm(vout.scriptPubKey.hex) : '',
+backend/src/api/bitcoin/bitcoin-api.ts:322:        scriptsig_asm: vin.scriptSig ? transactionUtils.convertScriptSigAsm(vin.scriptSig.hex) : (vin.coinbase ? transactionUtils.convertScriptSigAsm(vin.coinbase) : ''),
+backend/src/api/bitcoin/bitcoin.routes.ts:1166:                scriptpubkey_asm: rawPrevout.scriptPubKey.asm ? transactionUtils.convertScriptSigAsm(rawPrevout.scriptPubKey.hex) : '',
+backend/src/api/common.ts:608:      const asm = vin.inner_witnessscript_asm || transactionUtils.convertScriptSigAsm(vin.witness[vin.witness.length - (hasAnnex ? 3 : 2)]);
+backend/src/api/common.ts:746:        flags |= this.setLegacySighashFlags(flags, vin.scriptsig_asm || transactionUtils.convertScriptSigAsm(vin.scriptsig));
+backend/src/api/common.ts:772:          const asm = vout.scriptpubkey_asm || transactionUtils.convertScriptSigAsm(vout.scriptpubkey);
+backend/src/api/redis-cache.ts:389:          vin.scriptsig_asm = transactionUtils.convertScriptSigAsm(vin.scriptsig);
+backend/src/api/redis-cache.ts:395:          vout.scriptpubkey_asm = transactionUtils.convertScriptSigAsm(vout.scriptpubkey);
+backend/src/api/transaction-utils.ts:275:      vin.inner_redeemscript_asm = this.convertScriptSigAsm(redeemScript);
+backend/src/api/transaction-utils.ts:278:        vin.inner_witnessscript_asm = this.convertScriptSigAsm(witnessScript);
+backend/src/api/transaction-utils.ts:284:      vin.inner_witnessscript_asm = this.convertScriptSigAsm(witnessScript);
+backend/src/api/transaction-utils.ts:291:        vin.inner_witnessscript_asm = this.convertScriptSigAsm(witnessScript);
+backend/src/api/transaction-utils.ts:296:  public convertScriptSigAsm(hex: string): string {
+
+
+4. Documented suite: jest under CI, default testMatch, 1% line threshold
+   $ nl -ba backend/package.json | sed -n '34,38p'
+    34	    "reindex-all-blocks": "npm run start-production --update-pools --reindex-blocks",
+    35	    "test": "./node_modules/.bin/jest --coverage",
+    36	    "test:ci": "CI=true ./node_modules/.bin/jest --coverage",
+    37	    "test:integration": "./node_modules/.bin/jest --config=jest.integration.config.ts --runInBand --forceExit",
+    38	    "test:with-db": "bash ./scripts/test-with-db.sh",
+   $ grep -n 'test:ci' .github/workflows/ci.yml
+90:        run: npm run test:ci
+   $ nl -ba backend/jest.config.ts
+     1	import type { Config } from '@jest/types';
+     2	
+     3	const config: Config.InitialOptions = {
+     4	  preset: 'ts-jest',
+     5	  testEnvironment: 'node',
+     6	  verbose: true,
+     7	  automock: false,
+     8	  collectCoverage: true,
+     9	  collectCoverageFrom: ['./src/**/**.ts'],
+    10	  coverageProvider: 'v8',
+    11	  coverageThreshold: {
+    12	    global: {
+    13	      lines: 1
+    14	    }
+    15	  },
+    16	  setupFiles: [
+    17	    './testSetup.ts',
+    18	  ],
+    19	  testPathIgnorePatterns: [
+    20	    '/node_modules/',
+    21	    '/__integration_tests__/',
+    22	  ],
+    23	};
+    24	export default config;
+
+5. The five files jest discovers
+   $ find backend/src/__tests__ -name '*.ts'
+backend/src/__tests__/api/common.ts
+backend/src/__tests__/api/difficulty-adjustment.test.ts
+backend/src/__tests__/api/fee-api.ts
+backend/src/__tests__/config.test.ts
+backend/src/__tests__/gbt/gbt-tests.ts
+
+   $ grep -rn 'convertScriptSigAsm' backend/src/__tests__ backend/testSetup.ts
+   (no match)
+
+   The only test that exercises the helper indirectly is the Mempool Goggles case in
+   backend/src/__tests__/api/common.ts L27-38:
+   $ nl -ba backend/src/__tests__/api/common.ts | sed -n '27,39p'
+    27	  describe('Mempool Goggles', () => {
+    28	    test('should detect nonstandard transactions', () => {
+    29	      nonStandardTransactions.forEach((tx) => {
+    30	        expect(Common.isNonStandard(tx)).toEqual(true);
+    31	      });
+    32	    });
+    33	
+    34	    test('should not misclassify as nonstandard transactions', () => {
+    35	      randomTransactions.forEach((tx) => {
+    36	        expect(Common.isNonStandard(tx)).toEqual(false);
+    37	      });
+    38	    });
+    39	  });
+
+   It feeds the fixtures to Common.isNonStandard. The v1_p2tr branch is the only
+   one that calls convertScriptSigAsm on a witness script (common.ts L709-717, which
+   calls isInscription at L602-615); v2_p2mr (L719-724) does not.
+   $ nl -ba backend/src/api/common.ts | sed -n '602,615p;709,725p'
+   602	  static isInscription(vin, flags): bigint {
+   603	    // in taproot, if the last witness item begins with 0x50, it's an annex
+   604	    const hasAnnex = vin.witness?.[vin.witness.length - 1].startsWith('50');
+   605	    // script spends have more than one witness item, not counting the annex (if present)
+   606	    if (vin.witness.length > (hasAnnex ? 2 : 1)) {
+   607	      // the script itself is the second-to-last witness item, not counting the annex
+   608	      const asm = vin.inner_witnessscript_asm || transactionUtils.convertScriptSigAsm(vin.witness[vin.witness.length - (hasAnnex ? 3 : 2)]);
+   609	      // inscriptions smuggle data within an 'OP_0 OP_IF ... OP_ENDIF' envelope
+   610	      if (asm?.includes('OP_0 OP_IF')) {
+   611	        flags |= TransactionFlags.inscription;
+   612	      }
+   613	    }
+   614	    return flags;
+   615	  }
+   709	          case 'v1_p2tr': {
+   710	            flags |= TransactionFlags.p2tr;
+   711	            if (vin.witness?.length) {
+   712	              flags = Common.isInscription(vin, flags);
+   713	              const hasAnnex = vin.witness.length > 1 && vin.witness[vin.witness.length - 1].startsWith('50');
+   714	              if (hasAnnex) {
+   715	                flags |= TransactionFlags.annex;
+   716	              }
+   717	            }
+   718	          } break;
+   719	          case 'v2_p2mr': {
+   720	            flags |= TransactionFlags.p2mr;
+   721	            if (vin.witness?.length > 2 && vin.witness[vin.witness.length - 1].startsWith('50')) {
+   722	              flags |= TransactionFlags.annex;
+   723	            }
+   724	          } break;
+   725	        }
+
+6. Whole-fixture scan: no hex string in any fixture ends in 0x4c
+   $ python3 - <<'EOF'
+   import json,glob
+   ends=[]
+   def walk(o,p,f):
+       if isinstance(o,dict):
+           for k,v in o.items(): walk(v,p+'/'+str(k),f)
+       elif isinstance(o,list):
+           for i,v in enumerate(o): walk(v,p+'/%d'%i,f)
+       elif isinstance(o,str):
+           s=o.lower()
+           if len(s)>=2 and len(s)%2==0 and all(c in '0123456789abcdef' for c in s) and s.endswith('4c'):
+               ends.append((f,p,s[-20:],len(s)//2))
+   for f in glob.glob('*.json'): walk(json.load(open(f)),'',f)
+   print(len(ends), ends[:5])
+   EOF
+hex strings ending 4c: 0
+fixtures: ['fee-mempool-blocks.json', 'non-standard-txs.json', 'transactions-random.json', 'transactions-rbfs.json', 'transactions-replaced.json']
+
+   This is a superset argument: every witness item, scriptsig, scriptpubkey and
+   control block in the four fixtures is scanned, not just the six strings the
+   suite happens to pass. None ends in 0x4c, so no path through the fixture-driven
+   tests can supply a script whose final opcode byte is 0x4c.
+
+7. Call census of the six hex strings the suite does pass
+   Emulating the selection rules of common.ts L602-615, L739-747, L762-778 over the
+   two fixtures the Goggles tests use:
+
+     non-standard-txs.json (1 tx) + transactions-random.json (4 txs)
+       legacy scriptSig (common.ts L746)       4 calls
+       v1_p2tr inscription script (L608)       1 call, 240 bytes, last byte 0x9c
+       multisig vout scriptpubkey (L772)       1 call, last byte 0xae
+
+   No call passes a string ending in 0x4c, and the guard's false arm needs exactly
+   that: i is incremented past the 0x4c opcode, so buf.length > i is false only when
+   the 0x4c is the final byte of the buffer.
+
+8. Counterexample trace
+   convertScriptSigAsm("514c")   (hex bytes 51 4c)
+
+   i=0: op=0x51, outside 0x01..0x4e, so the opcode-name branch emits OP_PUSHNUM_1;
+        i becomes 1.
+   i=1: op=0x4c and i < buf.length (1 < 2), so the push branch runs; i becomes 2.
+        Pinned:  2 > 2 is false, so the else arm sets push=0x4c and emits
+                 OP_PUSHBYTES_76; i >= buf.length then breaks at L324-326.
+        Mutant:  the first arm runs, push = buf.readUInt8(2). Node's readUInt8
+                 rejects offset 2 on a 2-byte buffer with
+                 RangeError [ERR_OUT_OF_RANGE].
+   Pinned output: "OP_PUSHNUM_1 OP_PUSHBYTES_76".
+
+   A witness that supplies it: ["514c", "c3"] for a v2_p2mr prevout
+   OP_2 <tapleaf>, where the control block 0xc3 is leaf version 0xc2 with the odd
+   parity bit and depth 0. addInnerScriptsToVin L288-292 calls
+   witnessToP2TRScript, which returns witness[0] = "514c" (L383), and passes it to
+   convertScriptSigAsm at L291.
+
+9. The mutant's consequence is an uncaught RangeError, not a display change"
+
+   $ nl -ba backend/src/api/transaction-utils.ts | sed -n '371,385p'
+   371	  public witnessToP2TRScript(witness: string[]): string | null {
+   372	    if (witness.length < 2) {return null;}
+   373	    // Note: see BIP341 for parsing details of witness stack
+   374	
+   375	    // If there are at least two witness elements, and the first byte of the
+   376	    // last element is 0x50, this last element is called annex a and
+   377	    // is removed from the witness stack.
+   378	    const hasAnnex = witness[witness.length - 1].substring(0, 2) === '50';
+   379	    // If there are at least two witness elements left, script path spending is used.
+   380	    // Call the second-to-last stack element s, the script.
+   381	    // (Note: this phrasing from BIP341 assumes we've *removed* the annex from the stack)
+   382	    if (hasAnnex && witness.length < 3) {return null;}
+   383	    const positionOfScript = hasAnnex ? witness.length - 3 : witness.length - 2;
+   384	    return witness[positionOfScript];
+   385	  }
+
+   $ nl -ba backend/src/api/bitcoin/bitcoin-api.ts | sed -n '306,315p;341,349p;444,452p'
+   306	    esploraTransaction.vout = transaction.vout.map((vout) => {
+   307	      return {
+   308	        value: Math.round(vout.value * 100000000),
+   309	        scriptpubkey: vout.scriptPubKey.hex,
+   310	        scriptpubkey_address: vout.scriptPubKey && vout.scriptPubKey.address ? vout.scriptPubKey.address
+   311	          : vout.scriptPubKey.addresses ? vout.scriptPubKey.addresses[0] : '',
+   312	        scriptpubkey_asm: vout.scriptPubKey.asm ? transactionUtils.convertScriptSigAsm(vout.scriptPubKey.hex) : '',
+   313	        scriptpubkey_type: this.translateScriptPubKeyType(vout.scriptPubKey.type),
+   314	      };
+   315	    });
+   341	    if (addPrevout) {
+   342	      try {
+   343	        esploraTransaction = await this.$calculateFeeFromInputs(esploraTransaction, false, lazyPrevouts);
+   344	      } catch (e) {
+   345	        if (!allowMissingPrevouts) {
+   346	          throw e;
+   347	        }
+   348	      }
+   349	    } else if (!transaction.confirmations) {
+   444	    for (let i = 0; i < transaction.vin.length; i++) {
+   445	      if (lazyPrevouts && i > 12) {
+   446	        transaction.vin[i].lazy = true;
+   447	        continue;
+   448	      }
+   449	      const innerTx = await this.$getRawTransaction(transaction.vin[i].txid, false, false);
+   450	      transaction.vin[i].prevout = innerTx.vout[transaction.vin[i].vout];
+   451	      transactionUtils.addInnerScriptsToVin(transaction.vin[i]);
+   452	      totalIn += innerTx.vout[transaction.vin[i].vout].value;
+
+   $ nl -ba backend/src/api/bitcoin/bitcoin-api.ts | sed -n '116,121p'
+   116	  async $getTxsForBlock(hash: string, fallbackToCore = false): Promise<IEsploraApi.Transaction[]> {
+   117	    const verboseBlock: IBitcoinApi.VerboseBlock = await this.bitcoindClient.getBlock(hash, 2);
+   118	    const transactions: IEsploraApi.Transaction[] = [];
+   119	    for (const tx of verboseBlock.tx) {
+   120	      const converted = await this.$convertTransaction(tx, true, false, verboseBlock.confirmations === -1);
+   121	      converted.status = {
+
+   $ nl -ba backend/src/api/bitcoin/bitcoin.routes.ts | sed -n '241,258p'
+   241	  private async getTransaction(req: Request, res: Response) {
+   242	    if (!TXID_REGEX.test(req.params.txId)) {
+   243	      handleError(req, res, 501, `Invalid transaction ID`);
+   244	      return;
+   245	    }
+   246	    try {
+   247	      const transaction = await transactionUtils.$getTransactionExtended(req.params.txId, true, false, false, true);
+   248	      res.json(transaction);
+   249	    } catch (e) {
+   250	      let statusCode = 500;
+   251	      if (e instanceof Error && e instanceof Error && e.message && e.message.indexOf('No such mempool or blockchain transaction') > -1) {
+   252	        statusCode = 404;
+   253	        handleError(req, res, statusCode, 'No such mempool or blockchain transaction');
+   254	        return;
+   255	      }
+   256	      handleError(req, res, statusCode, 'Failed to get transaction');
+   257	    }
+   258	  }
+
+   $ nl -ba backend/src/api/blocks.ts | sed -n '556,572p'
+   556	      } else {
+   557	        logger.debug(`Blocks summaries indexing completed: indexed ${newlyIndexed} blocks`, logger.tags.mining);
+   558	      }
+   559	    } catch (e) {
+   560	      logger.err(`Blocks summaries indexing failed. Trying again in 10 seconds. Reason: ${(e instanceof Error ? e.message : e)}`, logger.tags.mining);
+   561	      throw e;
+   562	    }
+   563	  }
+   564	
+   565	  /** @asyncUnsafe */
+   566	  public async $indexBlockSummary(hash: string, height: number, stale?: boolean): Promise<void> {
+   567	    if (config.MEMPOOL.BACKEND === 'esplora') {
+   568	      const txs = (await bitcoinApi.$getTxsForBlock(hash, stale)).map(tx => transactionUtils.extendMempoolTransaction(tx));
+   569	      const cpfpSummary = await this.$indexCPFP(hash, height, txs, stale);
+   570	      if (cpfpSummary) {
+   571	        await this.$getStrippedBlockTransactions(hash, true, true, cpfpSummary, height); // This will index the block summary
+   572	      }
+
+10. Duplicate screen
+   Findings on PIN-R1-net-explorer: FND-002162, FND-002200, FND-003369, FND-004145,
+   FND-004666, FND-004669, FND-004672, FND-004677, FND-008244. None concerns
+   convertScriptSigAsm, a buffer bound or this file's push-length parsing.
+     FND-003369 proves a depth-zero P2MR spend is block-valid (a real regtest block)
+               and discusses the frontend decoder pairing unused stack items with
+               keys; it does not touch addInnerScriptsToVin or the ASM converter.
+     FND-004666 claims absent checks in isNonStandard (empty witness, parity,
+               control size, ECC item size) and the unmasked isValidLeafVersion; it
+               does not claim a present bounds guard is untested.
+     FND-008244 (this account) is the undefined-leaf-version refusal in common.ts,
+               a different guard in a different file.
+   Graveyard:
+     GRV-000689 audited both files with the guards present and states "push lengths
+               are bounds-checked"; its truncated-PUSHDATA1 row covers the frontend
+               (0x4c) and its backend column covers 0x4d/0x4e. It reports no gap.
+     GRV-001533 extracted the same functions into a Node harness and tested
+               truncated OP_PUSHDATA2 and OP_PUSHDATA4 headers, writing "every
+               readUInt* and subarray is length-checked". That is the property the
+               mutant removes; the record neither mutates the check nor names a bare
+               trailing 0x4c, and it makes no coverage claim.
+     GRV-000294, GRV-000889, GRV-001060, GRV-001114, GRV-001882, GRV-001930,
+               GRV-000286 and GRV-002192 mention the extractor only as context.
+   Open-PR corpus (1,394 records): convertScriptSigAsm returns #2351 only (a
+   lead-research task about P2MR witness data reaching HTML), readUInt8 returns no
+   record, and PUSHDATA1 returns #6405 (shrincs-gsr asm.py) and #3426 (template
+   probes), neither about this file. No record reports this guard as untested.
