@@ -1,0 +1,9 @@
+=== REQUEST-LINE PARSER DIFFERENTIAL (http.rs L59-73 vs RFC 9112) ===
+  valid_standard_crlf: baseline=('POST', '/sign?msg=deadbeef&ctx='), strict=('POST', '/sign?msg=deadbeef&ctx='), desync=False
+  bare_lf_second_line_smuggle: baseline=('POST', '/sign?msg=deadbeef&ctx='), strict=None, desync=True
+  bare_cr_appended_to_version: baseline=('POST', '/sign?msg=deadbeef&ctx='), strict=None, desync=True
+  trailing_tokens_after_version: baseline=('POST', '/sign?msg=deadbeef&ctx='), strict=None, desync=True
+  bogus_http_version_string: baseline=('POST', '/sign?msg=deadbeef&ctx='), strict=None, desync=True
+
+Total parser desyncs reproduced: 4 / 4 malformed cases
+ALL ASSERTIONS PASSED.
