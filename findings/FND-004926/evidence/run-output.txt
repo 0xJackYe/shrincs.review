@@ -1,0 +1,19 @@
+shrincsnet/bdk-dev at 88a2202a87c4cce92db474c5c0c4997ada2d4cab, root crate, `cargo test --offline --release`, container with
+no network. miniscript taken from a local copy of shrincsnet/rust-miniscript-dev at its R1 pin 5365f5e1; Cargo.lock
+regenerated offline. Each change is one hunk of mutations.diff, applied alone to src/p2mr/mod.rs.
+
+as pinned, every test of the crate (420 tests):
+  unmodified                                                        passed=420 failed=0
+  input_leaves: a leaf script whose control block does not commit
+    to the spent output is kept (line 212)                          passed=420 failed=0
+  is_finalized always false (line 233)                              passed=420 failed=0
+
+with tests/p2mr_sign_negative.rs added, that file alone (2 tests):
+  unmodified                                    passed=2 failed=0
+  commitment not checked     failed: a_leaf_the_output_does_not_commit_to_is_not_signed
+                             (sign_pqc returns 2 signatures; the key's state goes from Next(0) to Next(2))
+  finalized not detected     failed: a_finalized_input_is_not_signed_again
+                             (sign_pqc returns 1 signature; the key's state goes from Next(0) to Next(1))
+
+For comparison, a change the pinned tests do catch: re-signing although a valid signature for the same message is
+already present (spend_through_the_shrincs_leaf and two other tests fail).
