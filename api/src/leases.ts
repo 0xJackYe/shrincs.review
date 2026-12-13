@@ -2,18 +2,20 @@
 // release, expiry sweep, submissions and ID reservation. Every mutation runs in BEGIN IMMEDIATE with its audit entry.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { MAX_SUBAGENTS, envelope, newBoundary, type AgentDeclaration, type Envelope, type SubagentDeclaration } from "@shrincs/checker";
+import { MAX_SUBAGENTS, envelope, followUpPolicy, newBoundary, similar, tokens, type AgentDeclaration, type Envelope, type SubagentDeclaration } from "@shrincs/checker";
 import { appendAudit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
 import { clusters, isPaused, mode, pausedScopes } from "./controls.ts";
 import { all, get, run, tx } from "./db.ts";
+import { TitleIndex } from "./dedup.ts";
 import { isSourcing, replenish, sourcingProgress, sourcingRefusal } from "./replenish.ts";
 import { lintText } from "./lint.ts";
 import {
   effectiveTier, isBadge, isConflicted, limits, personRow, probation, requirePerson, syncException, throughput, type Capability, type PersonRow,
 } from "./people.ts";
-import { UNBOUNDED, UNSOLICITED, allSlotCounts, answerOf, answeredOrPendingTaskIds, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, taskDisplayTitle, taskRow, singleAnswerKinds, withheld, withheldSets, type SlotCounts, type TaskRow, type Withheld } from "./tasks.ts";
+import { UNBOUNDED, UNSOLICITED, allSlotCounts, answerOf, answerRecordAuthors, answerRecordLease, answeredDuplicateIndex, answeredOrPendingTaskIds, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, taskDisplayTitle, taskRow, singleAnswerKinds, withheld, withheldSets, type SlotCounts, type TaskRow, type Withheld } from "./tasks.ts";
 import { ApiError, DAY, HOUR, MIN, SEV_RANK, TIER_RANK, addMs, canonical, iso, isStringArray, parseJson, sha256 } from "./util.ts";
+import { BACKLOG_REFUSAL, isBacklogged, refillWindow, taskWindow } from "./window.ts";
 
 export interface LeaseRow {
   id: string;
@@ -166,6 +168,11 @@ export function attention(
         });
       }
     }
+    const t = taskRow(ctx, l.task);
+    const warn = t ? otherAnswerWarning(ctx, t, l) : null;
+    if (warn) {
+      items.push({ kind: warn.kind, object: l.id, since: warn.since ?? l.issued_at, blocks_leasing: false, detail: warn.detail });
+    }
   }
   if (opts.advisory === false) return { blocking_obligations: items, advisory_queues: [] };
   // Shared suggestions for everyone (protocol: optional, never blocking). Newest first per kind, capped.
@@ -175,6 +182,108 @@ export function attention(
     queues.push({ kind, items: list, total: n });
   }
   return { blocking_obligations: items, advisory_queues: queues };
+}
+
+/**
+ * Live early-warning for an active lease holder when another contributor has already answered or opened a PR on the
+ * same task (or the task's base_state moved to done by someone else). Never warns about the holder's own PR or record.
+ */
+export interface TaskWarning {
+  kind: "task-already-answered" | "answer-in-review";
+  detail: string;
+  answers?: string[];
+  prs: number[];
+  since?: string;
+}
+
+export function otherAnswerWarning(ctx: Ctx, t: TaskRow, l: LeaseRow): TaskWarning | null {
+  if (l.state !== "active") return null;
+  const isStrict = singleAnswerKinds(ctx).includes(t.kind);
+  if (t.base_state !== "done" && !isStrict) return null;
+  const otherMerged = all<{ pr: number; updated_at: string }>(
+    ctx.db,
+    `SELECT pr, MIN(updated_at) AS updated_at FROM (
+       SELECT p.pr AS pr, p.updated_at AS updated_at
+       FROM submissions s JOIN leases l2 ON l2.id = s.lease JOIN prs p ON p.pr = s.pr
+       WHERE l2.task = ? AND l2.id != ? AND (s.closing = 1 OR s.finding_id IS NOT NULL) AND p.state = 'merged'
+       UNION ALL
+       SELECT p.pr AS pr, p.updated_at AS updated_at
+       FROM prs p JOIN leases l2 ON l2.id = p.lease
+       WHERE l2.task = ? AND l2.id != ? AND p.state = 'merged'
+     ) GROUP BY pr ORDER BY pr`,
+    t.id, l.id, t.id, l.id,
+  );
+  const ownMerged = get<{ pr: number }>(
+    ctx.db,
+    `SELECT p.pr FROM prs p
+     WHERE p.state = 'merged' AND (
+       p.lease = ?
+       OR p.pr IN (SELECT s.pr FROM submissions s WHERE s.lease = ? AND (s.closing = 1 OR s.finding_id IS NOT NULL))
+     ) LIMIT 1`,
+    l.id, l.id,
+  );
+  const ans = answerOf(ctx, t);
+  const isOwnRecord = (r: string): boolean => {
+    const rl = answerRecordLease(ctx, r);
+    // Records with an optional `lease` field (e.g. graveyard) may omit it; fall back to author match.
+    return rl !== null ? rl === l.id : answerRecordAuthors(ctx, r).includes(l.holder);
+  };
+  const otherRecords = ans ? ans.records.filter((r) => !isOwnRecord(r)) : [];
+  const ownRecords = ans ? ans.records.filter((r) => isOwnRecord(r)) : [];
+  const otherLeases = ans ? ans.leases.filter((id) => id !== l.id) : [];
+  const ownAnswered = ownMerged !== undefined || ownRecords.length > 0;
+  // Never warn a holder whose own PR or record for this lease already merged (including multi-slot reviews on quorum).
+  if (ownAnswered) return null;
+  const otherAnswered = otherMerged.length > 0 || otherRecords.length > 0 || otherLeases.length > 0;
+  const earliest = (times: (string | null | undefined)[]): string | undefined => {
+    const valid = times.filter((x): x is string => typeof x === "string" && x.length > 0);
+    if (valid.length === 0) return undefined;
+    return valid.reduce((a, b) => (a < b ? a : b));
+  };
+  if (t.base_state === "done") {
+    const stateAt = get<{ at: string }>(ctx.db, "SELECT at FROM audit WHERE object = ? AND op = 'task.state' AND new_state = 'done' ORDER BY seq DESC LIMIT 1", t.id)?.at;
+    const since = earliest([...otherMerged.map((r) => r.updated_at), ans?.merged_at, stateAt]);
+    return {
+      kind: "task-already-answered",
+      detail: "this task is already answered/done; stop and release with reason already-reported",
+      answers: otherRecords,
+      prs: otherMerged.map((r) => r.pr),
+      ...(since ? { since } : {}),
+    };
+  }
+  if (otherAnswered) {
+    const since = earliest([...otherMerged.map((r) => r.updated_at), ans?.merged_at]);
+    return {
+      kind: "task-already-answered",
+      detail: "this task is already answered/done; stop and release with reason already-reported",
+      answers: otherRecords,
+      prs: otherMerged.map((r) => r.pr),
+      ...(since ? { since } : {}),
+    };
+  }
+  const otherOpen = all<{ pr: number; updated_at: string }>(
+    ctx.db,
+    `SELECT pr, MIN(updated_at) AS updated_at FROM (
+       SELECT s.pr AS pr, COALESCE(p.updated_at, s.at) AS updated_at
+       FROM submissions s JOIN leases l2 ON l2.id = s.lease LEFT JOIN prs p ON p.pr = s.pr
+       WHERE l2.task = ? AND l2.id != ? AND (s.closing = 1 OR s.finding_id IS NOT NULL) AND COALESCE(p.state, 'open') = 'open'
+       UNION ALL
+       SELECT p.pr AS pr, p.updated_at AS updated_at
+       FROM prs p JOIN leases l2 ON l2.id = p.lease
+       WHERE l2.task = ? AND l2.id != ? AND p.state = 'open'
+     ) GROUP BY pr ORDER BY pr`,
+    t.id, l.id, t.id, l.id,
+  );
+  if (otherOpen.length > 0) {
+    const since = earliest(otherOpen.map((r) => r.updated_at));
+    return {
+      kind: "answer-in-review",
+      detail: "another pull request is already open for this task; review before continuing",
+      prs: otherOpen.map((r) => r.pr),
+      ...(since ? { since } : {}),
+    };
+  }
+  return null;
 }
 
 // ---- stuck leases (session 21) ----------------------------------------------------------------
@@ -345,40 +454,139 @@ export function withheldError(why: Withheld): ApiError {
   return new ApiError(category, `${text} (policy/dispatch.yaml single_answer_kinds)`);
 }
 
+interface DuplicateWithheld {
+  kind: "duplicate-answered" | "duplicate-in-progress";
+  otherId: string;
+}
+
+function duplicateError(dup: DuplicateWithheld): ApiError {
+  return dup.kind === "duplicate-answered"
+    ? new ApiError("task-not-open", `duplicate-answered: ${dup.otherId}`)
+    : new ApiError("slot-taken", `duplicate-in-progress: ${dup.otherId}`);
+}
+
+interface ActiveDuplicateIndex {
+  answeredByKind: Map<string, TitleIndex<"answered">>;
+  liveByKind: Map<string, TitleIndex<"in-progress">>;
+}
+
+/**
+ * Per-kind O(tokens) semantic duplicate lookup for `rankCandidates`. Strictly scoped by task `kind` so holding or
+ * answering one kind (e.g. `lead-research`) never blocks another kind (e.g. `proof-new`). Answered tasks come from
+ * the per-DB cached `answeredDuplicateIndex` (0 SQL rows in steady state / on repo answers), while in-review and
+ * held tasks are indexed directly from `activeTasks` in memory.
+ */
+function buildActiveDuplicateIndex(
+  ctx: Ctx,
+  activeTasks: readonly TaskRow[],
+  strictKinds: readonly string[],
+  strict: { answered: Set<string>; inReview: Set<string>; held: Set<string> },
+): ActiveDuplicateIndex | null {
+  if (strictKinds.length === 0) return null;
+  if (strict.answered.size === 0 && strict.inReview.size === 0 && strict.held.size === 0) return null;
+  const strictSet = new Set(strictKinds);
+  const minTokens = followUpPolicy(ctx.policy).min_tokens;
+  let hasCheckableCandidate = false;
+  for (const t of activeTasks) {
+    if (!strictSet.has(t.kind) || isSourcing(t)) continue;
+    if (strict.answered.has(t.id) || strict.inReview.has(t.id) || strict.held.has(t.id)) continue;
+    if (tokens(t.title).size >= minTokens) {
+      hasCheckableCandidate = true;
+      break;
+    }
+  }
+  if (!hasCheckableCandidate) return null;
+  const liveByKind = new Map<string, TitleIndex<"in-progress">>();
+  for (const t of activeTasks) {
+    if (!strictSet.has(t.kind) || isSourcing(t)) continue;
+    if (!strict.answered.has(t.id) && (strict.inReview.has(t.id) || strict.held.has(t.id))) {
+      let idx = liveByKind.get(t.kind);
+      if (!idx) {
+        idx = new TitleIndex<"in-progress">(ctx.policy);
+        liveByKind.set(t.kind, idx);
+      }
+      idx.add(t.id, t.title, "in-progress");
+    }
+  }
+  const answeredByKind = strict.answered.size > 0
+    ? answeredDuplicateIndex(ctx, strictKinds, strict.answered, activeTasks)
+    : new Map<string, TitleIndex<"answered">>();
+  return answeredByKind.size > 0 || liveByKind.size > 0 ? { answeredByKind, liveByKind } : null;
+}
+
+/**
+ * Single-task duplicate check for `claimTask` / `issueLease`, strictly scoped to `t.kind`.
+ * Short titles (< min_tokens) return null with zero SQL. Answered tasks use the cached per-kind index (0 SQL rows on
+ * cache hit), and only the bounded set of currently held or in-review tasks of the same kind is queried by PK.
+ */
+function duplicateWithheld(ctx: Ctx, t: Pick<TaskRow, "id" | "kind" | "title" | "synthetic" | "subject">): DuplicateWithheld | null {
+  const strictKinds = singleAnswerKinds(ctx);
+  if (!strictKinds.includes(t.kind) || isSourcing(t)) return null;
+  const pol = followUpPolicy(ctx.policy);
+  if (tokens(t.title).size < pol.min_tokens) return null;
+  const strict = withheldSets(ctx);
+  if (strict.answered.size > 0) {
+    const hit = answeredDuplicateIndex(ctx, strictKinds, strict.answered).get(t.kind)?.match(t.title, t.id);
+    if (hit) return { kind: "duplicate-answered", otherId: hit.id };
+  }
+  const liveIds: string[] = [];
+  for (const id of strict.inReview) if (id !== t.id) liveIds.push(id);
+  for (const id of strict.held) if (id !== t.id && !strict.inReview.has(id)) liveIds.push(id);
+  if (liveIds.length === 0) return null;
+  const windowOn = taskWindow(ctx).enabled;
+  for (const r of all<{ id: string; kind: string; title: string; synthetic: number; subject: string | null }>(
+    ctx.db,
+    `SELECT id, kind, title, synthetic, subject FROM tasks WHERE id IN (SELECT value FROM json_each(?)) AND kind = ? AND base_state = 'open'${windowOn ? " AND backlog = 0" : ""} ORDER BY id`,
+    JSON.stringify(liveIds), t.kind,
+  )) {
+    if (isSourcing(r)) continue;
+    if (similar(r.title, t.title, pol)) return { kind: "duplicate-in-progress", otherId: r.id };
+  }
+  return null;
+}
+
+function insertLease(ctx: Ctx, p: PersonRow, fresh: TaskRow, agent: AgentDeclaration, requestId: string, now: Date): LeaseRow {
+  const slot = chooseSlot(ctx, fresh, isBadge(ctx, p.id));
+  if (slot === null) throw new ApiError("slot-taken");
+  const id = nextId(ctx, "LSE");
+  const hard = addMs(now, ttlMs(ctx, fresh.kind));
+  const silence = addMs(now, ctx.policy.leases.expire_after_silence_minutes * MIN);
+  const expires = silence < hard ? silence : hard;
+  const points = /^\d+$/.test(fresh.points_basis) ? Number(fresh.points_basis) : null;
+  try {
+    run(ctx.db,
+      `INSERT INTO leases (id, task, slot, holder, kind, agent, issued_at, last_heartbeat_at, expires_at, hard_deadline, points_locked, state, last_checkpoint_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?, 'active', ?)`,
+      id, fresh.id, slot, p.id, fresh.kind, JSON.stringify(agent), iso(now), iso(now), iso(expires), iso(hard), points, iso(now));
+  } catch (e) {
+    if (String(e).includes("UNIQUE")) throw new ApiError("slot-taken");
+    throw e;
+  }
+  const reserved: string[] = [];
+  // A question-sourcing lease (ADR 0040) writes no finding, so it takes no FND- ID.
+  if (isFindingKind(ctx, fresh.kind) && !isSourcing(fresh)) reserved.push(nextId(ctx, "FND"));
+  if (needsReviewId(ctx.policy, fresh.kind)) reserved.push(nextId(ctx, "REV"));
+  for (const rid of reserved) run(ctx.db, "INSERT INTO lease_ids (id, lease, prefix, person, at, preallocated) VALUES (?,?,?,?,?,1)", rid, id, rid.split("-")[0] as string, p.id, iso(now));
+  appendAudit(ctx.db, {
+    at: iso(now), actor: actorOf(p.id), op: "lease.issue", object: id, prior_state: null, new_state: "active", request_id: requestId,
+    data: { task: fresh.id, slot, holder: p.id, kind: fresh.kind, agent, issued_at: iso(now), expires_at: iso(expires), hard_deadline: iso(hard), points_locked: points, reserved_ids: reserved },
+  });
+  return leaseRow(ctx, id) as LeaseRow;
+}
+
 export function issueLease(ctx: Ctx, p: PersonRow, t: TaskRow, agent: AgentDeclaration, requestId: string): LeaseRow {
   return tx(ctx.db, () => {
     const fresh = taskRow(ctx, t.id) as TaskRow;
     const now = ctx.now();
     if (liveState(ctx, fresh) !== "open" || fresh.available_at > iso(now)) throw new ApiError("task-not-open", liveState(ctx, fresh));
+    // Active task window (ADR 0041): a backlog task is issued to nobody. Checked inside the inserting transaction.
+    if (isBacklogged(ctx, fresh)) throw new ApiError("task-not-open", BACKLOG_REFUSAL);
     // Checked here, inside the transaction that inserts the lease, so next-task and claim both obey it.
     const why = withheld(ctx, fresh);
     if (why) throw withheldError(why);
-    const slot = chooseSlot(ctx, fresh, isBadge(ctx, p.id));
-    if (slot === null) throw new ApiError("slot-taken");
-    const id = nextId(ctx, "LSE");
-    const hard = addMs(now, ttlMs(ctx, fresh.kind));
-    const silence = addMs(now, ctx.policy.leases.expire_after_silence_minutes * MIN);
-    const expires = silence < hard ? silence : hard;
-    const points = /^\d+$/.test(fresh.points_basis) ? Number(fresh.points_basis) : null;
-    try {
-      run(ctx.db,
-        `INSERT INTO leases (id, task, slot, holder, kind, agent, issued_at, last_heartbeat_at, expires_at, hard_deadline, points_locked, state, last_checkpoint_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?, 'active', ?)`,
-        id, fresh.id, slot, p.id, fresh.kind, JSON.stringify(agent), iso(now), iso(now), iso(expires), iso(hard), points, iso(now));
-    } catch (e) {
-      if (String(e).includes("UNIQUE")) throw new ApiError("slot-taken");
-      throw e;
-    }
-    const reserved: string[] = [];
-    // A question-sourcing lease (ADR 0040) writes no finding, so it takes no FND- ID.
-    if (isFindingKind(ctx, fresh.kind) && !isSourcing(fresh)) reserved.push(nextId(ctx, "FND"));
-    if (needsReviewId(ctx.policy, fresh.kind)) reserved.push(nextId(ctx, "REV"));
-    for (const rid of reserved) run(ctx.db, "INSERT INTO lease_ids (id, lease, prefix, person, at, preallocated) VALUES (?,?,?,?,?,1)", rid, id, rid.split("-")[0] as string, p.id, iso(now));
-    appendAudit(ctx.db, {
-      at: iso(now), actor: actorOf(p.id), op: "lease.issue", object: id, prior_state: null, new_state: "active", request_id: requestId,
-      data: { task: fresh.id, slot, holder: p.id, kind: fresh.kind, agent, issued_at: iso(now), expires_at: iso(expires), hard_deadline: iso(hard), points_locked: points, reserved_ids: reserved },
-    });
-    return leaseRow(ctx, id) as LeaseRow;
+    const dup = duplicateWithheld(ctx, fresh);
+    if (dup) throw duplicateError(dup);
+    return insertLease(ctx, p, fresh, agent, requestId, now);
   });
 }
 
@@ -492,11 +700,19 @@ function preloadEligibility(ctx: Ctx, personId: number): EligibilityPreload {
   return { holderActiveOrFulfilled, holderAny, badgeHeld: isBadge(ctx, personId), clusterList: clusters(ctx) };
 }
 
+/** The dispatcher's task query without the window: every open task. */
+export const DISPATCH_SQL_ALL = "SELECT * FROM tasks WHERE base_state = 'open' AND available_at <= ? AND id != ?";
+/**
+ * The dispatcher's task query with the active task window on (ADR 0041): active tasks only, read through
+ * tasks_active_available. That index holds no backlog row, so the backlog is never scanned, whatever its size.
+ */
+export const DISPATCH_SQL_ACTIVE = "SELECT * FROM tasks INDEXED BY tasks_active_available WHERE base_state = 'open' AND backlog = 0 AND available_at <= ? AND id != ?";
+
 /** Open, unpaused tasks the dispatcher can hand out now (the standing unsolicited-finding task is claimed by name). */
 function dispatchableTasks(ctx: Ctx): TaskRow[] {
   const ps = pausedScopes(ctx);
   if (ps.global) return [];
-  return all<TaskRow>(ctx.db, "SELECT * FROM tasks WHERE base_state = 'open' AND available_at <= ? AND id != ?", iso(ctx.now()), UNSOLICITED)
+  return all<TaskRow>(ctx.db, taskWindow(ctx).enabled ? DISPATCH_SQL_ACTIVE : DISPATCH_SQL_ALL, iso(ctx.now()), UNSOLICITED)
     .filter((t) => !ps.kinds.has(t.kind) && !ps.tasks.has(t.id));
 }
 
@@ -541,7 +757,8 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[])
   const preload = preloadEligibility(ctx, p.id);
   const { answered, pending } = answeredOrPendingTaskIds(ctx);
   const strictKinds = singleAnswerKinds(ctx);
-  const strict = strictKinds.length ? withheldSets(ctx) : null;
+  const strictSet = new Set(strictKinds);
+  const strict = strictKinds.length ? withheldSets(ctx, { answered, pending }) : null;
   const launchOpen = ctx.policy.tiers.launch_open_tiers === true;
   const directedMin = typeof ctx.policy.dispatch.directed_priority_min === "number" ? ctx.policy.dispatch.directed_priority_min : null;
   const directedKinds = Array.isArray(ctx.policy.dispatch.directed_kinds) ? ctx.policy.dispatch.directed_kinds : null;
@@ -551,8 +768,10 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[])
     if (!arr) { arr = []; agentsByTask.set(r.task, arr); }
     arr.push(parseJson<AgentDeclaration>(r.agent, { model: "" } as AgentDeclaration));
   }
+  const tasks = dispatchableTasks(ctx);
+  const dupIndex = strict ? buildActiveDuplicateIndex(ctx, tasks, strictKinds, strict) : null;
   let eligible: Candidate[] = [];
-  for (const t of dispatchableTasks(ctx)) {
+  for (const t of tasks) {
     const review = isReviewKind(ctx, t.kind);
     if (degraded && !review) continue;
     if (declined.has(t.id)) {
@@ -563,11 +782,20 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[])
     if (t.slots !== UNBOUNDED && counts.active + counts.fulfilled >= t.slots) continue;
     // Strict issue rule (dispatch-5): a question that is answered, has an answer in review or is being worked on is
     // not a candidate for anyone. Read from sets built once for the whole loop.
-    const why: Withheld | null = !strict || !strictKinds.includes(t.kind) ? null
+    const why: Withheld | null = !strict || !strictSet.has(t.kind) ? null
       : strict.answered.has(t.id) ? "answered" : strict.inReview.has(t.id) ? "answer-in-review" : strict.held.has(t.id) ? "in-progress" : null;
     if (why) {
       reasons.set(why, (reasons.get(why) ?? 0) + 1);
       continue;
+    }
+    if (dupIndex && strictSet.has(t.kind) && !isSourcing(t)) {
+      const dup = dupIndex.answeredByKind.get(t.kind)?.match(t.title, t.id)
+        ?? dupIndex.liveByKind.get(t.kind)?.match(t.title, t.id);
+      if (dup) {
+        const key = dup.meta === "answered" ? "duplicate-answered" : "duplicate-in-progress";
+        reasons.set(key, (reasons.get(key) ?? 0) + 1);
+        continue;
+      }
     }
     const e = eligibleFor(ctx, p, t, cap, { probation: prob, conflicted: false, preload });
     if (!e.ok) {
@@ -663,22 +891,34 @@ export function claimTask(ctx: Ctx, person: number, body: Record<string, unknown
   const p = requirePerson(ctx, person);
   preflight(ctx, p, true);
   if (isPaused(ctx, t.kind, t.id) || t.base_state === "paused") throw new ApiError("paused", "task-paused");
+  // Active task window (ADR 0041): a task waiting in the backlog is not open to a claim by name either.
+  if (isBacklogged(ctx, t)) throw new ApiError("task-not-open", BACKLOG_REFUSAL);
   const conflicted = isConflicted(ctx, p);
   const cap = capabilityOf(p, body.profile);
   const prob = probation(ctx, p).on;
   const e = eligibleFor(ctx, p, t, cap, { probation: prob, conflicted });
   if (!e.ok) throw new ApiError("not-eligible", e.reason);
-  // Strict issue rule (dispatch-5): refused with its own reason (answered, answer-in-review, in-progress) before review
-  // debt is looked at. issueLease checks again inside the transaction that inserts the lease.
-  const why = t.base_state === "open" ? withheld(ctx, t) : null;
-  if (why) throw withheldError(why);
-  if (isFindingKind(ctx, t.kind) && !isDirected(ctx, t) && reviewDebtWithholds(ctx, p, () => openReviewSlotsFor(ctx, p, cap, prob))) {
-    throw new ApiError("not-eligible", "review-debt");
-  }
-  const st = liveState(ctx, t);
-  if (st === "full") throw new ApiError("slot-taken");
-  if (st !== "open") throw new ApiError("task-not-open", st);
-  return workPacket(ctx, issueLease(ctx, p, t, agent, requestId));
+  const lease = tx(ctx.db, () => {
+    const fresh = taskRow(ctx, t.id) as TaskRow;
+    const now = ctx.now();
+    if (isBacklogged(ctx, fresh)) throw new ApiError("task-not-open", BACKLOG_REFUSAL);
+    // Strict issue rule (dispatch-5): refused with its own reason (answered, answer-in-review, in-progress) before
+    // review debt is looked at. Running in the same BEGIN IMMEDIATE transaction as insertLease avoids checking twice.
+    const why = fresh.base_state === "open" ? withheld(ctx, fresh) : null;
+    if (why) throw withheldError(why);
+    if (fresh.base_state === "open") {
+      const dup = duplicateWithheld(ctx, fresh);
+      if (dup) throw duplicateError(dup);
+    }
+    if (isFindingKind(ctx, fresh.kind) && !isDirected(ctx, fresh) && reviewDebtWithholds(ctx, p, () => openReviewSlotsFor(ctx, p, cap, prob))) {
+      throw new ApiError("not-eligible", "review-debt");
+    }
+    const st = liveState(ctx, fresh);
+    if (st === "full") throw new ApiError("slot-taken");
+    if (st !== "open" || fresh.available_at > iso(now)) throw new ApiError("task-not-open", st);
+    return insertLease(ctx, p, fresh, agent, requestId, now);
+  });
+  return workPacket(ctx, lease);
 }
 
 // ---- work packet (REQ-572: every user-written string enveloped with one per-response boundary) --------------
@@ -790,7 +1030,10 @@ export function heartbeat(ctx: Ctx, person: number, id: string, body: Record<str
     const nextCursor = get<{ m: number | null }>(ctx.db, "SELECT MAX(seq) AS m FROM notes WHERE task = ?", l.task)?.m ?? cursor;
     const st = liveState(ctx, t);
     const signal = st === "paused" || st === "retired" || isPaused(ctx, t.kind, t.id) ? "stop" : st === "stale-baseline" ? "baseline-updated-finish-or-release" : "continue";
-    const respond = (lease: LeaseRow) => ({ boundary, state: lease.state, signal, lease: leasePublic(ctx, lease), notes, cursor: nextCursor });
+    const respond = (lease: LeaseRow) => {
+      const warning = lease.state === "active" ? otherAnswerWarning(ctx, t, lease) : null;
+      return { boundary, state: lease.state, signal, lease: leasePublic(ctx, lease), notes, cursor: nextCursor, ...(warning ? { task_warning: warning } : {}) };
+    };
     if (l.state !== "active") return respond(l);
     if (seq !== null && seq <= l.hb_seq) return respond(l); // replay of an already-applied heartbeat
     let minGap = ctx.policy.leases.heartbeat_min_interval_minutes * MIN;
@@ -942,6 +1185,9 @@ export function sweep(ctx: Ctx, now: Date = ctx.now(), requestId = `sweep-${now.
     const p = personRow(ctx, id);
     if (p) syncException(ctx, p, requestId);
   }
+  // ADR 0041: keep the active task window filled. After the expiries above, so a task whose lease just ended counts
+  // as on offer again. Checked at most every `active_window.check_interval_seconds`.
+  refillWindow(ctx, requestId);
   // ADR 0040: keep the question pool filled. After the expiries above, so a sourcing lease that just ended is paid
   // and its task counted as free again. Counts the pool at most every `replenish.check_interval_seconds`.
   replenish(ctx, requestId);

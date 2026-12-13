@@ -194,6 +194,15 @@ const MIGRATIONS: string[] = [
      question TEXT PRIMARY KEY, decision TEXT NOT NULL, reason TEXT, note TEXT, by INTEGER, queued_at TEXT NOT NULL, decided_at TEXT
    );
    CREATE INDEX question_reviews_decision ON question_reviews(decision);`,
+  // v15: the active task window (ADR 0041). `backlog = 1` marks an open task that waits and is not on offer; every
+  // row starts at 0, so nothing changes until the window (policy dispatch.active_window) puts a task in the backlog.
+  // tasks_active_available is what the dispatcher reads: it holds no backlog row, so issuing work never touches the
+  // backlog. tasks_backlog_order serves the promotion (highest priority, then oldest) and the backlog count without
+  // a sort. tasks_backlog_kind counts the backlog, per kind or in all, from index entries alone.
+  `ALTER TABLE tasks ADD COLUMN backlog INTEGER NOT NULL DEFAULT 0;
+   CREATE INDEX tasks_active_available ON tasks(available_at, id) WHERE base_state = 'open' AND backlog = 0;
+   CREATE INDEX tasks_backlog_order ON tasks(priority DESC, available_at, id) WHERE base_state = 'open' AND backlog = 1;
+   CREATE INDEX tasks_backlog_kind ON tasks(kind) WHERE base_state = 'open' AND backlog = 1;`,
 ];
 
 export function openDb(path = ":memory:"): Db {

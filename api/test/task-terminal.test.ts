@@ -58,8 +58,8 @@ describe("(a) a task is done once every slot's pull request is merged", () => {
     expect(listed.tasks.map((t) => t.id)).toEqual(["TASK-000002"]);
     const b = await contributor(env, 302, "b");
     expect(await (await env.req("POST", "/api/v1/leases/claim", { token: b, body: { agent: AGENT, task: "TASK-000002" } })).json()).toMatchObject({ error: "task-not-open" });
-    // The stored state does not move: a re-import keeps the task, and the live state stays done.
-    expect(taskRow(env.ctx, "TASK-000002")?.base_state).toBe("open");
+    // Single-answer kinds (graph-curation is in single_answer_kinds) retire base_state to done on merge; a re-import keeps it done.
+    expect(taskRow(env.ctx, "TASK-000002")?.base_state).toBe("done");
     importRepo(env.ctx, "again");
     expect(state(env.ctx, "TASK-000002")).toBe("done");
   });
@@ -80,6 +80,10 @@ describe("(a) a task is done once every slot's pull request is merged", () => {
     await merged(env, 22);
     expect(state(env.ctx, "TASK-000001")).toBe("done");
     expect(publicBoard(env.ctx).tasks.find((t) => t.id === "TASK-000001")?.state).toBe("done");
+    // Multi-holder kinds (area-review) do not move base_state; a re-import keeps the task and live state stays done.
+    expect(taskRow(env.ctx, "TASK-000001")?.base_state).toBe("open");
+    importRepo(env.ctx, "again");
+    expect(state(env.ctx, "TASK-000001")).toBe("done");
   });
 
   it("an area review with a finding pull request still open is not done until that is merged too", async () => {

@@ -504,7 +504,10 @@ export function handleEvent(ctx: Ctx, ev: Record<string, unknown>, requestId: st
         // Sweeper closes (§7.5) carry `lease_release` (e.g. "time-exhausted" for `stale`) and a close `reason`.
         const released = type === "pr.closed" ? releaseOnClose(ctx, pr, ev, requestId) : null;
         if (type === "pr.merged") {
-          for (const { task } of all<{ task: string }>(ctx.db, "SELECT DISTINCT l.task FROM submissions s JOIN leases l ON l.id = s.lease WHERE s.pr = ? AND s.closing = 1", pr)) {
+          for (const { task } of all<{ task: string }>(ctx.db,
+            `SELECT DISTINCT l.task FROM submissions s JOIN leases l ON l.id = s.lease WHERE s.pr = ? AND (s.closing = 1 OR s.finding_id IS NOT NULL)
+             UNION
+             SELECT DISTINCT l.task FROM prs p JOIN leases l ON l.id = p.lease WHERE p.pr = ?`, pr, pr)) {
             settleAnswered(ctx, task, requestId, "system:dispatcher");
           }
         }

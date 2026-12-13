@@ -14,6 +14,7 @@ import { FOCUS_SUFFIX, QUESTION_OP, QUESTION_SUFFIX, restoreAskTask, restoreSeco
 import { QUEUE_OP, REVIEW_OP, questionViews } from "./questions.ts";
 import { SOURCING_CLOSE_REASONS, SOURCING_SUFFIX, restoreSourcingTask } from "./replenish.ts";
 import { canonical, iso, parseIdNumber, parseJson, sha256 } from "./util.ts";
+import { replayPlacement, replayWindow, windowStatus } from "./window.ts";
 
 const keyring = (ctx: Ctx) => effectiveKeyring(ctx.config.minisignKeys ?? [], ctx.config.minisignPubkey);
 const verifies = (ctx: Ctx, bytes: Buffer, sig: string) => minisignVerifyKeyring(bytes, sig, keyring(ctx), protocolDate(bytes.toString("utf8")));
@@ -74,7 +75,10 @@ export function statusObject(ctx: Ctx): ApiSnapshot["status"] {
   const now = iso(ctx.now());
   const m = mode(ctx);
   const proto = protocolInfo(ctx, "latest");
+  // Active task window (ADR 0041): how many windowed tasks are on offer, active and waiting. No key while it is off.
+  const window = windowStatus(ctx);
   return {
+    ...(window ? { task_window: window } : {}),
     generated_at: now,
     components: [
       { name: "task-api", state: m === "normal" ? "ok" : m === "paused" ? "paused" : "degraded" },
@@ -140,13 +144,20 @@ export function followUpItems(ctx: Ctx, boundary?: string): SnapshotFollowUp[] {
   return ctx.repo ? followUpViews(deriveFollowUps(ctx.repo), boundary) : [];
 }
 
-export function buildSnapshot(ctx: Ctx, auditTailSize = 500): ApiSnapshot {
+/**
+ * The public snapshot. With the active task window on (ADR 0041), `tasks` leaves out the open tasks waiting in the
+ * backlog, so the snapshot no longer grows with the backlog: such a task has no lease, no holder and nothing
+ * fulfilled, which is what a reader assumes for a task that is not listed (the site shows a `tasks/` file without a
+ * live row as open with nothing leased). Their number is `status.task_window.backlog`. `opts.allTasks` lists them
+ * too, for the full data export.
+ */
+export function buildSnapshot(ctx: Ctx, auditTailSize = 500, opts: { allTasks?: boolean } = {}): ApiSnapshot {
   const now = iso(ctx.now());
   return {
     schema: "shrincs-api-snapshot/1",
     generated_at: now,
     status: statusObject(ctx),
-    tasks: allTasksPublic(ctx).map((p) => ({
+    tasks: allTasksPublic(ctx, { backlog: opts.allTasks === true }).map((p) => ({
       id: p.id, state: p.state as ApiSnapshot["tasks"][number]["state"], slots: p.slots, active: p.active, fulfilled: p.fulfilled, holders: p.holders, flagged: p.flagged,
     })),
     leases: snapshotLeases(ctx, "state = 'active' OR ended_at >= '" + iso(new Date(ctx.now().getTime() - 7 * 86_400_000)) + "'"),
@@ -188,7 +199,7 @@ export function exportData(ctx: Ctx, dir: string, segmentSize = 1000): { manifes
     const seg = audit.slice(i, i + segmentSize);
     put("audit", seg, { first_seq: seg[0]?.seq, last_seq: seg[seg.length - 1]?.seq });
   }
-  const snap = buildSnapshot(ctx, 0);
+  const snap = buildSnapshot(ctx, 0, { allTasks: true });
   put("ledger", snap.ledger);
   put("leases", snapshotLeases(ctx, "1 = 1"));
   put("tasks", snap.tasks);
@@ -253,6 +264,12 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
             }
           }
           if (d.available_at) run(db, "UPDATE tasks SET available_at = ? WHERE id = ?", s("available_at"), e.object);
+          replayPlacement(ctx, e); // active task window (ADR 0041): backlog or active, as recorded
+          break;
+        case "task.import":
+          // Active task window (ADR 0041): a created task is in the backlog when its entry says so, active otherwise.
+          // Entries with a reason are not creations (the 2026-12-13 ID-collision repair).
+          if (e.reason || !replayPlacement(ctx, e)) continue;
           break;
         case "task.reid":
         case "lease.retask": {
@@ -354,6 +371,7 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
           break;
         default:
           if (replayAutoReview(ctx, e)) break; // ADR 0035: designations, confirmations, clears
+          if (replayWindow(ctx, e)) break; // ADR 0041: promotions, the first trim, flags cleared
           continue;
       }
       replayed++;

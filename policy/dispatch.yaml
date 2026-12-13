@@ -1,5 +1,5 @@
 # Next-task ordering (REQ-543). Applied in order; ties broken at random among the top candidates (REQ-592).
-version: dispatch-6
+version: dispatch-7
 order:
   - high-critical-review-slots
   - finding-review-slots
@@ -37,12 +37,13 @@ answered_retire_after: 0
 # lease on it: one holder at a time, whatever its `slots` says. Nothing is stored, so the task is offered again by
 # itself when that lease expires or is released without a submission, or when the pull request closes unmerged. A claim
 # is refused with `answered` or `answer-in-review` (task-not-open) or `in-progress` (slot-taken). Leases already active
-# are not touched. Listed: lead-research (questions in tasks/, follow-ups, implementer focus, questions from
-# POST /api/v1/questions). Never list a review kind (finding-review, object-review, statement-check) or area-review,
-# reproduce, crosstest-vectors: those ask several independent people on purpose (quorum, independent coverage).
-# Only lead-research is retired when its answer merges (answered_retire_after); another kind listed here would be
-# withheld after a merged closing pull request but still shown as open. Without this key the rule is off.
-single_answer_kinds: [lead-research]
+# are not touched. Listed: all single-deliverable, non-quorum kinds (lead-research, proof-new, proof-recheck,
+# crosstest-adapter, model-section, explainer-module, graph-curation, triage, baseline-update). Never list a review
+# kind (finding-review, object-review, statement-check) or multi-person coverage kinds (area-review, reproduce,
+# crosstest-vectors, refute-attempt, unsolicited-finding): those ask several independent people on purpose (quorum,
+# independent coverage). Every kind listed here is also retired when its answer merges (answered_retire_after).
+# Without this key the rule is off.
+single_answer_kinds: [lead-research, proof-new, proof-recheck, crosstest-adapter, model-section, explainer-module, graph-curation, triage, baseline-update]
 # Next-task never offers a task again to a person who released a lease on it with one of these reasons. A claim by
 # name still works.
 no_reoffer_release_reasons: [already-reported, premise-doubtful, out-of-scope]
@@ -78,3 +79,24 @@ replenish:
   min_area_lines: 20
   close_after_declined: 2
   check_interval_seconds: 60
+# The active task window (ADR 0041, owner direction 2026-12-13, dispatch-7). Only a bounded number of question tasks is
+# on offer at a time; the rest wait in a backlog that issuing work never reads, so the cost of a next-task call no
+# longer grows with the number of waiting tasks. An open task of a kinds kind is either active (issued as before) or in
+# the backlog (open, not offered by next-task; a claim by name is refused with "task-not-open: backlog; it is offered
+# when the active set has room"). On offer means open, active and with no active or fulfilled lease. When fewer than
+# refill_below tasks are on offer, backlog tasks are promoted until size are: highest priority first, then oldest,
+# spread over different areas (a task's first target), one audit entry (window.promote) per batch. A new task is active
+# while fewer than size are on offer and enters the backlog otherwise. A task with an active or fulfilled lease or a
+# submission is never moved to the backlog. When more than twice size are on offer (the first sweep after the window is
+# switched on), the best size stay and the rest go to the backlog (window.trim). Review kinds and every kind not listed
+# are never windowed, and neither are question-sourcing tasks (replenish, above), which are the refill itself. The
+# question pool that replenish counts is the active questions that can be issued plus the whole backlog. The snapshot
+# does not list backlog tasks; the status output counts them (task_window). The window is checked at most every
+# check_interval_seconds. enabled: false turns it off: every backlog task becomes active again at the next sweep and
+# issuing work reads every open task, as before dispatch-7.
+active_window:
+  enabled: true
+  size: 500
+  refill_below: 300
+  kinds: [lead-research]
+  check_interval_seconds: 15

@@ -25,6 +25,11 @@ export interface SnapshotLease {
   notes: { type: string; at: string; content: string }[]; // content is raw text; consumers must render as data
 }
 
+/**
+ * A task as the API holds it. With the active task window on (ADR 0041) the snapshot does not list the open tasks
+ * waiting in the backlog (`status.task_window.backlog` counts them): a task of `tasks/` without an entry here has
+ * no lease and nothing fulfilled.
+ */
 export interface SnapshotTaskLive {
   id: string;
   state: TaskState;
@@ -113,6 +118,12 @@ export interface SnapshotStatus {
   repo: { size_mb: number | null; commits_per_day: number | null; open_prs: number | null };
   incidents: { at: string; summary: string }[];
   audit_root?: { date: string; hash: string }[];
+  /**
+   * The active task window (ADR 0041). Present only while the window is on. `on_offer`: windowed tasks that can be
+   * issued now; `active`: open windowed tasks in the active set, the ones held or awaiting an outcome included;
+   * `backlog`: open tasks waiting, which `tasks` does not list.
+   */
+  task_window?: { enabled: true; size: number; refill_below: number; kinds: string[]; on_offer: number; active: number; backlog: number };
 }
 
 export interface SnapshotOrchestratorRun {
