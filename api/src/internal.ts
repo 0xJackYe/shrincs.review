@@ -8,7 +8,7 @@ import { clusters, mode } from "./controls.ts";
 import { all, get, run } from "./db.ts";
 import { leaseRow, type LeaseRow } from "./leases.ts";
 import { effectiveTier, isConflicted, isMaintainer, type PersonRow } from "./people.ts";
-import { UNBOUNDED, liveState, slotCounts, type TaskRow } from "./tasks.ts";
+import { UNBOUNDED, allSlotCounts, type TaskRow } from "./tasks.ts";
 import { ApiError, DAY, iso } from "./util.ts";
 
 // ---- GET /api/v1/queue ----------------------------------------------------------------------------------
@@ -25,9 +25,10 @@ export interface QueueKind {
 export function queueSnapshot(ctx: Ctx): { generated_at: string; mode: string; open_tasks: number; open_slots: number; active_leases: number; kinds: QueueKind[] } {
   const now = iso(ctx.now());
   const byKind = new Map<string, QueueKind>();
-  for (const t of all<TaskRow>(ctx.db, "SELECT * FROM tasks ORDER BY id")) {
-    const counts = slotCounts(ctx, t.id);
-    if (liveState(ctx, t, counts) !== "open" || t.available_at > now) continue;
+  const countsMap = allSlotCounts(ctx);
+  for (const t of all<TaskRow>(ctx.db, "SELECT * FROM tasks WHERE base_state = 'open' AND available_at <= ? ORDER BY id", now)) {
+    const counts = countsMap.get(t.id) ?? { active: 0, fulfilled: 0 };
+    if (t.slots !== UNBOUNDED && counts.active + counts.fulfilled >= t.slots) continue;
     const k = byKind.get(t.kind) ?? { kind: t.kind, open_tasks: 0, open_slots: 0, unbounded_tasks: 0 };
     k.open_tasks++;
     if (t.slots === UNBOUNDED) k.unbounded_tasks++;
