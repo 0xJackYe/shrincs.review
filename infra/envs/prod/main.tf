@@ -139,6 +139,7 @@ module "web_host" {
   attestation_signer_workflow   = "${var.platform_repo}/${var.site_attestation_workflow}"
   site_workflow_path            = var.site_attestation_workflow
   min_site_sha                  = var.min_site_sha
+  enable_waf                    = var.enable_waf
 }
 
 module "github_app_broker" {
@@ -273,6 +274,7 @@ module "observability" {
   sqs_queue_names             = flatten(module.runner_fleet[*].queue_names)
   health_check_ids            = module.dns.health_check_ids
   artifacts_distribution_id   = module.web_host.artifacts_distribution_id
+  site_distribution_id        = module.web_host.distribution_id
   llm_monthly_cap_usd         = var.llm_monthly_cap_usd
 }
 

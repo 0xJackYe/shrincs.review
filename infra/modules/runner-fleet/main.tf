@@ -123,6 +123,29 @@ resource "aws_s3_bucket_lifecycle_configuration" "staging" {
       days = var.staging_retention_days
     }
   }
+  rule {
+    id     = "abort-incomplete-mpu"
+    status = "Enabled"
+    filter {}
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "staging" {
+  bucket = aws_s3_bucket.staging.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "TlsOnly"
+      Effect    = "Deny"
+      Principal = "*"
+      Action    = "s3:*"
+      Resource  = [aws_s3_bucket.staging.arn, "${aws_s3_bucket.staging.arn}/*"]
+      Condition = { Bool = { "aws:SecureTransport" = "false" } }
+    }]
+  })
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "results" {
@@ -135,6 +158,14 @@ resource "aws_s3_bucket_lifecycle_configuration" "results" {
     }
     expiration {
       days = var.results_retention_days # sanitized public logs are kept 180 days in the artifacts bucket
+    }
+  }
+  rule {
+    id     = "abort-incomplete-mpu"
+    status = "Enabled"
+    filter {}
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
     }
   }
 }

@@ -12,6 +12,8 @@ resource "aws_sns_topic" "alerts" {
   name = "${var.name_prefix}-alerts"
 }
 
+data "aws_caller_identity" "current" {}
+
 resource "aws_sns_topic_subscription" "email" {
   topic_arn = aws_sns_topic.alerts.arn
   protocol  = "email"
@@ -24,7 +26,17 @@ resource "aws_sns_topic_policy" "alerts" {
     Version = "2012-10-17"
     Statement = [
       { Sid = "EventBridge", Effect = "Allow", Principal = { Service = "events.amazonaws.com" }, Action = "sns:Publish", Resource = aws_sns_topic.alerts.arn },
-      { Sid = "CloudWatch", Effect = "Allow", Principal = { Service = "cloudwatch.amazonaws.com" }, Action = "sns:Publish", Resource = aws_sns_topic.alerts.arn }
+      { Sid = "CloudWatch", Effect = "Allow", Principal = { Service = "cloudwatch.amazonaws.com" }, Action = "sns:Publish", Resource = aws_sns_topic.alerts.arn },
+      {
+        Sid       = "BudgetsAlertsOnly"
+        Effect    = "Allow"
+        Principal = { Service = "budgets.amazonaws.com" }
+        Action    = "sns:Publish"
+        Resource  = aws_sns_topic.alerts.arn
+        Condition = {
+          StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id }
+        }
+      }
     ]
   })
 }
@@ -38,6 +50,21 @@ resource "aws_cloudwatch_metric_alarm" "lambda_errors" {
   alarm_name          = "${each.value}-errors"
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
+  dimensions          = { FunctionName = each.value }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "lambda_throttles" {
+  for_each            = toset([for fn in var.lambda_function_names : fn if fn != var.webhook_function_name])
+  alarm_name          = "${each.value}-throttles"
+  namespace           = "AWS/Lambda"
+  metric_name         = "Throttles"
   dimensions          = { FunctionName = each.value }
   statistic           = "Sum"
   period              = 300
@@ -176,6 +203,21 @@ resource "aws_cloudwatch_metric_alarm" "artifacts_bytes_out" {
   alarm_actions       = [aws_sns_topic.alerts.arn]
 }
 
+resource "aws_cloudwatch_metric_alarm" "site_bytes_out" {
+  count               = var.site_distribution_id == "" ? 0 : 1
+  alarm_name          = "${var.name_prefix}-site-bytes-downloaded-per-day"
+  namespace           = "AWS/CloudFront"
+  metric_name         = "BytesDownloaded"
+  dimensions          = { DistributionId = var.site_distribution_id, Region = "Global" }
+  statistic           = "Sum"
+  period              = 86400
+  evaluation_periods  = 1
+  threshold           = var.site_bytes_downloaded_per_day
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+}
+
 # ---------------------------------------------------------------- health checks
 
 resource "aws_cloudwatch_metric_alarm" "health" {
@@ -251,6 +293,115 @@ resource "aws_cloudwatch_event_rule" "sensitive_changes" {
 
 resource "aws_cloudwatch_event_target" "sensitive_changes" {
   rule = aws_cloudwatch_event_rule.sensitive_changes.name
+  arn  = aws_sns_topic.alerts.arn
+}
+
+# Threat detection feeds (GuardDuty & Access Analyzer live in bootstrap, alerts route here).
+resource "aws_cloudwatch_event_rule" "guardduty_findings" {
+  name        = "${var.name_prefix}-guardduty-findings"
+  description = "GuardDuty findings of medium severity or higher (>= 4.0)"
+  event_pattern = jsonencode({
+    source        = ["aws.guardduty"]
+    "detail-type" = ["GuardDuty Finding"]
+    detail = {
+      severity = [{ numeric = [">=", 4] }]
+    }
+  })
+}
+
+resource "aws_cloudwatch_event_target" "guardduty_findings" {
+  rule = aws_cloudwatch_event_rule.guardduty_findings.name
+  arn  = aws_sns_topic.alerts.arn
+}
+
+resource "aws_cloudwatch_event_rule" "access_analyzer_findings" {
+  name        = "${var.name_prefix}-access-analyzer-findings"
+  description = "Active IAM Access Analyzer external-access findings"
+  event_pattern = jsonencode({
+    source        = ["aws.access-analyzer"]
+    "detail-type" = ["Access Analyzer Finding"]
+    detail = {
+      status = ["ACTIVE"]
+    }
+  })
+}
+
+resource "aws_cloudwatch_event_target" "access_analyzer_findings" {
+  rule = aws_cloudwatch_event_rule.access_analyzer_findings.name
+  arn  = aws_sns_topic.alerts.arn
+}
+
+# Alert immediately on any read of the custodial protocol-signing keys in Parameter Store.
+resource "aws_cloudwatch_event_rule" "protocol_signing_access" {
+  name        = "${var.name_prefix}-protocol-signing-access"
+  description = "Any SSM GetParameter* call touching /shrincs/protocol-signing/*"
+  event_pattern = jsonencode({
+    "detail-type" = ["AWS API Call via CloudTrail"]
+    detail = {
+      eventSource = ["ssm.amazonaws.com"]
+      eventName   = ["GetParameter", "GetParameters", "GetParametersByPath", "PutParameter", "DeleteParameter"]
+      requestParameters = {
+        "$or" = [
+          { name = [{ prefix = "/shrincs/protocol-signing/" }] },
+          { path = [{ prefix = "/shrincs/protocol-signing" }] },
+        ]
+      }
+    }
+  })
+}
+
+resource "aws_cloudwatch_event_target" "protocol_signing_access" {
+  rule = aws_cloudwatch_event_rule.protocol_signing_access.name
+  arn  = aws_sns_topic.alerts.arn
+}
+
+# Root account activity and mutating control-plane changes to S3 policies, EventBridge, SNS and Secrets Manager.
+resource "aws_cloudwatch_event_rule" "root_and_storage_changes" {
+  name        = "${var.name_prefix}-root-and-storage-changes"
+  description = "Root identity activity and mutating S3/EventBridge/SNS/SecretsManager security changes"
+  event_pattern = jsonencode({
+    "detail-type" = ["AWS API Call via CloudTrail", "AWS Console Sign In via CloudTrail"]
+    detail = {
+      "$or" = [
+        {
+          userIdentity = { type = ["Root"] }
+        },
+        {
+          eventSource = ["s3.amazonaws.com"]
+          readOnly    = [false]
+          eventName = [
+            "PutBucketPolicy",
+            "DeleteBucketPolicy",
+            "PutBucketPublicAccessBlock",
+            "DeleteBucketPublicAccessBlock",
+            "PutAccountPublicAccessBlock",
+            "PutBucketLifecycle",
+            "DeleteBucketLifecycle",
+            "PutObjectLockConfiguration",
+          ]
+        },
+        {
+          eventSource = ["events.amazonaws.com"]
+          readOnly    = [false]
+          eventName   = ["PutRule", "DeleteRule", "DisableRule", "PutTargets", "RemoveTargets"]
+        },
+        {
+          eventSource = ["sns.amazonaws.com"]
+          readOnly    = [false]
+          eventName   = ["SetTopicAttributes", "Subscribe", "Unsubscribe", "DeleteTopic"]
+        },
+        {
+          eventSource = ["secretsmanager.amazonaws.com"]
+          readOnly    = [false]
+          eventName   = ["PutSecretValue", "UpdateSecret", "DeleteSecret", "PutResourcePolicy", "DeleteResourcePolicy"]
+        },
+      ]
+    }
+  })
+}
+
+resource "aws_cloudwatch_event_target" "root_and_storage_changes" {
+  rule = aws_cloudwatch_event_rule.root_and_storage_changes.name
   arn  = aws_sns_topic.alerts.arn
 }
 

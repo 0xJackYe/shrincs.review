@@ -345,3 +345,11 @@ variable "min_site_sha" {
   type        = string
   default     = ""
 }
+
+variable "enable_waf" {
+  # Off until the owner turns it on: the WebACL blocks an IP above 2,000 /api/ or 300 /auth/ requests in five
+  # minutes and applies AWS's IP reputation list, and many contributor agents share one address.
+  description = "Attach the CloudFront WAFv2 WebACL (managed rules + /api and /auth rate limits) to the site distribution."
+  type        = bool
+  default     = false
+}

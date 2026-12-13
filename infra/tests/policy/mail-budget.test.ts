@@ -51,10 +51,19 @@ describe("budgets: alerts, and only CI/runner work may stall (ADR 5080)", () => 
 
   it("no SCP, budget-triggered deny or kill switch can reach the site, API host, DNS or webhook path", () => {
     expect(all("aws_organizations_policy")).toEqual([]);
-    // Only the runner fleet's dispatcher role is the target of anything budget-driven.
+    // Only the runner fleet's dispatcher role is the target of anything budget-driven;
+    // observability may allow budgets.amazonaws.com strictly for sns:Publish alert delivery.
     for (const f of tf) {
       if (f.path === "modules/runner-fleet/main.tf") continue;
-      expect(f.code, f.path).not.toMatch(/budgets\.amazonaws\.com|aws_budgets_budget_action/);
+      expect(f.code, f.path).not.toMatch(/aws_budgets_budget_action/);
+      if (f.path === "modules/observability/main.tf") {
+        const sns = block(f.path, "aws_sns_topic_policy", "alerts");
+        expect(sns).toMatch(/budgets\.amazonaws\.com/);
+        expect(sns).toMatch(/aws:SourceAccount/);
+        expect(f.code).not.toMatch(/iam:AttachRolePolicy|ec2:RunInstances/);
+        continue;
+      }
+      expect(f.code, f.path).not.toMatch(/budgets\.amazonaws\.com/);
     }
   });
 
@@ -126,7 +135,9 @@ describe("mail root: imports, least privilege, own state (ADRs 5082, 5083)", () 
     expect(actions.sort()).toEqual(["kms:Decrypt", "logs:CreateLogStream", "logs:PutLogEvents", "s3:GetObject", "ses:SendRawEmail"]);
     expect(pol).toMatch(/resources\s*=\s*\["\$\{aws_s3_bucket\.mail\.arn\}\/\$\{var\.mail_object_prefix\}\*"\]/);
     expect(pol).toMatch(/variable\s*=\s*"ses:FromAddress"\s*\n\s*values\s*=\s*\[var\.forward_from\]/);
+    expect(pol).toMatch(/variable\s*=\s*"ses:Recipients"\s*\n\s*values\s*=\s*\[var\.forward_to\]/);
     expect(pol).not.toMatch(/"\*"/);
+    expect(block(m, "aws_lambda_function", "forwarder")).toMatch(/reserved_concurrent_executions\s*=\s*5\b/);
     expect(variableDefault("envs/mail/variables.tf", "forward_from")).toBe('"forwarder@shrincs.review"');
   });
   it("forward_to has no default, and the forwarder subscribes next to (not instead of) the existing subscription", () => {

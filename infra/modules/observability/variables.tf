@@ -40,6 +40,17 @@ variable "artifacts_distribution_id" {
   type = string
 }
 
+variable "site_distribution_id" {
+  description = "CloudFront distribution ID for the main site (cost-flood BytesDownloaded alarm)."
+  type        = string
+  default     = ""
+}
+
+variable "site_bytes_downloaded_per_day" {
+  type    = number
+  default = 536870912000 # 500 GiB/day
+}
+
 variable "max_running_vms" {
   type    = number
   default = 4
