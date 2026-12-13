@@ -1,0 +1,22 @@
+== A. samples ==
+controls: gate 1 must hit
+  C1 Admitted.                   gate1 hits=1  gate2 hits=0  proposal hits=1  last command='Admitted'             is: Admitted (g_proofs.mlg L70)
+  C2 admit. then Admitted.       gate1 hits=2  gate2 hits=0  proposal hits=2  last command='Admitted'             is: Admitted (g_proofs.mlg L70)
+  C3 give_up. then Admitted.     gate1 hits=2  gate2 hits=0  proposal hits=2  last command='Admitted'             is: Admitted (g_proofs.mlg L70)
+  C4 indented Admitted.          gate1 hits=1  gate2 hits=0  proposal hits=1  last command='Admitted'             is: Admitted (g_proofs.mlg L70)
+clean control: nothing must hit
+  N1 proof closed with Qed       gate1 hits=0  gate2 hits=0  proposal hits=0  last command='Qed'                  is: not a gap command
+missed: an admitted proof that gate 1 and gate 2 both pass
+  M1 Admit Obligations.          gate1 hits=0  gate2 hits=0  proposal hits=1  last command='Admit Obligations'    is: Admit Obligations (g_obligations.mlg L95-97)
+  M2 Admit Obligations of gap.   gate1 hits=0  gate2 hits=0  proposal hits=1  last command='Admit Obligations of gap' is: Admit Obligations (g_obligations.mlg L95-97)
+  M3 Admitted, space, dot        gate1 hits=0  gate2 hits=0  proposal hits=1  last command='Admitted'             is: Admitted (g_proofs.mlg L70)
+  M4 Admitted, tab, dot          gate1 hits=0  gate2 hits=0  proposal hits=1  last command='Admitted'             is: Admitted (g_proofs.mlg L70)
+  M5 Admitted, comment, dot      gate1 hits=0  gate2 hits=0  proposal hits=1  last command='Admitted'             is: Admitted (g_proofs.mlg L70)
+  M6 Admitted, newline, dot      gate1 hits=0  gate2 hits=0  proposal hits=1  last command='Admitted'             is: Admitted (g_proofs.mlg L70)
+gate 2 control: gate 2 must hit
+  A1 Axiom (gate 2 control)      gate1 hits=0  gate2 hits=1  proposal hits=0  last command='Axiom gap : False'    is: not a gap command
+summary: controls caught by gate 1: 4/4; missed samples passing gate 1 and gate 2: 6/6; controls and missed samples caught by the proposal: 10/10; self-check PASS
+== B. the tree, read as data ==
+.v files under proof/: 84; scanned by gates 1 and 2 (audit/ excluded, check.sh L68): 82
+gate 1 hits: 0; gate 2 hits: 0; proposal hits: 0
+raw lines with the word Admitted, admit, give_up, Admit, Obligation(s) or Program: 1 ['internal/vst/sha256/verif/compress_words.v:417']
