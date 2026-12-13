@@ -1,0 +1,86 @@
+FND-006374 — static evidence for the PUBLIC_KEY length-check coverage gap
+Pinned tree: bramcohen/chialisp-shrincs @ 285fd6f38ae30e5a55eb55da69b470e6db193ba8
+Read-only inspection; no repository code and no CLVM program was executed.
+
+1. The suite compiles the source under test
+   test_shrincs.py:37-56
+     cls.program = Path(cls.temp.name) / 'verify.hex'
+     compiled = subprocess.run([... 'run', '--fail-on-error', '-d',
+         '--symbol-output-file', ..., str(HERE / 'verify.clsp')], ...)
+     source.write_text(compiled.stdout)
+     assembled = subprocess.run([... 'opc', str(source)], ...)
+     cls.program.write_text(assembled.stdout.strip())
+   => an edit to verify.clsp is the program the tests run.
+
+2. Test count and inputs
+   $ grep -c "def test_" test_shrincs.py
+     5
+   test_reference_vectors  (L79): every vectors.json entry, valid
+   test_modified_inputs    (L85): 3 vectors x (3 key byte flips + msg flip +
+                                 6 sig byte flips + truncate + append) = 36 cases
+   test_nonempty_context   (L98): both rejected_vectors
+   test_consensus_runner   (L104): skipped unless chia_rs is installed
+   test_malformed_inputs   (L118): key/msg/signature size and index cases
+   verify() at L66-74 only asserts success (returncode 0 and '80') or failure
+   (returncode != 0); it never inspects which check fired.
+
+3. Every key in the vector files is 48 bytes
+   $ python3 - <<'EOF'   (json load of vectors.json only)
+     vectors:       18 rows, public_key lengths {48}
+     rejected:       2 rows, public_key lengths {48}
+   EOF
+   test_shrincs.py:89 mutates in place, so the length is unchanged:
+     cases = [(pk[:i] + bytes([pk[i] ^ 1]) + pk[i+1:], msg, sig) for i in (0, 16, 32)]
+
+4. The only non-48-byte keys are all-zero atoms
+   test_shrincs.py:120-121
+     for size in (0, 1, 47, 49):
+         self.verify(bytes(size), msg, sig, False)
+   bytes(49) is 49 zero bytes, not a 48-byte key with a suffix.
+   No case is pk + suffix for a valid pk:
+   $ grep -n "pk +\|public_key +\|bytes(49)\|pk\[:.*\] +" test_shrincs.py
+     89: cases = [(pk[:i] + bytes([pk[i] ^ 1]) + pk[i+1:], ...)   (length preserving)
+     120: for size in (0, 1, 47, 49):
+
+5. The guard and the cuts
+   verify.clsp:116-121
+     (if (all (= (strlen PUBLIC_KEY) 48) (= (strlen MESSAGE_HASH) 32)
+              (> (strlen SIGNATURE) 0))
+       (assign
+         SEED (substr PUBLIC_KEY 0 16)
+         SL_ROOT (substr PUBLIC_KEY 16 32)
+         SF_ROOT (substr PUBLIC_KEY 32 48)
+   verify.clsp:123-125
+     (if (= HEIGHT 255)
+       (if (= (stateless SEED SL_ROOT SF_ROOT MESSAGE_HASH SIGNATURE) SL_ROOT) () (x))
+       (if (= (stateful SEED SL_ROOT SF_ROOT MESSAGE_HASH SIGNATURE HEIGHT) SF_ROOT) () (x)))
+   Nothing after L121 reads PUBLIC_KEY.
+
+6. Why deleting the key conjunct changes no tested verdict
+   * 49 zero bytes -> SEED = SL_ROOT = SF_ROOT = 16 zero bytes (substr of a
+     zero atom). The test signature is vector[0], indicator 254, 548 bytes:
+     a stateful signature. L125 recomputes the root from a zero seed and
+     compares it to zero SF_ROOT; the computed root is not zero, so it raises.
+     test_shrincs.py:74 assertNotEqual(returncode, 0) passes.
+   * 0, 1 and 47 zero bytes -> the same story with zero-padded cuts; the
+     signature does not match the derived roots, so each still raises.
+   * Every other test uses a 48-byte key, where the conjunct is true.
+   => The removal changes no return code in any test, so all five methods pass.
+
+7. Consequence: key atoms become non-canonical
+   Let K be a valid 48-byte key and S a signature that verifies for (K, msg).
+   For PK' = K || X (any X):
+     substr(PK', 0, 16)  = K[0:16]   = SEED
+     substr(PK', 16, 32) = K[16:32]  = SL_ROOT
+     substr(PK', 32, 48) = K[32:48]  = SF_ROOT
+   HEIGHT and the signature parsing read only SIGNATURE, so the computed root
+   and the comparison are identical and the same S verifies under PK'.
+   Without the deletion the program raises at verify.clsp L116 for any PK'
+   whose length is not 48, which is what README.md L8 and L12-13 promise.
+
+8. Prior records checked
+   Merged chialisp records: FND-000252 (H_grind 4 vs 8), FND-002758 (sum-240
+   and leaf-index gates untested), FND-005190 (nil tail after SIGNATURE),
+   FND-005199 (131,250-byte argv), FND-005597 (golf, unrelated). Graveyard
+   searches for chialisp return unrelated null results. The open-PR corpus has
+   no chialisp finding naming the PUBLIC_KEY length check or key malleability.
