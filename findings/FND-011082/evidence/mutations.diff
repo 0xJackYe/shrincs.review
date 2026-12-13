@@ -1,0 +1,55 @@
+# Mutation 1: 59 candidate < T -> <=
+--- a/src/pors_fp.cpp
++++ b/src/pors_fp.cpp
+@@ -57,5 +57,5 @@
+                 if (indices_amount == K) break;
+                 uint32_t candidate = extract_bits(block, i * B, B);
+-                if (candidate < T && !uint32_arr_have(indices_out, indices_amount, candidate))
++                if (candidate <= T && !uint32_arr_have(indices_out, indices_amount, candidate))
+                 {
+                     indices_out[indices_amount] = candidate;
+
+# Mutation 2: 89 i < 2*s -> <=
+--- a/src/pors_fp.cpp
++++ b/src/pors_fp.cpp
+@@ -87,5 +87,5 @@
+             uint32_t i = indices[j];
+ 
+-            if (i < 2 * s)
++            if (i <= 2 * s)
+             {
+                 I.emplace_back(0, i);
+
+# Mutation 3: 246 idx >= s -> >
+--- a/src/pors_fp.cpp
++++ b/src/pors_fp.cpp
+@@ -244,5 +244,5 @@
+             return res;
+         }
+-        else if (target_height == 1 && idx >= s)
++        else if (target_height == 1 && idx > s)
+         {
+             uint32_t leaf_idx = s + idx;
+
+# Mutation 4: 246 == 1 -> != 1
+--- a/src/pors_fp.cpp
++++ b/src/pors_fp.cpp
+@@ -244,5 +244,5 @@
+             return res;
+         }
+-        else if (target_height == 1 && idx >= s)
++        else if (target_height != 1 && idx >= s)
+         {
+             uint32_t leaf_idx = s + idx;
+
+# Mutation 5: 366 indices[i] < 2*s -> <=
+--- a/src/pors_fp.cpp
++++ b/src/pors_fp.cpp
+@@ -364,5 +364,5 @@
+             sha256_finalize(ctx, val);
+ 
+-            if (indices[i] < 2*s)
++            if (indices[i] <= 2*s)
+             {
+                 I.emplace_back(0, indices[i], std::vector(val, val + N));
+
