@@ -1,0 +1,171 @@
+FND-008150 — static evidence that the bench MerklePath shift guard is unexercised
+Pinned tree: jonasnick/shrincs-bench @ 13dd66d11acad092b0bf2dae64c511eb5570bd67 (PIN-R1-impl-bench)
+Read-only inspection; no repository code was built or executed.
+
+1. Pin
+   $ git rev-parse HEAD
+   13dd66d11acad092b0bf2dae64c511eb5570bd67
+
+2. The guard
+   $ nl -ba verifier/shrincs_verify.cpp | sed -n '321,338p'
+     321  // An authentication path: node at position idx, `levels` siblings. The
+     322  // parent ADRS of level k is given by make(k).
+     323  template <class MakeAdrs>
+     324  void MerklePath(const Thash& th, uint8_t node[16], uint64_t idx, const uint8_t* auth, int levels, MakeAdrs make)
+     325  {
+     326      for (int k = 0; k < levels; ++k) {
+     327          uint8_t m[32];
+     328          const bool right = k < 64 && ((idx >> k) & 1);
+     329          if (right) {
+     330              std::memcpy(m, auth + 16 * k, 16);
+     331              std::memcpy(m + 16, node, 16);
+     332          } else {
+     333              std::memcpy(m, node, 16);
+     334              std::memcpy(m + 16, auth + 16 * k, 16);
+     335          }
+     336          th(make(k), m, 32, node);
+     337      }
+     338  }
+
+   $ nl -ba verifier/shrincs_verify.cpp | sed -n '505,514p'
+     505      if (sum != C_SUM) return false;
+     506
+     507      uint8_t tips[16 * C_LEN], node[16];
+     508      Chains<Lanes>(th, leaf_height, leaf_index, SF_WOTS_C_HASH, 0, C_W, digits, fx + 2, tips);
+     509      th(Adrs(leaf_height, leaf_index, SF_WOTS_C_PK), tips, sizeof(tips), node);
+     510      MerklePath(th, node, leaf_index, fx + 2 + 16 * C_LEN, depth, [&](int k) {
+     511          return Adrs(leaf_height + k + 1, k + 1 < 64 ? leaf_index >> (k + 1) : 0, SF_FXMSS_TREE);
+     512      });
+     513      return std::memcmp(node, sf_root.data(), 16) == 0;
+
+3. Call sites (there are exactly four)
+   $ grep -n 'MerklePath(' verifier/shrincs_verify.cpp
+     324:void MerklePath(const Thash& th, uint8_t node[16], uint64_t idx, const uint8_t* auth, int levels, MakeAdrs make)
+     353:            MerklePath(th, node, ti, s + 16, A, [&](int j) {
+     462:            MerklePath(th, node, leaf, ls + 16 * TW_LEN, HP, [&](int k) {
+     510:    MerklePath(th, node, leaf_index, fx + 2 + 16 * C_LEN, depth, [&](int k) {
+   L353 is FORS with levels = A; L462 is the stateless XMSS spine with levels = HP;
+   L510 is the stateful FXMSS spine with levels = depth = 255 - indicator.
+
+4. Index width and the size checks
+   $ nl -ba verifier/shrincs_verify.cpp | sed -n '470,478p'
+     470
+     471      // Stateful path.
+     472      if (sig.size() < size_t(SF_SIG_MIN) || sig.size() > size_t(SF_SIG_MAX)) return false;
+     473      const int leaf_height = indicator, depth = FXMSS_HEIGHT - leaf_height;
+     474      const int index_bytes = ceildiv(std::min(depth, 64), 8);
+     475      const uint64_t leaf_index = GetBE(sig.data() + 17, index_bytes);
+     476      if (depth < 64 && leaf_index >> depth) return false;
+     477      const uint8_t* fx = sig.data() + 17 + index_bytes;
+     478      if (sig.size() - 17 - index_bytes != size_t(2 + 16 * C_LEN + 16 * depth)) return false;
+   `idx` is uint64_t, so k >= 64 would be an out-of-range shift; the index field is at most
+   8 bytes (L474), so bits >= 64 are zero and `right` must be false above level 63.
+
+5. Constants and documented commands
+   $ nl -ba verifier/shrincs_verify.cpp | sed -n '61,83p'
+      61  #define ...
+      68  constexpr int C_BITS = SF_WOTS_BITS, C_W = 1 << C_BITS;
+      69  constexpr int C_LEN = ceildiv(128, C_BITS);
+      70  constexpr int C_SUM = ceildiv(C_LEN * (C_W - 1), 2);
+      71  constexpr int D = SL_LAYERS, HP = SL_XMSS_HEIGHT, A = SL_FORS_HEIGHT, K = SL_FORS_COUNT;
+      72  constexpr int FXMSS_HEIGHT = 255;
+      73  constexpr int XMSS_SIG = TW_LEN * 16 + 16 * HP;
+      74  constexpr int FORS_SIG = 16 * K * (A + 1);
+      75  constexpr int SPHX_SIG = 16 + FORS_SIG + D * XMSS_SIG;
+      76  constexpr int SL_SIG = 1 + SPHX_SIG;
+      77  constexpr int FORS_DIGEST = ceildiv(K * A, 8);
+      78  constexpr int TREE_BITS = HP * (D - 1);
+      80  constexpr int LEAF_INDEX_BYTES = ceildiv(HP, 8);
+      81  constexpr int SF_SIG_MIN = 1 + 16 + 1 + 2 + C_LEN * 16 + 16;
+      82  constexpr int SF_SIG_MAX = 1 + 16 + 8 + 2 + C_LEN * 16 + 16 * FXMSS_HEIGHT;
+   With the default parameter set (SL_WOTS_BITS 4, C_LEN 32, FXMSS_HEIGHT 255):
+   SF_SIG_MIN = 1 + 16 + 1 + 2 + 512 + 16 = 548
+   SF_SIG_MAX = 1 + 16 + 8 + 2 + 512 + 4080 = 4619
+
+   README.md:42
+     ./shrincs_verify test verifier/vectors/official.csv verifier/vectors/bench.csv
+   README.md:49
+     verifier/run_bench.sh src-32.1 verifier/vectors out CPU
+   README.md:52
+     `run_bench.sh` also writes `out/manifest.txt` ... and exits with an error if any build fails its tests.
+   verifier/run_bench.sh:58-70 selects the default sets and runs `"$bin" test "$csv"` for each.
+
+6. Census of every shipped vector file (static parse; column 4 is the signature)
+   file                          rows  signature sizes            first byte(s)
+   bench.csv                       80  5777 x16, 548 x64          255 x16, 254 x64
+   official.csv                     4  548, 580, 612, 5777        254, 252, 250, 255
+   sf-w16.csv                      64  548                        254
+   sf-w32.csv                      64  452                        254
+   sf-w64.csv                      64  388                        254
+   sl-40-4-9-16-64.csv             64  4641                       255
+   sl-40-5-10-15-32.csv            64  5457                       255
+   sl-40-5-9-16-64.csv             64  5025                       255
+   sl-42-3-7-19-64.csv             64  4081                       255
+   sl-42-6-9-15-64.csv             64  5297                       255
+   sl-44-4-8-16-64.csv             64  4433                       255
+   sl-45-5-10-13-16.csv            64  5777                       255
+   signatures_valid.csv             4  5                          (4-byte "sigs", not a verifier row set)
+   Indicator 255 is the stateless branch (L432), so the stateful rows have
+   depth = 255 - indicator in {1, 3, 5}. No stateful row is deeper than 5 and no
+   stateless row has A or HP above 19, so `levels <= 19` at every call site.
+   For depth 1, index_bytes = 1 and every index fits in one byte.
+
+7. The generators say the stateful vectors are signed at the first leaf
+   verifier/gen_vectors.py:9-10
+     # Two CSV files: ... stateful ones at the first leaf (depth 1) ...
+   verifier/gen_param_vectors.py:11-13
+     # ... the first leaf of an unbalanced FXMSS tree of depth 6, i.e. depth 1 ...
+   verifier/gen_param_vectors.py SETS (L29-40) list the stateless parameter sets:
+   sl-40-4-9-16-64, sl-40-5-10-15-32, sl-40-5-9-16-64, sl-42-3-7-19-64,
+   sl-42-6-9-15-64, sl-44-4-8-16-64, sl-45-5-10-13-16 — FORS height at most 19,
+   XMSS height at most 14.
+
+8. The harness cannot synthesise a deeper input
+   $ nl -ba verifier/shrincs_verify.cpp | sed -n '596,626p'
+     596      for (int f = 2; f < argc; ++f) {
+     597          for (const Vec& v : Load(argv[f])) {
+     598              bool row_ok = true;
+     600              if (!VerifyAll(v, true, failed)) { ... }
+     607              for (size_t i = 0; i < v.sig.size(); i += 97) {
+     609                  t.sig[i] ^= 0x01;
+     612              Vec t = v; t.sig.back() ^= 0x80;
+     613              t = v; t.msg.push_back(0);
+     614              t = v; t.pk[0] ^= 1;
+     615              t = v; t.pk[20] ^= 1;
+     616              t = v; t.pk[40] ^= 1;
+     617              t = v; t.ctx.push_back(7);
+     618              t = v; t.sig.pop_back();
+     619              t = v; t.sig.push_back(0);
+   Every mutation either keeps the length and flips content, or changes the length by one
+   byte and fails the exact-length check at L478 before MerklePath. Flipping sig[0]
+   (indicator) changes the class and fails the size or depth checks, so no mutation
+   reaches level 64 either.
+
+9. A valid depth-65 counterexample exists in the project's own cross-test set
+   crosstest/vectors/TVS-000001/vectors.jsonl:23
+     {"format":"shrincs-vector/1","id":"TVS-000001/451-leafdepth-65-valid","op":"verify", ...}
+   Decoded: signature length 1579, indicator 190 (depth 65), 8-byte index
+   0000000000000001, counter 001c.
+   1579 - 17 - 8 = 1554 = 2 + 512 + 16 * 65, so L478 passes; depth 65 skips the L476
+   bound (depth < 64 is false), and 1579 is inside [548, 4619].
+   crosstest/vectors/TVS-000001.md:108
+     | no bound at depth 64, 65, 255 (valid signature accepted; index 2**64-1 returns
+     false, no overflow) | 451-leafdepth-64/65/255-* | as expected | same | same |
+   "as expected" is R1, and the two "same" columns are the node and the wallet.
+
+10. The documented build is -O2 without UBSan
+    verifier/build.sh:32
+      "${CXX:-g++}" -O2 -std=c++20 -Wall -Wextra -I"$src/src" "$@" -c "$here/shrincs_verify.cpp" -o "$obj/shrincs_verify.o"
+    verifier/build.sh:33 links with g++ and no sanitizer flag; run_bench.sh varies
+    -O2/-O3 and clang/g++ but adds no UBSan.
+
+11. Duplicate screen
+    $ for p in $(git grep -l MerklePath upstream/main -- 'findings/*/finding.md'); ...
+    (no finding): only graveyard/GRV-002410, GRV-002792, GRV-003164, GRV-003271
+    mention MerklePath, and all four are null results about correctness at depth
+    64/255, not about the bench test corpus.
+    Open-PR corpus (1,394 records) screened for MerklePath, "k < 64", depth-65 and
+    shift UB: #6142 (node guard mutant, node pin only), #6631/GRV-004243 (bench
+    corpus reaches depths 3 and 5, no defect), #6628/FND-006941 (inner message hash
+    block count), #4194/GRV-002427 (index arithmetic, "guarded with k < 64" as a
+    correctness statement). None claims a bench vector-gap at this branch.
