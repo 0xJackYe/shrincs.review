@@ -1,0 +1,47 @@
+# Environment
+rustc 1.89.0 (29483883e 2025-08-04)
+cargo 1.89.0 (c24e10642 2025-06-23)
+flockroot HEAD: 246f2559e7447f2471f5b0cddfb625232b7ce00d
+
+# Release profile: cargo test --release --test poc_densem_panic -- --nocapture --test-threads=1
+warning: unused variable: `label`
+   --> src/circuit_graph.rs:768:21
+    |
+768 | fn log_graph_memory(label: &str) {
+    |                     ^^^^^ help: if this is intentional, prefix it with an underscore: `_label`
+    |
+    = note: `#[warn(unused_variables)]` on by default
+
+warning: unused variable: `label`
+    --> src/proof.rs:1035:23
+     |
+1035 | fn log_process_memory(label: &str) {
+     |                       ^^^^^ help: if this is intentional, prefix it with an underscore: `_label`
+
+warning: `bitcoin-pq-flock` (lib) generated 2 warnings
+   Compiling bitcoin-pq-flock v0.1.0 (/Users/arthur/Developer/shrincs-draft-flock/flockroot)
+    Finished `release` profile [optimized] target(s) in 1.09s
+     Running tests/poc_densem_panic.rs (target/release/deps/poc_densem_panic-144edb44f8283ae4)
+
+running 3 tests
+test poc_1_threshold_measurements ... [Stateless committed] n=1324: compressions=2093244 (<= 2^21=2097152), dense_words=536577480 (<= 2^29=536870912), dense_m=36
+[Stateless committed] n=1325: compressions=2094825 (<= 2^21=2097152), dense_words=536982750 (> 2^29=536870912), dense_m=37
+[Stateless committed] n=1326: compressions=2096406 (<= 2^21=2097152), dense_words=537388020 (> 2^29=536870912), dense_m=37, table(used_cols,count)=[(246, 2096406), (5, 1326), (5, 2652), (5, 210834), (5, 1670760), (5, 1680042), (5, 1326), (6, 1326), (4, 343434), (4, 1326), (4, 133926), (4, 1326), (4, 124644), (4, 352716)]
+[Stateful depth-4 committed] per_stmt: compressions=110, dense_words=28118 (255.618 words/compression)
+[Stateful depth-4 committed] n=19093: compressions=2100230 (<= 2^22=4194304), dense_words=536856974 (<= 2^29=536870912), dense_m=36
+[Stateful depth-4 committed] n=19094: compressions=2100340 (<= 2^22=4194304), dense_words=536885092 (> 2^29=536870912), dense_m=37
+ok
+test poc_2_prove_block_panics_on_1326_in_limit_stateless_statements ... 
+thread 'poc_2_prove_block_panics_on_1326_in_limit_stateless_statements' panicked at /Users/arthur/.cargo/git/checkouts/flock-secp-1ab1d1804defa16a/a8b3556/crates/flock-prover/src/prover.rs:1137:14:
+Ligerito default config; bump m for tiny instances: "no security config registered for (m=37, profile=slim). Add a TOML at configs/ligerito/m37_slim.toml and register it in EMBEDDED_CONFIGS, or call default_config explicitly for ad-hoc shapes."
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+[Prover panic] prove_block(1326 stateless) panicked: Ligerito default config; bump m for tiny instances: "no security config registered for (m=37, profile=slim). Add a TOML at configs/ligerito/m37_slim.toml and register it in EMBEDDED_CONFIGS, or call default_config explicitly for ad-hoc shapes."
+ok
+test poc_3_verify_block_panics_on_1326_in_limit_stateless_statements ... 
+thread 'flock-verify' panicked at /Users/arthur/.cargo/git/checkouts/flock-secp-1ab1d1804defa16a/a8b3556/crates/flock-core/src/verifier.rs:851:10:
+Ligerito default verifier config: "no security config registered for (m=37, profile=slim)"
+[Verifier panic] verify_block(1326 stateless) panicked: Ligerito default verifier config: "no security config registered for (m=37, profile=slim)"
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.02s
+
