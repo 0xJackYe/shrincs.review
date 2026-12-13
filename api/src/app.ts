@@ -28,6 +28,7 @@ import {
   verifyHmac, verifyLease,
 } from "./ops.ts";
 import { approverInvolvement, reassignableLeases } from "./internal.ts";
+import { guardrailStats } from "./guardrail.ts";
 import { personRow, syncException, throughput } from "./people.ts";
 import { handleMcp } from "./mcp/server.ts";
 import {
@@ -376,6 +377,8 @@ export function createApp(deps: Deps): App {
     HttpRouter.add("GET", "/api/v1/snapshot", Effect.sync(() => HttpServerResponse.jsonUnsafe(buildSnapshot(ctx)))),
     // ADR 0041: the review queue for questions from T0 observers. Public, cached, like every record.
     HttpRouter.add("GET", "/api/v1/questions/queue", Effect.sync(() => HttpServerResponse.jsonUnsafe({ generated_at: iso(ctx.now()), ...queueView(ctx) }))),
+    // ADR 0043: guardrail releases by task kind and declared model, and the tasks on hold. Public.
+    HttpRouter.add("GET", "/api/v1/guardrails", Effect.sync(() => HttpServerResponse.jsonUnsafe({ generated_at: iso(ctx.now()), ...guardrailStats(ctx) }))),
   ).pipe(Layer.provide(sqliteReadLayer(ctx.db)), Layer.provide(snapshotCache));
   const accounts = HttpApiBuilder.layer(Accounts.api).pipe(Layer.provide(Accounts.layer(ctx, requireAuth)));
   const watch = taskHandler((c) => {

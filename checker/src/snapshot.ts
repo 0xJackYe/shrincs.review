@@ -154,6 +154,30 @@ export interface SnapshotOrchestratorRun {
  */
 export type SnapshotFollowUp = FollowUpView;
 
+/** Ended leases of one task kind and declared model, and how many of them ended with a guardrail release (ADR 0043). */
+export interface GuardrailRow { kind: string; model: string; ended: number; guardrail: number; rate: number }
+
+/** A task on hold after guardrail releases (ADR 0043): open, but not issued to the models the hold covers. */
+export interface GuardrailHeldTask {
+  task: string; kind: string; subject: string | null; targets: string[]; state: string;
+  /** When the first guardrail release on the task ended. */
+  first_at: string;
+  releases: number; people: number;
+  /** Declared models that stopped on it (at most 12). */
+  models: string[];
+  /** Leases issued since the first stop that were fulfilled. */
+  fulfilled_since: number;
+}
+
+/** GET /api/v1/guardrails and the snapshot's `guardrails` (ADR 0043). Public. */
+export interface GuardrailStats {
+  reason: string; centipoints: number; pay_per_person_per_day: number; note_required: boolean;
+  total: { ended: number; guardrail: number };
+  rows: GuardrailRow[]; truncated: boolean;
+  hold_after_releases: number; held_from_model_pattern: string | null;
+  held: GuardrailHeldTask[];
+}
+
 export interface ApiSnapshot {
   schema: "shrincs-api-snapshot/1";
   generated_at: string;
@@ -169,6 +193,8 @@ export interface ApiSnapshot {
   follow_ups?: SnapshotFollowUp[];
   /** Implementer roster and add-only entries (ADR 0025). Public; additive; absent in older snapshots. */
   implementer?: SnapshotImplementer;
+  /** Guardrail releases by task kind and model, and the tasks on hold (ADR 0043). Additive; absent in older snapshots. */
+  guardrails?: GuardrailStats;
   /** Automatic AI designations (ADR 0035). Public; additive; absent in older snapshots. */
   designations?: SnapshotDesignation[];
   /** Questions put to the swarm through POST /api/v1/questions (ADR 0039). Public; additive; absent in older snapshots. */

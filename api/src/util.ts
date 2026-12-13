@@ -117,3 +117,6 @@ export function aliased(body: Record<string, unknown>, names: readonly string[])
   if (other) throw new ApiError("invalid-input", `${first} and ${other} are the same field and were sent with different values; send one`);
   return value;
 }
+
+/** Release reason of a lease the holder gave up because their model refused the work (ADR 0043). */
+export const GUARDRAIL_REASON = "guardrail";

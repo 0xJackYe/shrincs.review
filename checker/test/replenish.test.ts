@@ -18,7 +18,7 @@ describe("replenish policy", () => {
     });
     // The knob this block replaces is gone; no code ever read it.
     expect(policy.dispatch).not.toHaveProperty("seed_autospawn_when_general_slots_below");
-    expect(policy.points).toMatchObject({ version: "points-5", question_batch_full: 100 });
+    expect(policy.points).toMatchObject({ version: "points-6", question_batch_full: 100 });
     // The owner's bounds: below one accepted answer, equal to one accepted null result.
     expect(policy.points.question_batch_full).toBeLessThan(policy.points.answer_accepted as number);
     expect(policy.points.question_batch_full).toBe(policy.points.null_result_accepted);

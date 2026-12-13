@@ -1,4 +1,5 @@
 // ApiSnapshot producer (REQ-604, REQ-612, REQ-1303), content-addressed export, REQ-614 rebuild, intake HTML (REQ-1211).
+import { guardrailStats } from "./guardrail.ts";
 import { allDesignations, replayAutoReview } from "./autoreview.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -179,6 +180,7 @@ export function buildSnapshot(ctx: Ctx, auditTailSize = 500, opts: { allTasks?: 
     implementer: snapshotSection(ctx) as unknown as ApiSnapshot["implementer"],
     designations: allDesignations(ctx) as unknown as ApiSnapshot["designations"],
     questions: questionViews(ctx),
+    guardrails: guardrailStats(ctx),
   };
 }
 

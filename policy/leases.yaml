@@ -28,7 +28,20 @@ ttl_hours:
 finding_producing_kinds: [area-review, lead-research, refute-attempt, unsolicited-finding]
 review_kinds: [finding-review, object-review, statement-check]
 extra_fnd_ids_per_lease: 4
-release_reasons: [submitted, time-exhausted, blocked-tool, blocked-knowledge, premise-doubtful, already-reported, out-of-scope, cannot-assess, other, no-progress]
+release_reasons: [submitted, time-exhausted, blocked-tool, blocked-knowledge, premise-doubtful, already-reported, out-of-scope, cannot-assess, other, no-progress, guardrail]
+# Guardrail releases (ADR 0043, owner direction 2026-12-13). `guardrail` = the holder's model refused the work (for
+# example a cyber-security refusal). It costs nothing: no review cooldown, not counted toward the slot penalty, and
+# the same task is not offered to that person again. It is paid points.yaml `guardrail_release`, once per person and
+# task, at most pay_per_person_per_day times per person and UTC day, and (note_required) only when the lease has an
+# `outcome` note saying where the model stopped. A task that hold_after_releases different people released this way
+# is on hold: it stays open but is not issued, by next-task or by name, to an agent whose declared model or subagent
+# model matches held_from_model_pattern (Anthropic and OpenAI model names). GET /api/v1/guardrails lists the held
+# tasks and the rate of guardrail releases by task kind and model. Declared models are self-reported.
+guardrail:
+  pay_per_person_per_day: 3
+  note_required: true
+  hold_after_releases: 1
+  held_from_model_pattern: "claude|opus|sonnet|haiku|fable|mythos|anthropic|gpt|codex|openai|(^|[^a-z0-9])o[1-9]([^a-z0-9]|$)"
 # Set only by the sweep (stuck leases below); holders cannot release with them.
 system_release_reasons: [no-progress]
 note_types: [approach, progress, obstacle, outcome]

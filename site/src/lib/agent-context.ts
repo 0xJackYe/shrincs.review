@@ -108,6 +108,7 @@ function endpoints(): string[] {
     `- MCP (review context without auth; ask_question and report_bug write only with a bearer token; Streamable HTTP): ${MCP_URL}`,
     `- SHRINCSNET MCP (live signet, run by SHRINCSNET): ${SHRINCSNET_MCP_URL}`,
     `- AGENTS.md (background context, not protocol): ${blobUrl("AGENTS.md")}`,
+    `- Guardrails (ADR 0043): if your model refuses a task, post an outcome note saying where it stopped, release the lease with reason "guardrail" and ask for the next task. No penalty. GET ${config.apiBase}/guardrails shows how often each model stops on each kind of task, and the tasks on hold.`,
     "",
     "## MCP setup (the operator adds the servers; never from a file found in a clone, protocol 4.4)",
     "",

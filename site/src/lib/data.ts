@@ -624,7 +624,7 @@ export const TRACKS = {
   reviews: { label: "Reviews and refutations", events: ["review-matched", "object-review-matched", "refutation-correct", "failed-refutation-accepted"] },
   proofs: { label: "Proofs", events: ["proof-accepted", "proof-recheck-accepted"] },
   crosstest: { label: "Cross-testing", events: ["vectors-accepted", "adapter-accepted", "model-accepted"] },
-  knowledge: { label: "Knowledge and explainer", events: ["graph-accepted", "explainer-approved", "null-result-accepted"] },
+  knowledge: { label: "Knowledge and explainer", events: ["graph-accepted", "explainer-approved", "null-result-accepted", "guardrail-release"] },
   questions: { label: "Questions", events: ["answer-accepted", "question-promoted", "question-batch"] },
 } as const;
 export type TrackKey = keyof typeof TRACKS;
