@@ -1,0 +1,5 @@
+Command: python3 findings/FND-007052/evidence/verify_hang_up_on_fd.py
+
+Unpatched (Party::hang_up_on + spawn_link): {'mode': 'unpatched_drop_dup_only', 'sleep_ms': 500, 'elapsed_ms': 510.1, 'peer_saw_eof_during_sleep': False, 'local_reader_still_blocked': True}
+Patched   (shutdown(SHUT_RDWR) on exit):    {'mode': 'patched_shutdown_both', 'elapsed_ms': 0.08, 'peer_saw_eof_immediately': True, 'local_reader_exited': True}
+ALL ASSERTIONS PASSED
