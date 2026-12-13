@@ -1,0 +1,2 @@
+XOF absorbs message: False  distinct R in 1024 signatures:   76  R_1 identified: True  (seen 70x)  signer's choice predicted exactly: 40/40
+XOF absorbs message: True   distinct R in 1024 signatures: 1024  R_1 identified: False (seen  1x)  signer's choice predicted exactly: 0/40
