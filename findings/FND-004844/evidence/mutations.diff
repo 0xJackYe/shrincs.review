@@ -1,0 +1,21 @@
+# multi_mux: key count limit removed
+--- a/src/descriptor/mux.rs
++++ b/src/descriptor/mux.rs
+@@ -262,5 +262,5 @@
+     /// Errors unless `1 <= k <= n <= MUX_MAX_KEYS` and all keys are distinct.
+     pub fn multi(k: usize, keys: Vec<MuxKey<Pk>>) -> Result<Self, Error> {
+-        if k == 0 || k > keys.len() || keys.len() > MUX_MAX_KEYS {
++        if k == 0 || k > keys.len() {
+             return Err(Error::Unexpected(format!(
+                 "invalid multi_mux threshold {} of {}",
+
+# parse_script: multi-key script without threshold accepted as pk_mux
+--- a/src/descriptor/mux.rs
++++ b/src/descriptor/mux.rs
+@@ -459,5 +459,5 @@
+             if instructions.as_script().is_empty() {
+                 // `<KEY> OP_CHECKSIG` only: a pk_mux leaf.
+-                return if keys.len() == 1 {
++                return if keys.len() >= 1 {
+                     Some(Self::single(keys.remove(0)))
+                 } else {
