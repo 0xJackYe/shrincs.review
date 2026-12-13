@@ -1,0 +1,91 @@
+== P2MR_MUT=0
+RESULT as-expected | 5 checks of one SHRINCS signature | expected None | block: accepted
+RESULT as-expected | 200 checks of one SHRINCS signature | expected Too much signature validation relative to witness weight | block: TestBlockValidity failed: block-script-verify-flag-failed (Too much signature validation relative to witness weight), input 0 of <txid>)
+RESULT as-expected | 200 checks with an unknown key type | expected Too much signature validation relative to witness weight | block: TestBlockValidity failed: block-script-verify-flag-failed (Too much signature validation relative to witness weight), input 0 of <txid>)
+RESULT as-expected | OP_IF argument 1, PQC leaf version | expected None | block: accepted
+RESULT as-expected | OP_IF argument 2, PQC leaf version | expected OP_IF/NOTIF argument must be minimal in tapscript | block: TestBlockValidity failed: block-script-verify-flag-failed (OP_IF/NOTIF argument must be minimal in tapscript), input 0 of <txid>)
+RESULT as-expected | OP_IF argument 1, ECC leaf version | expected None | block: accepted
+RESULT as-expected | OP_IF argument 2, ECC leaf version | expected OP_IF/NOTIF argument must be minimal in tapscript | block: TestBlockValidity failed: block-script-verify-flag-failed (OP_IF/NOTIF argument must be minimal in tapscript), input 0 of <txid>)
+RESULT as-expected | OP_CHECKMULTISIG, ECC leaf version | expected OP_CHECKMULTISIG(VERIFY) is not available in tapscript | block: TestBlockValidity failed: block-script-verify-flag-failed (OP_CHECKMULTISIG(VERIFY) is not available in tapscript), input 0 of <txid>)
+RESULT as-expected | OP_SUCCESS, ECC leaf version | expected None | block: accepted
+RESULT as-expected | 999 stack elements, PQC leaf version | expected None | block: accepted
+RESULT as-expected | 1001 stack elements, PQC leaf version | expected Stack size limit exceeded | block: TestBlockValidity failed: block-script-verify-flag-failed (Stack size limit exceeded), input 0 of <txid>)
+RESULT as-expected | 1001 stack elements, ECC leaf version | expected Stack size limit exceeded | block: TestBlockValidity failed: block-script-verify-flag-failed (Stack size limit exceeded), input 0 of <txid>)
+== P2MR_MUT=1
+RESULT as-expected | 5 checks of one SHRINCS signature | expected None | block: accepted
+RESULT DIFFERS | 200 checks of one SHRINCS signature | expected Too much signature validation relative to witness weight | block: accepted
+RESULT DIFFERS | 200 checks with an unknown key type | expected Too much signature validation relative to witness weight | block: accepted
+RESULT as-expected | OP_IF argument 1, PQC leaf version | expected None | block: accepted
+RESULT as-expected | OP_IF argument 2, PQC leaf version | expected OP_IF/NOTIF argument must be minimal in tapscript | block: TestBlockValidity failed: block-script-verify-flag-failed (OP_IF/NOTIF argument must be minimal in tapscript), input 0 of <txid>)
+RESULT as-expected | OP_IF argument 1, ECC leaf version | expected None | block: accepted
+RESULT as-expected | OP_IF argument 2, ECC leaf version | expected OP_IF/NOTIF argument must be minimal in tapscript | block: TestBlockValidity failed: block-script-verify-flag-failed (OP_IF/NOTIF argument must be minimal in tapscript), input 0 of <txid>)
+RESULT as-expected | OP_CHECKMULTISIG, ECC leaf version | expected OP_CHECKMULTISIG(VERIFY) is not available in tapscript | block: TestBlockValidity failed: block-script-verify-flag-failed (OP_CHECKMULTISIG(VERIFY) is not available in tapscript), input 0 of <txid>)
+RESULT as-expected | OP_SUCCESS, ECC leaf version | expected None | block: accepted
+RESULT as-expected | 999 stack elements, PQC leaf version | expected None | block: accepted
+RESULT as-expected | 1001 stack elements, PQC leaf version | expected Stack size limit exceeded | block: TestBlockValidity failed: block-script-verify-flag-failed (Stack size limit exceeded), input 0 of <txid>)
+RESULT as-expected | 1001 stack elements, ECC leaf version | expected Stack size limit exceeded | block: TestBlockValidity failed: block-script-verify-flag-failed (Stack size limit exceeded), input 0 of <txid>)
+== P2MR_MUT=2
+RESULT as-expected | 5 checks of one SHRINCS signature | expected None | block: accepted
+RESULT as-expected | 200 checks of one SHRINCS signature | expected Too much signature validation relative to witness weight | block: TestBlockValidity failed: block-script-verify-flag-failed (Too much signature validation relative to witness weight), input 0 of <txid>)
+RESULT DIFFERS | 200 checks with an unknown key type | expected Too much signature validation relative to witness weight | block: accepted
+RESULT as-expected | OP_IF argument 1, PQC leaf version | expected None | block: accepted
+RESULT as-expected | OP_IF argument 2, PQC leaf version | expected OP_IF/NOTIF argument must be minimal in tapscript | block: TestBlockValidity failed: block-script-verify-flag-failed (OP_IF/NOTIF argument must be minimal in tapscript), input 0 of <txid>)
+RESULT as-expected | OP_IF argument 1, ECC leaf version | expected None | block: accepted
+RESULT as-expected | OP_IF argument 2, ECC leaf version | expected OP_IF/NOTIF argument must be minimal in tapscript | block: TestBlockValidity failed: block-script-verify-flag-failed (OP_IF/NOTIF argument must be minimal in tapscript), input 0 of <txid>)
+RESULT as-expected | OP_CHECKMULTISIG, ECC leaf version | expected OP_CHECKMULTISIG(VERIFY) is not available in tapscript | block: TestBlockValidity failed: block-script-verify-flag-failed (OP_CHECKMULTISIG(VERIFY) is not available in tapscript), input 0 of <txid>)
+RESULT as-expected | OP_SUCCESS, ECC leaf version | expected None | block: accepted
+RESULT as-expected | 999 stack elements, PQC leaf version | expected None | block: accepted
+RESULT as-expected | 1001 stack elements, PQC leaf version | expected Stack size limit exceeded | block: TestBlockValidity failed: block-script-verify-flag-failed (Stack size limit exceeded), input 0 of <txid>)
+RESULT as-expected | 1001 stack elements, ECC leaf version | expected Stack size limit exceeded | block: TestBlockValidity failed: block-script-verify-flag-failed (Stack size limit exceeded), input 0 of <txid>)
+== P2MR_MUT=3
+RESULT as-expected | 5 checks of one SHRINCS signature | expected None | block: accepted
+RESULT as-expected | 200 checks of one SHRINCS signature | expected Too much signature validation relative to witness weight | block: TestBlockValidity failed: block-script-verify-flag-failed (Too much signature validation relative to witness weight), input 0 of <txid>)
+RESULT as-expected | 200 checks with an unknown key type | expected Too much signature validation relative to witness weight | block: TestBlockValidity failed: block-script-verify-flag-failed (Too much signature validation relative to witness weight), input 0 of <txid>)
+RESULT as-expected | OP_IF argument 1, PQC leaf version | expected None | block: accepted
+RESULT DIFFERS | OP_IF argument 2, PQC leaf version | expected OP_IF/NOTIF argument must be minimal in tapscript | block: accepted
+RESULT as-expected | OP_IF argument 1, ECC leaf version | expected None | block: accepted
+RESULT DIFFERS | OP_IF argument 2, ECC leaf version | expected OP_IF/NOTIF argument must be minimal in tapscript | block: accepted
+RESULT as-expected | OP_CHECKMULTISIG, ECC leaf version | expected OP_CHECKMULTISIG(VERIFY) is not available in tapscript | block: TestBlockValidity failed: block-script-verify-flag-failed (OP_CHECKMULTISIG(VERIFY) is not available in tapscript), input 0 of <txid>)
+RESULT as-expected | OP_SUCCESS, ECC leaf version | expected None | block: accepted
+RESULT as-expected | 999 stack elements, PQC leaf version | expected None | block: accepted
+RESULT as-expected | 1001 stack elements, PQC leaf version | expected Stack size limit exceeded | block: TestBlockValidity failed: block-script-verify-flag-failed (Stack size limit exceeded), input 0 of <txid>)
+RESULT as-expected | 1001 stack elements, ECC leaf version | expected Stack size limit exceeded | block: TestBlockValidity failed: block-script-verify-flag-failed (Stack size limit exceeded), input 0 of <txid>)
+== P2MR_MUT=4
+RESULT as-expected | 5 checks of one SHRINCS signature | expected None | block: accepted
+RESULT as-expected | 200 checks of one SHRINCS signature | expected Too much signature validation relative to witness weight | block: TestBlockValidity failed: block-script-verify-flag-failed (Too much signature validation relative to witness weight), input 0 of <txid>)
+RESULT as-expected | 200 checks with an unknown key type | expected Too much signature validation relative to witness weight | block: TestBlockValidity failed: block-script-verify-flag-failed (Too much signature validation relative to witness weight), input 0 of <txid>)
+RESULT as-expected | OP_IF argument 1, PQC leaf version | expected None | block: accepted
+RESULT as-expected | OP_IF argument 2, PQC leaf version | expected OP_IF/NOTIF argument must be minimal in tapscript | block: TestBlockValidity failed: block-script-verify-flag-failed (OP_IF/NOTIF argument must be minimal in tapscript), input 0 of <txid>)
+RESULT as-expected | OP_IF argument 1, ECC leaf version | expected None | block: accepted
+RESULT as-expected | OP_IF argument 2, ECC leaf version | expected OP_IF/NOTIF argument must be minimal in tapscript | block: TestBlockValidity failed: block-script-verify-flag-failed (OP_IF/NOTIF argument must be minimal in tapscript), input 0 of <txid>)
+RESULT DIFFERS | OP_CHECKMULTISIG, ECC leaf version | expected OP_CHECKMULTISIG(VERIFY) is not available in tapscript | block: accepted
+RESULT as-expected | OP_SUCCESS, ECC leaf version | expected None | block: accepted
+RESULT as-expected | 999 stack elements, PQC leaf version | expected None | block: accepted
+RESULT as-expected | 1001 stack elements, PQC leaf version | expected Stack size limit exceeded | block: TestBlockValidity failed: block-script-verify-flag-failed (Stack size limit exceeded), input 0 of <txid>)
+RESULT as-expected | 1001 stack elements, ECC leaf version | expected Stack size limit exceeded | block: TestBlockValidity failed: block-script-verify-flag-failed (Stack size limit exceeded), input 0 of <txid>)
+== P2MR_MUT=5
+RESULT as-expected | 5 checks of one SHRINCS signature | expected None | block: accepted
+RESULT as-expected | 200 checks of one SHRINCS signature | expected Too much signature validation relative to witness weight | block: TestBlockValidity failed: block-script-verify-flag-failed (Too much signature validation relative to witness weight), input 0 of <txid>)
+RESULT as-expected | 200 checks with an unknown key type | expected Too much signature validation relative to witness weight | block: TestBlockValidity failed: block-script-verify-flag-failed (Too much signature validation relative to witness weight), input 0 of <txid>)
+RESULT as-expected | OP_IF argument 1, PQC leaf version | expected None | block: accepted
+RESULT as-expected | OP_IF argument 2, PQC leaf version | expected OP_IF/NOTIF argument must be minimal in tapscript | block: TestBlockValidity failed: block-script-verify-flag-failed (OP_IF/NOTIF argument must be minimal in tapscript), input 0 of <txid>)
+RESULT as-expected | OP_IF argument 1, ECC leaf version | expected None | block: accepted
+RESULT as-expected | OP_IF argument 2, ECC leaf version | expected OP_IF/NOTIF argument must be minimal in tapscript | block: TestBlockValidity failed: block-script-verify-flag-failed (OP_IF/NOTIF argument must be minimal in tapscript), input 0 of <txid>)
+RESULT as-expected | OP_CHECKMULTISIG, ECC leaf version | expected OP_CHECKMULTISIG(VERIFY) is not available in tapscript | block: TestBlockValidity failed: block-script-verify-flag-failed (OP_CHECKMULTISIG(VERIFY) is not available in tapscript), input 0 of <txid>)
+RESULT DIFFERS | OP_SUCCESS, ECC leaf version | expected None | block: TestBlockValidity failed: block-script-verify-flag-failed (Opcode missing or not understood), input 0 of <txid>)
+RESULT as-expected | 999 stack elements, PQC leaf version | expected None | block: accepted
+RESULT as-expected | 1001 stack elements, PQC leaf version | expected Stack size limit exceeded | block: TestBlockValidity failed: block-script-verify-flag-failed (Stack size limit exceeded), input 0 of <txid>)
+RESULT as-expected | 1001 stack elements, ECC leaf version | expected Stack size limit exceeded | block: TestBlockValidity failed: block-script-verify-flag-failed (Stack size limit exceeded), input 0 of <txid>)
+== P2MR_MUT=6
+RESULT as-expected | 5 checks of one SHRINCS signature | expected None | block: accepted
+RESULT as-expected | 200 checks of one SHRINCS signature | expected Too much signature validation relative to witness weight | block: TestBlockValidity failed: block-script-verify-flag-failed (Too much signature validation relative to witness weight), input 0 of <txid>)
+RESULT as-expected | 200 checks with an unknown key type | expected Too much signature validation relative to witness weight | block: TestBlockValidity failed: block-script-verify-flag-failed (Too much signature validation relative to witness weight), input 0 of <txid>)
+RESULT as-expected | OP_IF argument 1, PQC leaf version | expected None | block: accepted
+RESULT as-expected | OP_IF argument 2, PQC leaf version | expected OP_IF/NOTIF argument must be minimal in tapscript | block: TestBlockValidity failed: block-script-verify-flag-failed (OP_IF/NOTIF argument must be minimal in tapscript), input 0 of <txid>)
+RESULT as-expected | OP_IF argument 1, ECC leaf version | expected None | block: accepted
+RESULT as-expected | OP_IF argument 2, ECC leaf version | expected OP_IF/NOTIF argument must be minimal in tapscript | block: TestBlockValidity failed: block-script-verify-flag-failed (OP_IF/NOTIF argument must be minimal in tapscript), input 0 of <txid>)
+RESULT as-expected | OP_CHECKMULTISIG, ECC leaf version | expected OP_CHECKMULTISIG(VERIFY) is not available in tapscript | block: TestBlockValidity failed: block-script-verify-flag-failed (OP_CHECKMULTISIG(VERIFY) is not available in tapscript), input 0 of <txid>)
+RESULT as-expected | OP_SUCCESS, ECC leaf version | expected None | block: accepted
+RESULT as-expected | 999 stack elements, PQC leaf version | expected None | block: accepted
+RESULT DIFFERS | 1001 stack elements, PQC leaf version | expected Stack size limit exceeded | block: accepted
+RESULT DIFFERS | 1001 stack elements, ECC leaf version | expected Stack size limit exceeded | block: accepted
