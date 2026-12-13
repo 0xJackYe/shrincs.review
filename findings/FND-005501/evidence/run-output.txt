@@ -1,0 +1,15 @@
+XuJiandong/shrincs-rs at f597f7990635e626f0d550fd2ef45decfc6fb2c6, `cargo test --offline --release`, container with no
+network. The optional WebAssembly dependencies were removed from the copy's manifest (offline-manifest.diff) and
+Cargo.lock regenerated offline. mutation.diff removes the valid-state check of sign_stateful (src/shrincs.rs line 191).
+
+the command CI runs, cargo test --release (10 tests; tests/kat.rs is compiled out without kat-tests):
+  unmodified                         passed=10 failed=0   70.6s
+  valid-state check removed          passed=10 failed=0   70.4s
+
+cargo test --release --features kat-tests --test kat (6 tests):
+  unmodified                         passed=6 failed=0    644.8s
+  valid-state check removed          passed=3 failed=3 ['kat_fail_b32', 'kat_fail_l', 'kat_fail_b']   263.8s
+
+cargo test --release --test invalid_state, with tests/invalid_state.rs added (1 test):
+  unmodified                         passed=1 failed=0    6.6s
+  valid-state check removed          failed: stateful_signing_refuses_a_restored_state   1.8s

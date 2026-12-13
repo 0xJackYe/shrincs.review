@@ -1,0 +1,11 @@
+--- a/src/shrincs.rs
++++ b/src/shrincs.rs
+@@ -188,7 +188,7 @@
+     sk: &mut SecretKey,
+     state: &mut State,
+ ) -> Result<Vec<u8>, Error> {
+-    if !state.valid {
++    if false {
+         return Err(Error::InvalidState);
+     }
+ 
