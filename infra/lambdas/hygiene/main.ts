@@ -2,6 +2,7 @@
 // GitHub access uses an installation token from `broker-hygiene` (BROKER_FUNCTION_NAME); Task API calls are HMAC-signed.
 // Discussions: the current handler creates none, so the DISCUSSION_QUEUE_URL token bucket is not used yet (ADR 5025);
 // SQS records reaching this function are logged and acknowledged.
+import type { Tier } from "../../../checker/src/model.ts";
 import { LambdaInvoker } from "../lib/aws/lambda.ts";
 import { S3ObjectStore } from "../lib/aws/s3.ts";
 import { CachedSecretStore } from "../lib/aws/secrets.ts";
@@ -11,7 +12,7 @@ import { BaseBranchMissingError, GitHubClient } from "../lib/github.ts";
 import type { FetchLike, FunctionInvoker, SecretStore, TokenSource } from "../lib/ports.ts";
 import { TaskApiClient } from "../lib/task-api.ts";
 import type { NormalizedEvent } from "../webhook-ingest/core.ts";
-import { HeadTrees, PeopleCache, StepTimes, TrustedConfigLoader, makeGithubPort, makeTaskApiPort, validateMergeTree } from "./adapters.ts";
+import { HeadTrees, PeopleCache, StepTimes, TrustedConfigLoader, makeGithubPort, makeTaskApiPort, validateMergeTree, type SnapshotPerson } from "./adapters.ts";
 import { handleHygiene, PR_REEVALUATE, REVIEW_REEVALUATE, type HygieneDeps, type HygieneResult } from "./handler.ts";
 import type { QueueCheckpoint } from "./queue-attempt.ts";
 import { reconcileQueueEligibility, requireNativeQueueCi, reconcileQueueGate } from "./queue-gate.ts";
@@ -111,7 +112,13 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
           reconcileQueueEligibility: checkpoint ? (pr, revoke) => reconcileQueueEligibility(gh, pr, checkpoint, revoke) : undefined,
           github: makeGithubPort(gh, trees, trusted, event),
           api: makeTaskApiPort(api, gh, people, trusted, event, timedSleep),
-          validateTree: (pr, paths, groupSha) => validateMergeTree(gh, trees, trusted, pr, paths, { groupSha, sleep: timedSleep }),
+          validateTree: async (pr, paths, groupSha, authorTiers) => {
+            // Snapshot tiers for every person (cached), then the author's live tier on top (issue 2890).
+            const tiers = new Map<number, Tier>();
+            for (const [id, p] of await people.get(api).catch(() => new Map<number, SnapshotPerson>())) tiers.set(id, p.tier);
+            if (authorTiers) for (const [id, t] of authorTiers) tiers.set(id, t);
+            return validateMergeTree(gh, trees, trusted, pr, paths, { groupSha, sleep: timedSleep, tiers: tiers.size > 0 ? tiers : undefined });
+          },
           repoUrl: `https://github.com/${cfg.CONTENT_REPO}`,
         };
       };

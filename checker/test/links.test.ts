@@ -128,6 +128,12 @@ describe("deletions (REQ-1105) and uniqueness", () => {
     expect(validateContent(repo, policy).map((i) => i.rule)).toContain("finding.operator-review");
     const t2 = { ...repo, governance: { ...repo.governance, exceptions: [{ id: 1, login: "a", tier: "T2" as const, reason: "r", issue: 1, granted_by: "m", granted_at: "2026-12-01", expires: "2999-01-01" }] } };
     expect(validateContent(t2, policy).map((i) => i.rule)).not.toContain("finding.operator-review");
+    // Computed T2/T3 tiers from the live Task API override the governance-only T1 fallback (issue 2890).
+    expect(validateContent(repo, policy, { tiers: new Map([[1, "T2"]]) }).map((i) => i.rule)).not.toContain("finding.operator-review");
+    expect(validateContent(repo, policy, { tiers: new Map([[1, "T3"]]) }).map((i) => i.rule)).not.toContain("finding.operator-review");
+    // An actual T1 finder is still blocked even when live tiers are provided, and so is a T0.
+    expect(validateContent(repo, policy, { tiers: new Map([[1, "T1"]]) }).map((i) => i.rule)).toContain("finding.operator-review");
+    expect(validateContent(repo, policy, { tiers: new Map([[1, "T0"]]) }).map((i) => i.rule)).toContain("finding.operator-review");
   });
   it("flags, without failing, a subagent the body never mentions (protocol 6.5, ADR 0024)", () => {
     const subagents = [{ model: "openai/gpt-6.1-sol", role: "cross-check" }, { model: "deepseek-v4p1-flash-1017" }];

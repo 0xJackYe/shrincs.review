@@ -645,4 +645,28 @@ describe("security hardening: fork orchestrator/* rejection & unknown-person T0 
     expect(calls.checks[0]).toMatchObject({ conclusion: "failure" });
     expect(calls.closed).toEqual([[5, "tier-t0"]]);
   });
+
+  it("passes the author's live effective tier to validateTree so computed T2 finders are not blocked (issue 2890)", async () => {
+    const seen: (ReadonlyMap<number, string> | undefined)[] = [];
+    const { deps } = fake({ api: { person: async () => ({ tier: "T2", open_prs: 1 }) } });
+    deps.validateTree = async (_pr, _paths, _sha, tiers) => (seen.push(tiers), []);
+    await handleHygiene(ev(), deps);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.get(42)).toBe("T2");
+    // When person lookup fails (authorUnverified), tiers is undefined rather than a guessed tier.
+    const unverified = fake({ api: { person: async () => { throw new Error("down"); } } });
+    unverified.deps.validateTree = async (_pr, _paths, _sha, tiers) => (seen.push(tiers), []);
+    await handleHygiene(ev(), unverified.deps);
+    expect(seen[1]).toBeUndefined();
+  });
+
+  it("does not report paths.kind when Task API lease lookup fails (issue 3913)", async () => {
+    const { deps, calls } = fake({ api: { verifyLease: async () => { throw new Error("timeout"); } } });
+    await handleHygiene(ev(), deps);
+    expect(calls.closed).toEqual([]);
+    expect(calls.checks[0]).toMatchObject({ conclusion: "failure" });
+    expect(summaryOf(calls)).toContain("reasons: lease-unverified");
+    expect(summaryOf(calls)).not.toContain("paths.kind");
+    expect(calls.events[0]).toMatchObject({ type: "pr.opened", pr: 5, checks: "passing" });
+  });
 });

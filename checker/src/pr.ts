@@ -421,6 +421,11 @@ export interface PrInput {
   /** The task's kind for `t/` branches (looked up from tasks/), or the review lease kind for `r/` branches. */
   taskKind?: TaskKind;
   /**
+   * True when the task kind could not be fetched because lease verification was unavailable (Task API unreachable).
+   * Suppresses the `paths.kind` contributor error so the gate reports `lease-unverified` cleanly (issue 3913).
+   */
+  taskKindUnverified?: boolean;
+  /**
    * The file list does not cover every changed file (GitHub lists at most 3000). Unchecked files could be anything,
    * so the PR fails and is treated as a platform PR: only a maintainer can take it.
    */
@@ -469,7 +474,7 @@ export function checkPr(input: PrInput, policy: Policy): PrCheckResult {
   issues.push(...checkFileSizes(files, policy, { platformBrand: branch?.kind === "maintainer" && paths.platform.length > 0 }));
   const kind = branch && pathKind(branch, input.taskKind);
   if (kind) issues.push(...checkPaths(kind, files, policy, { finding: branch?.finding, review: branch?.review }));
-  else if (branch && (branch.kind === "deliverable" || branch.kind === "finding" || branch.kind === "review") && !input.taskKind) {
+  else if (branch && (branch.kind === "deliverable" || branch.kind === "finding" || branch.kind === "review") && !input.taskKind && !input.taskKindUnverified) {
     issues.push(err("files", "paths.kind", "task kind unknown; cannot apply path rules"));
   }
   return {
