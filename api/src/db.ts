@@ -184,6 +184,9 @@ const MIGRATIONS: string[] = [
    CREATE INDEX intake_pr ON intake(pr);
    CREATE INDEX auto_review_jobs_day ON auto_review_jobs(day) WHERE day IS NOT NULL;
    CREATE INDEX auto_review_jobs_month ON auto_review_jobs(month) WHERE month IS NOT NULL;`,
+  // v13: the strict issue rule (dispatch-5, tasks.ts `withheld`) asks, per open question task, whether an open pull
+  // request is recorded under one of its leases.
+  `CREATE INDEX prs_lease ON prs(lease) WHERE lease IS NOT NULL;`,
 ];
 
 export function openDb(path = ":memory:"): Db {

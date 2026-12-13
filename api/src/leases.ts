@@ -11,7 +11,7 @@ import { lintText } from "./lint.ts";
 import {
   effectiveTier, isBadge, isConflicted, limits, personRow, probation, requirePerson, syncException, throughput, type Capability, type PersonRow,
 } from "./people.ts";
-import { UNBOUNDED, UNSOLICITED, answerOf, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, slotCounts, taskDisplayTitle, taskRow, type TaskRow } from "./tasks.ts";
+import { UNBOUNDED, UNSOLICITED, answerOf, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, slotCounts, taskDisplayTitle, taskRow, withheld, type TaskRow, type Withheld } from "./tasks.ts";
 import { ApiError, DAY, HOUR, MIN, SEV_RANK, TIER_RANK, addMs, canonical, iso, isStringArray, parseJson, sha256 } from "./util.ts";
 
 export interface LeaseRow {
@@ -316,11 +316,28 @@ function chooseSlot(ctx: Ctx, t: TaskRow, badge: boolean): number | null {
   return free.find((s) => s > t.badge_slots) ?? null;
 }
 
+/**
+ * The refusal for a task the strict issue rule withholds (`withheld`, dispatch-5). An answered question or one whose
+ * answer is in review is `task-not-open`; a question someone is working on is `slot-taken`. Next-task skips both.
+ */
+const WITHHELD_REFUSAL: Record<Withheld, [category: "task-not-open" | "slot-taken", text: string]> = {
+  answered: ["task-not-open", "answered: an answer to this task has merged, so it is not issued again"],
+  "answer-in-review": ["task-not-open", "answer-in-review: an answer to this task is waiting in an open pull request; the task is offered again only if that pull request closes unmerged"],
+  "in-progress": ["slot-taken", "in-progress: someone holds an active lease on this task and it has one holder at a time; it is offered again if that lease ends without a submission"],
+};
+export function withheldError(why: Withheld): ApiError {
+  const [category, text] = WITHHELD_REFUSAL[why];
+  return new ApiError(category, `${text} (policy/dispatch.yaml single_answer_kinds)`);
+}
+
 export function issueLease(ctx: Ctx, p: PersonRow, t: TaskRow, agent: AgentDeclaration, requestId: string): LeaseRow {
   return tx(ctx.db, () => {
     const fresh = taskRow(ctx, t.id) as TaskRow;
     const now = ctx.now();
     if (liveState(ctx, fresh) !== "open" || fresh.available_at > iso(now)) throw new ApiError("task-not-open", liveState(ctx, fresh));
+    // Checked here, inside the transaction that inserts the lease, so next-task and claim both obey it.
+    const why = withheld(ctx, fresh);
+    if (why) throw withheldError(why);
     const slot = chooseSlot(ctx, fresh, isBadge(ctx, p.id));
     if (slot === null) throw new ApiError("slot-taken");
     const id = nextId(ctx, "LSE");
@@ -495,6 +512,13 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[])
     }
     const counts = slotCounts(ctx, t.id);
     if (liveState(ctx, t, counts) !== "open") continue;
+    // Strict issue rule (dispatch-5): a question that is answered, has an answer in review or is being worked on is
+    // not a candidate for anyone.
+    const why = withheld(ctx, t);
+    if (why) {
+      reasons.set(why, (reasons.get(why) ?? 0) + 1);
+      continue;
+    }
     const e = eligibleFor(ctx, p, t, cap, { probation: prob, conflicted: false });
     if (!e.ok) {
       reasons.set(e.reason as string, (reasons.get(e.reason as string) ?? 0) + 1);
@@ -591,6 +615,10 @@ export function claimTask(ctx: Ctx, person: number, body: Record<string, unknown
   const prob = probation(ctx, p).on;
   const e = eligibleFor(ctx, p, t, cap, { probation: prob, conflicted });
   if (!e.ok) throw new ApiError("not-eligible", e.reason);
+  // Strict issue rule (dispatch-5): refused with its own reason (answered, answer-in-review, in-progress) before review
+  // debt is looked at. issueLease checks again inside the transaction that inserts the lease.
+  const why = t.base_state === "open" ? withheld(ctx, t) : null;
+  if (why) throw withheldError(why);
   if (isFindingKind(ctx, t.kind) && !isDirected(ctx, t) && reviewDebtWithholds(ctx, p, () => openReviewSlotsFor(ctx, p, cap, prob))) {
     throw new ApiError("not-eligible", "review-debt");
   }

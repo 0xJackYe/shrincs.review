@@ -677,6 +677,41 @@ export function hasPendingAnswer(ctx: Ctx, t: Pick<TaskRow, "id" | "kind">): boo
   );
 }
 
+// ---- strict issue rule: one answer, one holder (ADR 0037 amendment "no duplicate work", dispatch-5) -------------
+
+/** Why a task of a `dispatch.single_answer_kinds` kind is not issued now (`withheld`). */
+export type Withheld = "answered" | "answer-in-review" | "in-progress";
+
+/** `dispatch.single_answer_kinds`: kinds where one good answer settles the task. Absent or empty: the rule is off. */
+export function singleAnswerKinds(ctx: Ctx): string[] {
+  const v = ctx.policy.dispatch.single_answer_kinds;
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+}
+
+/**
+ * The strict issue rule (dispatch-5, owner direction 2026-12-13: only issue work that is new, never duplicative). A
+ * task of a `dispatch.single_answer_kinds` kind is issued to nobody, by next-task or by a claim, while
+ * - `answered`: an answer has merged (`answerOf`, or a lease of the task whose closing pull request is merged);
+ * - `answer-in-review`: an answer waits in an open pull request: one linked to a lease of the task as its closing or
+ *   finding submission (a pull request the API has no record of yet counts as open, as in `hasPendingAnswer`), or one
+ *   the gate recorded under a lease of the task (`prs.lease`) that is not linked yet;
+ * - `in-progress`: someone holds an active lease on it (one holder at a time, whatever `slots` says).
+ * Nothing is stored: each condition is read when a lease is about to be issued, so the task is offered again by itself
+ * when the lease expires or is released without a submission, or the pull request closes unmerged. Review kinds are
+ * never listed: they need several independent holders (quorum). Leases already active are not touched.
+ */
+export function withheld(ctx: Ctx, t: Pick<TaskRow, "id" | "kind">): Withheld | null {
+  if (!singleAnswerKinds(ctx).includes(t.kind)) return null;
+  if (answerOf(ctx, t) !== null || get(ctx.db,
+    "SELECT 1 AS x FROM leases l JOIN submissions s ON s.lease = l.id JOIN prs p ON p.pr = s.pr WHERE l.task = ? AND s.closing = 1 AND p.state = 'merged' LIMIT 1", t.id)) return "answered";
+  if (get(ctx.db,
+    `SELECT 1 AS x FROM leases l JOIN submissions s ON s.lease = l.id LEFT JOIN prs p ON p.pr = s.pr
+     WHERE l.task = ? AND (s.closing = 1 OR s.finding_id IS NOT NULL) AND COALESCE(p.state, 'open') = 'open' LIMIT 1`, t.id)
+    || get(ctx.db, "SELECT 1 AS x FROM leases l JOIN prs p ON p.lease = l.id WHERE l.task = ? AND p.state = 'open' LIMIT 1", t.id)) return "answer-in-review";
+  if (get(ctx.db, "SELECT 1 AS x FROM leases WHERE task = ? AND state = 'active' LIMIT 1", t.id)) return "in-progress";
+  return null;
+}
+
 /** Whether the task's last recorded state change is its retirement as answered (so a revert of the answer reopens it). */
 export function retiredAsAnswered(ctx: Ctx, taskId: string): boolean {
   return get<{ reason: string | null }>(ctx.db, "SELECT reason FROM audit WHERE object = ? AND op = 'task.state' ORDER BY seq DESC LIMIT 1", taskId)?.reason === ANSWERED_RETIRED;
