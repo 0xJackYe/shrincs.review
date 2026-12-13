@@ -1,0 +1,7 @@
+Two one-token changes to impl/shrincs.py of SHRINCS/shrincs-bip at 4a01ad5
+(blob 414ed01cf03ab909cc4c3e1e248b890a33d9b04b). run.py applies each to a
+fresh copy, one at a time, after checking the line holds the text it changes.
+
+B2  line 1834, shrincs_sign: the context bound len(ctx) > 255 becomes >=,
+    so a 255-byte context is refused.
+B3  line 1917, shrincs_verify: the same change on the verifier.

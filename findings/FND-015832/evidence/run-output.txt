@@ -1,0 +1,9 @@
+pinned
+  repository suite: Ran 56 tests in 165.728s OK
+  attached tests:   Ran 2 tests in 4.852s OK []
+B2 line 1834, > to >=
+  repository suite: Ran 56 tests in 187.194s OK
+  attached tests:   Ran 2 tests in 0.700s FAILED (failures=2) ['FAIL: test_255_byte_context_signs_and_verifies', 'FAIL: test_255_byte_context_signs_and_verifies']
+B3 line 1917, > to >=
+  repository suite: Ran 56 tests in 166.765s OK
+  attached tests:   Ran 2 tests in 5.346s FAILED (failures=2) ['FAIL: test_255_byte_context_signs_and_verifies', 'FAIL: test_255_byte_context_signs_and_verifies']
