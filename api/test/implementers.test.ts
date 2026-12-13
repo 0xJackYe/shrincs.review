@@ -329,8 +329,10 @@ describe("same time, same data", () => {
     // Page through the whole audit log: the route caps a page at 500, and the real repo (with main's contributor
     // content) imports more than that before the implementer entries.
     const pages: unknown[] = [];
-    for (let after = 0; ; ) {
-      const page = await j(await env.req("GET", `/api/v1/audit?limit=500&after=${after}`, { headers: { "x-forwarded-for": "198.51.100.9" } }));
+    // One address per page: the log grows with the number of tasks on main, and a single address would run into the
+    // public read limit after a few dozen pages.
+    for (let after = 0, n = 0; ; n++) {
+      const page = await j(await env.req("GET", `/api/v1/audit?limit=500&after=${after}`, { headers: { "x-forwarded-for": `203.0.113.${n % 250}` } }));
       pages.push(page.entries);
       if (page.next_after == null) break;
       after = page.next_after;

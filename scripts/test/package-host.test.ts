@@ -125,7 +125,9 @@ describe("host release", () => {
     proc.stderr.on("data", (d: Buffer) => { stderr += d.toString(); });
     try {
       let res: Response | null = null;
-      for (let i = 0; i < 100 && !res; i++) {
+      // Up to 90 s: the API imports every task on main before it listens, and that time grows with their number
+      // (about 15 s at 13,000 tasks on 2026-12-13; the earlier 10 s wait failed).
+      for (let i = 0; i < 900 && !res; i++) {
         try { res = await fetch(`http://127.0.0.1:${port}/healthz`); } catch { await new Promise((r) => setTimeout(r, 100)); }
       }
       expect(res?.status, stderr).toBe(200);
