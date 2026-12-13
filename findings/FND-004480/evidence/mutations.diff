@@ -1,0 +1,32 @@
+# stack size check removed (len != keys -> len < keys)
+--- a/src/p2mr/mod.rs
++++ b/src/p2mr/mod.rs
+@@ -727,5 +727,5 @@
+ 
+     let stack = &items[..items.len() - 2];
+-    if stack.len() != leaf.keys().len() {
++    if stack.len() < leaf.keys().len() {
+         return Err(VerifyError::WrongStackSize {
+             expected: leaf.keys().len(),
+
+# signature count: found != k -> found < k
+--- a/src/p2mr/mod.rs
++++ b/src/p2mr/mod.rs
+@@ -783,5 +783,5 @@
+ 
+     let found = signed.iter().filter(|s| **s).count();
+-    if found != leaf.k() {
++    if found < leaf.k() {
+         return Err(VerifyError::WrongSignatureCount {
+             expected: leaf.k(),
+
+# witness shorter than 2 items not refused
+--- a/src/p2mr/mod.rs
++++ b/src/p2mr/mod.rs
+@@ -714,5 +714,5 @@
+ 
+     let items: Vec<&[u8]> = txin.witness.iter().collect();
+-    if items.len() < 2 {
++    if items.is_empty() {
+         return Err(VerifyError::WitnessTooShort);
+     }

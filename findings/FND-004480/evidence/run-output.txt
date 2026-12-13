@@ -1,0 +1,27 @@
+shrincsnet/bdk-dev at 88a2202a87c4cce92db474c5c0c4997ada2d4cab, whole workspace root crate, `cargo test --offline --release`,
+container with no network. The [patch.crates-io] entry for miniscript was pointed at a local copy of
+shrincsnet/rust-miniscript-dev at its R1 pin 5365f5e14b8cd98ed564e226441faf93ed03565c (the branch the manifest names),
+and Cargo.lock was regenerated offline. Each change is one hunk of mutations.diff, applied alone to src/p2mr/mod.rs.
+
+as pinned, every test of the crate (420 tests):
+  unmodified                                                   passed=420 failed=0
+  witness of fewer than 2 items allowed (line 716)             passed=420 failed=0
+  stack size `!=` relaxed to `<` (line 729)                    passed=420 failed=0
+  signature count `!=` relaxed to `<` (line 785)               passed=420 failed=0
+
+with tests/p2mr_verify_negative.rs added, that file alone (3 tests):
+  unmodified                                                   passed=3 failed=0
+  witness of fewer than 2 items allowed                        failed: a_witness_of_one_item_is_rejected (panics: index out of bounds)
+  stack size relaxed                                           failed: an_extra_stack_item_is_rejected
+  signature count relaxed                                      failed: more_signatures_than_the_threshold_are_rejected
+
+What each changed verifier returns for the new test's witness (printed with a probe build):
+  stack size relaxed, witness <0x01> <sig> <script> <control>:       Ok(signed = [true])
+  signature count relaxed, 1-of-2 leaf with both keys' signatures:   Ok(signed = [true, true])
+
+Also tried on tests/p2mr.rs, tests/p2mr_vectors.rs and tests/shrincs.rs (22 tests) and left out of the claim, because
+the changed code still refuses every such witness, only with another error: annex no longer refused (read as the
+control block, refused as InvalidCommitment), stack element size limit removed (an oversize element is not a valid
+signature encoding), sigops budget check removed (the budget cannot be exceeded by well-formed elements).
+Caught by the pinned tests: explicit sighash byte 0x00 on either leaf version, P-521 part not verified, SHRINCS part
+not verified.
