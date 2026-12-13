@@ -1,0 +1,5 @@
+The change tested, described in words (impl/shrincs.py is treated as unlicensed, so it is not quoted):
+
+In shrincs_verify of SHRINCS/shrincs-bip at 4a01ad55578d83931ffa4b29f6a8931691725a12, impl/shrincs.py line 1920, the
+condition of the public key length check (the key length differs from 48) is replaced by the constant False, so that
+the early return on line 1921 is never taken. Nothing else is changed.
