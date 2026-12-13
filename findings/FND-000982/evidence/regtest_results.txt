@@ -1,0 +1,77 @@
+Local-regtest verification log for FND-000982 (TASK-003131)
+Pin: PIN-R1-net-node (shrincsnet/bitcoin-dev @ d8b78453361927175ce9c3c4465bd9294659f26a)
+Network: local-regtest (-regtest -testactivationheight=p2mr@1 -dbcache=64 -maxmempool=300)
+Host: macOS arm64, 12 logical CPUs (hw.ncpu = 12)
+Date (UTC): 2026-12-13
+
+1. Single-input and multi-input standardness & consensus checks
+---------------------------------------------------------------
+Deployment info: {"type": "buried", "active": true, "height": 1}
+
+Scenario A: Valid & standard 0xc2 spend (main stack OP_3DUP + OP_2DROP)
+  Leaf script (835 B): OP_DUP OP_DUP (OP_3DUP x 332) OP_DUP (OP_2DROP x 499) OP_DROP
+  Witness elem[0]: 6000 bytes (0x41 * 6000)
+  Peak live stack: 1000 x 6000 B = 6,000,000 B (5.72 MiB)
+  txid:  734d1876db355bf6eeb76689917c96a7cb1c62bf03c9bd537d800553dd35ec25 (input 0)
+  wtxid: 33800c2e6c52c88ac4a80e2e14b84e2bef9c27bcbfccfd8583c15967734bd61b
+  base_size: 82 B | total_size: 6,960 B | witness_bytes: 6,878 B | weight: 7,206 WU | vsize: 1,802 vB
+  testmempoolaccept: allowed = true
+  Mined block height: 112 | hash: 74c4ee31f3537ac863114c92c710e8ee02b0d414074ed211fea7bfbf495b917d
+
+Scenario B: Valid & standard 0xc2 spend (altstack, zero drops)
+  Leaf script (1,998 B): (OP_DUP OP_TOALTSTACK) x 999
+  Peak live stack+altstack at EvalScript return: 1 x 6000 B (stack) + 999 x 6000 B (altstack) = 6,000,000 B
+  txid:  5679cb139d8205fd745f3bcdfd1173e06a4f4633845d317b51b3af380461319a (input 0)
+  wtxid: 47d88d601156b773044bb97f5c1532a38c5e5f6f57ef1f7d9502cde405fd6164
+  base_size: 82 B | total_size: 8,123 B | witness_bytes: 8,041 B | weight: 8,369 WU | vsize: 2,093 vB
+  testmempoolaccept: allowed = true
+  Mined block height: 114 | hash: 74c3a9670bc2409268cc863fa3800eaaa51b4daac17caa5dd58f3c2e5c7101b0
+
+Scenario C1: Zero-fee rejected 0xc2 spend (CLEANSTACK fail after allocating 6.0 MB)
+  Leaf script (335 B): OP_DUP OP_DUP (OP_3DUP x 332) OP_DUP
+  txid:  ee3162bb6e5f6bce775ce8b576cd0d3e9f9460de56418378c5c257b39c86d732 (input 0)
+  wtxid: e84bc25ca97f358f27d284ab1a716412c3bb8ff1200cdab8a0ca68fc0d968b3a
+  base_size: 82 B | total_size: 6,460 B | witness_bytes: 6,378 B | weight: 6,706 WU | vsize: 1,677 vB
+  testmempoolaccept: allowed = false
+  reject-reason: mempool-script-verify-flag-failed (Stack size must be exactly one after execution)
+
+Scenario C2: Zero-fee rejected 0xc2 spend (OP_3DUP STACK_SIZE overshoot to 1003 + 3 locals = 6.036 MB)
+  Leaf script (336 B): OP_DUP OP_DUP (OP_3DUP x 332) OP_DUP OP_3DUP
+  txid:  42d05ae6a1c74c63980707c136544545d4ae7aee2ec9aee8e4634e42aae1c168 (input 0)
+  wtxid: ff6d5966e0cea09c3e76962cf600e5159d8b88aeeb1467dc9154e051084b4b28
+  base_size: 82 B | total_size: 6,461 B | witness_bytes: 6,379 B | weight: 6,707 WU | vsize: 1,677 vB
+  testmempoolaccept: allowed = false
+  reject-reason: mempool-script-verify-flag-failed (Stack size limit exceeded)
+
+Scenario D: Max-weight standard 0xc2 transaction (56 inputs of Scenario A)
+  txid:  bdce54a51a8fd7948c5059bafdab16378e6db508db1a9521404c4703a5e50f03 (inputs 0..55)
+  wtxid: 333cff0762f7df7fc0373d05367de11ae3717321268938a437deac50f336072e
+  base_size: 2,337 B | total_size: 387,395 B | witness_bytes: 385,058 B | weight: 394,406 WU | vsize: 98,602 vB
+  testmempoolaccept: allowed = true
+  Mined block height: 118 | hash: 6eb48b88ce5735031a320dfed09ecb97d5b73b0e0fbd8a069cbeae21a9c8ee4c
+
+2. Cold-cache ConnectBlock RSS comparison on identical parent chain (height 120)
+--------------------------------------------------------------------------------
+Fork blocks (all at height 120 over identical 119-block base chain):
+  ctrl_nodup_64in        hash=142950dc8b5100295f3ed91d13b8c38334a768910ae84672ea911bc381a4acc9  size=1,979,066 B  weight=1,988,312 WU  nTx=7
+  c0_520B_64in           hash=78cc44fae5c1d6fdea581d70c71647fb69c53d35909255629c933ecca96d8bf0  size=1,628,346 B  weight=1,637,592 WU  nTx=7
+  c2_6000B_64in          hash=5075f2ca97d6e4e614748b93ae3ec1e5630cef562fcbdc47d309fa9291e53ec4  size=1,979,066 B  weight=1,988,312 WU  nTx=7
+  c2_6000B_560in_fullblk hash=18a2d739c6a85e2da95ee2ea8a4a57dab264bab900a053069016cea93ab9329c  size=3,874,198 B  weight=3,944,944 WU  nTx=11
+
+Fresh-node submitblock RSS measurements (1 ms ps sampling, cold script cache):
+  label                   par  rss_before_mib  peak_rss_mib  rss_after_mib  peak_delta_mib  elapsed_ms
+  ctrl_nodup_64in           1           59.64         90.50          90.50           30.86       56.69
+  ctrl_nodup_64in          16           59.98         91.91          91.97           31.92       53.28
+  c0_520B_64in              1           59.55         87.08          87.09           27.53      101.47
+  c0_520B_64in             16           59.98         96.45          96.45           36.47       66.62
+  c2_6000B_64in             1           59.61         96.61          96.61           37.00      277.58
+  c2_6000B_64in            16           59.98        195.27         195.27          135.28       87.24
+  c2_6000B_560in_fullblk    1           59.66        121.77         121.77           62.11      241.76
+  c2_6000B_560in_fullblk   16           60.06        191.92         191.92          131.86      128.03
+
+Derived net deltas:
+  - 0xc2 vs identical-weight control (-par=1):  37.00 - 30.86 =  +6.14 MiB (1 thread x ~6 MB stack)
+  - 0xc2 vs identical-weight control (-par=16): 135.28 - 31.92 = +103.36 MiB (16 threads x ~6.46 MiB incl. allocator rounding)
+  - Parallel thread scaling (-par=16 minus -par=1):
+      c2_6000B_64in: +98.28 MiB vs c0_520B_64in: +8.94 MiB (11.0x empirical ratio, matching 6000/520 = 11.54x)
+  - Post-ConnectBlock retention: rss_after_mib == peak_rss_mib (195.27 MiB) immediately after submitblock returns.
