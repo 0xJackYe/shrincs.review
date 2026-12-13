@@ -395,6 +395,23 @@ describe("two-stage cumulative swarm + Claude review & scaling guards (2026-12-1
     expect(env.ctx.policy.quorum.quorum.medium).toBe(2);
   });
 
+  it("the operator CLI's context applies the same gate without an auto-review runtime (autoReviewGate)", () => {
+    const env = makeEnv({ root: CONTENT });
+    const f1 = env.ctx.repo!.findings.find((b) => b.finding.data.id === "FND-000001")!;
+    // No runtime and no gate flag: swarm reviews alone decide (a host without automatic review).
+    expect(env.ctx.autoReview).toBeUndefined();
+    expect(deriveCtx(env.ctx).requireFinalAutoReview).toBe(false);
+    expect(deriveFinding(f1, deriveCtx(env.ctx)).state).not.toBe("in-review");
+    // The operator CLI beside an API that runs automatic review: same gate as the API, so nothing is decided early.
+    env.ctx.autoReviewGate = true;
+    expect(deriveCtx(env.ctx).requireFinalAutoReview).toBe(true);
+    expect(deriveFinding(f1, deriveCtx(env.ctx)).state).toBe("in-review");
+    // The gate still needs the policy threshold.
+    env.ctx.policy = structuredClone(env.ctx.policy);
+    env.ctx.policy.quorum.auto_review_min_swarm_reviews = 0;
+    expect(deriveCtx(env.ctx).requireFinalAutoReview).toBe(false);
+  });
+
   it("does not enqueue a finding until 2 independent swarm reviews merge, then passes both cumulative reviews to Claude for final classification", async () => {
     const s = setup(undefined, { minSwarm: 2 });
     // Findings with >=2 swarm reviews (FND-000001, FND-000002, FND-000006) are eligible for cumulative Claude review,

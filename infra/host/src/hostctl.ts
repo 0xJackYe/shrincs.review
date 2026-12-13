@@ -18,7 +18,7 @@ import { listControls, operatorControl, OPERATOR_ACTOR_RE } from "../../../api/s
 import { randomUUID } from "node:crypto";
 import { systemClock } from "../../../api/src/util.ts";
 import { bootContentRoot } from "../../../api/src/contentsync.ts";
-import { autoReviewStatus, backfill, clearDesignation, confirmDesignation, proverVerified, retryFailed } from "../../../api/src/autoreview.ts";
+import { autoReviewEnabled, autoReviewStatus, backfill, clearDesignation, confirmDesignation, proverVerified, retryFailed } from "../../../api/src/autoreview.ts";
 import { loadRepo } from "../../../checker/src/loader.ts";
 import { getCredentials, getSecretValue, realFetch, s3Put, type AwsCtx, type Fetch } from "./aws.ts";
 import { REQUIRED_SECRETS, parseSecretArns, renderSecretsEnv } from "./envfile.ts";
@@ -153,6 +153,8 @@ export function exportCtx(env: Env) {
   return makeCtx({
     db: openDb(req(env, "DB_PATH")), clock: systemClock, github: {} as GitHubClient, repoRoot: contentRoot, config,
     secrets: { internalHmacKey: unused, addressHashKey: unused, botRequestKey: unused },
+    // Operator commands re-settle the ledger. They must apply the same review gate as the API they run beside.
+    autoReviewGate: autoReviewEnabled(env) !== null,
   });
 }
 

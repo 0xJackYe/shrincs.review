@@ -55,6 +55,11 @@ export interface Deps {
   issueFilingBudgetMs?: number;
   /** Automatic AI review (ADR 0035); absent = off (AUTO_REVIEW=0 or no AUTO_REVIEW_FUNCTION_NAME). */
   autoReview?: AutoReviewRuntime;
+  /**
+   * The review gate of ADR 0035 applies although this process has no auto-review runtime: the operator CLI on a host
+   * whose API runs automatic review. Without it an operator's re-settle would decide findings on swarm reviews alone.
+   */
+  autoReviewGate?: boolean;
 }
 
 export interface Ctx extends Deps {

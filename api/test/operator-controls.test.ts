@@ -7,7 +7,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { defaultConfig } from "../src/context.ts";
 import { all } from "../src/db.ts";
 import { listControls, operatorControl } from "../src/ops.ts";
-import { parseControlArgs, runControl, runControls } from "../../infra/host/src/hostctl.ts";
+import { exportCtx, parseControlArgs, runControl, runControls } from "../../infra/host/src/hostctl.ts";
 import { REAL_ROOT, makeEnv } from "./helpers.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "opctl-"));
@@ -72,5 +72,21 @@ describe("operator path", () => {
     const listing = runControls(hostEnv) as { controls: { scope: string; by: string }[]; operator_audit: { actor: string }[] };
     expect(listing.controls).toContainEqual(expect.objectContaining({ scope: "mode", by: "operator:ssm" }));
     expect(listing.operator_audit.map((r) => r.actor)).toEqual(["operator:ssm"]);
+  });
+  it("the operator context carries the API's review gate when the host runs automatic review", () => {
+    const dbPath = join(tmp, "gate.sqlite");
+    makeEnv({ dbPath }).ctx.db.close();
+    const base = { CONTENT_ROOT: REAL_ROOT, DB_PATH: dbPath };
+    const gate = (extra: Record<string, string>) => {
+      const ctx = exportCtx({ ...base, ...extra });
+      try {
+        return ctx.autoReviewGate;
+      } finally {
+        ctx.db.close();
+      }
+    };
+    expect(gate({})).toBe(false);
+    expect(gate({ AUTO_REVIEW_FUNCTION_NAME: "prod-auto-reviewer" })).toBe(true);
+    expect(gate({ AUTO_REVIEW_FUNCTION_NAME: "prod-auto-reviewer", AUTO_REVIEW: "0" })).toBe(false);
   });
 });

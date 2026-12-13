@@ -273,7 +273,7 @@ export function deriveCtx(ctx: Ctx): DeriveContext {
       return { tier: (p?.tier ?? "T1") as Tier, badge: isBadge(ctx, id), conflicted: row ? isConflicted(ctx, row) : isImplementerId(ctx, id) };
     },
     designation: designationLookup(ctx),
-    requireFinalAutoReview: Boolean(ctx.autoReview && Number(ctx.policy.quorum.auto_review_min_swarm_reviews ?? 0) > 0),
+    requireFinalAutoReview: Boolean((ctx.autoReview || ctx.autoReviewGate) && Number(ctx.policy.quorum.auto_review_min_swarm_reviews ?? 0) > 0),
     activeReviewLeases: (fid: string) =>
       get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM leases l JOIN tasks t ON t.id = l.task WHERE t.subject = ? AND l.state = 'active'", fid)?.n ?? 0,
     escalationClosed: escalationClosedLookup(ctx),
