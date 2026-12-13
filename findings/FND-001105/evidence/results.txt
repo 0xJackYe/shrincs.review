@@ -1,0 +1,14 @@
+KAT secret key 1, 32-byte message: model signature matches
+KAT secret key 1, empty message: model signature matches
+KAT secret key 1, 200-byte message: model signature matches
+KAT secret key 2, 32-byte message: model signature matches
+KAT secret key n-1, 32-byte message: model signature matches
+KAT secret key n-2, 32-byte message: model signature matches
+model matches 6 known-answer signatures (aux = 32 zero bytes)
+
+deterministic aux (sign_pqc):
+  faulty signature verifies: False
+  re-signed signature verifies: True
+  secret key recovered from the pair: True
+fresh aux per call (sign_p521 with random aux):
+  secret key recovered from the pair: False
