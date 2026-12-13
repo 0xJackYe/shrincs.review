@@ -14,6 +14,7 @@ import {
 } from "./people.ts";
 import { UNBOUNDED, UNSOLICITED, allSlotCounts, answerOf, answeredOrPendingTaskIds, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, taskDisplayTitle, taskRow, singleAnswerKinds, withheld, withheldSets, type SlotCounts, type TaskRow, type Withheld } from "./tasks.ts";
 import { ApiError, DAY, HOUR, MIN, SEV_RANK, TIER_RANK, addMs, canonical, iso, isStringArray, parseJson, sha256 } from "./util.ts";
+import { BACKLOG_REFUSAL, isBacklogged, refillWindow, taskWindow } from "./window.ts";
 
 export interface LeaseRow {
   id: string;
@@ -350,6 +351,8 @@ export function issueLease(ctx: Ctx, p: PersonRow, t: TaskRow, agent: AgentDecla
     const fresh = taskRow(ctx, t.id) as TaskRow;
     const now = ctx.now();
     if (liveState(ctx, fresh) !== "open" || fresh.available_at > iso(now)) throw new ApiError("task-not-open", liveState(ctx, fresh));
+    // Active task window (ADR 0041): a backlog task is issued to nobody. Checked inside the inserting transaction.
+    if (isBacklogged(ctx, fresh)) throw new ApiError("task-not-open", BACKLOG_REFUSAL);
     // Checked here, inside the transaction that inserts the lease, so next-task and claim both obey it.
     const why = withheld(ctx, fresh);
     if (why) throw withheldError(why);
@@ -492,11 +495,19 @@ function preloadEligibility(ctx: Ctx, personId: number): EligibilityPreload {
   return { holderActiveOrFulfilled, holderAny, badgeHeld: isBadge(ctx, personId), clusterList: clusters(ctx) };
 }
 
+/** The dispatcher's task query without the window: every open task. */
+export const DISPATCH_SQL_ALL = "SELECT * FROM tasks WHERE base_state = 'open' AND available_at <= ? AND id != ?";
+/**
+ * The dispatcher's task query with the active task window on (ADR 0041): active tasks only, read through
+ * tasks_active_available. That index holds no backlog row, so the backlog is never scanned, whatever its size.
+ */
+export const DISPATCH_SQL_ACTIVE = "SELECT * FROM tasks INDEXED BY tasks_active_available WHERE base_state = 'open' AND backlog = 0 AND available_at <= ? AND id != ?";
+
 /** Open, unpaused tasks the dispatcher can hand out now (the standing unsolicited-finding task is claimed by name). */
 function dispatchableTasks(ctx: Ctx): TaskRow[] {
   const ps = pausedScopes(ctx);
   if (ps.global) return [];
-  return all<TaskRow>(ctx.db, "SELECT * FROM tasks WHERE base_state = 'open' AND available_at <= ? AND id != ?", iso(ctx.now()), UNSOLICITED)
+  return all<TaskRow>(ctx.db, taskWindow(ctx).enabled ? DISPATCH_SQL_ACTIVE : DISPATCH_SQL_ALL, iso(ctx.now()), UNSOLICITED)
     .filter((t) => !ps.kinds.has(t.kind) && !ps.tasks.has(t.id));
 }
 
@@ -663,6 +674,8 @@ export function claimTask(ctx: Ctx, person: number, body: Record<string, unknown
   const p = requirePerson(ctx, person);
   preflight(ctx, p, true);
   if (isPaused(ctx, t.kind, t.id) || t.base_state === "paused") throw new ApiError("paused", "task-paused");
+  // Active task window (ADR 0041): a task waiting in the backlog is not open to a claim by name either.
+  if (isBacklogged(ctx, t)) throw new ApiError("task-not-open", BACKLOG_REFUSAL);
   const conflicted = isConflicted(ctx, p);
   const cap = capabilityOf(p, body.profile);
   const prob = probation(ctx, p).on;
@@ -942,6 +955,9 @@ export function sweep(ctx: Ctx, now: Date = ctx.now(), requestId = `sweep-${now.
     const p = personRow(ctx, id);
     if (p) syncException(ctx, p, requestId);
   }
+  // ADR 0041: keep the active task window filled. After the expiries above, so a task whose lease just ended counts
+  // as on offer again. Checked at most every `active_window.check_interval_seconds`.
+  refillWindow(ctx, requestId);
   // ADR 0040: keep the question pool filled. After the expiries above, so a sourcing lease that just ended is paid
   // and its task counted as free again. Counts the pool at most every `replenish.check_interval_seconds`.
   replenish(ctx, requestId);
