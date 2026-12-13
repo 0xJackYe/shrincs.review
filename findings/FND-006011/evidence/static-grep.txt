@@ -1,0 +1,84 @@
+FND-006011 — static evidence for the /sign_stateless coverage gap
+Pinned tree: pGerhart/SHRINCS-MPC @ 431a01456b2376fb9bb0082ba7da2b19af1822e0
+Read-only inspection; no repository code was built or executed.
+
+1. Test entry points and count
+   $ grep -rn "#\[test\]" --include=*.rs . | wc -l
+     20
+   $ grep -rn "#\[test\]" --include=*.rs . | awk -F: '{print $1}' | sort | uniq -c
+        4 ./ff4/tests/abort.rs
+        1 ./ff4/tests/hmac.rs
+        1 ./ff4/tests/keygen.rs
+        2 ./ff4/tests/sign.rs
+        1 ./node/tests/agreement.rs
+        1 ./node/tests/cluster.rs
+        1 ./node/tests/failure.rs
+        3 ./node/tests/op.rs
+        4 ./shrincs/tests/vectors.rs
+        2 ./shrincs/tests/verify.rs
+   How they run:
+     .github/workflows/ci.yml:43   cargo test --locked --release
+     README.md:27                  cargo test --workspace --release
+
+2. Every reference to the stateless signing route
+   $ grep -rn "sign_stateless\|SignStateless" --include=*.rs .
+     node/src/http.rs:110        // route
+     node/src/http.rs:113
+     node/src/op.rs:16           // op definition
+     node/src/op.rs:49
+     node/src/op.rs:84
+     node/src/service.rs:167     // handler
+     node/src/service.rs:250     // dispatch
+     node/tests/op.rs:19         // encode/decode round trip only
+   No test file sends a request to /sign_stateless.
+
+3. The only long-context test is on /sign
+   node/tests/cluster.rs:77-78
+     let long_ctx = format!("/sign?msg=00&ctx={}", "00".repeat(256));
+     assert_eq!(field(&request(&peers[3], &long_ctx), "ok"), "false");
+   node/tests/cluster.rs:88-89
+     let status = request_raw(&peers[1], "GET /status HTTP/1.1\r\n\r\n");
+     assert_eq!(field(&status, "used_leaves"), "4");
+   /sign writes the journal and marks the leaf used before its own context
+   check (service.rs L139-141 vs L144), so deleting the /sign guard changes
+   used_leaves and fails this test. The stateless handler has no such effect.
+
+4. Other node requests, all /sign
+   node/tests/cluster.rs:59   /sign?msg=...&ctx=
+   node/tests/cluster.rs:94   /sign?msg=...&ctx=...mode
+   node/tests/cluster.rs:101  /sign?msg=01&ctx=
+   node/tests/cluster.rs:102  /sign?msg=00&ctx=
+   node/tests/failure.rs:51   /sign?msg=00&ctx=
+
+5. Consequence chain with service.rs L168-170 removed
+   node/src/service.rs L168-170
+     if ctx.len() > 255 {
+         return Err(Error::BadRequest);
+     }
+   node/src/service.rs L180-190 calls ff4::sign_sl(..., msg, ctx, r)
+   ff4/src/sign.rs L108
+     let m = shrincs::sl_message(ctx, sf_root, msg).map_err(|_| Error::Context)?;
+   shrincs/src/stateless.rs L151
+     let mut m = vec![0u8, u8::try_from(ctx.len()).map_err(|_| Error::Context)?];
+   node/src/error.rs L44-47
+     impl From<ff4::Error> for Error { fn from(e) -> Self { Error::Protocol(e) } }
+   node/src/service.rs L264
+     (out, matches!(e, Error::Protocol(_) | Error::Io(_)).then_some(e))
+   node/src/agreement.rs L107-123
+     for p in 0..4 { ... self.run(&op) ... if let Some(e) = fatal { return Err(e); } }
+   node/src/lib.rs L137-145
+     if let Err(e) = step(...) { ... return Err(e); }
+   node/src/bin/shrincs-node.rs L40-43
+     if let Err(e) = node::run(cfg) { ... std::process::exit(1); }
+   For ctx.len() == 256, u8::try_from returns Err, so every node classifies
+   the shared proposal as fatal and exits.
+
+6. Prior records checked
+   Searched findings/ and graveyard/ on main for sign_stateless, SignStateless
+   and ctx.len() > 255. The shipped records on SHRINCS-MPC cover
+   unauthenticated routes (FND-000542), keygen without verify (FND-002525),
+   lengthened signatures at verify (FND-004265), JSON/MAX_HTTP
+   (FND-004889), Hub::connect (FND-005427), cluster.sh (FND-005768) and the
+   HTTP drain loop (FND-005886). GRV-003037 covers the ctx guard in R1
+   verifiers (library DoS), and GRV-001291 records the in-memory key.
+   None covers Node::sign_stateless's entry refusal or its coverage.
