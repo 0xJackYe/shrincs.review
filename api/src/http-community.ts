@@ -76,7 +76,7 @@ const Ask = Schema.Struct({
   route: Schema.String, mcp: Schema.String, auth: Schema.String, who: Schema.String,
   body: Schema.Struct({ title: Schema.String, question: Schema.String, why: Schema.String, targets: Schema.String, lease: Schema.String }),
   limits: Schema.Struct({
-    per_person_per_utc_day: Schema.Int, implementers_and_maintainers: Schema.String, queued_per_person_per_utc_day: Schema.Int,
+    per_person_per_utc_day: Schema.NullOr(Schema.Int), implementers_and_maintainers: Schema.String, queued_per_person_per_utc_day: Schema.Int,
     queue_max_pending: Schema.Int, open: Schema.Boolean,
   }),
   result: Schema.String,
