@@ -1,0 +1,33 @@
+All runs: cargo test --offline --release in ubuntu:26.04, docker --network none, on a copy of starius/flockroot at 246f2559e7447f2471f5b0cddfb625232b7ce00d (dependencies fetched beforehand with cargo fetch --locked; no source change).
+
+== Existing tests: cargo test (36 tests)
+SURVIVED       baseline                                                passed=36 failed=0 [] 9.9s
+SURVIVED       src/proof.rs: if item.leaf_depth < 64 && item.leaf_index >= (1u64 << item.leaf_depth) passed=36 failed=0 [] 9.9s
+SURVIVED       src/proof.rs: if encoded.len() < 3 || encoded[0] != VERSION passed=36 failed=0 [] 10.0s
+SURVIVED       src/proof.rs: if encoded.len() < 3 + tag_bytes          passed=36 failed=0 [] 12.2s
+SURVIVED       src/proof.rs: if end > encoded.len()                    passed=36 failed=0 [] 10.7s
+SURVIVED       src/proof.rs: if cursor >= encoded.len()                passed=36 failed=0 [] 10.0s
+SURVIVED       src/proof.rs: if end > encoded.len()                    passed=36 failed=0 [] 10.0s
+SURVIVED       src/proof.rs:330: if item.leaf_depth < 64 && item.leaf_index >= (1u64 << item. [(?<=\s)<(?=\s)->'<='] passed=36 failed=0 [] 15.6s
+SURVIVED       src/proof.rs:330: if item.leaf_depth < 64 && item.leaf_index >= (1u64 << item. [(?<=\s)>=(?=\s)->'>'] passed=36 failed=0 [] 14.2s
+SURVIVED       src/proof.rs:364: if encoded[3 + tag_bytes - 1] >> used != 0 { [ - 1\b->''] passed=36 failed=0 [] 13.5s
+SURVIVED       src/proof.rs:375: let stateless = (tags[index / 8] >> (index % 8)) & 1 == 1; [(?<=\s)==(?=\s)->'!='] passed=36 failed=0 [] 12.7s
+SURVIVED       src/proof.rs:381: if end > encoded.len() { [(?<=\s)>(?=\s)->'>='] passed=36 failed=0 [] 15.1s
+SURVIVED       src/proof.rs:396: if cursor >= encoded.len() { [(?<=\s)>=(?=\s)->'>'] passed=36 failed=0 [] 12.7s
+SURVIVED       src/proof.rs:412: if end > encoded.len() { [(?<=\s)>(?=\s)->'>='] passed=36 failed=0 [] 12.7s
+
+== evidence/metadata_truncation.rs added as tests/metadata_truncation.rs: cargo test --test metadata_truncation
+SURVIVED       baseline                                                passed=3 failed=0 [] 9.4s
+KILLED         src/proof.rs: if item.leaf_depth < 64 && item.leaf_index >= (1u64 << item.leaf_depth) passed=2 failed=1 ['encoder_checks_the_leaf_index_against_the_depth'] 10.2s
+KILLED         src/proof.rs: if encoded.len() < 3 || encoded[0] != VERSION passed=2 failed=1 ['truncated_compact_metadata_is_an_error'] 9.5s
+KILLED         src/proof.rs: if encoded.len() < 3 + tag_bytes          passed=2 failed=1 ['truncated_compact_metadata_is_an_error'] 9.6s
+KILLED         src/proof.rs: if end > encoded.len()                    passed=2 failed=1 ['truncated_compact_metadata_is_an_error'] 9.4s
+KILLED         src/proof.rs: if cursor >= encoded.len()                passed=2 failed=1 ['truncated_compact_metadata_is_an_error'] 10.0s
+KILLED         src/proof.rs: if end > encoded.len()                    passed=2 failed=1 ['truncated_compact_metadata_is_an_error'] 9.6s
+KILLED         src/proof.rs:330: if item.leaf_depth < 64 && item.leaf_index >= (1u64 << item. [(?<=\s)<(?=\s)->'<='] passed=2 failed=1 ['encoder_checks_the_leaf_index_against_the_depth'] 9.8s
+KILLED         src/proof.rs:330: if item.leaf_depth < 64 && item.leaf_index >= (1u64 << item. [(?<=\s)>=(?=\s)->'>'] passed=2 failed=1 ['encoder_checks_the_leaf_index_against_the_depth'] 9.4s
+KILLED         src/proof.rs:364: if encoded[3 + tag_bytes - 1] >> used != 0 { [ - 1\b->''] passed=1 failed=2 ['truncated_compact_metadata_is_an_error', 'stateless_metadata_round_trips'] 9.3s
+KILLED         src/proof.rs:375: let stateless = (tags[index / 8] >> (index % 8)) & 1 == 1; [(?<=\s)==(?=\s)->'!='] passed=1 failed=2 ['truncated_compact_metadata_is_an_error', 'stateless_metadata_round_trips'] 9.5s
+KILLED         src/proof.rs:381: if end > encoded.len() { [(?<=\s)>(?=\s)->'>='] passed=2 failed=1 ['stateless_metadata_round_trips'] 10.0s
+KILLED         src/proof.rs:396: if cursor >= encoded.len() { [(?<=\s)>=(?=\s)->'>'] passed=2 failed=1 ['truncated_compact_metadata_is_an_error'] 10.0s
+KILLED         src/proof.rs:412: if end > encoded.len() { [(?<=\s)>(?=\s)->'>='] passed=2 failed=1 ['truncated_compact_metadata_is_an_error'] 10.8s

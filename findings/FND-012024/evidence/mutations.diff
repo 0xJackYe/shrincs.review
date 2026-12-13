@@ -1,0 +1,143 @@
+# Mutation 1: src/proof.rs:330: guard removed: if item.leaf_depth < 64 && item.leaf_index >= (1u64 << item.leaf_depth)
+--- a/src/proof.rs
++++ b/src/proof.rs
+@@ -328,5 +328,5 @@
+                     }
+                     let index_bytes = usize::from(item.leaf_depth).div_ceil(8);
+-                    if item.leaf_depth < 64 && item.leaf_index >= (1u64 << item.leaf_depth) {
++                    if false {
+                         return Err(serde::ser::Error::custom(
+                             "stateful leaf index exceeds depth",
+
+# Mutation 2: src/proof.rs:354: guard removed: if encoded.len() < 3 || encoded[0] != VERSION
+--- a/src/proof.rs
++++ b/src/proof.rs
+@@ -352,5 +352,5 @@
+     ) -> Result<Vec<SignatureMetadata>, D::Error> {
+         let encoded = Vec::<u8>::deserialize(deserializer)?;
+-        if encoded.len() < 3 || encoded[0] != VERSION {
++        if false {
+             return Err(serde::de::Error::custom("invalid compact metadata header"));
+         }
+
+# Mutation 3: src/proof.rs:359: guard removed: if encoded.len() < 3 + tag_bytes
+--- a/src/proof.rs
++++ b/src/proof.rs
+@@ -357,5 +357,5 @@
+         let count = usize::from(u16::from_le_bytes([encoded[1], encoded[2]]));
+         let tag_bytes = count.div_ceil(8);
+-        if encoded.len() < 3 + tag_bytes {
++        if false {
+             return Err(serde::de::Error::custom("truncated compact metadata tags"));
+         }
+
+# Mutation 4: src/proof.rs:381: guard removed: if end > encoded.len()
+--- a/src/proof.rs
++++ b/src/proof.rs
+@@ -379,5 +379,5 @@
+                     .checked_add(size)
+                     .ok_or_else(|| serde::de::Error::custom("compact metadata overflow"))?;
+-                if end > encoded.len() {
++                if false {
+                     return Err(serde::de::Error::custom("truncated stateless metadata"));
+                 }
+
+# Mutation 5: src/proof.rs:396: guard removed: if cursor >= encoded.len()
+--- a/src/proof.rs
++++ b/src/proof.rs
+@@ -394,5 +394,5 @@
+                 }));
+             } else {
+-                if cursor >= encoded.len() {
++                if false {
+                     return Err(serde::de::Error::custom(
+                         "truncated stateful metadata depth",
+
+# Mutation 6: src/proof.rs:412: guard removed: if end > encoded.len()
+--- a/src/proof.rs
++++ b/src/proof.rs
+@@ -410,5 +410,5 @@
+                     .checked_add(index_bytes + 16)
+                     .ok_or_else(|| serde::de::Error::custom("compact metadata overflow"))?;
+-                if end > encoded.len() {
++                if false {
+                     return Err(serde::de::Error::custom("truncated stateful metadata"));
+                 }
+
+# Mutation 7: src/proof.rs:330: if item.leaf_depth < 64 && item.leaf_index >= (1u64 << item.
+--- a/src/proof.rs
++++ b/src/proof.rs
+@@ -328,5 +328,5 @@
+                     }
+                     let index_bytes = usize::from(item.leaf_depth).div_ceil(8);
+-                    if item.leaf_depth < 64 && item.leaf_index >= (1u64 << item.leaf_depth) {
++                    if item.leaf_depth <= 64 && item.leaf_index >= (1u64 << item.leaf_depth) {
+                         return Err(serde::ser::Error::custom(
+                             "stateful leaf index exceeds depth",
+
+# Mutation 8: src/proof.rs:330: if item.leaf_depth < 64 && item.leaf_index >= (1u64 << item.
+--- a/src/proof.rs
++++ b/src/proof.rs
+@@ -328,5 +328,5 @@
+                     }
+                     let index_bytes = usize::from(item.leaf_depth).div_ceil(8);
+-                    if item.leaf_depth < 64 && item.leaf_index >= (1u64 << item.leaf_depth) {
++                    if item.leaf_depth < 64 && item.leaf_index > (1u64 << item.leaf_depth) {
+                         return Err(serde::ser::Error::custom(
+                             "stateful leaf index exceeds depth",
+
+# Mutation 9: src/proof.rs:364: if encoded[3 + tag_bytes - 1] >> used != 0 {
+--- a/src/proof.rs
++++ b/src/proof.rs
+@@ -362,5 +362,5 @@
+         if count % 8 != 0 && tag_bytes != 0 {
+             let used = count % 8;
+-            if encoded[3 + tag_bytes - 1] >> used != 0 {
++            if encoded[3 + tag_bytes] >> used != 0 {
+                 return Err(serde::de::Error::custom(
+                     "nonzero compact metadata tag padding",
+
+# Mutation 10: src/proof.rs:375: let stateless = (tags[index / 8] >> (index % 8)) & 1 == 1;
+--- a/src/proof.rs
++++ b/src/proof.rs
+@@ -373,5 +373,5 @@
+         let mut metadata = Vec::with_capacity(count);
+         for index in 0..count {
+-            let stateless = (tags[index / 8] >> (index % 8)) & 1 == 1;
++            let stateless = (tags[index / 8] >> (index % 8)) & 1 != 1;
+             if stateless {
+                 let size = 32 + SPHX_LAYER_COUNT * HASH_SIZE;
+
+# Mutation 11: src/proof.rs:381: if end > encoded.len() {
+--- a/src/proof.rs
++++ b/src/proof.rs
+@@ -379,5 +379,5 @@
+                     .checked_add(size)
+                     .ok_or_else(|| serde::de::Error::custom("compact metadata overflow"))?;
+-                if end > encoded.len() {
++                if end >= encoded.len() {
+                     return Err(serde::de::Error::custom("truncated stateless metadata"));
+                 }
+
+# Mutation 12: src/proof.rs:396: if cursor >= encoded.len() {
+--- a/src/proof.rs
++++ b/src/proof.rs
+@@ -394,5 +394,5 @@
+                 }));
+             } else {
+-                if cursor >= encoded.len() {
++                if cursor > encoded.len() {
+                     return Err(serde::de::Error::custom(
+                         "truncated stateful metadata depth",
+
+# Mutation 13: src/proof.rs:412: if end > encoded.len() {
+--- a/src/proof.rs
++++ b/src/proof.rs
+@@ -410,5 +410,5 @@
+                     .checked_add(index_bytes + 16)
+                     .ok_or_else(|| serde::de::Error::custom("compact metadata overflow"))?;
+-                if end > encoded.len() {
++                if end >= encoded.len() {
+                     return Err(serde::de::Error::custom("truncated stateful metadata"));
+                 }
+
