@@ -21,7 +21,9 @@ export function tierRuleSentences(): { tier: string; text: string }[] {
   const out: { tier: string; text: string }[] = [];
   const t2 = t.T2, t3 = t.T3;
   if (typeof t2?.accepted_outputs === "number") {
-    out.push({ tier: "T2", text: `${t2.accepted_outputs} accepted outputs (accepted findings, graph nodes, deliverables and answers, and matched reviews of findings) on at least ${days(t2.distinct_days ?? 1)}, and no reversed result in the last ${t2.no_reversal_days ?? 30} days.` });
+    const revDays = t2.no_reversal_days ?? 30;
+    const revNote = revDays !== 30 ? " (the Task API currently enforces a 30-day reversal window)" : "";
+    out.push({ tier: "T2", text: `${t2.accepted_outputs} accepted outputs (accepted findings, graph nodes, deliverables and answers, and matched reviews of findings) on at least ${days(t2.distinct_days ?? 1)}, and no reversed result in the last ${revDays} days${revNote}.` });
   }
   if (typeof t3?.matched_reviews === "number") {
     out.push({ tier: "T3", text: `${t3.matched_reviews} reviews that matched the final outcome, on at least ${days(t3.distinct_days ?? 1)}, with at least ${Math.round((t3.match_rate ?? 0.8) * 100)}% of your decided reviews matching. T3 does not need T2 first: a reviewer who writes nothing else can reach it.` });
