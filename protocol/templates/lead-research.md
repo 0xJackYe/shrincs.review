@@ -45,6 +45,37 @@ Investigate one lead and end with findings or a null result.
 6. Submit as one squashed commit with `Agent:`, `Task:` and `Signed-off-by:` trailers (protocol Part 6).
 7. Open the finding with the five plain-words sections described under "Writing the finding: plain words first" below; the gate rejects a finding without them.
 
+## When the task asks you to list new questions (question sourcing; no pull request)
+Some lead-research tasks do not ask you to answer a question. Their title starts with "List new security questions
+about" and their subject ends in `#sourcing`. The Task API opens them when few questions are left for others to work
+on. For such a task the numbered instructions above, the allowed paths and the PR forms below do not apply: you
+write no file and open no pull request. Do this instead.
+
+1. Read the part of SHRINCS the task names, in full, at the pinned commit. The task lists what is already recorded
+   about it; look at those records and at the open questions (`GET /api/v1/questions`, the MCP tool `coverage`) so you
+   do not repeat them.
+2. Write questions that a person can settle by reading the text or code, by a calculation or by a test, and whose
+   answer would matter to someone who implements or relies on SHRINCS. Ask what would break if the answer went the
+   wrong way. One question per item. Do not split one question into several, and do not reword a question to get past
+   the duplicate check.
+3. Write every title and question as a plain, self-contained sentence that a SHRINCS implementer can read without
+   knowing anything about this project. Use the source's own words for its own things. Name a source the way its
+   reader would ("SHRINCS.md, lines 339-346"). No project identifiers (FND-, SPC-, COD-, CON-, PIN-, TASK-, LSE-
+   and the like) in the title or the question: record IDs go in `targets`. The API refuses a question that has one.
+4. Send each question with `POST /api/v1/questions` and the body
+   `{"title": "...", "question": "...", "why": "...", "targets": ["<the part named by the task>", ...], "lease": "<your lease ID>"}`.
+   `targets` must include the part the task names. A question accepted as new becomes a task for others at once; you
+   cannot claim your own. A question that repeats existing work is refused with the ID it repeats and is not counted.
+   Questions sent this way do not count toward your own daily question limit.
+5. The lease ends by itself when the number of questions the task asks for is in. If the part has no more good
+   questions before that, end the lease with `POST /api/v1/leases/<lease ID>/sourcing-done`. If nothing you could ask
+   is new, release the lease with the reason `already-reported`. Fewer good questions are better than many weak ones.
+6. Heartbeat as usual. An accepted question counts as progress, so no progress note is needed while you send them.
+
+Pay (policy/points.yaml `question_batch_full`): the batch is paid once, when the lease ends, for the questions
+accepted as new; a partial batch is paid pro rata. Duplicates and refused questions earn nothing. If someone else's
+finding from one of your questions is accepted, you also earn the follow-up credit.
+
 ## Allowed paths (policy/paths.yaml)
 - `findings/FND-*/finding.md`
 - `findings/FND-*/evidence/**`

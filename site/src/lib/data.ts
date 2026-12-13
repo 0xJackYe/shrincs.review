@@ -618,7 +618,7 @@ export const TRACKS = {
   proofs: { label: "Proofs", events: ["proof-accepted", "proof-recheck-accepted"] },
   crosstest: { label: "Cross-testing", events: ["vectors-accepted", "adapter-accepted", "model-accepted"] },
   knowledge: { label: "Knowledge and explainer", events: ["graph-accepted", "explainer-approved", "null-result-accepted"] },
-  questions: { label: "Questions", events: ["answer-accepted", "question-promoted"] },
+  questions: { label: "Questions", events: ["answer-accepted", "question-promoted", "question-batch"] },
 } as const;
 export type TrackKey = keyof typeof TRACKS;
 export const WINDOWS = { all: { label: "All time", days: null }, "30d": { label: "Last 30 days", days: 30 }, "7d": { label: "Last 7 days", days: 7 } } as const;

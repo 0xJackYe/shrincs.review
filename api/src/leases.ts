@@ -7,6 +7,7 @@ import { appendAudit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
 import { clusters, isPaused, mode } from "./controls.ts";
 import { all, get, run, tx } from "./db.ts";
+import { isSourcing, replenish, sourcingProgress, sourcingRefusal } from "./replenish.ts";
 import { lintText } from "./lint.ts";
 import {
   effectiveTier, isBadge, isConflicted, limits, personRow, probation, requirePerson, syncException, throughput, type Capability, type PersonRow,
@@ -208,7 +209,8 @@ export function stuckState(ctx: Ctx, l: LeaseRow, now: Date): StuckState | null 
     why = "blocked";
     since = new Date(last.at).getTime();
   } else {
-    const progress = [l.issued_at, ...notes.map((n) => n.at)].reduce((a, b) => (a > b ? a : b));
+    // A question accepted under a question-sourcing lease is progress too (ADR 0040): it stands in for a note.
+    const progress = [l.issued_at, ...notes.map((n) => n.at), ...sourcingProgress(ctx, l.id)].reduce((a, b) => (a > b ? a : b));
     why = "no-progress";
     since = new Date(progress).getTime() + rule.no_progress_minutes * MIN;
   }
@@ -261,6 +263,9 @@ export function eligibleFor(ctx: Ctx, p: PersonRow, t: TaskRow, cap: Capability,
   // The same holds for an implementer's focus task (`<IMN>#focus`, ADR 0025 item 8) and for a question put to the
   // swarm (`<ASK>#question`, ADR 0039).
   if (t.synthetic === 1 && (t.subject?.startsWith("LEAD-auto-") || t.subject?.endsWith("#focus") || t.subject?.endsWith("#question")) && parseJson<number[]>(t.subject_authors, []).includes(p.id)) return { ok: false, reason: "independence:own-question" };
+  // Question sourcing (ADR 0040): one person holds few sourcing leases at once and per day (`dispatch.replenish`).
+  const sourcing = sourcingRefusal(ctx, p.id, t);
+  if (sourcing) return { ok: false, reason: sourcing };
   const prior = get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM leases WHERE task = ? AND holder = ? AND (state IN ('active','fulfilled') OR ? = 1)", t.id, p.id, isReviewKind(ctx, t.kind) ? 1 : 0)?.n ?? 0;
   if (prior > 0) return { ok: false, reason: "independence:already-holds-slot" };
   if (isReviewKind(ctx, t.kind)) {
@@ -338,7 +343,8 @@ export function issueLease(ctx: Ctx, p: PersonRow, t: TaskRow, agent: AgentDecla
       throw e;
     }
     const reserved: string[] = [];
-    if (isFindingKind(ctx, fresh.kind)) reserved.push(nextId(ctx, "FND"));
+    // A question-sourcing lease (ADR 0040) writes no finding, so it takes no FND- ID.
+    if (isFindingKind(ctx, fresh.kind) && !isSourcing(fresh)) reserved.push(nextId(ctx, "FND"));
     if (needsReviewId(ctx.policy, fresh.kind)) reserved.push(nextId(ctx, "REV"));
     for (const rid of reserved) run(ctx.db, "INSERT INTO lease_ids (id, lease, prefix, person, at, preallocated) VALUES (?,?,?,?,?,1)", rid, id, rid.split("-")[0] as string, p.id, iso(now));
     appendAudit(ctx.db, {
@@ -861,6 +867,9 @@ export function sweep(ctx: Ctx, now: Date = ctx.now(), requestId = `sweep-${now.
     const p = personRow(ctx, id);
     if (p) syncException(ctx, p, requestId);
   }
+  // ADR 0040: keep the question pool filled. After the expiries above, so a sourcing lease that just ended is paid
+  // and its task counted as free again. Counts the pool at most every `replenish.check_interval_seconds`.
+  replenish(ctx, requestId);
   return { expired, released };
 }
 

@@ -26,3 +26,4 @@ export * from "./throughput.ts";
 export * from "./implementer-context.ts";
 export * from "./auto-review.ts";
 export * from "./plain-writing.ts";
+export * from "./replenish.ts";
