@@ -1,0 +1,36 @@
+# Output of the stand-alone check of the stateful branch of compact_metadata (src/proof.rs L321-338 and L396-435
+# of starius/flockroot at 246f2559e7447f2471f5b0cddfb625232b7ce00d). rustc 1.95.0, Windows 11 x86-64.
+# 'encode depth N' encodes one item with leaf index 1 and decodes the result. 'decode crafted item, depth N' decodes
+# an item written out directly with ceil(N/8) index bytes. Flockroot itself was not built or run.
+
+=== release profile (rustc -O)
+overflow checks: off (release profile)
+encode depth   1: ok                                                           | decode of that encoding: decodes back equal: true
+encode depth   8: ok                                                           | decode of that encoding: decodes back equal: true
+encode depth  63: ok                                                           | decode of that encoding: decodes back equal: true
+encode depth  64: ok                                                           | decode of that encoding: decodes back equal: true
+encode depth  65: PANIC: range start index 18446744073709551615 out of range for slice of length 8 | decode of that encoding: -
+encode depth  72: PANIC: range start index 18446744073709551615 out of range for slice of length 8 | decode of that encoding: -
+encode depth 128: PANIC: range start index 18446744073709551608 out of range for slice of length 8 | decode of that encoding: -
+encode depth 255: PANIC: range start index 18446744073709551592 out of range for slice of length 8 | decode of that encoding: -
+decode crafted item, depth  64 (29 bytes): ok
+decode crafted item, depth  65 (30 bytes): PANIC: range start index 18446744073709551615 out of range for slice of length 8
+decode crafted item, depth  72 (30 bytes): PANIC: range start index 18446744073709551615 out of range for slice of length 8
+decode crafted item, depth 128 (37 bytes): PANIC: range start index 18446744073709551608 out of range for slice of length 8
+decode crafted item, depth 255 (53 bytes): PANIC: range start index 18446744073709551592 out of range for slice of length 8
+
+=== debug profile
+overflow checks: on (debug profile)
+encode depth   1: ok                                                           | decode of that encoding: decodes back equal: true
+encode depth   8: ok                                                           | decode of that encoding: decodes back equal: true
+encode depth  63: ok                                                           | decode of that encoding: decodes back equal: true
+encode depth  64: ok                                                           | decode of that encoding: decodes back equal: true
+encode depth  65: PANIC: attempt to subtract with overflow                     | decode of that encoding: -
+encode depth  72: PANIC: attempt to subtract with overflow                     | decode of that encoding: -
+encode depth 128: PANIC: attempt to subtract with overflow                     | decode of that encoding: -
+encode depth 255: PANIC: attempt to subtract with overflow                     | decode of that encoding: -
+decode crafted item, depth  64 (29 bytes): ok
+decode crafted item, depth  65 (30 bytes): PANIC: attempt to subtract with overflow
+decode crafted item, depth  72 (30 bytes): PANIC: attempt to subtract with overflow
+decode crafted item, depth 128 (37 bytes): PANIC: attempt to subtract with overflow
+decode crafted item, depth 255 (53 bytes): PANIC: attempt to subtract with overflow

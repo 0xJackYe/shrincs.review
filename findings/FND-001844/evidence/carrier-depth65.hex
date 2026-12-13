@@ -1,0 +1,6 @@
+# Flockroot proof carrier with one stateful metadata item at leaf depth 65 (69 bytes, hex).
+# Layout: magic FLOCKRT\0 | carrier version 01 | block proof version 01 | profile 01 |
+# authorizations (u64 length 3, then 00 00 00) | batch proof count (u64 1) | batch proof version 00 |
+# metadata (u64 length 30, then 00 | 01 00 | 00 | 41 | nine index bytes 00..00 01 | sixteen aa).
+# Written out from the field order and src/wire.rs at the pin; not run against the crate.
+464c4f434b52540001010103000000000000000000000100000000000000001e000000000000000001000041000000000000000001aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
