@@ -1,0 +1,18 @@
+AppliedPQC/shrincs-rs at e4b37e8c7536ae54f616f55d7e5f73970ad18918, `cargo test --offline --release`, container with no network.
+One line per run: status, what was changed, tests passed / failed, failing tests.
+
+as pinned:
+  unmodified                                   passed=24 failed=0
+  sum comparison removed (mutation.diff)       passed=24 failed=0
+
+with tests/offsum.rs and tests/offsum.csv added:
+  unmodified                                   passed=25 failed=0
+  sum comparison removed (mutation.diff)       passed=11 failed=1  signatures_whose_digits_miss_the_constant_sum_are_rejected
+  (cargo stops at the first failing test binary, so later binaries were not run)
+
+offsum.csv, reference verifier (impl/shrincs.py at 4a01ad5) verdict per row:
+  digit sum 240: accepted
+  digit sum 239: rejected
+  digit sum 241: rejected
+  digit sum 225: rejected
+  digit sum 255: rejected

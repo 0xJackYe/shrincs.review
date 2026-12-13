@@ -1,0 +1,11 @@
+--- a/src/wots.rs
++++ b/src/wots.rs
+@@ -274,7 +274,7 @@
+         WOTS_C_CHAIN_BITS,
+         WOTS_C_CHAIN_COUNT,
+     );
+-    (idx.iter().map(|&x| x as usize).sum::<usize>() == WOTS_C_CONSTANT_SUM).then_some(idx)
++    Some(idx)
+ }
+ 
+ impl WotsVariant for WotsC {
