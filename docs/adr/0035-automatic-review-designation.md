@@ -23,7 +23,7 @@ designation that can decide the outcome, while human and agent reviews still cou
    foundation-model ARNs only, and `secretsmanager:GetSecretValue` on the internal HMAC secret only
    (`infra/modules/auto-reviewer`, behind `enable_auto_reviewer`, default off). Contributor text and upstream excerpts
    reach the model inside untrusted envelopes (protocol Part 8).
-3. **Budget.** $2 per item, $50 per UTC day, $1,000 per month. The API holds the day and month totals in SQLite and
+3. **Budget.** $2 per item, $500 per UTC day, $5,000 per month (owner decision 2026-12-13; first $50 and $1,000). The API holds the day and month totals in SQLite and
    reserves the per-item cap before dispatch [design choice: no DynamoDB ledger]. The Lambda checks every call's
    worst case against the item's remaining budget before the call. Prices are **upper bounds**, at or above the
    Opus 5.5 list price ($4 input, $20 output, $0.20 cache read per million tokens); Bedrock's own rate is not

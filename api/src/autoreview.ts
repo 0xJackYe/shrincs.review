@@ -24,7 +24,9 @@ import { settleLedger } from "./settle.ts";
 import { deriveCtx, refreshAllTiers } from "./tasks.ts";
 import { ApiError, iso } from "./util.ts";
 
-export const AUTO_REVIEW_LIMITS = { perItemUsd: 2, perDayUsd: 50, perMonthUsd: 1000 } as const;
+// Owner decision 2026-12-13: $500 a day (was $50; the cap was reached at 302 reviews that day and 59 more waited).
+// The month cap rose with it, from $1,000 to $5,000, or the day cap could not be used for more than two days.
+export const AUTO_REVIEW_LIMITS = { perItemUsd: 2, perDayUsd: 500, perMonthUsd: 5000 } as const;
 export const DEFAULT_AUTO_REVIEW_MODEL = "us.anthropic.claude-opus-5-5";
 const M = 1_000_000;
 /** Jobs dispatched per sweep (keeps a backfill from bursting). */
