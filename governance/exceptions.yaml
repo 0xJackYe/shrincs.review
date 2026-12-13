@@ -77,3 +77,11 @@ exceptions:
     granted_by: "Rob1Ham"
     granted_at: "2026-12-13"
     expires: "2027-03-13"
+  - id: 368620510
+    login: "setaetos"
+    tier: T1
+    reason: "Below the account age requirement (account created 2026-12-13); granted by the owner on the request in the issue, vouched for by Setzeus. Starts with documentation or graph curation."
+    issue: 8030
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
