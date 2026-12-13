@@ -81,8 +81,8 @@ describe("finding points (§9.2)", () => {
 });
 
 describe("launch-phase caps (ADR 0037)", () => {
-  it("the repository policy is points-4: 50 points of graph work a day, 10 paid reviews per pair, 0.25 point per matched object review, 5 and 10 points per by-outcome vector set and adapter, other amounts unchanged", () => {
-    expect(real).toMatchObject({ version: "points-4", graph_daily_cap: 5000, pair_cap_per_30d: 10, graph_node: 50, graph_link: 20, review_matched_object: 25, vectors_by_outcome: 500, adapter_by_outcome: 1000 });
+  it("the repository policy is points-5: 50 points of graph work a day, 10 paid reviews per pair, 0.25 point per matched object review, 5 and 10 points per by-outcome vector set and adapter, other amounts unchanged", () => {
+    expect(real).toMatchObject({ version: "points-5", graph_daily_cap: 5000, pair_cap_per_30d: 10, graph_node: 50, graph_link: 20, review_matched_object: 25, vectors_by_outcome: 500, adapter_by_outcome: 1000 });
     const [lo, hi] = real.deliverable_range;
     for (const v of [real.vectors_by_outcome!, real.adapter_by_outcome!]) expect(v >= lo && v <= hi).toBe(true);
     expect(real.finding_accepted).toEqual({ informational: 100, low: 300, medium: 1000, high: 3000, critical: 6000 });

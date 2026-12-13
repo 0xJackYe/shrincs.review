@@ -1,0 +1,397 @@
+// Refilling the question pool (ADR 0040; owner direction 2026-12-13). When fewer than `replenish.low_water` question
+// tasks can be issued, the API opens "question sourcing" tasks, enough to bring the pool back to `replenish.target`.
+// A sourcing task is a lead-research task (no new task kind, so the signed protocol is untouched) whose subject is
+// `<area>#sourcing`: one holder lists up to `questions_per_task` new security questions about one little-explored
+// part of SHRINCS. The holder sends them through POST /api/v1/questions with the lease attached. Each question that
+// passes the duplicate check becomes a question task at once: no pull request, no file. The lease ends when the batch
+// is in, or when the holder says the part has no more questions (POST /api/v1/leases/:id/sourcing-done).
+// Everything here is rebuilt from the audit log: `task.synthesize` carries the task text, `question.ask` the
+// questions (their subject names the lease), `task.state`, `lease.fulfill` and `ledger.post` the rest.
+import {
+  batchPay, deriveFollowUps, followUpPolicy, pickArea, plainQuestionIssue, rankAreas, replenishPolicy, similar, sourcingTasksNeeded,
+  type AgentDeclaration, type Area, type AreaMention, type RepoContent, type ReplenishPolicy,
+} from "@shrincs/checker";
+import { appendAudit } from "./audit.ts";
+import type { Ctx } from "./context.ts";
+import { isPaused } from "./controls.ts";
+import { all, get, run, tx } from "./db.ts";
+import { postLedger } from "./ops.ts";
+import { ANSWERABLE_KINDS, answerOf, ensureSynthetic, liveState, taskRow, type SynthSpec, type TaskRow } from "./tasks.ts";
+import { ApiError, iso, parseJson } from "./util.ts";
+
+/** Synthetic-task subject suffix of a question-sourcing task: `<area node ID>#sourcing`. */
+export const SOURCING_SUFFIX = "#sourcing";
+/** `implementer_entries.subject` of a question sent under a sourcing lease: `sourcing:<lease ID>`. */
+export const SOURCED_SUBJECT_PREFIX = "sourcing:";
+/** Ledger event of the pay for the questions one lease brought (subject: the lease ID). Not an accepted output for tiers. */
+export const QUESTION_BATCH_EVENT = "question-batch";
+/** Audit reasons (`task.state`, open → done) of a closed sourcing task. A rebuild replays them. */
+export const SOURCING_COMPLETE = "sourcing-complete";
+export const SOURCING_EXHAUSTED = "sourcing-exhausted";
+export const SOURCING_NOT_NEEDED = "sourcing-not-needed";
+export const SOURCING_OFF = "sourcing-off";
+export const SOURCING_CLOSE_REASONS: readonly string[] = [SOURCING_COMPLETE, SOURCING_EXHAUSTED, SOURCING_NOT_NEEDED, SOURCING_OFF];
+/** Existing records named in a sourcing task's text; the rest are reached through the coverage tool. */
+const EXISTING_SHOWN = 15;
+
+interface LeaseLite {
+  id: string;
+  task: string;
+  holder: number;
+  state: string;
+  issued_at: string;
+  agent: string;
+}
+
+export function isSourcing(t: Pick<TaskRow, "kind" | "synthetic" | "subject"> | undefined | null): boolean {
+  return !!t && t.synthetic === 1 && t.kind === "lead-research" && !!t.subject?.endsWith(SOURCING_SUFFIX);
+}
+
+const SOURCING_TASKS = `kind = 'lead-research' AND synthetic = 1 AND subject LIKE '%${SOURCING_SUFFIX}'`;
+/** The same condition on a `tasks` row aliased `t`. */
+const SOURCING_T = `t.kind = 'lead-research' AND t.synthetic = 1 AND t.subject LIKE '%${SOURCING_SUFFIX}'`;
+
+/** Questions accepted as new under a sourcing task (all its leases), or under one lease. */
+export function sourcedUnderTask(ctx: Ctx, taskId: string): number {
+  return get<{ n: number }>(ctx.db, `SELECT COUNT(*) AS n FROM implementer_entries WHERE kind = 'question' AND subject IN (SELECT '${SOURCED_SUBJECT_PREFIX}' || id FROM leases WHERE task = ?)`, taskId)?.n ?? 0;
+}
+export function sourcedUnderLease(ctx: Ctx, leaseId: string): number {
+  return get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM implementer_entries WHERE kind = 'question' AND subject = ?", `${SOURCED_SUBJECT_PREFIX}${leaseId}`)?.n ?? 0;
+}
+
+/** When the questions of a sourcing lease came in: progress for the stuck-lease rule (they stand in for notes). */
+export function sourcingProgress(ctx: Ctx, leaseId: string): string[] {
+  return all<{ at: string }>(ctx.db, "SELECT at FROM implementer_entries WHERE kind = 'question' AND subject = ?", `${SOURCED_SUBJECT_PREFIX}${leaseId}`).map((r) => r.at);
+}
+
+// ---- the pool ------------------------------------------------------------------------------------------------------
+
+/**
+ * Question tasks the API could issue now, counted up to `cap`: open tasks of a question kind (`lead-research`; sourcing
+ * tasks are not questions) that are not paused, have a free slot, no active holder, no answer merged and no answer
+ * waiting in an open pull request. This is the strict issue rule of the "no duplicate work" amendment to ADR 0037
+ * (`withheld` in pull request 4065), written out here because that change is not on `main` yet. A task still inside
+ * its start jitter (`available_at`) counts: it is issuable within minutes.
+ */
+export function issuableQuestions(ctx: Ctx, cap = Number.MAX_SAFE_INTEGER): number {
+  const set = (sql: string) => new Set(all<{ task: string }>(ctx.db, sql).map((r) => r.task));
+  const held = set("SELECT DISTINCT task FROM leases WHERE state = 'active'");
+  const submitted = set(
+    `SELECT DISTINCT l.task FROM submissions s JOIN leases l ON l.id = s.lease LEFT JOIN prs p ON p.pr = s.pr
+     WHERE (s.closing = 1 AND p.state = 'merged') OR ((s.closing = 1 OR s.finding_id IS NOT NULL) AND COALESCE(p.state, 'open') = 'open')`);
+  const inReview = set("SELECT DISTINCT l.task FROM prs p JOIN leases l ON l.id = p.lease WHERE p.state = 'open' AND p.lease IS NOT NULL");
+  let n = 0;
+  for (const t of all<TaskRow>(ctx.db, `SELECT * FROM tasks WHERE base_state = 'open' AND kind IN (${ANSWERABLE_KINDS.map(() => "?").join(",")}) ORDER BY id`, ...ANSWERABLE_KINDS)) {
+    if (n >= cap) break;
+    if (isSourcing(t) || held.has(t.id) || submitted.has(t.id) || inReview.has(t.id)) continue;
+    if (isPaused(ctx, t.kind, t.id) || liveState(ctx, t) !== "open" || answerOf(ctx, t) !== null) continue;
+    n++;
+  }
+  return n;
+}
+
+// ---- choosing the part and writing the task -----------------------------------------------------------------------
+
+/** Questions the API holds (ASK-, and implementer focus IMN-) with the records they name, for the count per part. */
+function askedMentions(ctx: Ctx): AreaMention[] {
+  return all<{ id: string; link: string | null }>(ctx.db, "SELECT id, link FROM implementer_entries WHERE kind IN ('question', 'focus') AND link IS NOT NULL")
+    .map((e) => ({ id: e.id, targets: String(e.link).split(",") }));
+}
+
+/** The parts of the subject, least explored first (`rankAreas` over the last imported `main` plus the API's questions). */
+export function rankedAreas(ctx: Ctx, repo: RepoContent | null = ctx.repo): Area[] {
+  const pol = replenishPolicy(ctx.policy);
+  return repo ? rankAreas(repo, askedMentions(ctx), { kinds: pol.area_kinds, minLines: pol.min_area_lines }) : [];
+}
+
+function areaName(a: Area): string {
+  return a.label ? `"${a.label}" (${a.where})` : a.where;
+}
+
+/** Title, scope and deliverable of a sourcing task: plain words for the reader, project identifiers in brackets. */
+export function sourcingText(pol: ReplenishPolicy, a: Area, baseline: string): { title: string; scope: string; deliverable: string } {
+  const shown = a.existing.slice(0, EXISTING_SHOWN);
+  const more = a.existing.length - shown.length;
+  const known = a.existing.length === 0
+    ? "Nothing is recorded about this part yet."
+    : `Already recorded about this part, so do not ask these again: ${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
+  return {
+    title: `List new security questions about ${areaName(a)}`,
+    scope: [
+      `Write up to ${pol.questions_per_task} new security questions about one part of SHRINCS: ${areaName(a)}.`,
+      "Read that part in full first. Each question must be one that a person can settle by reading the text or code, by a calculation or by a test, and whose answer would matter to someone who implements or relies on SHRINCS.",
+      "Write each question as a plain, self-contained sentence that a SHRINCS implementer can read without knowing anything about this project: name documents, files and functions the way their reader would, and use no project identifiers in the title or the question.",
+      known,
+      `Records for this part: ${a.id} (${a.path}), baseline ${baseline}. The full list of what exists is in the MCP tool "coverage" with target ${a.id}, and every open question is at GET /api/v1/questions.`,
+      `Send each question with POST /api/v1/questions {"title", "question", "why", "targets": ["${a.id}", ...], "lease": "<this lease>"}. A question that repeats existing work is refused and is not counted or paid. There is no pull request and no file.`,
+      `The lease ends by itself when ${pol.questions_per_task} questions are in. If the part has no more good questions, end it with POST /api/v1/leases/<this lease>/sourcing-done. Follow the section "When the task asks you to list new questions" of protocol/templates/lead-research.md.`,
+    ].join(" "),
+    deliverable: `Up to ${pol.questions_per_task} new questions sent with POST /api/v1/questions under this lease. No pull request and no file.`,
+  };
+}
+
+function sourcingSpec(ctx: Ctx, pol: ReplenishPolicy, a: Area, round: number): SynthSpec {
+  const baseline = ctx.repo?.baselineCurrent ?? "R1";
+  const text = sourcingText(pol, a, baseline);
+  return {
+    kind: "lead-research", subject: `${a.id}${SOURCING_SUFFIX}`, round, title: text.title, slots: 1, badgeSlots: 0, minTier: "T1", track: "general",
+    authors: [], severity: null, targets: [a.id], baseline, pins: a.pins, priority: pol.priority, scope: text.scope, deliverable: text.deliverable,
+    // The text names what existed when the task was made; a rebuild restores it from here, not from today's tree.
+    audit: { title: text.title, scope: text.scope, deliverable: text.deliverable, targets: [a.id], pins: a.pins, baseline, priority: pol.priority },
+  };
+}
+
+/** Rebuild (REQ-614): a sourcing task is not derivable from the repo, so it is restored from its `task.synthesize` entry. */
+export function restoreSourcingTask(ctx: Ctx, taskId: string, data: Record<string, unknown>): void {
+  const subject = String(data.subject ?? "");
+  if (!subject.endsWith(SOURCING_SUFFIX) || get(ctx.db, "SELECT id FROM tasks WHERE id = ?", taskId)) return;
+  const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  ensureSynthetic(ctx, {
+    restore: { id: taskId, available_at: String(data.available_at ?? iso(ctx.now())) },
+    kind: "lead-research", subject, round: Number(data.round ?? 1), title: String(data.title ?? `List new security questions about ${subject.slice(0, -SOURCING_SUFFIX.length)}`),
+    slots: Number(data.slots ?? 1), badgeSlots: 0, minTier: "T1", track: "general", authors: [], severity: null, targets: list(data.targets),
+    baseline: String(data.baseline ?? ctx.repo?.baselineCurrent ?? "R1"), pins: list(data.pins), priority: Number(data.priority ?? 0),
+    scope: String(data.scope ?? ""), deliverable: String(data.deliverable ?? ""),
+  }, "rebuild", "system:rebuild");
+}
+
+// ---- the rule ------------------------------------------------------------------------------------------------------
+
+export interface ReplenishResult {
+  /** False when the pool was counted less than `check_interval_seconds` ago and nothing was done. */
+  ran: boolean;
+  pool: number | null;
+  opened: string[];
+  closed: string[];
+  paid: number;
+}
+
+const lastRun = new WeakMap<object, number>();
+
+function closeTask(ctx: Ctx, t: Pick<TaskRow, "id">, reason: string, requestId: string, actor: string, data: Record<string, unknown> = {}): void {
+  run(ctx.db, "UPDATE tasks SET base_state = 'done' WHERE id = ? AND base_state = 'open'", t.id);
+  appendAudit(ctx.db, { at: iso(ctx.now()), actor, op: "task.state", object: t.id, prior_state: "open", new_state: "done", request_id: requestId, reason, data });
+}
+
+/** Release reasons by which a holder says a sourcing task has nothing to ask. */
+const DECLINED_REASONS = ["already-reported", "premise-doubtful", "out-of-scope"];
+
+/**
+ * Close the open sourcing tasks that `close_after_declined` different people released with nothing accepted and a
+ * reason that says there is nothing to ask. Without this such a task would be handed from person to person.
+ */
+function closeDeclined(ctx: Ctx, pol: ReplenishPolicy, open: TaskRow[], requestId: string): string[] {
+  const closed: string[] = [];
+  if (!(pol.close_after_declined > 0)) return closed;
+  for (const t of open) {
+    const n = get<{ n: number }>(ctx.db, `SELECT COUNT(DISTINCT holder) AS n FROM leases WHERE task = ? AND state = 'released' AND release_reason IN (${DECLINED_REASONS.map(() => "?").join(",")})`, t.id, ...DECLINED_REASONS)?.n ?? 0;
+    if (n < pol.close_after_declined || sourcedUnderTask(ctx, t.id) > 0 || get(ctx.db, "SELECT 1 AS x FROM leases WHERE task = ? AND state = 'active' LIMIT 1", t.id)) continue;
+    closeTask(ctx, t, SOURCING_EXHAUSTED, requestId, "system:replenish", { declined_by: n });
+    closed.push(t.id);
+  }
+  return closed;
+}
+
+/** Parts whose last sourcing task ended with the holder saying there are no more questions: not chosen again. */
+function exhaustedAreas(ctx: Ctx): string[] {
+  return all<{ subject: string }>(ctx.db,
+    `SELECT DISTINCT t.subject FROM tasks t JOIN audit a ON a.object = t.id AND a.op = 'task.state' AND a.reason = ? WHERE ${SOURCING_T}`, SOURCING_EXHAUSTED)
+    .map((r) => r.subject.slice(0, -SOURCING_SUFFIX.length));
+}
+
+/**
+ * The replenish rule. Called from the sweep (timer, next-task, claim), at most every `check_interval_seconds` unless
+ * `force`. Pays ended sourcing leases, then:
+ * - switch off: sourcing tasks nobody holds are closed; nothing is opened;
+ * - pool at or above `target`: the same (the refill is done);
+ * - pool below `low_water`: opens `sourcingTasksNeeded` tasks, each on a part drawn from the least explored;
+ * - in between: nothing changes, so sourcing tasks already open stay on offer until the pool reaches the target.
+ */
+export function replenish(ctx: Ctx, requestId: string, opts: { force?: boolean } = {}): ReplenishResult {
+  const pol = replenishPolicy(ctx.policy);
+  const out: ReplenishResult = { ran: false, pool: null, opened: [], closed: [], paid: 0 };
+  const now = ctx.now().getTime();
+  const last = lastRun.get(ctx.db as object);
+  if (!opts.force && last !== undefined && now - last < pol.check_interval_seconds * 1000 && now >= last) return out;
+  lastRun.set(ctx.db as object, now);
+  out.ran = true;
+  const any = get(ctx.db, `SELECT 1 AS x FROM tasks WHERE ${SOURCING_TASKS} LIMIT 1`);
+  if (!pol.enabled && !any) return out; // the switch is off and it never ran: nothing to look at
+  tx(ctx.db, () => {
+    out.paid = settleSourcingPay(ctx, requestId);
+    let open = all<TaskRow>(ctx.db, `SELECT * FROM tasks WHERE ${SOURCING_TASKS} AND base_state = 'open' ORDER BY id`);
+    const declined = closeDeclined(ctx, pol, open, requestId);
+    out.closed.push(...declined);
+    open = open.filter((t) => !declined.includes(t.id));
+    const unheld = () => open.filter((t) => !get(ctx.db, "SELECT 1 AS x FROM leases WHERE task = ? AND state = 'active' LIMIT 1", t.id));
+    const closeUnheld = (reason: string, data: Record<string, unknown>) => {
+      for (const t of unheld()) {
+        closeTask(ctx, t, reason, requestId, "system:replenish", data);
+        out.closed.push(t.id);
+      }
+    };
+    if (!pol.enabled) return closeUnheld(SOURCING_OFF, {});
+    out.pool = issuableQuestions(ctx, pol.target);
+    if (out.pool >= pol.target) return closeUnheld(SOURCING_NOT_NEEDED, { pool: out.pool, target: pol.target });
+    const capacity = open.reduce((s, t) => s + Math.max(0, pol.questions_per_task - sourcedUnderTask(ctx, t.id)), 0);
+    const need = sourcingTasksNeeded(pol, out.pool, open.length, capacity);
+    if (need <= 0 || !ctx.repo) return;
+    const ranked = rankedAreas(ctx);
+    const exclude = new Set<string>([...exhaustedAreas(ctx), ...open.map((t) => String(t.subject).slice(0, -SOURCING_SUFFIX.length))]);
+    for (let i = 0; i < need; i++) {
+      const area = pickArea(ranked, exclude, pol.area_pool, ctx.random);
+      if (!area) break; // every part has an open sourcing task or is exhausted
+      exclude.add(area.id);
+      const subject = `${area.id}${SOURCING_SUFFIX}`;
+      const round = (get<{ m: number | null }>(ctx.db, "SELECT MAX(subject_round) AS m FROM tasks WHERE synthetic = 1 AND kind = 'lead-research' AND subject = ?", subject)?.m ?? 0) + 1;
+      ensureSynthetic(ctx, sourcingSpec(ctx, pol, area, round), requestId, "system:replenish");
+      const id = (get<{ id: string }>(ctx.db, "SELECT id FROM tasks WHERE synthetic = 1 AND kind = 'lead-research' AND subject = ? AND subject_round = ?", subject, round) as { id: string }).id;
+      out.opened.push(id);
+    }
+    if (out.opened.length) {
+      appendAudit(ctx.db, { at: iso(ctx.now()), actor: "system:replenish", op: "replenish.open", object: "question-pool", new_state: String(out.opened.length), request_id: requestId, reason: "pool-below-low-water",
+        data: { pool: out.pool, low_water: pol.low_water, target: pol.target, questions_per_task: pol.questions_per_task, open_before: open.length, capacity_before: capacity, opened: out.opened } });
+    }
+  });
+  return out;
+}
+
+// ---- taking a sourcing lease --------------------------------------------------------------------------------------
+
+/** Why this person cannot take this sourcing task now (`eligibleFor`), or null: the per-person caps of the policy. */
+export function sourcingRefusal(ctx: Ctx, person: number, t: TaskRow): string | null {
+  if (!isSourcing(t)) return null;
+  const pol = replenishPolicy(ctx.policy);
+  const mine = `FROM leases l JOIN tasks t ON t.id = l.task WHERE l.holder = ? AND ${SOURCING_T}`;
+  const active = get<{ n: number }>(ctx.db, `SELECT COUNT(*) AS n ${mine} AND l.state = 'active'`, person)?.n ?? 0;
+  if (active >= pol.per_person_concurrent) return "sourcing:concurrent-cap";
+  const today = get<{ n: number }>(ctx.db, `SELECT COUNT(*) AS n ${mine} AND substr(l.issued_at, 1, 10) = ?`, person, iso(ctx.now()).slice(0, 10))?.n ?? 0;
+  if (today >= pol.per_person_tasks_per_day) return "sourcing:daily-cap";
+  return null;
+}
+
+// ---- sending questions under a sourcing lease ---------------------------------------------------------------------
+
+export interface SourcingLease {
+  lease: LeaseLite;
+  task: TaskRow;
+  area: string;
+  pol: ReplenishPolicy;
+}
+
+/** The caller's active sourcing lease named in a question's `lease` field. */
+export function sourcingLeaseFor(ctx: Ctx, person: number, leaseId: unknown): SourcingLease {
+  if (typeof leaseId !== "string") throw new ApiError("invalid-input", "lease: the ID of your question-sourcing lease");
+  const lease = get<LeaseLite>(ctx.db, "SELECT id, task, holder, state, issued_at, agent FROM leases WHERE id = ?", leaseId);
+  if (!lease || lease.holder !== person) throw new ApiError("invalid-input", `not-found: ${leaseId}`, undefined, 404);
+  const task = taskRow(ctx, lease.task);
+  if (!task || !isSourcing(task)) throw new ApiError("invalid-input", "lease: not a question-sourcing lease; leave the field out to ask a question of your own");
+  if (lease.state !== "active") throw new ApiError("invalid-input", `lease-${lease.state}`);
+  return { lease, task, area: String(task.subject).slice(0, -SOURCING_SUFFIX.length), pol: replenishPolicy(ctx.policy) };
+}
+
+/** What a question under a sourcing lease must satisfy before the duplicate check: its target and plain wording. */
+export function checkSourcedQuestion(src: SourcingLease, title: string, question: string, targets: string[]): void {
+  if (!targets.includes(src.area)) throw new ApiError("invalid-input", `targets: a question under this lease names the part it is about; include "${src.area}"`);
+  const issue = plainQuestionIssue(title, question);
+  if (issue) throw new ApiError("invalid-input", `plain-words: ${issue}`);
+}
+
+/**
+ * The existing work a sourced question repeats, beyond what the ordinary check covers (open questions and open
+ * follow-ups): answered and closed questions, every task in `tasks/`, every finding, every graveyard record, every
+ * lead and every follow-up. Same similarity rule (`follow_ups.similarity`, `min_tokens`).
+ */
+export function sourcedDuplicateOf(ctx: Ctx, title: string, question: string): string | null {
+  const p = followUpPolicy(ctx.policy);
+  const hit = (texts: unknown[]) => texts.some((t) => typeof t === "string" && t !== "" && (similar(t, title, p) || similar(t, question, p)));
+  for (const e of all<{ id: string; body: string }>(ctx.db, "SELECT id, body FROM implementer_entries WHERE kind IN ('question', 'focus') ORDER BY at, id")) {
+    const cut = e.body.indexOf("\n\n");
+    if (hit(cut >= 0 ? [e.body.slice(0, cut), e.body.slice(cut + 2)] : [e.body])) return e.id;
+  }
+  const repo = ctx.repo;
+  if (!repo) return null;
+  for (const t of repo.tasks) if (hit([t.data.title])) return t.data.id;
+  for (const b of repo.findings) if (hit([b.finding.data.title, b.finding.data.claim])) return b.finding.data.id;
+  for (const g of repo.graveyard) if (hit([g.data.title])) return g.data.id;
+  for (const l of repo.leads) if (hit([l.data.title, l.data.hypothesis])) return l.data.id;
+  for (const d of deriveFollowUps(repo)) if (hit([d.title, d.question])) return d.id;
+  return null;
+}
+
+/** The room left under a sourcing task; refuses when the batch is already full. Call inside the storing transaction. */
+export function requireSourcingRoom(ctx: Ctx, src: SourcingLease): number {
+  const left = src.pol.questions_per_task - sourcedUnderTask(ctx, src.task.id);
+  if (left <= 0) throw new ApiError("limit-reached", `sourcing-batch-full: this task asked for ${src.pol.questions_per_task} questions and has them`);
+  return left;
+}
+
+function agentOf(l: LeaseLite): AgentDeclaration | null {
+  return parseJson<AgentDeclaration | null>(l.agent, null);
+}
+
+/** Pay one ended sourcing lease for the questions it brought, once (ledger event `question-batch`, subject the lease). */
+function payLease(ctx: Ctx, l: LeaseLite, requestId: string): number {
+  if (get(ctx.db, "SELECT 1 AS x FROM ledger WHERE event = ? AND subject = ? LIMIT 1", QUESTION_BATCH_EVENT, l.id)) return 0;
+  const pol = replenishPolicy(ctx.policy);
+  const full = Number((ctx.policy.points as Record<string, unknown>).question_batch_full ?? 0);
+  const cp = batchPay(full, pol.questions_per_task, sourcedUnderLease(ctx, l.id));
+  if (cp <= 0) return 0;
+  postLedger(ctx, { person: l.holder, centipoints: cp, event: QUESTION_BATCH_EVENT, subject: l.id, agent: agentOf(l) }, "system:replenish", requestId);
+  return cp;
+}
+
+/**
+ * Pay every sourcing lease that has ended and is not paid yet, whichever way it ended (batch full, part exhausted,
+ * released, expired): the questions it brought are in the pool either way. Returns the number of leases paid.
+ */
+export function settleSourcingPay(ctx: Ctx, requestId: string): number {
+  let n = 0;
+  for (const l of all<LeaseLite>(ctx.db,
+    `SELECT l.id, l.task, l.holder, l.state, l.issued_at, l.agent FROM leases l JOIN tasks t ON t.id = l.task
+     WHERE ${SOURCING_T} AND l.state != 'active'
+       AND NOT EXISTS (SELECT 1 FROM ledger g WHERE g.event = '${QUESTION_BATCH_EVENT}' AND g.subject = l.id) ORDER BY l.id`)) {
+    if (payLease(ctx, l, requestId) > 0) n++;
+  }
+  return n;
+}
+
+function fulfil(ctx: Ctx, src: SourcingLease, reason: string, requestId: string): number {
+  const now = iso(ctx.now());
+  const mine = sourcedUnderLease(ctx, src.lease.id);
+  run(ctx.db, "UPDATE leases SET state = 'fulfilled', ended_at = COALESCE(ended_at, ?) WHERE id = ?", now, src.lease.id);
+  appendAudit(ctx.db, { at: now, actor: `u${src.lease.holder}`, op: "lease.fulfill", object: src.lease.id, prior_state: "active", new_state: "fulfilled", request_id: requestId, reason, data: { sourcing: true, questions: mine } });
+  closeTask(ctx, src.task, reason, requestId, "system:replenish", { lease: src.lease.id, questions: sourcedUnderTask(ctx, src.task.id) });
+  return payLease(ctx, { ...src.lease, state: "fulfilled" }, requestId);
+}
+
+/**
+ * After a question was stored under a sourcing lease (same transaction): how the batch stands, and, when it is full,
+ * the lease fulfilled, the task closed and the batch paid.
+ */
+export function afterSourcedQuestion(ctx: Ctx, src: SourcingLease, requestId: string): Record<string, unknown> {
+  const accepted = sourcedUnderTask(ctx, src.task.id);
+  const remaining = Math.max(0, src.pol.questions_per_task - accepted);
+  const done = remaining === 0;
+  const paid = done ? fulfil(ctx, src, SOURCING_COMPLETE, requestId) : 0;
+  return {
+    lease: src.lease.id, task: src.task.id, accepted_under_lease: sourcedUnderLease(ctx, src.lease.id), accepted_under_task: accepted, remaining,
+    lease_state: done ? "fulfilled" : "active", ...(done ? { paid_centipoints: paid } : {}),
+    next: done ? "The batch is in and the lease is fulfilled. Nothing else to send." : `Send the next question, or POST /api/v1/leases/${src.lease.id}/sourcing-done when the part has no more good questions.`,
+  };
+}
+
+/**
+ * POST /api/v1/leases/:id/sourcing-done: the holder says the part has no more good questions. With at least one
+ * question accepted under the lease, the lease is fulfilled, the task is closed, the part is not chosen again and the
+ * questions are paid pro rata. With none, the call is refused: release the lease, so someone else can try the part.
+ */
+export function sourcingDone(ctx: Ctx, person: number, leaseId: string, requestId: string): Record<string, unknown> {
+  return tx(ctx.db, () => {
+    const src = sourcingLeaseFor(ctx, person, leaseId);
+    const mine = sourcedUnderLease(ctx, src.lease.id);
+    if (mine === 0) throw new ApiError("invalid-input", "no-questions: nothing was accepted under this lease; release it instead (reason already-reported when everything worth asking is already asked)", undefined, 409);
+    const paid = fulfil(ctx, src, SOURCING_EXHAUSTED, requestId);
+    return { lease: src.lease.id, task: src.task.id, lease_state: "fulfilled", accepted_under_lease: mine, paid_centipoints: paid };
+  });
+}

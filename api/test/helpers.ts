@@ -10,6 +10,10 @@ import { hmacHex } from "../src/util.ts";
 export const FIXTURE = resolve(import.meta.dirname, "fixtures", "repo");
 export const REAL_ROOT = resolve(import.meta.dirname, "..", "..");
 export const POLICY = loadPolicy(REAL_ROOT); // shared policy contract (policy/*.yaml)
+// Question sourcing (ADR 0040, `dispatch.replenish`) is off in the shared test policy: the fixtures hold a handful of
+// questions, far below the low-water mark, so with the shipped switch every next-task call would be handed a sourcing
+// task. api/test/replenish.test.ts turns it on and checks the shipped values against the policy file itself.
+(POLICY.dispatch as { replenish?: { enabled?: boolean } }).replenish = { ...(POLICY.dispatch as { replenish?: object }).replenish, enabled: false };
 
 /**
  * The pre-launch values (tiers-1, leases-1, quorum-1) that the older lease tests were written against. ADR 0032

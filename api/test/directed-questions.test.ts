@@ -64,7 +64,7 @@ const launchOff = (): Policy => {
 
 describe("directed questions in next-task (ADR 0037 amendment, dispatch-2)", () => {
   it("the repository policy: directed from priority 50 for lead-research; focus and questions sit above batch questions", () => {
-    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-4", directed_priority_min: 50, directed_kinds: ["lead-research"] });
+    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-5", directed_priority_min: 50, directed_kinds: ["lead-research"] });
     const r = POLICY.rates as unknown as { version: string; implementer_focus: { priority: number }; questions: { priority: number } };
     expect(r.version).toBe("rates-10");
     expect(r.implementer_focus.priority).toBe(95);

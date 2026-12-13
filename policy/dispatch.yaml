@@ -1,5 +1,5 @@
 # Next-task ordering (REQ-543). Applied in order; ties broken at random among the top candidates (REQ-592).
-version: dispatch-4
+version: dispatch-5
 order:
   - high-critical-review-slots
   - directed-questions
@@ -34,4 +34,35 @@ answered_retire_after: 0
 # Next-task never offers a task again to a person who released a lease on it with one of these reasons. A claim by
 # name still works.
 no_reoffer_release_reasons: [already-reported, premise-doubtful, out-of-scope]
-seed_autospawn_when_general_slots_below: 20
+# Refilling the question pool (ADR 0040, owner direction 2026-12-13, dispatch-5). This block replaces
+# seed_autospawn_when_general_slots_below, which no code ever read. The pool is the question tasks the API could issue
+# now: open lead-research tasks with a free slot, no active holder, no merged answer and no answer waiting in an open
+# pull request. When the pool is below low_water, the API opens question-sourcing tasks, enough to bring it back to
+# target (each task asks one person for questions_per_task new questions about one little-explored part of SHRINCS),
+# never more than max_open_sourcing_tasks at once. At or above target it opens none and closes the sourcing tasks nobody
+# holds. A sourcing task is a lead-research task with one holder. The holder sends each question with
+# POST /api/v1/questions and the lease attached: no pull request. A question that repeats existing work (questions,
+# tasks, findings, graveyard records, leads, follow-ups; rates.yaml follow_ups.similarity) is refused and not counted.
+# One person holds at most per_person_concurrent sourcing leases at once and takes at most per_person_tasks_per_day per
+# UTC day. priority puts sourcing tasks ahead of the remaining questions (rates.yaml questions.priority 92,
+# implementer_focus.priority 95), so a low pool is refilled before it runs dry. The part is drawn at random among the
+# area_pool least explored (ties included). A part is a graph node of an area_kinds kind (spec sections and code
+# regions) that pins at least min_area_lines lines of a source file and has no sections of its own. A sourcing task
+# that close_after_declined people released with nothing accepted (already-reported, premise-doubtful, out-of-scope)
+# is closed and its part is not chosen again. The pool is counted at most every check_interval_seconds. Pay:
+# points.yaml question_batch_full. enabled: false turns the rule off: nothing is opened, unheld sourcing tasks close,
+# leases already held finish and are paid.
+replenish:
+  enabled: true
+  low_water: 200
+  target: 1000
+  questions_per_task: 100
+  max_open_sourcing_tasks: 20
+  per_person_concurrent: 1
+  per_person_tasks_per_day: 5
+  priority: 96
+  area_pool: 12
+  area_kinds: [SPC, COD]
+  min_area_lines: 20
+  close_after_declined: 2
+  check_interval_seconds: 60

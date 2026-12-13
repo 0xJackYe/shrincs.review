@@ -12,6 +12,7 @@ import { publicPerson, type PersonRow } from "./people.ts";
 import { ANSWERED_RETIRED, ANSWER_REVERTED, bumpCounter, closedEscalations, importRepo, taskPublic, type TaskRow } from "./tasks.ts";
 import { FOCUS_SUFFIX, QUESTION_OP, QUESTION_SUFFIX, restoreAskTask, restoreSecondLook, snapshotSection } from "./implementers.ts";
 import { questionViews } from "./questions.ts";
+import { SOURCING_CLOSE_REASONS, SOURCING_SUFFIX, restoreSourcingTask } from "./replenish.ts";
 import { canonical, iso, parseIdNumber, parseJson, sha256 } from "./util.ts";
 
 const keyring = (ctx: Ctx) => effectiveKeyring(ctx.config.minisignKeys ?? [], ctx.config.minisignPubkey);
@@ -216,6 +217,14 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
               suppressed.delete(db);
             }
           }
+          if (String(d.subject ?? "").endsWith(SOURCING_SUFFIX)) {
+            suppressed.add(db); // question sourcing (ADR 0040): the task and its text come from this entry
+            try {
+              restoreSourcingTask(ctx, e.object, d);
+            } finally {
+              suppressed.delete(db);
+            }
+          }
           if (d.available_at) run(db, "UPDATE tasks SET available_at = ? WHERE id = ?", s("available_at"), e.object);
           break;
         case "task.reid":
@@ -305,7 +314,8 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
         case "task.state":
           // Only the moves that depend on lease history the rebuild's import cannot see (ADR 0037 amendment,
           // dispatch-3): an answered question retired, or reopened when its answer left main.
-          if (e.reason !== ANSWERED_RETIRED && e.reason !== ANSWER_REVERTED) continue;
+          // The same holds for a question-sourcing task the API closed (ADR 0040).
+          if (e.reason !== ANSWERED_RETIRED && e.reason !== ANSWER_REVERTED && !SOURCING_CLOSE_REASONS.includes(e.reason ?? "")) continue;
           run(db, "UPDATE tasks SET base_state = ? WHERE id = ?", e.new_state, e.object);
           break;
         default:

@@ -390,10 +390,13 @@ export function restoreAskTask(ctx: Ctx, taskId: string, data: Record<string, un
   run(ctx.db, "UPDATE implementer_entries SET round_task = ? WHERE id = ?", taskId, e.id);
 }
 
-/** Tasks this person's questions of kind `k` opened today (UTC): the daily cap counts these. */
+/**
+ * Tasks this person's questions of kind `k` opened today (UTC): the daily cap counts these. Questions sent under a
+ * question-sourcing lease (subject `sourcing:<lease>`, ADR 0040) are that lease's work and are not counted.
+ */
 export function asksToday(ctx: Ctx, k: AskKind, person: number): number {
   const day = iso(ctx.now()).slice(0, 10);
-  return get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM implementer_entries WHERE kind = ? AND author = ? AND round_task IS NOT NULL AND substr(at, 1, 10) = ?", k.kind, person, day)?.n ?? 0;
+  return get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM implementer_entries WHERE kind = ? AND author = ? AND round_task IS NOT NULL AND substr(at, 1, 10) = ? AND subject NOT LIKE 'sourcing:%'", k.kind, person, day)?.n ?? 0;
 }
 
 export interface AskInput { title: string; question: string; why?: string | null; targets: string[]; subject: string }

@@ -1,0 +1,200 @@
+// Refilling the question pool (ADR 0040; owner direction 2026-12-13). When few questions are left to hand out, the
+// Task API offers "question sourcing" work: one person lists new security questions about one part of SHRINCS that
+// has little work recorded on it. This file holds the pure parts: the policy block, how many sourcing tasks are
+// needed, which part is chosen, the plain-language check on a sourced question and the pay for a batch. The Task API
+// (api/src/replenish.ts) does the rest.
+import type { Policy } from "./policy.ts";
+import type { RepoContent } from "./model.ts";
+
+/** `policy/dispatch.yaml` `replenish`. Off unless the policy turns it on. */
+export interface ReplenishPolicy {
+  enabled: boolean;
+  /** Sourcing work is put on offer when fewer question tasks than this can be issued. */
+  low_water: number;
+  /** Enough sourcing work is offered to bring the pool back to this many; at or above it, none is offered. */
+  target: number;
+  /** New questions one sourcing task asks for. */
+  questions_per_task: number;
+  max_open_sourcing_tasks: number;
+  /** Sourcing leases one person may hold at once. */
+  per_person_concurrent: number;
+  /** Sourcing leases one person may take per UTC day. */
+  per_person_tasks_per_day: number;
+  /** Claim-order priority of a sourcing task. */
+  priority: number;
+  /** The part is chosen at random among this many of the least explored (ties with the last one included). */
+  area_pool: number;
+  /** Graph node kinds (ID prefixes) a part can be: spec sections and code regions by default. */
+  area_kinds: string[];
+  /** A part whose pinned line range is shorter than this is skipped (a copyright line, a changelog). A pin of a whole file always counts. */
+  min_area_lines: number;
+  /** A sourcing task is closed, and its part not chosen again, once this many people released it with nothing accepted because there was nothing to ask. */
+  close_after_declined: number;
+  /** The pool is counted at most this often. */
+  check_interval_seconds: number;
+}
+
+export const DEFAULT_REPLENISH_POLICY: ReplenishPolicy = {
+  enabled: false, low_water: 300, target: 1000, questions_per_task: 50, max_open_sourcing_tasks: 20, per_person_concurrent: 1,
+  per_person_tasks_per_day: 5, priority: 96, area_pool: 12, area_kinds: ["SPC", "COD"], min_area_lines: 20, close_after_declined: 2, check_interval_seconds: 60,
+};
+
+export function replenishPolicy(policy: Policy): ReplenishPolicy {
+  const raw = (policy.dispatch as Record<string, unknown>).replenish as Partial<ReplenishPolicy> | undefined;
+  const out = { ...DEFAULT_REPLENISH_POLICY, ...(raw ?? {}) };
+  out.enabled = raw?.enabled === true;
+  if (!Array.isArray(out.area_kinds) || !out.area_kinds.every((k) => typeof k === "string")) out.area_kinds = DEFAULT_REPLENISH_POLICY.area_kinds;
+  return out;
+}
+
+/**
+ * New sourcing tasks to open now. Nothing while the pool is at or above `low_water`. Below it: enough tasks that the
+ * pool, plus the questions the open sourcing tasks can still bring (`openCapacity`), reaches `target`, and never more
+ * than `max_open_sourcing_tasks` open at once.
+ */
+export function sourcingTasksNeeded(pol: ReplenishPolicy, pool: number, openTasks: number, openCapacity: number): number {
+  if (!pol.enabled || pool >= pol.low_water || pol.questions_per_task < 1) return 0;
+  const missing = pol.target - pool - openCapacity;
+  if (missing <= 0) return 0;
+  return Math.max(0, Math.min(Math.ceil(missing / pol.questions_per_task), pol.max_open_sourcing_tasks - openTasks));
+}
+
+/** Which nodes `rankAreas` takes as parts (`replenish.area_kinds`, `replenish.min_area_lines`). */
+export interface AreaOptions {
+  kinds?: readonly string[];
+  minLines?: number;
+}
+
+/** Lines a pin's `lines` field covers ("16-25", "3,10-12"), or null when it names none (the whole file). */
+function lineCount(lines: unknown): number | null {
+  if (typeof lines !== "string" || !/^[0-9,-]{1,40}$/.test(lines)) return null;
+  let n = 0;
+  for (const part of lines.split(",")) {
+    const [a, b] = part.split("-").map(Number) as [number, number | undefined];
+    if (!Number.isFinite(a)) return null;
+    n += b !== undefined && Number.isFinite(b) && b >= a ? b - a + 1 : 1;
+  }
+  return n;
+}
+
+/** A part of the subject a sourcing task can ask about. */
+export interface Area {
+  id: string;
+  /** The node's title, reduced to plain characters; null when it cannot be shown safely. */
+  label: string | null;
+  /** File and lines of the first pinned source, e.g. "SHRINCS.md lines 16-25". */
+  where: string;
+  path: string;
+  pins: string[];
+  /** Records that name this part: findings, null results, coverage notes, question tasks, leads, questions. */
+  existing: string[];
+}
+
+/**
+ * A node title for use inside task text the API writes. Titles are contributor text, so only a short title made of
+ * letters, digits, spaces and `. , : ( ) + / _ -` is passed through; anything else gives null and the caller names
+ * the part by its file and lines.
+ */
+export function areaLabel(title: unknown): string | null {
+  if (typeof title !== "string") return null;
+  const t = title.trim().replace(/\s+/g, " ");
+  return t.length >= 3 && t.length <= 90 && /^[A-Za-z0-9 .,:()+/_-]+$/.test(t) ? t : null;
+}
+
+/** A record that names parts of the subject in `targets`, for the count of what exists on each part. */
+export interface AreaMention {
+  id: string;
+  targets: string[];
+}
+
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+/**
+ * The parts of the subject, least explored first. A part is a current graph node of one of `opts.kinds` (spec sections
+ * and code regions by default) that pins a source file (so there is text or code to read), whose pinned line range
+ * is at least `opts.minLines` long, and that no other node is `part-of` (a whole document is covered through its
+ * sections). What exists on a part is every record
+ * that names it in `targets`: findings (not withdrawn), null results and other graveyard records, coverage notes,
+ * question tasks in `tasks/`, leads, plus `extra` (questions held by the Task API). Order: fewest such records, then ID.
+ */
+export function rankAreas(repo: RepoContent, extra: AreaMention[] = [], opts: AreaOptions = {}): Area[] {
+  const kinds = opts.kinds ?? DEFAULT_REPLENISH_POLICY.area_kinds;
+  const minLines = opts.minLines ?? 0;
+  const parents = new Set<string>();
+  for (const n of repo.nodes) for (const l of n.data.links ?? []) if (l.type === "part-of") parents.add(l.target);
+  const mentions: AreaMention[] = [
+    ...repo.findings.filter((b) => !b.withdrawal).map((b) => ({ id: b.finding.data.id, targets: strings(b.finding.data.targets) })),
+    ...repo.graveyard.map((g) => ({ id: g.data.id, targets: [...strings((g.data as { targets?: unknown }).targets), String(g.data.subject ?? "")] })),
+    ...repo.coverage.map((c) => ({ id: String(c.data.id), targets: strings(c.data.targets) })),
+    ...repo.tasks.filter((t) => t.data.kind === "lead-research" && !t.data.retired).map((t) => ({ id: t.data.id, targets: strings(t.data.targets) })),
+    ...repo.leads.map((l) => ({ id: l.data.id, targets: strings(l.data.targets) })),
+    ...extra,
+  ];
+  const by = new Map<string, Set<string>>();
+  for (const m of mentions) {
+    for (const t of m.targets) {
+      const s = by.get(t) ?? new Set<string>();
+      s.add(m.id);
+      by.set(t, s);
+    }
+  }
+  const out: Area[] = [];
+  for (const n of repo.nodes) {
+    const id = n.data.id;
+    if (typeof id !== "string" || !kinds.includes(id.split("-")[0] as string) || n.data.deprecated || parents.has(id)) continue;
+    const pin = (n.data.pins ?? [])[0];
+    const where = pin && typeof pin.path === "string" && /^[A-Za-z0-9 ._/-]{1,200}$/.test(pin.path) ? `${pin.path}${typeof pin.lines === "string" && /^[0-9,-]{1,40}$/.test(pin.lines) ? ` lines ${pin.lines}` : ""}` : null;
+    if (where === null) continue; // no pinned text or code to read: not a part one can ask security questions about
+    const span = lineCount(pin?.lines);
+    if (span !== null && span < minLines) continue; // a few lines (a copyright notice, a changelog entry)
+    out.push({
+      id, label: areaLabel(n.data.title), path: n.path, pins: [...new Set((n.data.pins ?? []).map((p) => p.pin).filter((p): p is string => typeof p === "string"))],
+      where, existing: [...(by.get(id) ?? [])].sort(),
+    });
+  }
+  return out.sort((a, b) => a.existing.length - b.existing.length || a.id.localeCompare(b.id));
+}
+
+/**
+ * One part for a new sourcing task: at random among the `poolSize` least explored parts not in `exclude` (every part
+ * that ties with the last of them is in the draw too), so tasks opened together land on different parts.
+ */
+export function pickArea(ranked: Area[], exclude: ReadonlySet<string>, poolSize: number, random: () => number): Area | null {
+  const cands = ranked.filter((a) => !exclude.has(a.id));
+  if (cands.length === 0) return null;
+  const cutoff = (cands[Math.min(Math.max(1, poolSize), cands.length) - 1] as Area).existing.length;
+  const pool = cands.filter((a) => a.existing.length <= cutoff);
+  return pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))] as Area;
+}
+
+/** Project identifiers a reader outside the project cannot resolve. They belong in `targets`, not in the sentence. */
+const PROJECT_ID = /\b(?:FND|SPC|COD|CON|IMP|QST|PIN|PRF|TVS|ADP|TASK|LSE|REV|DEC|COV|LEAD|GRV|IMN|ASK|EXP)-[A-Za-z0-9][A-Za-z0-9-]*/;
+const words = (s: string): number => s.trim().split(/\s+/).filter(Boolean).length;
+export const SOURCED_TITLE_MIN_WORDS = 3;
+export const SOURCED_QUESTION_MIN_WORDS = 8;
+
+/**
+ * What a program can check of the rule that a sourced question is a plain, self-contained sentence a SHRINCS
+ * implementer can read with no knowledge of this project: no project identifiers in the title or the question, a
+ * title of a few words, and a question of at least a short sentence that asks something. Returns the reason it
+ * fails, or null. Whether the question is a good one is for the people who answer it.
+ */
+export function plainQuestionIssue(title: string, question: string): string | null {
+  const id = PROJECT_ID.exec(title) ?? PROJECT_ID.exec(question);
+  if (id) return `project identifier ${id[0]} in the text: name the document, file or function the way its reader would and put record IDs in targets`;
+  if (words(title) < SOURCED_TITLE_MIN_WORDS) return `title: at least ${SOURCED_TITLE_MIN_WORDS} words that say what the question is about`;
+  if (words(question) < SOURCED_QUESTION_MIN_WORDS) return `question: a full sentence of at least ${SOURCED_QUESTION_MIN_WORDS} words`;
+  if (!question.includes("?")) return "question: ask one question, ending in a question mark";
+  return null;
+}
+
+/**
+ * Centipoints for the questions one lease brought under a sourcing task. `full` (`policy/points.yaml`
+ * `question_batch_full`) is the amount for a whole batch of `perTask` questions accepted as new. Fewer are paid pro
+ * rata, rounded down per question, never more than `full`. Duplicates and refused questions are not counted here.
+ */
+export function batchPay(full: number, perTask: number, accepted: number): number {
+  if (!(full > 0) || !(perTask > 0) || !(accepted > 0)) return 0;
+  if (accepted >= perTask) return Math.floor(full);
+  return Math.min(Math.floor(full), accepted * Math.floor(full / perTask));
+}
