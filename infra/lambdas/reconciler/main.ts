@@ -62,6 +62,7 @@ export function makeReconcilerHandler(env: Record<string, string | undefined>, p
   return async (remainingMs?: () => number) => {
     const t = now();
     const since = new Date(t.getTime() - config.lookbackHours * 3_600_000).toISOString();
+    let pagesLeft = config.maxPages;
     const deps: ReconcilerDeps = {
       remainingMs,
       config,
