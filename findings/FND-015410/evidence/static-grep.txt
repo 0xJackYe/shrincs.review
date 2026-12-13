@@ -1,0 +1,277 @@
+FND-015410 - static evidence: no documented run sends a non-48-byte key to stateless.verify
+Pinned tree: FF-GardenFn/shrincs-plus-research @ 5d977118e6d6629b46dfd205d32a4c7fc0fc35d0 (PIN-R1-rel-ff, paths empty)
+Read-only inspection: no Python was imported, run or modified.
+
+1. Pin
+   $ git rev-parse HEAD
+   5d977118e6d6629b46dfd205d32a4c7fc0fc35d0
+
+2. The guard and the key-dependent binding
+   $ nl -ba proposal/shared-certificate/stateless.py | sed -n '39,49p;179,184p;196,217p'
+    39	def bound(pub, msg, ctx):
+    40	    return bytes((0, len(ctx))) + ctx + pub[32:] + msg
+    41	
+    42	
+    43	def digest(pub, randomness, payload, meter=None):
+    44	    lead = randomness + pub[:N]
+    45	    inner = lead + pub[N:2*N] + payload
+    46	    outer = lead + sha256(inner).digest() + bytes(4)
+    47	    if meter is not None:
+    48	        meter.work += blocks(len(inner)) + blocks(len(outer))
+    49	    return sha256(outer).digest()
+   179	def verify(pub, msg, sig, ctx=b''):
+   180	    """Unchanged stateless check; (accepted, actual padded blocks beyond midstates)."""
+   181	    if len(pub) != 48 or len(ctx) > 255 or len(sig) != SIZE or sig[:1] != TAG:
+   182	        return False, 0
+   183	    t = Tweak(pub[:N], metered=True)
+   184	    marks, tree, leaf = indices(digest(pub, sig[1:17], bound(pub, msg, ctx), t))
+   196	    roots = []
+   197	    for k, mark in enumerate(marks):
+   198	        pos = (k << A) + mark
+   199	        current = t(ADDRESS(0, tree, 3, leaf, 0, pos), take())
+   200	        for height in range(1, A + 1):
+   201	            current = step(ADDRESS(0, tree, 3, leaf, height, pos >> 1), pos, current)
+   202	            pos >>= 1
+   203	        roots.append(current)
+   204	    current = t(ADDRESS(0, tree, 4, leaf, 0, 0), b''.join(roots))
+   205	    for layer in range(D):
+   206	        tips = []
+   207	        for j, advance in enumerate(word(current)):
+   208	            base = ADDRESS(layer, tree, 0, leaf, j, 0)[:-4]
+   209	            tips.append(chain(t, base, take(), advance, 15))
+   210	        current = t(ADDRESS(layer, tree, 1, leaf, 0, 0), b''.join(tips))
+   211	        pos = leaf
+   212	        for height in range(1, H + 1):
+   213	            current = step(ADDRESS(layer, tree, 2, 0, height, pos >> 1), pos, current)
+   214	            pos >>= 1
+   215	        leaf, tree = tree & MASK, tree >> H
+   216	    assert cursor == len(sig)
+   217	    return compare_digest(current, pub[N:2*N]), t.work
+
+3. The repo's own alias test for the mixed sibling
+   $ nl -ba proposal/mixed-layers/impl/test_mixed.py | sed -n '455,495p'
+   455	        cases = {
+   456	            'message': (pk, flip(msg, 0), sig, ctx),
+   457	            'context': (pk, msg, sig, flip(ctx, 0)),
+   458	            'context/message boundary': (pk, msg[1:], sig, ctx + msg[:1]),
+   459	            'wrong full public key': (self.rows[1].key.pub, msg, sig, ctx),
+   460	            'pk_seed': (flip(pk, 0), msg, sig, ctx),
+   461	            'stateless root': (flip(pk, 16), msg, sig, ctx),
+   462	            'companion binding': (flip(pk, 32), msg, sig, ctx),
+   463	            'all-zero signature': (pk, msg, bytes(len(sig)), ctx),
+   464	        }
+   465	        for name, args in cases.items():
+   466	            with self.subTest(change=name):
+   467	                self.assertFalse(m.verify(m.MIXED, *args)[0])
+   468	        # Framing: rejected before any hash, with nothing raised.
+   469	        framing = {
+   470	            'short key': (pk[:-1], msg, sig, ctx),
+   471	            'long context': (pk, msg, sig, bytes(256)),
+   472	            'truncated': (pk, msg, sig[:-1], ctx),
+   473	            'extended': (pk, msg, sig + b'\0', ctx),
+   474	        }
+   475	        for name, args in framing.items():
+   476	            with self.subTest(change=name):
+   477	                self.assertEqual(m.verify(m.MIXED, *args), (False, 0))
+   478	        self.assertEqual(m.verify(m.DRAFT, pk, msg, sig, ctx), (False, 0))
+   479	
+   480	    def test_public_key_length_shift_is_rejected(self):
+   481	        # The review's case: key pk || msg[0] with message msg[1:] binds the same bytes.
+   482	        r = self.rows[0]
+   483	        pk, msg, ctx = r.key.pub, r.case.msg, r.case.ctx
+   484	        args = (pk + msg[:1], msg[1:], r.sig, ctx)
+   485	        self.assertEqual(m._bound(pk + msg[:1], msg[1:], ctx), m._bound(pk, msg, ctx))
+   486	        self.assertTrue(exp.replay(m.MIXED, *args, skip=('public_key_length',))[0])
+   487	        self.assertEqual(m.verify(m.MIXED, *args), (False, 0))
+   488	
+   489	    def test_stored_vectors_match_fresh_signatures_and_manifest(self):
+   490	        doc = json.loads((exp.VECTORS / 'manifest.json').read_text())
+   491	        expected = [*self.rows[:4], self.padding]
+   492	        self.assertEqual(len(doc['vectors']), len(expected))
+   493	        for entry, r in zip(doc['vectors'], expected):
+   494	            with self.subTest(file=entry['file']):
+   495	                self.assertEqual(exp.vector_entry(r), entry)
+   $ nl -ba proposal/mixed-layers/impl/mixed.py | sed -n '456,461p'
+   456	def verify(params, pub, msg, sig, ctx=b''):
+   457	    """Return (accepted, actual padded blocks). Invalid inputs can reject early."""
+   458	    p = params
+   459	    if (len(pub) != 3*N or len(ctx) > 255 or len(sig) != p.signature_bytes
+   460	            or sig[:1] != TAG):
+   461	        return False, 0
+
+4. Every stateless.verify call in the documented suite uses a 48-byte key
+   $ nl -ba proposal/mixed-layers/impl/test_mixed.py | sed -n '78,121p'
+    78	    def test_five_independent_keys_against_read_only_signer(self):
+    79	        for i, (length, ctx_len) in enumerate([(0, 0), (32, 0), (53, 1), (64, 255), (128, 7)]):
+    80	            c = exp.inputs(f'draft-{i:02d}', length, ctx_len, deterministic=i in (0, 3))
+    81	            with self.subTest(case=c.name):
+    82	                other = ref.Signer(c.seeds)
+    83	                key, kg = m.keygen(m.DRAFT, c.seeds)
+    84	                # DRAFT keeps the draft's split of the caller's seed: no derivation.
+    85	                self.assertEqual(m.derive_seeds(m.DRAFT, c.seeds), (c.seeds, 0))
+    86	                self.assertEqual(key.pub, other.pub)
+    87	                self.assertEqual((kg.stateless, kg.companion, kg.derivation), (292351, 521, 0))
+    88	                other.tweak.metered = True  # keygen was unmetered in the reference
+    89	                expected = other.sign(c.msg, c.ctx, c.opt)
+    90	                sig, work = m.sign(key, c.msg, c.ctx, c.opt)
+    91	                self.assertEqual(len(sig), 5777)
+    92	                self.assertEqual(sig, expected)
+    93	                self.assertEqual((work.filter_trials, work.layer_trials), (1, (0,) * 5))
+    94	                # Each verifier receives the other implementation's output.
+    95	                verdict = ref.verify(other.pub, c.msg, sig, c.ctx)
+    96	                self.assertTrue(verdict[0])
+    97	                self.assertEqual(m.verify(m.DRAFT, key.pub, c.msg, expected, c.ctx), verdict)
+    98	                # Cross-check the signing meter too: instrument the reference
+    99	                # tree calls; its trial() leaves the HMAC and digest unmetered.
+   100	                self.assertEqual(work.forest_blocks + sum(work.layer_blocks), other.tweak.work)
+   101	                self.assertEqual(work.prf_blocks, ref.blocks(34 + length + ctx_len) + 1)
+   102	                self.assertEqual(work.digest_blocks, ref.blocks(66 + length + ctx_len) + 2)
+   103	                self.assertEqual(work.total, work.prf_blocks + work.digest_blocks
+   104	                                 + work.forest_blocks + sum(work.layer_blocks))
+   105	
+   106	    def test_supplied_draft_vectors(self):
+   107	        directory = Path(ref.__file__).parent / 'vectors'
+   108	        doc = json.loads((directory / 'manifest.json').read_text())
+   109	        for group in doc['groups']:
+   110	            for member in group['members']:
+   111	                filename = f"{group['label']}-i{member['input']}.sig"
+   112	                with self.subTest(file=filename):
+   113	                    sig = (directory / filename).read_bytes()
+   114	                    args = (bytes.fromhex(doc['public_key']), bytes.fromhex(member['message']),
+   115	                            sig, bytes.fromhex(doc['context']))
+   116	                    self.assertEqual(hashlib.sha256(sig).hexdigest(), member['sha256'])
+   117	                    verdict = m.verify(m.DRAFT, *args)
+   118	                    self.assertEqual(verdict, ref.verify(*args))
+   119	                    self.assertTrue(verdict[0])
+   120	                    # A DRAFT signature is never a MIXED one (today by its length).
+   121	                    self.assertEqual(m.verify(m.MIXED, *args), (False, 0))
+   $ nl -ba proposal/shared-certificate/stateless.py | sed -n '97,113p'
+    97	class Signer:
+    98	    def __init__(self, seeds):
+    99	        if len(seeds) != 48:
+   100	            raise ValueError('three seeds required')
+   101	        self.secret = seeds[:N]
+   102	        self.random_key = mac(seeds[N:2*N], digestmod='sha256')
+   103	        self.tweak = Tweak(seeds[2*N:])
+   104	        _, root = self.xmss(D-1, 0, None, None, True)
+   105	        # The companion root is real: the unbalanced depth-zero structure.
+   106	        # Its only leaf is the WOTS+C public key at (height 255, index 0).
+   107	        tips = []
+   108	        for j in range(32):
+   109	            secret = self.tweak(ADDRESS(255, 0, 21, 0, j, 0), self.secret)
+   110	            tips.append(chain(self.tweak, ADDRESS(255, 0, 16, 0, j, 0)[:-4], secret, 0, 15))
+   111	        companion = self.tweak(ADDRESS(255, 0, 17, 0, 0, 0), b''.join(tips))
+   112	        self.pub = seeds[2*N:] + root + companion
+   113	
+
+5. Documented commands and pinned green transcript
+   $ nl -ba proposal/mixed-layers/impl/README.md | sed -n '74,83p'
+    74	## Reproducing
+    75	
+    76	From the repository root, Python 3, standard library only:
+    77	
+    78	```
+    79	python3 -B -u proposal/mixed-layers/impl/test_mixed.py              # 23 tests, about 31 s
+    80	python3 -B -u proposal/mixed-layers/impl/mutants.py                 # the control and 10 mutants, about 6 minutes
+    81	python3 -B proposal/mixed-layers/impl/reference_check.py <reference checkout>/impl/shrincs.py   # about 15 s
+    82	python3 -B proposal/mixed-layers/impl/experiment.py --write-vectors # rewrites vectors/, byte for byte
+    83	```
+   $ nl -ba proposal/mixed-layers/impl/test-run.txt | sed -n '104,108p'
+   104	
+   105	----------------------------------------------------------------------
+   106	Ran 23 tests in 30.691s
+   107	
+   108	OK
+
+6. mutants.py never mutates stateless.py
+   $ nl -ba proposal/mixed-layers/impl/mutants.py | sed -n '31,44p'
+    31	COPIED = ('mixed.py', 'test_mixed.py', 'experiment.py')
+    32	
+    33	# (name, where, what the change removes, exact old line, new line)
+    34	MUTANTS = [
+    35	    ('public-key length', 'verify', 'len(pub) != 48 rejection',
+    36	     '    if (len(pub) != 3*N or len(ctx) > 255 or len(sig) != p.signature_bytes\n',
+    37	     '    if (len(ctx) > 255 or len(sig) != p.signature_bytes\n'),
+    38	    ('context length', 'verify', 'len(ctx) > 255 rejection',
+    39	     '    if (len(pub) != 3*N or len(ctx) > 255 or len(sig) != p.signature_bytes\n',
+    40	     '    if (len(pub) != 3*N or len(sig) != p.signature_bytes\n'),
+    41	    ('signature length', 'verify', 'len(sig) != 5,131 rejection',
+    42	     '    if (len(pub) != 3*N or len(ctx) > 255 or len(sig) != p.signature_bytes\n',
+    43	     '    if (len(pub) != 3*N or len(ctx) > 255\n'),
+    44	    ('tag', 'verify', 'first byte must be ff',
+
+7. Other documented runs and the group re-guard
+   $ grep -n 'verify' proposal/shared-certificate/reference-check/adapter.py | sed -n '1,6p'
+88:    top = ref.shrincs_verify(msg, sig, CTX, PUB)
+89:    direct = ref.slh_dsa_verify(sf_root + msg, sig[1:], CTX, pk_seed, sl_root)
+91:    neg_msg = ref.shrincs_verify(bytes([msg[0] ^ 1]) + msg[1:], sig, CTX, PUB)
+92:    neg_ctx = ref.shrincs_verify(msg, sig, b'x', PUB)
+93:    neg_sig = ref.shrincs_verify(msg, sig[:17] + bytes([sig[17] ^ 1]) + sig[18:], CTX, PUB)
+94:    neg_pub = ref.shrincs_verify(msg, sig, CTX, PUB[:47] + bytes([PUB[47] ^ 1]))
+   $ nl -ba proposal/shared-certificate/group.py | sed -n '99,113p'
+    99	    for j, i in enumerate(ids):
+   100	        actual, msg, ctx = authorized[i]
+   101	        body = packet[start + j*cut:start + (j+1)*cut]
+   102	        if len(pub) != 48 or actual != pub or body[:1] != TAG:
+   103	            raise ValueError('mixed key or mode')
+   104	        pre = top(digest(pub, body[1:17], bound(pub, msg, ctx)), depth)
+   105	        if target is not None and pre != target:
+   106	            raise ValueError('wrong route')
+   107	        target = pre
+   108	        out.append((i, body + tail))
+   109	    return out
+   110	
+   111	
+   112	def verify_members(authorized, members):
+   113	    return [verify(authorized[i][0], authorized[i][1], s, authorized[i][2]) for i, s in members]
+
+8. Mutation and counterexample
+   Mutation (one conjunct): proposal/shared-certificate/stateless.py L181
+
+     if len(pub) != 48 or len(ctx) > 255 or len(sig) != SIZE or sig[:1] != TAG:
+   ->
+     if len(ctx) > 255 or len(sig) != SIZE or sig[:1] != TAG:
+
+   No documented call passes a non-48-byte key to stateless.verify:
+     test_mixed.py L95 : five shapes, other.pub = seeds[32:]+root+companion = 48 B
+                         (stateless.py L112)
+     test_mixed.py L118: nine manifest vectors, public_key 48 B (manifest.json L2)
+     adapter.py L95    : PUB (48 B); L94 negative flips one byte, still 48 B
+     refvectors.py L45 : CSV key, 48 B
+     group.py L102     : re-checks len(pub) == 48 before verify_members
+     mutants.py L31    : copies only mixed.py, test_mixed.py, experiment.py;
+                         the pub-length mutant edits mixed.py L459.
+
+   Counterexample (pinned bytes, no fixture edits):
+     PUB  = 202122232425262728292a2b2c2d2e2f
+            017bd5a63a0ec4689a6e7ab02a58182b
+            5e9f327b1a1f0911749bd72e9c504663      (48 B)
+     M    = b44384acf7acef091301a3157bf6a266
+            27ee0118c84e79ed7616a737729930a1      (32 B, d1-g2 input 1)
+     S    = vectors/d1-g2-i1.sig                   (5777 B)
+     ctx  = b''
+
+     pin   : verify(PUB, M, S) = (True, 1577)
+     input : PUB' = PUB || M[0] (49 B), M' = M[1:] (31 B), same S, same ctx
+
+     bound(PUB',M') = 00 00 || PUB[32:48] || M[0] || M[1:]
+                    = 00 00 || PUB[32:48] || M
+                    = bound(PUB,M)                     (50 B both)
+     digest lead  = S[1:17] || PUB'[:16] = S[1:17] || PUB[:16]
+     digest inner = lead || PUB'[16:32] || payload
+                  = lead || PUB[16:32]  || payload     (identical preimage)
+     final compare: compare_digest(current, PUB'[16:32]) = (current, PUB[16:32])
+
+   Pinned : L181 len(pub)=49 -> return (False, 0)
+   Mutant : remaining conjuncts pass; same ascent; L217 -> (True, 1577)
+
+   Duplicate screen: findings, reviews, coverage notes and graveyard on main
+   for stateless.verify, len(pub), bound, shrincs-plus-research, FF-GardenFn:
+     FND-006589  frontier/rank math (different target)
+   Open-PR corpus (1,394 records):
+     FND-006025  same repo; group.py subset stripping + overlong ctx; mentions
+                 stateless.py L181 only as the context-length refusal.
+     FND-005935  (mine, open #5775) same guard class in SHRINCS/shrincs-bip
+                 impl/shrincs.py L1920-1921, different repo/pin, zero-byte append.
+   The repo's mutants-run.txt covers a public-key length mutant only at
+   mixed.py L459, and the suite catches it; stateless.py is not copied there.
