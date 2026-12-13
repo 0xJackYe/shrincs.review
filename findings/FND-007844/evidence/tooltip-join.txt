@@ -1,0 +1,37 @@
+Local reconstruction of the tooltip string join.
+This is not the explorer program and was not run against a browser or a network.
+It copies the join rules read in shrincsnet/mempool at 8423dac7a6d3fa7ab3f7f04fa17844443a944d8e:
+
+  frontend/src/app/shared/pipes/asm-styler/asm-styler.pipe.ts lines 9-24 and 317-321
+  frontend/src/app/components/taproot-address-scripts/taproot-address-scripts.component.ts lines 380-396
+  frontend/src/app/shared/pipes/relative-url/relative-url.pipe.ts lines 14-24
+    (network signet, BASE_MODULE mempool, so the pipe prefixes /signet)
+
+The styler splits on the letters OP_, skips an empty piece, takes the first
+space-separated token as the opcode, and appends the rest of the instruction
+after a span. CHECKSIG is one of the opcodes that receives class crypto.
+The crop of 300 used by the tooltip does not change these short inputs.
+
+Input asm, honest:
+  OP_CHECKSIG
+Output:
+  <span class='crypto'>OP_CHECKSIG</span> <br>
+
+Input asm, a tag after the opcode:
+  OP_CHECKSIG <b>note</b>
+Output:
+  <span class='crypto'>OP_CHECKSIG</span> <b>note</b><br>
+The characters <b> sit outside the span. A browser parses them as an element.
+
+Input txid, 64 hex characters:
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+href:
+  /signet/tx/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?mode=details#vin=0
+
+Input txid, a quotation mark:
+  abcdefghij"zzzz
+href:
+  /signet/tx/abcdefghij"zzzz?mode=details#vin=0
+The quotation mark ends the href attribute.
+Link text (first 10 characters, ellipsis, last 10 characters):
+  abcdefghij…fghij"zzzz
