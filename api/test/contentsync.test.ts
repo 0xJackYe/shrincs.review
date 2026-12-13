@@ -217,4 +217,25 @@ describe("content sync (ADR 0031)", () => {
     writeFileSync(join(rel, "release.json"), JSON.stringify({ git_commit: SHA_A })); // no date: the release wins
     expect(bootContentRoot(join(rel, "content"), state).source).toBe("release");
   });
+
+  it("minGapMs: triggers inside the gap collapse into one later run of the latest main", async () => {
+    const env = makeEnv();
+    const stateDir = mkdtempSync(join(tmpdir(), "cs-gap-"));
+    let latestCalls = 0;
+    const f: ContentFetcher = { latest: async () => { latestCalls++; return null; }, commit: async () => { throw new Error("unused"); }, tarball: async () => { throw new Error("unused"); } };
+    const sync = new ContentSync(env.ctx, { stateDir, fetcher: f, log: () => {}, minGapMs: 300 });
+    await sync.sync();
+    expect(latestCalls).toBe(1);
+    for (let i = 0; i < 20; i++) sync.trigger();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(latestCalls).toBe(1); // held back
+    await new Promise((r) => setTimeout(r, 400));
+    expect(latestCalls).toBe(2); // one run for all twenty
+    sync.stop();
+    const free = new ContentSync(env.ctx, { stateDir, fetcher: f, log: () => {} });
+    await free.sync();
+    free.trigger();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(latestCalls).toBe(4); // no gap configured: runs at once, as before
+  });
 });

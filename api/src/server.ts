@@ -73,7 +73,7 @@ const sweepTimer = setInterval(() => {
 let contentTimer: ReturnType<typeof setInterval> | null = null;
 if (contentSyncOn) {
   const bootInfo = { ...(boot.sha ? { sha: boot.sha } : {}), ...(boot.date ? { date: boot.date } : {}) };
-  const sync = new ContentSync(ctx, { stateDir: contentStateDir, fetcher: new GitHubContentFetcher(config.contentRepo, readCredential) }, bootInfo);
+  const sync = new ContentSync(ctx, { stateDir: contentStateDir, fetcher: new GitHubContentFetcher(config.contentRepo, readCredential), minGapMs: Math.max(0, Number(process.env.CONTENT_SYNC_MIN_GAP_SECONDS ?? 300)) * 1000 }, bootInfo);
   ctx.contentSync = sync;
   void sync.sync(); // first boot: move to the latest main now if it is newer than what we booted from
   const every = Math.max(30, Number(process.env.CONTENT_SYNC_INTERVAL_SECONDS ?? 150)) * 1000;

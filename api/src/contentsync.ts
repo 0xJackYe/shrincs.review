@@ -108,6 +108,8 @@ export interface ContentSyncOptions {
   stateDir: string;
   fetcher: ContentFetcher;
   log?: (line: string) => void;
+  /** Least time between the starts of two runs; triggers inside it collapse into one later run. Absent or 0: no limit. */
+  minGapMs?: number;
 }
 
 /** The release's own commit and date (release.json beside content/, written by scripts/package/host.ts). */
@@ -151,6 +153,9 @@ export class ContentSync {
   private running: Promise<SyncOutcome> | null = null;
   private queued: string | undefined | null = null; // null: nothing queued; undefined: "latest"
   private hasQueued = false;
+  /** When the last run started (wall clock), and the timer of a run held back by `minGapMs`. */
+  private lastStart = 0;
+  private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly log: (line: string) => void;
   /** Commit the API's content is at (release commit at boot, then each synced commit). */
   currentSha: string | null;
@@ -164,21 +169,55 @@ export class ContentSync {
 
   /** Fire and forget (push events, timer). Coalesces: one run at a time, at most one queued behind it. */
   trigger(sha?: string): { scheduled: true; sha: string | null } {
-    if (this.running) {
+    if (this.running || this.timer) {
       this.queued = sha;
       this.hasQueued = true;
+    } else if (this.wait() > 0) {
+      this.later();
     } else {
       void this.sync(sha);
     }
     return { scheduled: true, sha: sha ?? null };
   }
 
+  /**
+   * Milliseconds until the next run may start (`minGapMs`, 0 = no limit). One import reads every task and blocks the
+   * process while it does; with 13,000 tasks that is about 30 s, and a merge queue that lands a commit a minute had the
+   * API frozen most of the time (2026-12-13). Triggers inside the gap collapse into one run of the latest main.
+   */
+  private wait(): number {
+    const gap = this.opts.minGapMs ?? 0;
+    return gap > 0 ? Math.max(0, this.lastStart + gap - Date.now()) : 0;
+  }
+
+  private later(): void {
+    if (this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.hasQueued = false;
+      this.queued = null;
+      void this.sync(); // the latest main, whatever commits were named while waiting
+    }, this.wait());
+    this.timer.unref?.();
+  }
+
+  /** Stop a held-back run (shutdown, tests). */
+  stop(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
   /** Run one sync now; never throws. */
   sync(sha?: string): Promise<SyncOutcome> {
     if (this.running) return this.running;
+    this.lastStart = Date.now();
     this.running = this.syncOnce(sha).finally(() => {
       this.running = null;
       if (this.hasQueued) {
+        if (this.wait() > 0) {
+          this.later();
+          return;
+        }
         const next = this.queued ?? undefined;
         this.hasQueued = false;
         this.queued = null;
@@ -218,8 +257,8 @@ export class ContentSync {
         this.log(JSON.stringify({ msg: "content-sync.older", sha: target.sha, current: this.currentSha }));
         return { status: "older", sha: target.sha, current: this.currentSha ?? "" };
       }
-      const dir = await this.fetchVerified(target.sha);
-      const result = this.importAndSwap(dir, target);
+      const { dir, repo } = await this.fetchVerified(target.sha);
+      const result = this.importAndSwap(dir, target, repo);
       this.log(JSON.stringify({ msg: "content-sync.imported", sha: target.sha, ...result }));
       return { status: "imported", sha: target.sha, result };
     } catch (e) {
@@ -235,14 +274,13 @@ export class ContentSync {
   }
 
   /** Download, unpack, check the top directory names the commit, and load it with the repo's own loaders. */
-  private async fetchVerified(sha: string): Promise<string> {
+  private async fetchVerified(sha: string): Promise<{ dir: string; repo: ReturnType<typeof loadRepo> }> {
     const { stateDir } = this.opts;
     mkdirSync(stateDir, { recursive: true }); // an unwritable state dir fails this sync (alerted), never the API
     const final = join(stateDir, sha);
     if (existsSync(final)) {
       loadPolicy(final);
-      loadRepo(final);
-      return final;
+      return { dir: final, repo: loadRepo(final) };
     }
     const tmp = join(stateDir, `.tmp-${sha}-${process.pid}`);
     rmSync(tmp, { recursive: true, force: true });
@@ -262,23 +300,24 @@ export class ContentSync {
       const root = join(out, tops[0] as string);
       if (!existsSync(join(root, "config", "project.json"))) throw new Error("content has no config/project.json");
       loadPolicy(root);
-      loadRepo(root); // throws on malformed front matter, as CI does
+      const repo = loadRepo(root); // throws on malformed front matter, as CI does; read once and handed to the import
       renameSync(root, final);
-      return final;
+      repo.root = final; // the directory it was read from has just been renamed
+      return { dir: final, repo };
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
   }
 
   /** Import first; swap `current` and state.json only after the import succeeded. */
-  private importAndSwap(dir: string, target: CommitInfo): ImportResult {
+  private importAndSwap(dir: string, target: CommitInfo, repo: ReturnType<typeof loadRepo>): ImportResult {
     const { ctx } = this;
     const prev = { root: ctx.repoRoot, policy: ctx.policy, repo: ctx.repo, governance: ctx.governance };
     let result: ImportResult;
     try {
       ctx.policy = loadPolicy(dir);
       ctx.repoRoot = dir;
-      result = importRepo(ctx, "content-sync", "system:content-sync", loadRepo(dir));
+      result = importRepo(ctx, "content-sync", "system:content-sync", repo);
     } catch (e) {
       Object.assign(ctx, { repoRoot: prev.root, policy: prev.policy, repo: prev.repo, governance: prev.governance });
       throw e;
