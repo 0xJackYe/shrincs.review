@@ -1,0 +1,32 @@
+keygen.csv SHA-256: bb95274a3fdcca72c7743fe0f4336827e62bab92f8a048320edacfc0548f672a (matches PIN-R1-bip-vectors)
+signatures_valid.csv SHA-256: d63891b6bbc7076b8e7b2b7e8c8e6a8ed346d45f1b2f77c2d37f49a9e21c364a (matches PIN-R1-bip-vectors)
+
+--- Published stateful WOTS+C grinding counters ---
+  Row 1 (uxmss-6, ctr=0): leaf_depth=1, wire=0x001e, value=30, high_byte=0x00
+  Row 2 (uxmss-6, ctr=2): leaf_depth=3, wire=0x0045, value=69, high_byte=0x00
+  Row 3 (bxmss-5, ctr=22): leaf_depth=5, wire=0x0009, value=9, high_byte=0x00
+  Row 4 (stateless): stateless (no WOTS+C grinding counter)
+  Row 5 (uxmss-255, ctr=64): leaf_depth=65, wire=0x0049, value=73, high_byte=0x00
+  Row 6 (uxmss-255, ctr=254): leaf_depth=255, wire=0x0041, value=65, high_byte=0x00
+
+--- Exact WOTS+C grinding distribution ---
+  n_valid = 5181241160064611531897369560287267312
+  p = n_valid / 2^128 = 0.0152262993 (mean trials = 65.675840)
+  Pr[counter >= 256] = (1 - p)^256 = 0.01968471 (1.9685%, 1 in 50.80)
+  Pr[all 5 rows < 256] = 0.905376 (90.54%)
+
+--- Concrete R1 witness (bxmss-5, state_ctr=0, msg=b'msg-60') ---
+  wire_counter=0x0102 (258), sig_len=612, R=79ed98004c0eee79f672b2ad8901e358, spec_verify=True
+
+--- Signer mutant matrix ---
+  M1_signer_u8_loop (range(256)): matches_official_fp=True, signs_witness=False, witness_passes_spec_verify=False
+  M6_signer_1byte_hgrind: matches_official_fp=True, signs_witness=False, witness_passes_spec_verify=False
+  C1_signer_little_endian (control): matches_official_fp=False, signs_witness=True, witness_passes_spec_verify=True
+
+--- Verifier mutant matrix ---
+  M2_verifier_low_byte_only: passes_all_6_official=True, accepts_valid_ctr258=False, accepts_malleated_row1_0x011e=True
+  M3_verifier_sum_bytes: passes_all_6_official=True, accepts_valid_ctr258=False, accepts_malleated_row1_0x011e=False
+  M4_verifier_xor_bytes: passes_all_6_official=True, accepts_valid_ctr258=False, accepts_malleated_row1_0x011e=False
+  M5_verifier_wrong_shift4: passes_all_6_official=True, accepts_valid_ctr258=False, accepts_malleated_row1_0x011e=True
+  M6_verifier_1byte_hgrind: passes_all_6_official=True, accepts_valid_ctr258=False, accepts_malleated_row1_0x011e=True
+  C1_verifier_little_endian (control): passes_all_6_official=False, accepts_valid_ctr258=False, accepts_malleated_row1_0x011e=False
