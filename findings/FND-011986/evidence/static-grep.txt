@@ -1,0 +1,257 @@
+FND-011986 — static evidence that the 68-byte length refusal in decode_stateful_public_key is unexercised
+Pinned tree: QuipNetwork/hashsigs-rs @ 2aee878ffbe50e43779f0f5b1e2a0af7388a8eee (PIN-R1-famC-quip; the pin lists no paths)
+Read-only inspection; no cargo build, test or lint was run.
+
+1. Pin and pinned blobs
+   $ git rev-parse HEAD
+2aee878ffbe50e43779f0f5b1e2a0af7388a8eee
+   $ git hash-object src/shrincs/key.rs
+54cf24d26ef7b5051ec160ce87922179fa469926
+   $ git hash-object src/shrincs/dispatch.rs
+2d94250e9bc133953ef088199bbad53440389710
+   $ git hash-object src/shrincs/verifier.rs
+da8a9e2e343ca41005feccaf7004a2d6716033bb
+   $ git hash-object src/shrincs/signature.rs
+574353cfab1b789d1258c476fe0e4da35c4dab1f
+   $ git hash-object src/shrincs/uxmss.rs
+4ade336de3d4e929ee25a3f41b5fa5c5b386edbf
+   $ git hash-object .gitlab/ci/test.yml
+a662e9b23dc54bbb9b4297e6047d121949aa5851
+
+2. The guard
+   $ nl -ba src/shrincs/key.rs | sed -n '357,381p'
+   357	pub(crate) fn encode_stateful_public_key(
+   358	    pk_seed: [u8; HASH_LEN],
+   359	    root: [u8; HASH_LEN],
+   360	    max_signatures: u32,
+   361	) -> Vec<u8> {
+   362	    let mut out = Vec::with_capacity(STATEFUL_PUBLIC_KEY_BYTES);
+   363	    out.extend_from_slice(&pk_seed);
+   364	    out.extend_from_slice(&root);
+   365	    out.extend_from_slice(&max_signatures.to_be_bytes());
+   366	    out
+   367	}
+   368	
+   369	pub(crate) fn decode_stateful_public_key(encoded: &[u8]) -> Option<StatefulPublicKey> {
+   370	    if encoded.len() != STATEFUL_PUBLIC_KEY_BYTES {
+   371	        return None;
+   372	    }
+   373	    let pk_seed = word32(&encoded[..32])?;
+   374	    let root = word32(&encoded[32..64])?;
+   375	    let max_signatures = u32::from_be_bytes(encoded[64..68].try_into().ok()?);
+   376	    Some(StatefulPublicKey {
+   377	        pk_seed,
+   378	        root,
+   379	        max_signatures,
+   380	    })
+   381	}
+
+3. Its callers
+   $ grep -rn 'decode_stateful_public_key' src tests solana
+src/shrincs/dispatch.rs:26:use super::key::decode_stateful_public_key;
+src/shrincs/dispatch.rs:169:    let Some(stateful_key) = decode_stateful_public_key(&public_key.stateful_public_key) else {
+src/shrincs/dispatch.rs:233:    let Some(stateful_key) = decode_stateful_public_key(&public_key.stateful_public_key) else {
+src/shrincs/key.rs:369:pub(crate) fn decode_stateful_public_key(encoded: &[u8]) -> Option<StatefulPublicKey> {
+src/shrincs/mod.rs:153:pub(crate) use key::{decode_stateful_public_key, encode_stateful_public_key};
+solana/examples/shrincs-account/src/rotation.rs:74:/// the crate-private `hashsigs_rs::shrincs::key::decode_stateful_public_key`,
+
+   $ nl -ba src/shrincs/dispatch.rs | sed -n '168,182p'
+   168	pub(crate) fn valid_public_key<P: Profile>(public_key: &PublicKey) -> bool {
+   169	    let Some(stateful_key) = decode_stateful_public_key(&public_key.stateful_public_key) else {
+   170	        return false;
+   171	    };
+   172	    stateful_key
+   173	        .root
+   174	        .iter()
+   175	        .skip(P::HASH_TRUNC_LEN)
+   176	        .all(|byte| *byte == 0)
+   177	        && public_key.public_key_commitment.len() == HASH_LEN
+   178	        && public_key.pk_seed.len() == HASH_LEN
+   179	        && public_key.hypertree_root.len() == HASH_LEN
+   180	        && recompute_public_key_commitment::<P>(public_key)
+   181	            == word32(&public_key.public_key_commitment)
+   182	}
+
+   $ nl -ba src/shrincs/dispatch.rs | sed -n '255,280p'
+   255	/// Mirrors `SHRINCS.prepareStatelessDelegation`: decode a stateless envelope,
+   256	/// require it to match the installed commitment and satisfy the fixed
+   257	/// public-key shape, then hand back the pinned-sibling delegate key (the
+   258	/// 64-byte `pkSeed || hypertreeRoot` `SPHINCSPlusCVerifier` key layout) and
+   259	/// delegate signature envelope. Returns `None` on any commitment mismatch,
+   260	/// shape failure, or malformed envelope — this function never panics.
+   261	pub fn prepare_stateless_delegation<P: Profile>(
+   262	    expected_public_key_commitment: [u8; HASH_LEN],
+   263	    envelope: &[u8],
+   264	) -> Option<([u8; 64], Vec<u8>)> {
+   265	    let (public_key, signature) = super::signature::decode_stateless_envelope::<P>(envelope)?;
+   266	    if !matches_expected_public_key_commitment::<P>(&public_key, expected_public_key_commitment) {
+   267	        return None;
+   268	    }
+   269	    if !valid_public_key::<P>(&public_key) {
+   270	        return None;
+   271	    }
+   272	    // valid_public_key has proven both fields are exactly 32 bytes.
+   273	    let pk_seed: [u8; HASH_LEN] = public_key.pk_seed.try_into().ok()?;
+   274	    let hypertree_root: [u8; HASH_LEN] = public_key.hypertree_root.try_into().ok()?;
+   275	    Some((
+   276	        sphincs_plus_c::encode_public_key(pk_seed, hypertree_root),
+   277	        signature.to_bytes(),
+   278	    ))
+   279	}
+   280	
+
+4. Every source-level producer of a PublicKey.stateful_public_key in the documented tree
+   $ grep -rn 'stateful_public_key:' src tests solana
+src/shrincs/key.rs:65:        stateful_public_key: &[u8],
+src/shrincs/key.rs:282:    pub stateful_public_key: Vec<u8>,
+src/shrincs/key.rs:316:            stateful_public_key: reader.decode_bytes(base, base)?,
+src/shrincs/signer.rs:51:    stateful_public_key: Vec<u8>,
+src/shrincs/test_fixtures.rs:128:    pub(crate) stateful_public_key: Vec<u8>,
+src/shrincs/test_fixtures.rs:137:            stateful_public_key: value.stateful_public_key.clone(),
+src/shrincs/test_fixtures.rs:148:            stateful_public_key: value.stateful_public_key,
+src/shrincs/vector_conformance.rs:206:        stateful_public_key: hex_to_vec(&value["statefulPublicKey"]),
+src/shrincs/vector_conformance.rs:518:        stateful_public_key: encoded_stateful_sub_key(case_public_key),
+src/shrincs/verifier.rs:226:        stateful_public_key: &[u8],
+tests/common/mod.rs:118:            stateful_public_key: self.decode_bytes(start, start),
+solana/examples/shrincs-account/src/messages.rs:114:    next_stateful_public_key: &[u8; STATEFUL_PUBLIC_KEY_BYTES],
+solana/examples/shrincs-account/src/messages.rs:123:    next_stateful_public_key: &[u8; STATEFUL_PUBLIC_KEY_BYTES],
+solana/examples/shrincs-account/src/processor.rs:152:    pub next_stateful_public_key: [u8; STATEFUL_PUBLIC_KEY_BYTES],
+solana/examples/shrincs-account/src/processor.rs:163:    pub next_stateful_public_key: [u8; STATEFUL_PUBLIC_KEY_BYTES],
+solana/examples/shrincs-account/src/processor.rs:3139:            stateful_public_key: next_stateful_public_key.to_vec(),
+solana/examples/shrincs-account/src/processor.rs:3924:            stateful_public_key: next_stateful_public_key.to_vec(),
+solana/examples/shrincs-account/src/rotation.rs:78:fn next_max_signatures(next_stateful_public_key: &[u8; STATEFUL_PUBLIC_KEY_BYTES]) -> u32 {
+solana/examples/shrincs-account/src/rotation.rs:136:    next_stateful_public_key: &[u8; STATEFUL_PUBLIC_KEY_BYTES],
+solana/examples/shrincs-account/src/rotation.rs:167:    next_stateful_public_key: &[u8; STATEFUL_PUBLIC_KEY_BYTES],
+solana/src/sphincs_plus_c.rs:202:    pub stateful_public_key: Vec<u8>,
+solana/src/sphincs_plus_c.rs:211:            stateful_public_key: dto.stateful_public_key,
+solana/src/sphincs_plus_c.rs:222:            stateful_public_key: pk.stateful_public_key,
+
+   Producers that fix the length at 68:
+     src/shrincs/key.rs L389        sample_public_key: vec![0u8; 68]
+     src/shrincs/signature.rs L206  sample_public_key: vec![0u8; 68]
+     src/shrincs/vector_conformance.rs L483-491 encoded_stateful_sub_key: 32+32+4
+     src/shrincs/key.rs L369-381    decode_stateful_public_key output (this guard)
+     solana/**: [u8; STATEFUL_PUBLIC_KEY_BYTES] with STATEFUL_PUBLIC_KEY_BYTES = 68 (uxmss.rs L37)
+
+   $ grep -rn 'STATEFUL_PUBLIC_KEY_BYTES =' src
+
+5. Every mutation of the field in the suite keeps the 68-byte length
+   $ grep -rn 'stateful_public_key\[.*\]' src tests solana
+src/shrincs/dispatch.rs:347:        public_key.stateful_public_key[dirty_index] = 1;
+src/shrincs/signature.rs:398:        public_key.stateful_public_key[HASH_LEN + SelectedProfile::HASH_TRUNC_LEN..2 * HASH_LEN]
+src/shrincs/signer.rs:1050:        public_key.stateful_public_key[0] ^= 1;
+src/shrincs/verifier.rs:586:        sibling.stateful_public_key[0] ^= 1;
+tests/generate_shrincs_vectors.rs:82:    wrong_stateful_public_key.stateful_public_key[32] ^= 1;
+tests/generate_shrincs_vectors.rs:100:    tampered_component_public_key.stateful_public_key[0] ^= 1;
+solana/examples/shrincs-account/src/processor.rs:3283:        args.next_stateful_public_key[64..68].copy_from_slice(&0u32.to_be_bytes());
+solana/examples/shrincs-account/src/rotation.rs:83:        next_stateful_public_key[64],
+solana/examples/shrincs-account/src/rotation.rs:84:        next_stateful_public_key[65],
+solana/examples/shrincs-account/src/rotation.rs:85:        next_stateful_public_key[66],
+solana/examples/shrincs-account/src/rotation.rs:86:        next_stateful_public_key[67],
+
+   $ nl -ba src/shrincs/dispatch.rs | sed -n '343,354p'
+   343	    #[test]
+   344	    fn valid_public_key_rejects_a_dirty_stateful_root() {
+   345	        let (_signing_key, mut public_key) = stateful_only_keypair(b"dispatch dirty stateful root");
+   346	        let dirty_index = HASH_LEN + SelectedProfile::HASH_TRUNC_LEN;
+   347	        public_key.stateful_public_key[dirty_index] = 1;
+   348	        let commitment = public_key
+   349	            .commitment::<SelectedProfile>()
+   350	            .expect("well-shaped public key");
+   351	        public_key.public_key_commitment = commitment.as_bytes().to_vec();
+   352	
+   353	        assert!(!valid_public_key::<SelectedProfile>(&public_key));
+   354	    }
+
+   The only test that reaches valid_public_key with a deliberately bad stateful field is
+   valid_public_key_rejects_a_dirty_stateful_root; it writes one byte at HASH_LEN +
+   HASH_TRUNC_LEN inside the existing 68-byte vector, so the length arm is not taken.
+
+6. Fixture census: every committed statefulPublicKey is 68 bytes
+   $ python3 (walk tests/test_vectors/shrincs_sphincs_*.json.gz, byte-length of every statefulPublicKey)
+     shrincs_sphincs_128s_q18_keccak.json.gz       {68: 8}
+     shrincs_sphincs_128s_q18_sha2.json.gz         {68: 8}
+     shrincs_sphincs_128s_q20_keccak.json.gz       {68: 8}
+     shrincs_sphincs_128s_q20_sha2.json.gz         {68: 8}
+     shrincs_sphincs_256s_keccak.json.gz           {68: 8}
+     shrincs_sphincs_256s_sha2.json.gz             {68: 8}
+
+   The three account wrapper blobs under tests/test_vectors/ hold the key inside
+   ABI calldata, not as a named JSON field; their per-case keys come from keygen and
+   the tests assert Valid, which the pinned guard can only return for 68 bytes.
+
+7. Documented suite
+   $ nl -ba .gitlab/ci/test.yml | sed -n '1,24p'
+     1	build-test:
+     2	  stage: test
+     3	  image: rust:1.100.0
+     4	  extends: .rust-cache
+     5	  rules:
+     6	    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+     7	    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+     8	  before_script:
+     9	    - rustup target add wasm32-unknown-unknown
+    10	  script:
+    11	    - cargo test --locked --features wasm-bindings
+    12	    # The sha2 profile shares every crypto constant with the default 256s
+    13	    # profile, so its suite costs about the same to test. It gets a full test
+    14	    # run rather than a check: it is the only profile whose scheme hashes are
+    15	    # SHA-256, and its committed vectors anchor the Solidity sha2 verifier.
+    16	    - cargo test --locked --features profile-256s-sha2
+    17	    # All six profiles compile into one build; this is the only job that
+    18	    # proves they coexist, including profiles::tests::profiles_that_differ_only_by_suite_coexist.
+    19	    - cargo test --locked --all-features
+    20	    # Default-profile wasm build (no profile-* feature). ts-conformance rebuilds
+    21	    # only when packaging via npm run build → build-wasm.sh.
+    22	    - cargo build --locked --release --target wasm32-unknown-unknown --features wasm-bindings
+    23	
+    24	# 128s profiles: cargo test in release (not check-only; debug is unusable).
+
+   Cargo.toml default feature line:
+69:default = ["std", "default-profile-256s"]
+
+8. Mutation, counterexample, duplicate screen
+   Mutation (one condition): delete src/shrincs/key.rs L370-372
+     if encoded.len() != STATEFUL_PUBLIC_KEY_BYTES { return None; }
+   Nothing else changes; `STATEFUL_PUBLIC_KEY_BYTES` is still used at L362 and L375,
+   so no unused-import or dead-code warning appears.
+
+   Resulting behaviour by supplied length for the public path
+   prepare_stateless_delegation -> matches_expected_public_key_commitment ->
+   valid_public_key (dispatch.rs L269, L214, L230, L249) -> decode_stateful_public_key:
+
+     len < 32    panic at key.rs L373 `&encoded[..32]`
+     len 32..63  panic at key.rs L374 `&encoded[32..64]`
+     len 64..67  panic at key.rs L375 `encoded[64..68]`
+     len 68      unchanged
+     len >= 69   decoded from the first 68 bytes; trailing bytes ignored
+
+   Two counterexamples:
+     (a) panic. Set stateful field = [0u8;4], commitment field = Commitment::of(field,
+         pk_seed, root), expected commitment = the same 32 bytes; ABI-encode with a
+         zero StatelessSignature. Pinned: valid_public_key returns false, so
+         prepare_stateless_delegation returns None. Mutant: panic at L373, in a
+         function whose doc at dispatch.rs L255-260 says "this function never panics".
+     (b) silent truncation. Same construction with a 69-byte field (valid 68 bytes ||
+         0x00) and the commitment recomputed over all 69 bytes. Pinned: None.
+         Mutant: decode keeps the first 68 bytes, valid_public_key accepts, and the
+         delegation is returned, so two distinct byte strings (68 and 69 bytes) are
+         accepted as the same key. This matters to the flow the crate documents at
+         src/shrincs/verifier.rs L220-232, where the caller derives the commitment
+         from the very bundle it is about to verify.
+
+   Duplicate screen (findings and graveyard on upstream/main, plus the 1,394-record
+   open-PR corpus):
+     decode_stateful_public_key -> FND-005729 reviews REV-001152 L111 and REV-001174
+       L102/L176, which note the decoder does not cap max_signatures. That is a value
+       bound, not the encoded-length guard, and neither claims the length arm is
+       untested.
+     STATEFUL_PUBLIC_KEY_BYTES -> FND-005729 only, as the 68-byte constant.
+     prepare_stateless_delegation -> no hit anywhere.
+     valid_public_key -> FND-005729 (128s zero-tail root requirement), not the decoder.
+     Open-PR text: decode_stateful_public_key 1 hit (REV-001174), prepare_stateless_delegation
+     0, STATEFUL_PUBLIC_KEY_BYTES 0, "68-byte" 3 (unrelated net/http, Family B docs,
+     MPC lead), "68 bytes" 7 (none about this decoder).
+     The companion FND-011730 at this same pin covers SphincsPlusCVerifier's 64-byte
+     key guard in a different module with a different failure mode; no overlap.
+
