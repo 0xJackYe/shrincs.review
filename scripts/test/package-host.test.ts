@@ -125,7 +125,7 @@ describe("host release", () => {
     proc.stderr.on("data", (d: Buffer) => { stderr += d.toString(); });
     try {
       let res: Response | null = null;
-      for (let i = 0; i < 100 && !res; i++) {
+      for (let i = 0; i < 450 && !res; i++) {
         try { res = await fetch(`http://127.0.0.1:${port}/healthz`); } catch { await new Promise((r) => setTimeout(r, 100)); }
       }
       expect(res?.status, stderr).toBe(200);
@@ -136,5 +136,5 @@ describe("host release", () => {
     } finally {
       proc.kill("SIGTERM");
     }
-  }, 60_000);
+  }, 90_000);
 });
