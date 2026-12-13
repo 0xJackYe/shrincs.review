@@ -432,9 +432,9 @@ export function verifyTlogEntry(entry: TlogEntry, env: SigstoreBundle["dsseEnvel
 
   let verifiedProof = false;
   if (entry.inclusionProof) {
-    if (entry.logIndex !== undefined && parseNonNegativeBigInt(entry.logIndex, "logIndex") !== parseNonNegativeBigInt(entry.inclusionProof.logIndex, "inclusionProof.logIndex")) {
-      fail("tlog", "entry logIndex disagrees with inclusionProof.logIndex");
-    }
+    // The two indexes are not compared. On the sharded Rekor v1 log `entry.logIndex` counts across every shard and
+    // `inclusionProof.logIndex` counts inside the shard's own tree, so they differ on every real GitHub attestation.
+    // The proof binds the body to the tree-local index; the signed entry timestamp below binds it to the global one.
     verifyInclusionProof(entry.inclusionProof, bodyBytes, key, keyId);
     verifiedProof = true;
   }

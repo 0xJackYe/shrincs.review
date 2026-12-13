@@ -287,6 +287,14 @@ describe("attestation verification", () => {
       expect(v.timestamps).toEqual(["rfc3161"]);
     });
 
+    it("accepts an entry whose global logIndex differs from the index inside the shard tree (sharded Rekor v1)", () => {
+      const { bundle } = makeRekorV2Bundle(2);
+      const b = JSON.parse(bundle);
+      b.verificationMaterial.tlogEntries[0].logIndex = "4381910939";
+      expect(b.verificationMaterial.tlogEntries[0].inclusionProof.logIndex).toBe("2");
+      expect(verifyAttestation(JSON.stringify(b), expected(DIGEST), ED_ROOTS).sha).toBe(SHA1);
+    });
+
     it("rejects tampered Merkle sibling hashes, bad checkpoints, or wrong keys even when RFC 3161 is valid", () => {
       const { bundle } = makeRekorV2Bundle(2);
 
