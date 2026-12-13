@@ -1,0 +1,23 @@
+shrincsnet/rust-miniscript-dev at 5365f5e14b8cd98ed564e226441faf93ed03565c, `cargo test --offline --release`
+(Cargo.lock regenerated offline from the local registry), container with no network.
+Each change is one hunk of mutations.diff, applied alone to src/descriptor/mr.rs.
+
+as pinned (144 tests):
+  unmodified                                             passed=144 failed=0
+  control byte low bit not required (line 861)           passed=144 failed=0
+  empty Merkle branch accepted (line 861)                passed=144 failed=0
+  depth limit of 128 removed (line 864)                  passed=144 failed=0
+
+with tests/p2mr_commitment.rs added (147 tests):
+  unmodified                                             passed=147 failed=0
+  control byte low bit not required                      failed: control_byte_with_the_low_bit_clear_is_rejected
+  empty Merkle branch accepted                           failed: tree_of_a_single_leaf_is_rejected
+  depth limit of 128 removed                             failed: branch_deeper_than_128_is_rejected
+
+Also run as pinned and left out of the claim:
+  branch length not a multiple of 32 accepted            passed=144   (a short last chunk is refused later, at from_slice)
+  root compared on its first 16 bytes only               passed=144   (no test input can tell without a hash collision)
+  Mr::new depth limit raised by one                      passed=144
+  multi_mr key count limit removed                       passed=144
+Changes the pinned tests do catch (descriptor::mr::tests::invalid fails): duplicate keys, mixed leaf versions,
+k = 0 and k > n in multi_mr.
