@@ -1,0 +1,10 @@
+[package]
+name = "shrincs-vec4-305"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+bdk_shrincs = { path = "shrincs" }
+
+[workspace]
