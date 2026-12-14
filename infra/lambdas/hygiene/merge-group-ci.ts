@@ -8,7 +8,7 @@ const repositoryId = 1490990366;
 export const mergeCiWorkflow = { id: 448495780, path: ".github/workflows/ci.yml" } as const;
 const { id: workflowId, path: workflowPath } = mergeCiWorkflow;
 // Reviewed workflow blob. The verifier test hashes the checkout independently.
-const workflowBlob = "73edae4ee16a52a56ff9c647a542dfaec6fc28c0";
+const workflowBlob = "c63eaeb7257015a80f1d9ed7e80da752707d231f";
 
 type MergeGroup = { sha: string; branch: string };
 type Repository = { id: number; full_name: string };

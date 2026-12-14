@@ -65,6 +65,14 @@ resource "terraform_data" "guards" {
       error_message = "enable_runner_fleet = true needs runner_ami_id."
     }
     precondition {
+      condition     = !var.enable_merge_train || (var.merge_train_app == "train" ? (var.train_app_id != "" && var.train_installation_id != "") : (var.queue_app_id != "" && var.queue_installation_id != ""))
+      error_message = "ADR 5098: enable_merge_train needs the App it mints from: train_app_id and train_installation_id (merge_train_app = train), or the queue App's IDs (merge_train_app = queue)."
+    }
+    precondition {
+      condition     = !var.merge_train_handoff || (var.enable_merge_train && var.merge_train_mode == "live")
+      error_message = "ADR 5098: merge_train_handoff leaves record PRs to the train, so the train must be enabled and live; otherwise nothing would merge them."
+    }
+    precondition {
       condition     = alltrue([for h in concat(var.site_hostnames, [var.artifacts_hostname]) : h == local.apex || endswith(h, ".${local.apex}")])
       error_message = "Every hostname must be in the ${local.apex} zone."
     }
@@ -97,6 +105,7 @@ module "egress_proxy" {
   vpc_resolver_cidr        = module.network.main_vpc_resolver_cidr
   api_client_cidr          = module.network.api_subnet_cidr
   orchestrator_client_cidr = var.enable_orchestrator ? module.network.orchestrator_subnet_cidr : null
+  train_client_cidr        = var.enable_merge_train ? module.network.train_subnet_cidr : null # ADR 5098; null leaves squid.conf unchanged
   # broker-reporter (always) and broker-webhost (pre-launch) are invoked through the Lambda API endpoint (ADR 5002).
   api_extra_domains = ["lambda.${var.region}.amazonaws.com"]
   ami_id            = local.ubuntu_ami
@@ -168,6 +177,14 @@ module "github_app_broker" {
   jobs_queue_url                = local.runner_fleet_live ? one(module.runner_fleet[*].jobs_queue_url) : null
   orchestrator_events_queue_arn = one(module.orchestrator[*].events_queue_arn)
   orchestrator_events_queue_url = one(module.orchestrator[*].events_queue_url)
+  enable_merge_train            = var.enable_merge_train
+  merge_train_mode              = var.merge_train_mode
+  merge_train_app               = var.merge_train_app
+  merge_train_handoff           = var.merge_train_handoff
+  train_app_id                  = var.train_app_id
+  train_installation_id         = var.train_installation_id
+  train_events_queue_arn        = one(module.merge_train[*].events_queue_arn)
+  train_events_queue_url        = one(module.merge_train[*].events_queue_url)
   site_deployer_function_name   = "${var.name_prefix}-site-deployer" # deterministic name of module.web_host's deployer
   callers = {
     dispatcher   = one(module.runner_fleet[*].dispatcher_role_arn)
@@ -177,6 +194,7 @@ module "github_app_broker" {
     reporter     = module.web_host.role_arn
     pulls        = module.web_host.role_arn
     deployer     = module.web_host.deployer_role_arn
+    train        = one(module.merge_train[*].role_arn)
   }
 }
 
@@ -225,6 +243,33 @@ module "orchestrator" {
   providers_enabled        = var.orchestrator_providers
   internal_hmac_secret_arn = module.github_app_broker.internal_hmac_secret_arn
   monthly_cap_usd          = var.llm_monthly_cap_usd
+}
+
+# ADR 5098: the record-PR merge train host. Private, no ingress, egress through the proxy's train source; GitHub tokens
+# only from broker-train (read-only while merge_train_mode = "dry-run").
+module "merge_train" {
+  count                 = var.enable_merge_train ? 1 : 0
+  source                = "../../modules/merge-train"
+  name_prefix           = var.name_prefix
+  region                = var.region
+  mode                  = var.merge_train_mode
+  vpc_id                = module.network.main_vpc_id
+  subnet_id             = module.network.train_subnet_id
+  vpc_resolver_cidr     = module.network.main_vpc_resolver_cidr
+  proxy_url             = module.egress_proxy.proxy_url
+  proxy_cidr            = "${module.egress_proxy.private_ip}/32"
+  ami_id                = local.ubuntu_ami
+  artifacts_bucket_name = local.buckets.artifacts
+  site_bucket_name      = local.buckets.site
+  release_version       = var.merge_train_release_version
+  release_sha256        = var.merge_train_release_sha256
+  boot_dependencies     = [module.egress_proxy.instance_id, module.network.main_s3_endpoint_id, module.network.main_dynamodb_endpoint_id, module.network.train_route_table_association_id]
+  broker_function_name  = local.brokers["train"]
+  hygiene_function_name = "${var.name_prefix}-hygiene" # deterministic name of module.github_app_broker's hygiene
+  content_repo          = var.content_repo
+  platform_repo         = var.platform_repo
+  task_api_base         = local.task_api
+  alerts_topic_arn      = module.observability.alerts_topic_arn
 }
 
 # ADR 0035: automatic AI review. Additive only: a new function, role, log group, alarms and a separate policy on the

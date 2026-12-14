@@ -36,6 +36,8 @@ export interface OpenPull extends PullSummary {
    * read all of them (more than it pages, or the token may not read checks through GraphQL).
    */
   gateRuns?: { status: string; conclusion: string | null; completed_at?: string | null }[];
+  /** With `recordFiles` in the listing query: the PR's files when the listing holds all of them (at most 5), else undefined. */
+  files?: { filename: string; status: string }[];
   /**
    * Check runs named `ciMergeGroupCheck` on the head commit when `requireCiMergeGroup` is enabled. Undefined when the
    * listing did not request or could not read them in full.
@@ -74,7 +76,7 @@ export interface QueueGroup {
 
 export interface MergeQueueGithubPort {
   /** GraphQL `repository.pullRequests(states: OPEN, baseRefName:, orderBy: CREATED_AT ASC)`, one page per call. */
-  listOpenPulls(q: { base: string; gateCheckName: string; ciMergeGroupCheck?: string; first: number; after?: string }): Promise<{ pulls: OpenPull[]; next?: string }>;
+  listOpenPulls(q: { base: string; gateCheckName: string; ciMergeGroupCheck?: string; first: number; after?: string; recordFiles?: boolean }): Promise<{ pulls: OpenPull[]; next?: string }>;
   /** GET /repos/{owner}/{repo}/commits/{sha}/pulls; candidates only, not proof of the current head. */
   listOpenPullNumbers(sha: string): Promise<number[]>;
   /** GET /repos/{owner}/{repo}/pulls/{pull_number} */
@@ -117,6 +119,11 @@ export interface MergeQueueConfig {
   maxScanPages?: number;
   /** Squash-merge eligible record-only PRs directly from AWS instead of routing them through GitHub's Merge Queue. */
   directMergeRecords?: boolean;
+  /**
+   * Leave record-only PRs to the merge train (ADR 5098): neither enqueue nor merge them. Exclusive with
+   * `directMergeRecords` (two writers moving main for the same PRs); configFromEnv refuses both.
+   */
+  handOffRecordsToTrain?: boolean;
   /** Milliseconds to pause between direct merges during scheduled scans to stay under GitHub secondary mutation limits. */
   directMergePaceMs?: number;
 }

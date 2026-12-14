@@ -1,0 +1,60 @@
+# Merge-train daemon (ADR 5098). Keeps the bare mirror, reads train events from SQS and the state table, takes the
+# single-writer lock, builds each batch as one --no-ff merge commit per PR (git merge-tree / commit-tree on the
+# mirror), asks the checker for a verdict, and pushes main once per batch when TRAIN_MODE=live. GitHub tokens come
+# from broker-train per use and stay in memory; nothing secret is on disk.
+[Unit]
+Description=shrincs merge train
+Documentation=file:///opt/shrincs-train/current/host/README.md
+Wants=network-online.target shrincs-train-checker.service
+After=network-online.target shrincs-train-checker.service shrincs-train-firewall.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=shrincs-train
+Group=shrincs-train
+SupplementaryGroups=shrincs-work
+WorkingDirectory=/var/lib/shrincs-train
+Environment=PATH=/opt/shrincs-train/current/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=HOME=/var/lib/shrincs-train
+Environment=CHECKER_SOCKET=/run/shrincs-train/checker.sock
+Environment=RELEASE_FILE=/opt/shrincs-train/current/release.json
+Environment=GIT_TERMINAL_PROMPT=0
+EnvironmentFile=/etc/shrincs/train.env
+ExecStart=/opt/shrincs-train/current/bin/bun /opt/shrincs-train/current/app/train.js
+Restart=always
+RestartSec=5
+MemoryMax=2500M
+TasksMax=512
+LimitNOFILE=65536
+# 0002: batch trees (setgid shrincs-work) and the deps cache must be readable, and the trees writable, by the checker.
+UMask=0002
+
+# Hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/shrincs-train /run/shrincs-train
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

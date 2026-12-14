@@ -1,0 +1,66 @@
+# Merge-train checker (ADR 5098). Runs, for one batch worktree at a time, exactly what a record-only merge group runs
+# today: `bun run validate` (with the implementer context index the daemon fetched) and the seed and baseline-r1
+# Vitest files. It parses PR content, so it has no network at all: IPAddressDeny=any here, and train.nft for the user.
+# The daemon talks to it over /run/shrincs-train/checker.sock. What gets pushed is built from git objects before the
+# checks run, so a compromised checker cannot change the pushed content, only the verdict.
+[Unit]
+Description=shrincs merge train checker (no network)
+Documentation=file:///opt/shrincs-train/current/host/README.md
+Requires=shrincs-train-firewall.service
+After=shrincs-train-firewall.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=shrincs-validate
+Group=shrincs-validate
+SupplementaryGroups=shrincs-work
+WorkingDirectory=/var/lib/shrincs-validate
+Environment=PATH=/opt/shrincs-train/current/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=HOME=/var/lib/shrincs-validate
+Environment=CHECKER_SOCKET=/run/shrincs-train/checker.sock
+Environment=WORK_DIR=/var/lib/shrincs-train/work
+Environment=NODE_ENV=test
+ExecStart=/opt/shrincs-train/current/bin/bun /opt/shrincs-train/current/app/checker.js
+Restart=always
+RestartSec=2
+MemoryMax=5G
+TasksMax=1024
+UMask=0007
+
+# No network: loopback and Unix sockets only.
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+# Hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+# Batch worktrees (setgid group shrincs-work) are written by the daemon; the checker may write test caches in them.
+# /run/shrincs-train (tmpfiles.d: shrincs-validate:shrincs-train 2770) holds the socket only the daemon can reach.
+ReadWritePaths=/var/lib/shrincs-validate /var/lib/shrincs-train/work /run/shrincs-train
+ReadOnlyPaths=/var/lib/shrincs-train/deps
+InaccessiblePaths=/var/lib/shrincs-train/mirror.git /etc/shrincs /var/log
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

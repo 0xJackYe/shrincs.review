@@ -10,7 +10,7 @@
     "infra/lambdas"
   ],
   "scripts": {
-    "lint": "oxlint -c oxlintrc.json checker/src api/src site/src scripts tests infra/lambdas",
+    "lint": "oxlint -c oxlintrc.json checker/src api/src site/src scripts tests infra/lambdas infra/train",
     "typecheck": "bun scripts/typecheck.ts && tsc -p tsconfig.e2e.json",
     "test": "vitest run",
     "build": "bun run --cwd site build",

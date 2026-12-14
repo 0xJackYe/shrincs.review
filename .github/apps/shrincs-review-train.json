@@ -1,0 +1,17 @@
+{
+  "name": "shrincs-review-train",
+  "description": "Merge train for shrincs.review record-only PRs (ADR 5098): batches record PRs and pushes them to main as one merge commit per PR. No webhook (events arrive through the bot App), no workflows permission.",
+  "url": "https://SITE_HOST/",
+  "redirect_url": "http://127.0.0.1:8765/app-created",
+  "public": false,
+  "request_oauth_on_install": false,
+  "setup_on_update": false,
+  "default_permissions": {
+    "metadata": "read",
+    "contents": "write",
+    "pull_requests": "write",
+    "checks": "read",
+    "merge_queues": "read"
+  },
+  "default_events": []
+}

@@ -1,0 +1,86 @@
+#cloud-config
+# Merge-train host boot (modules/merge-train; ADR 5098). Stock Ubuntu 24.04 LTS arm64, the API host's boot steps.
+# Only NON-SECRET configuration is written here. The host holds no secret: GitHub tokens come from broker-train
+# per use and stay in the daemon's memory.
+apt:
+  proxy: ${jsonencode(proxy_url)}
+  primary:
+    - arches: [default]
+      uri: http://ports.ubuntu.com/ubuntu-ports
+  security:
+    - arches: [default]
+      uri: http://ports.ubuntu.com/ubuntu-ports
+# bootcmd runs before cloud-init's apt stage, on every boot:
+# 1. No sshd: Ubuntu 24.04 socket-activates it (ssh.socket), so both units are masked (03 §2.3 A; ADR 5071).
+# 2. Wait (bounded, 10 minutes) until the egress proxy gives a REAL allowed answer for every host the boot needs
+#    (apt mirror, Secrets Manager, SSM, S3 gateway). Squid's 403/407/5xx is NOT ready (ADR 5070; boot/wait-egress.sh).
+bootcmd:
+  - [sh, -c, "systemctl disable --now ssh.socket ssh.service; systemctl mask ssh.socket ssh.service; true"]
+  #    bootcmd runs before write_files, so it installs the script itself (one copy in user data, 16 KiB limit).
+  - [sh, -c, "install -d -m 0755 /usr/local/sbin && printf '%s' \"$1\" > /usr/local/sbin/shrincs-wait-egress && chmod 0755 /usr/local/sbin/shrincs-wait-egress", install-wait-egress, ${jsonencode(wait_egress_script)}]
+  - ${jsonencode(concat(["/usr/local/sbin/shrincs-wait-egress", "--proxy", proxy_url], egress_targets))}
+package_update: true
+package_upgrade: false
+packages:
+%{ for name, version in packages ~}
+  - [${jsonencode(name)}, ${jsonencode(version)}]
+%{ endfor ~}
+write_files:
+  # Faster, bounded apt on first boot (session 4: the proxy's first boot took ~17 min, mostly apt). Index metadata
+  # only: no translations, AppStream (DEP-11) or command-not-found indexes, retries and a timeout per request.
+  # Package selection and the version pins are unchanged. Written before cloud-init's package step runs.
+  - path: /etc/apt/apt.conf.d/90shrincs-boot
+    owner: root:root
+    permissions: "0644"
+    content: |
+      Acquire::Languages "none";
+      Acquire::Retries "5";
+      Acquire::http::Timeout "30";
+      Acquire::IndexTargets::deb::DEP-11::DefaultEnabled "false";
+      Acquire::IndexTargets::deb::DEP-11-icons::DefaultEnabled "false";
+      Acquire::IndexTargets::deb::DEP-11-icons-hidpi::DefaultEnabled "false";
+      Acquire::IndexTargets::deb::CNF::DefaultEnabled "false";
+  # Every systemd service (including the release's units) inherits the proxy settings.
+  - path: /etc/systemd/system.conf.d/10-shrincs-proxy.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Manager]
+      DefaultEnvironment="HTTPS_PROXY=${proxy_url}" "HTTP_PROXY=${proxy_url}" "https_proxy=${proxy_url}" "http_proxy=${proxy_url}" "NO_PROXY=${no_proxy}" "no_proxy=${no_proxy}"
+  # The SSM agent ships as a snap on Ubuntu; it reaches ssm/ssmmessages/ec2messages through the proxy.
+  - path: /etc/systemd/system/snap.amazon-ssm-agent.amazon-ssm-agent.service.d/10-shrincs-proxy.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Service]
+      Environment="HTTPS_PROXY=${proxy_url}" "HTTP_PROXY=${proxy_url}" "https_proxy=${proxy_url}" "http_proxy=${proxy_url}" "NO_PROXY=${no_proxy}" "no_proxy=${no_proxy}"
+  # install.sh changes this to root:shrincs-train 0640 once it has created the service user.
+  - path: /etc/shrincs/train.env
+    owner: root:root
+    permissions: "0640"
+    content: ${jsonencode(train_env)}
+  - path: /usr/local/sbin/shrincs-install-release
+    owner: root:root
+    permissions: "0755"
+    content: ${jsonencode(install_script)}
+  # First-boot steps (ADR 5070). Non-secret. Re-runnable over SSM: sudo shrincs-first-boot <version> <sha256>.
+  - path: /etc/shrincs/boot.conf
+    owner: root:root
+    permissions: "0644"
+    content: ${jsonencode(boot_conf)}
+  - path: /usr/local/sbin/shrincs-first-boot
+    owner: root:root
+    permissions: "0755"
+    content: ${jsonencode(first_boot_script)}
+  - path: /usr/local/sbin/shrincs-ensure-packages
+    owner: root:root
+    permissions: "0755"
+    content: ${jsonencode(ensure_packages_script)}
+  - path: /usr/local/sbin/shrincs-check-no-ssh
+    owner: root:root
+    permissions: "0755"
+    content: ${jsonencode(check_no_ssh_script)}
+# One step list with a FAILED summary (boot/first-boot.sh): no sshd, wait-egress again, verify the pinned packages
+# (retrying apt), proxy environment for systemd and the SSM agent, then the release install. Every step runs.
+runcmd:
+  - [/usr/local/sbin/shrincs-first-boot, ${jsonencode(release_version)}, ${jsonencode(release_sha256)}]

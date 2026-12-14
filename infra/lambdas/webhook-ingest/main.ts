@@ -2,7 +2,8 @@
 // 1 MiB cap before any work → X-Hub-Signature-256 (constant time) → bot label-loop drop → S3 conditional put on
 // `audit/<delivery>` (write-once raw payload) → body-hash dedup with per-route completion under `dedup/` (ADR 5026) → fan-out:
 //   jobs → SQS JOB_QUEUE_URL; api → POST /internal/events (HMAC, delivery = X-GitHub-Delivery);
-//   hygiene / merge-queue / site-deployer → async Lambda invoke; orchestrator → SQS ORCHESTRATOR_QUEUE_URL.
+//   hygiene / merge-queue / site-deployer → async Lambda invoke; orchestrator → SQS ORCHESTRATOR_QUEUE_URL;
+//   train → SQS TRAIN_QUEUE_URL (merge-train host, ADR 5098).
 // A queue set to `disabled` is a logged no-op route (`webhook.route-disabled`), not a failure.
 // When a route fails, 502 is returned and the lock released; a redelivery (byte-identical body) re-runs only the routes
 // without a completion marker. A Lambda timeout leaves a lock that expires after DEDUP_LOCK_TTL_SECONDS.
@@ -18,7 +19,7 @@ import { S3Dedup } from "./dedup.ts";
 import type { FunctionUrlEvent } from "./handler.ts";
 
 export const REQUIRED_ENV = [
-  "WEBHOOK_SECRET_ARN", "AUDIT_BUCKET", "JOB_QUEUE_URL", "ORCHESTRATOR_QUEUE_URL", "HYGIENE_FUNCTION_NAME", "MERGE_QUEUE_FUNCTION_NAME",
+  "WEBHOOK_SECRET_ARN", "AUDIT_BUCKET", "JOB_QUEUE_URL", "ORCHESTRATOR_QUEUE_URL", "TRAIN_QUEUE_URL", "HYGIENE_FUNCTION_NAME", "MERGE_QUEUE_FUNCTION_NAME",
   "SITE_DEPLOYER_FUNCTION_NAME", "TASK_API_BASE", "INTERNAL_HMAC_SECRET_ARN", "CONTENT_REPO", "PLATFORM_REPO", "AWS_REGION",
 ] as const;
 export const OPTIONAL_ENV = ["SITE_WORKFLOW_PATH", "BOT_SENDER_IDS", "DEDUP_LOCK_TTL_SECONDS"] as const;
@@ -27,8 +28,8 @@ export const DEFAULT_SITE_WORKFLOW = ".github/workflows/site.yml";
 export type WebhookConfig = Record<(typeof REQUIRED_ENV)[number], string> & Partial<Record<(typeof OPTIONAL_ENV)[number], string>>;
 
 /**
- * JOB_QUEUE_URL / ORCHESTRATOR_QUEUE_URL value for "no consumer" (`modules/github-app-broker` sets it when the fleet or
- * the orchestrator is off). Both variables stay required: an empty or unset value is a configuration error at cold
+ * JOB_QUEUE_URL / ORCHESTRATOR_QUEUE_URL / TRAIN_QUEUE_URL value for "no consumer" (`modules/github-app-broker` sets it
+ * when the fleet, the orchestrator or the merge train is off). All three stay required: an empty or unset value is a configuration error at cold
  * start (readEnv), never a silent no-op.
  */
 export const DISABLED_QUEUE = "disabled";
@@ -80,8 +81,9 @@ export function makeWebhookHandler(cfg: WebhookConfig, ports: WebhookPorts) {
       // "disabled": the route is a logged no-op and counts as completed, instead of a failing SendMessage that 502s,
       // skips the later routes and makes GitHub and the reconciler redeliver forever.
       case "jobs":
-      case "orchestrator": {
-        const url = route === "jobs" ? cfg.JOB_QUEUE_URL : cfg.ORCHESTRATOR_QUEUE_URL;
+      case "orchestrator":
+      case "train": {
+        const url = route === "jobs" ? cfg.JOB_QUEUE_URL : route === "orchestrator" ? cfg.ORCHESTRATOR_QUEUE_URL : cfg.TRAIN_QUEUE_URL;
         if (isDisabledQueue(url)) return void log.info("webhook.route-disabled", { route });
         await ports.queue.send(url, msg);
         return;
@@ -120,7 +122,7 @@ export function makeWebhookHandler(cfg: WebhookConfig, ports: WebhookPorts) {
     try {
       const r = await ingest({ headers, body }, {
         webhookSecret,
-        sideRoutes: { siteWorkflowPath: cfg.SITE_WORKFLOW_PATH ?? DEFAULT_SITE_WORKFLOW, platformRepo: cfg.PLATFORM_REPO },
+        sideRoutes: { siteWorkflowPath: cfg.SITE_WORKFLOW_PATH ?? DEFAULT_SITE_WORKFLOW, platformRepo: cfg.PLATFORM_REPO, train: !isDisabledQueue(cfg.TRAIN_QUEUE_URL) },
         dedup,
         logger: log,
         onFanoutFailure: (detail) => { failure = detail; },

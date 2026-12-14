@@ -36,6 +36,12 @@ variable "orchestrator_client_cidr" {
   default     = null
 }
 
+variable "train_client_cidr" {
+  description = "Merge-train subnet (ADR 5098). Gets exactly allowlist-train.txt over CONNECT plus plain-HTTP GET/HEAD to apt_domains. null = no train source."
+  type        = string
+  default     = null
+}
+
 variable "api_extra_domains" {
   description = "Additions for the API host source (for example lambda.us-east-1.amazonaws.com while broker-webhost exists). Changes go through a CODEOWNERS-reviewed infra PR."
   type        = list(string)

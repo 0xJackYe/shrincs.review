@@ -1,0 +1,11 @@
+{
+  "$comment": "Binaries shipped in the merge-train release tarball besides Bun (Bun is the API host's pin, infra/host/pins.json). The packager (scripts/package/train.ts) refuses to build when a downloaded or supplied file does not match. ADR 5098.",
+  "node": {
+    "version": "22.24.0",
+    "url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-arm64.tar.xz",
+    "tarball_sha256": "2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152",
+    "binary_path": "node-v22.24.0-linux-arm64/bin/node",
+    "binary_sha256": "1c6d564647e74cc38562d7d7b163a7bd81261a67a2adbe2b535129f0b560a7a4",
+    "verified": "2026-12-14: tarball sha256 equals the value in https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt (v22.24.0, LTS Jod, released 2026-12-07); downloaded and both hashes recomputed locally. The SHASUMS256.txt.asc signature was not verified. ci.yml uses node-version \"22\" (setup-node), so Vitest runs on Node 22 here too."
+  }
+}

@@ -45,7 +45,7 @@ describe("fleet mode wiring", () => {
     // The module turns null into JOB_QUEUE_URL = "disabled" and leaves the queue out of the SendMessage grant.
     const g = code("modules/github-app-broker/main.tf");
     expect(g).toMatch(/JOB_QUEUE_URL\s+= var\.jobs_queue_url == null \? "disabled" : var\.jobs_queue_url/);
-    expect(g).toMatch(/queue_arns = \[for a in \[var\.jobs_queue_arn, var\.orchestrator_events_queue_arn\] : a if a != null && a != ""\]/);
+    expect(g).toMatch(/queue_arns = \[for a in \[var\.jobs_queue_arn, var\.orchestrator_events_queue_arn, var\.train_events_queue_arn\] : a if a != null && a != ""\]/);
   });
   it("broker-dispatcher and broker-collector exist only when the fleet is enabled and live", () => {
     expect(moduleBody("github_app_broker")).toMatch(/\n\s+enable_runner_fleet\s+= local\.runner_fleet_live\b/);

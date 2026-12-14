@@ -1,0 +1,13 @@
+#!/usr/sbin/nft -f
+# Merge-train host (ADR 5098). Loaded by shrincs-train-firewall.service before the checker starts.
+# The checker user (shrincs-validate) parses PR content: it may talk over loopback and Unix sockets only. No IMDS
+# (instance-role credentials), no egress proxy, no GitHub. systemd's IPAddressDeny=any on the checker unit is the
+# first layer; this rule also covers any process of that user started outside the unit.
+table inet shrincs_train
+delete table inet shrincs_train
+table inet shrincs_train {
+  chain output {
+    type filter hook output priority 0; policy accept;
+    meta skuid "shrincs-validate" oifname != "lo" counter reject
+  }
+}

@@ -9,6 +9,8 @@ enable_prelaunch_brokers          = true
 enable_runner_fleet = false
 enable_orchestrator = false
 enable_auto_reviewer = false # ADR 0035: true adds the auto-reviewer Lambda, role, alarms and the API host invoke grant (adds only)
+enable_merge_train   = false # ADR 5098: true adds the merge-train host, broker-train and the train events queue; needs merge_train_release_*
+merge_train_mode     = "dry-run" # live only on the owner's word. Both modes need train_app_id and train_installation_id
 enable_github       = false
 
 alert_email = "ops+alerts@shrincs.review" # owner decision; received by SES and forwarded (infra/docs/runbooks/mail.md)

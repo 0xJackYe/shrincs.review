@@ -10,6 +10,7 @@ permissions and events against the table in 03 §2.3 D. The first deployment fol
 | `shrincs-review-login.json` | App 0, sign-in only | none | none | yes: callback `https://<host>/auth/github/callback` |
 | `shrincs-review-bot.json` | App 1, main automation | metadata R; contents, checks, pull requests, issues, discussions R&W; actions R; merge queues R; org members R | yes (shipped **inactive** with a placeholder URL) | **no** |
 | `shrincs-review-orchestrator.json` | App 2, meta-orchestrator | metadata R; contents, pull requests, issues, discussions R&W | none | no |
+| `shrincs-review-train.json` | Merge train (ADR 5098) | metadata R; contents, pull requests R&W; checks R; merge queues R. Write tokens only in `live` (broker-train); pushing to `main` also needs the Ruleset M bypass, an owner step at cutover | none (events come through the bot App's webhook) | no |
 
 Each webhook event needs a permission: GitHub refuses a manifest whose `default_events` include an event that no
 listed permission covers. The bot's `merge_group` event needs **Merge queues: Read** (manifest key

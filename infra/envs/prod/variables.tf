@@ -121,6 +121,61 @@ variable "enable_orchestrator" {
   default = false
 }
 
+variable "enable_merge_train" {
+  description = "ADR 5098: the merge-train host (modules/merge-train), its subnet source on the egress proxy, broker-train, the train events queue and webhook-ingest's train route. Default off."
+  type        = bool
+  default     = false
+}
+
+variable "merge_train_mode" {
+  description = "ADR 5098: dry-run (read-only broker-train; the host never pushes) or live (contents and pull_requests write). Owner's call, after the dry run."
+  type        = string
+  default     = "dry-run"
+  validation {
+    condition     = contains(["dry-run", "live"], var.merge_train_mode)
+    error_message = "merge_train_mode is dry-run or live."
+  }
+}
+
+variable "merge_train_app" {
+  description = "ADR 5098: train (the shrincs-review-train App) or queue (the existing shrincs-review-queue App: key already in KMS, already a Ruleset M bypass actor; the owner's choice for the first run)."
+  type        = string
+  default     = "train"
+  validation {
+    condition     = contains(["train", "queue"], var.merge_train_app)
+    error_message = "merge_train_app is train or queue."
+  }
+}
+
+variable "merge_train_handoff" {
+  description = "ADR 5098 cutover: the merge-queue Lambda stops enqueuing record-only PRs and leaves them to the train. Needs enable_merge_train and merge_train_mode = live. Default off."
+  type        = bool
+  default     = false
+}
+
+variable "merge_train_release_version" {
+  description = "Merge-train release installed at first boot (s3://<artifacts bucket>/releases/merge-train/<version>.tar.gz)."
+  type        = string
+  default     = ""
+}
+
+variable "merge_train_release_sha256" {
+  description = "sha256 of that tarball (lower-case hex)."
+  type        = string
+  default     = ""
+}
+
+variable "train_app_id" {
+  description = "Merge-train GitHub App ID (not secret). Required with enable_merge_train, in dry-run too (ADR 5098)."
+  type        = string
+  default     = ""
+}
+
+variable "train_installation_id" {
+  type    = string
+  default = ""
+}
+
 variable "enable_auto_reviewer" {
   description = "ADR 0035: the auto-reviewer Lambda, its Bedrock-scoped role, the API host invoke grant and the ALERT alarms. Default off."
   type        = bool

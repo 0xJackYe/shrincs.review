@@ -15,7 +15,7 @@ const NOW = new Date("2026-12-10T12:00:00Z");
 const REPO = "shrincsnet/shrincs.review";
 
 const env = {
-  WEBHOOK_SECRET_ARN: "arn:webhook", AUDIT_BUCKET: "audit-bucket", JOB_QUEUE_URL: "https://sqs/jobs", ORCHESTRATOR_QUEUE_URL: "https://sqs/orch",
+  WEBHOOK_SECRET_ARN: "arn:webhook", AUDIT_BUCKET: "audit-bucket", JOB_QUEUE_URL: "https://sqs/jobs", ORCHESTRATOR_QUEUE_URL: "https://sqs/orch", TRAIN_QUEUE_URL: "https://sqs/train",
   HYGIENE_FUNCTION_NAME: "shrincs-review-hygiene", MERGE_QUEUE_FUNCTION_NAME: "shrincs-review-merge-queue", SITE_DEPLOYER_FUNCTION_NAME: "shrincs-review-site-deployer",
   TASK_API_BASE: "https://staging.shrincs.test", INTERNAL_HMAC_SECRET_ARN: "arn:hmac", CONTENT_REPO: REPO, PLATFORM_REPO: REPO, AWS_REGION: "us-east-1",
 };
@@ -106,7 +106,7 @@ describe("webhook-ingest main", () => {
     expect(bad.statusCode).toBe(401);
     expect(w.store.objects.has("audit-bucket/audit/d-bad")).toBe(false);
     expect(w.logs).toStrictEqual([
-      { level: "info", msg: "webhook", fields: { outcome: "accepted", routes: ["hygiene", "api", "jobs"] } },
+      { level: "info", msg: "webhook", fields: { outcome: "accepted", routes: ["hygiene", "api", "jobs", "train"] } },
       { level: "info", msg: "webhook", fields: { outcome: "duplicate", routes: undefined } },
       { level: "info", msg: "webhook", fields: { outcome: "bad-signature", routes: undefined } },
     ]);
@@ -261,11 +261,25 @@ describe("webhook-ingest main", () => {
     await w.h(event("pull_request", { ...pr("opened"), repository: { full_name: "evil/repo", default_branch: "main" } }, "d-foreign"));
     expect(w.invoker.calls).toEqual([]);
     expect(w.queue.json(env.JOB_QUEUE_URL)).toEqual([]);
-    const routes = ["hygiene", "api", "jobs", "orchestrator"];
+    const routes = ["hygiene", "api", "jobs", "orchestrator", "train"];
     expect(w.logs).toStrictEqual([
       ...routes.map((route) => ({ level: "warn", msg: "webhook.foreign-repo", fields: { route } })),
       { level: "info", msg: "webhook", fields: { outcome: "accepted", routes } },
     ]);
+  });
+
+  it("sends merge-train wake-ups to TRAIN_QUEUE_URL; with the queue disabled there is no train route at all (ADR 5098)", async () => {
+    const w = world();
+    await w.h(event("pull_request", pr("synchronize"), "d-train-1"));
+    expect(w.queue.json(env.TRAIN_QUEUE_URL)).toHaveLength(1);
+    expect(w.queue.json(env.TRAIN_QUEUE_URL)[0]).toMatchObject({ kind: "pull_request.synchronize", delivery: "d-train-1" });
+    const off = world(200, { TRAIN_QUEUE_URL: "disabled" });
+    const r = await off.h(event("pull_request", pr("synchronize"), "d-train-2"));
+    expect(r.statusCode).toBe(202);
+    expect(off.queue.json(env.TRAIN_QUEUE_URL)).toEqual([]);
+    // Off is exactly the behaviour before the train existed: same routes, no extra dedup marker or log line.
+    expect(off.logs).toStrictEqual([{ level: "info", msg: "webhook", fields: { outcome: "accepted", routes: ["hygiene", "api", "jobs"] } }]);
+    expect([...off.store.objects.keys()].filter((k) => k.includes("/route/train"))).toEqual([]);
   });
 
   it("side routes and API mapping are pure", () => {
@@ -281,6 +295,35 @@ describe("webhook-ingest main", () => {
     expect(sideRoutesFor("check_suite", "completed", { check_suite: {} }, cfg)).toEqual(["merge-queue"]);
     expect(sideRoutesFor("discussion", "created", {}, cfg)).toEqual(["orchestrator"]);
     expect(sideRoutesFor("push", null, {}, cfg)).toEqual([]);
+    // Merge train off (no `train` in the config): no train route for any event (ADR 5098).
+    for (const [e, a] of [["pull_request", "synchronize"], ["merge_group", "checks_requested"], ["check_run", "completed"]] as const) {
+      expect(sideRoutesFor(e, a, { check_run: { name: "shrincs-gate" } }, cfg), `${e}.${a}`).not.toContain("train");
+    }
+    // Merge train on: wake-ups for PR changes, reviews, the checks it reads, merge groups and pushes to the default branch.
+    const on = { ...cfg, train: true };
+    for (const a of ["opened", "reopened", "synchronize", "closed", "edited", "labeled", "unlabeled", "ready_for_review", "converted_to_draft"]) {
+      expect(sideRoutesFor("pull_request", a, {}, on), a).toContain("train");
+    }
+    for (const a of ["assigned", "review_requested", "locked"]) expect(sideRoutesFor("pull_request", a, {}, on), a).not.toContain("train");
+    expect(sideRoutesFor("pull_request_review", "submitted", {}, on)).toEqual(["merge-queue", "train"]);
+    expect(sideRoutesFor("pull_request_review", "edited", {}, on)).not.toContain("train");
+    for (const name of ["shrincs-gate", "record-pr", "ci-merge-group"]) {
+      expect(sideRoutesFor("check_run", "completed", { check_run: { name, conclusion: "failure" } }, on), name).toContain("train");
+    }
+    for (const name of ["check", "queue-build", "infra", undefined]) {
+      expect(sideRoutesFor("check_run", "completed", { check_run: { name } }, on), String(name)).not.toContain("train");
+    }
+    expect(sideRoutesFor("check_run", "created", { check_run: { name: "shrincs-gate" } }, on)).not.toContain("train");
+    expect(sideRoutesFor("check_suite", "completed", { check_suite: {} }, on)).toEqual(["merge-queue"]);
+    expect(sideRoutesFor("merge_group", "checks_requested", {}, on)).toEqual(["train"]);
+    const repo = { default_branch: "main" };
+    expect(sideRoutesFor("push", null, { ref: "refs/heads/main", repository: repo }, on)).toEqual(["train"]);
+    for (const ref of ["refs/heads/gh-readonly-queue/main/pr-1-abc", "refs/heads/build/x", "refs/tags/protocol-v1", undefined]) {
+      expect(sideRoutesFor("push", null, { ref, repository: repo }, on), String(ref)).toEqual([]);
+    }
+    expect(sideRoutesFor("push", null, { ref: "refs/heads/main" }, on)).toEqual([]);
+    expect(sideRoutesFor("issue_comment", "created", {}, on)).toEqual([]);
+    expect(sideRoutesFor("discussion_comment", "created", {}, on)).toEqual(["orchestrator"]);
     expect(toApiEvent({ kind: "pull_request.opened", delivery: "d", repo: null, sender: { id: null, login: null } })).toBeNull();
   });
 });
@@ -383,7 +426,7 @@ describe("webhook-ingest dedup and replay protection", () => {
     await w.h(e);
     const h = bodyHash(e.body);
     const keys = [...w.store.objects.keys()].map((k) => k.replace("audit-bucket/", "")).sort();
-    expect(keys).toEqual([`audit/aaaaaaaa-0000-0000-0000-000000000006`, `dedup/${h}/done`, `dedup/${h}/route/api`, `dedup/${h}/route/jobs`]);
+    expect(keys).toEqual([`audit/aaaaaaaa-0000-0000-0000-000000000006`, `dedup/${h}/done`, `dedup/${h}/route/api`, `dedup/${h}/route/jobs`, `dedup/${h}/route/train`]);
     expect(w.deletes.length).toBeGreaterThan(0);
     expect(w.deletes.every((k) => k.startsWith("dedup/"))).toBe(true);
   });

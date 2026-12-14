@@ -55,7 +55,9 @@ export const HOLD_LABELS = new Set(["hygiene:lease-unverified", "hygiene:conflic
 export type Skip =
   | "draft" | "base" | "held" | "gate-missing" | "gate-pending" | "gate-failed" | "queued" | "mergeable-unknown" | "not-mergeable"
   | "head-moved" | "platform" | "files-incomplete" | "closed" | "enqueue-unprocessable" | "merge-conflict" | "queue-cooldown" | "queue-retry-limit"
-  | "check-failed" | "check-pending" | "queue-failed-checks" | "queue-removed-manually";
+  | "check-failed" | "check-pending" | "queue-failed-checks" | "queue-removed-manually"
+  /** Record-only: the merge train takes it (handOffRecordsToTrain, ADR 5098). */
+  | "train";
 
 export interface MergeQueueResult {
   enqueued: number[];
@@ -216,6 +218,8 @@ export class MergeQueue {
     if (p.draft) return "draft";
     if (p.base.ref !== c.baseRef) return "base";
     if (p.labels.some((l) => HOLD_LABELS.has(l.name))) return "held";
+    // Before any per-PR call: the train PRs must not spend the budget the platform PRs need.
+    if (c.handOffRecordsToTrain && p.files && isDirectMergeRecordFiles(p.files, p.head.ref)) return "train";
     if (p.gateRuns) {
       // The listing does not say which App posted a run or which is newest. No passing run from anyone: no gate.
       const green = p.gateRuns.filter((r) => r.status === "completed" && r.conclusion === "success");
@@ -271,7 +275,7 @@ export class MergeQueue {
     for (let page = 0; page < maxPages; page++) {
       const step = yield* Effect.result(
         this.call(() => github.listOpenPulls({
-          base: c.baseRef, gateCheckName: c.gateCheckName, first: c.pageSize, after,
+          base: c.baseRef, gateCheckName: c.gateCheckName, first: c.pageSize, after, ...(c.handOffRecordsToTrain ? { recordFiles: true } : {}),
           ...(ciMergeGroupCheck ? { ciMergeGroupCheck } : {}),
         })),
       );
@@ -637,6 +641,8 @@ export class MergeQueue {
     // A rename's old path counts too: moving a file out of a platform path changes that path.
     const paths = files.flatMap((f) => (f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]));
     if (touchesPlatform(paths, this.d.isPlatformPath)) return skip("platform");
+    // A record-only PR the listing could not classify (more than 5 files): the train takes it too.
+    if (c.handOffRecordsToTrain && isDirectMergeRecordFiles(files, detail.head.ref)) return skip("train");
     if (c.directMergeRecords && gh.mergePullRequest && isDirectMergeRecordFiles(files, detail.head.ref)) {
       const merged = yield* this.call(() => gh.mergePullRequest!({ pullNumber: p.number, expectedHeadOid: sha }));
       if (merged === "merged") {

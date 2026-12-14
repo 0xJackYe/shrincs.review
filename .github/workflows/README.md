@@ -5,7 +5,7 @@ All hosted workflows use only the read-only `GITHUB_TOKEN`. There are no Actions
 
 | File | Trigger | Jobs |
 |---|---|---|
-| `ci.yml` | `pull_request`, `merge_group`, `push` to `main` and `build/**` | `record-pr` (PR routing and record checks), `check` (full suite), `queue-build` and `queue-test` (merge-group checks), `ci-merge-group` (the required merge-group verdict: both queue jobs succeeded), `infra` (OpenTofu formatting and offline validation; not on merge groups) |
+| `ci.yml` | `pull_request`, `merge_group`, `push` to `main` and `build/**` | `record-pr` (PR routing and record checks), `push-scope` (pushes to `main`: is the whole push record additions?), `check` (full suite), `queue-build` and `queue-test` (merge-group checks), `ci-merge-group` (the required merge-group verdict: both queue jobs succeeded), `infra` (OpenTofu formatting and offline validation; not on merge groups) |
 | `site.yml` | `push` to `main` that touches anything but record paths (`graveyard/`, `reviews/`, `findings/`, `graph/`); `workflow_dispatch`; every ten minutes when enabled (both jobs require `main`). Records reach the site with the scheduled build | `build` (read-only, uploads `site.tgz`), `site-publish` (runs no repo code; attests `site.tgz` and updates the rolling `site-current` release) |
 | `site-freshness.yml` | Every ten minutes when enabled; `workflow_dispatch` on `main` | Checks the published board and leaderboard HTML for snapshots over 15 minutes old; no checkout or token permissions. |
 
@@ -27,6 +27,14 @@ or an unavailable diff) and pushes run `check` and `infra`.
 
 Merge groups run `queue-build` and `queue-test`, then `ci-merge-group`, which succeeds only if both succeeded. They
 do not run `record-pr`, `check` or `infra`.
+
+## Record-only pushes to `main` (merge train, ADR 5098)
+
+`push-scope` classifies a push to `main` from `github.event.before` to `github.event.after` with the same
+`record-scope` step, under the merge-group rules (evidence files beside a finding count). When the whole push only adds
+records, as a merge-train batch does, `check` and `infra` are skipped: the train ran the record-group checks on that
+exact tree before it pushed. Any other push, a new branch, or a `before` that cannot be read runs the full suite as
+before. The site build is unaffected (`site.yml` already ignores record paths).
 
 In a merge group the same test decides whether the group skips lint, typecheck, the full suite and the site build.
 A record-only group still runs `validate` and the `seed` and `baseline-r1` tests.

@@ -195,8 +195,25 @@ describe("egress proxy allow-lists (03 §2.3 C; ADR 5002)", () => {
     );
     expect(variableDefault("modules/egress-proxy/variables.tf", "apt_domains")).toBe('["ports.ubuntu.com"]');
   });
+  it("merge-train host gets exactly its list (ADR 5098)", () => {
+    expect(lines("modules/egress-proxy/allowlist-train.txt").sort()).toEqual(
+      [
+        "github.com", // git fetch and push of the mirror
+        "api.github.com",
+        "registry.npmjs.org", // bun install from main's lockfile (integrity-checked)
+        "shrincs.review", // implementer context index
+        "staging.shrincs.review",
+        "lambda.us-east-1.amazonaws.com", // broker-train
+        "sqs.us-east-1.amazonaws.com", // train events
+        "ssm.us-east-1.amazonaws.com",
+        "ssmmessages.us-east-1.amazonaws.com",
+        "ec2messages.us-east-1.amazonaws.com",
+        "logs.us-east-1.amazonaws.com",
+      ].sort(),
+    );
+  });
   it("never allows user-content hosts", () => {
-    for (const f of ["allowlist-orchestrator.txt", "allowlist-api.txt"]) {
+    for (const f of ["allowlist-orchestrator.txt", "allowlist-api.txt", "allowlist-train.txt"]) {
       for (const h of lines(`modules/egress-proxy/${f}`)) expect(h).not.toMatch(/raw\.githubusercontent\.com|gist\.github\.com|^\./);
     }
   });
@@ -236,7 +253,7 @@ describe("DNS: nothing at the apex or www unless launch (ADR 5003)", () => {
 
 describe("feature switches default off (first deploy omits them)", () => {
   const v = "envs/prod/variables.tf";
-  for (const n of ["enable_runner_fleet", "enable_orchestrator", "enable_github"]) {
+  for (const n of ["enable_runner_fleet", "enable_orchestrator", "enable_github", "enable_merge_train"]) {
     it(`${n} defaults to false`, () => expect(variableDefault(v, n)).toBe("false"));
   }
   it("optional modules use count", () => {
@@ -244,6 +261,7 @@ describe("feature switches default off (first deploy omits them)", () => {
     expect(m).toMatch(/module\s+"runner_fleet"\s*\{\s*count\s*=\s*var\.enable_runner_fleet \? 1 : 0/);
     expect(m).toMatch(/module\s+"orchestrator"\s*\{\s*count\s*=\s*var\.enable_orchestrator \? 1 : 0/);
     expect(m).toMatch(/module\s+"github"\s*\{\s*count\s*=\s*var\.enable_github \? 1 : 0/);
+    expect(m).toMatch(/module\s+"merge_train"\s*\{\s*count\s*=\s*var\.enable_merge_train \? 1 : 0/);
   });
 });
 

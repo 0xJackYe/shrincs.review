@@ -21,7 +21,7 @@ it("warns once through the handler when cleanup fails but the done marker preven
   const remove = vi.spyOn(store, "deleteIfMatch").mockRejectedValue(new Error("private storage details"));
   const warn = vi.fn();
   const handle = makeWebhookHandler({
-    WEBHOOK_SECRET_ARN: "webhook", AUDIT_BUCKET: "audit", JOB_QUEUE_URL: "jobs", ORCHESTRATOR_QUEUE_URL: "orch",
+    WEBHOOK_SECRET_ARN: "webhook", AUDIT_BUCKET: "audit", JOB_QUEUE_URL: "jobs", ORCHESTRATOR_QUEUE_URL: "orch", TRAIN_QUEUE_URL: "disabled",
     HYGIENE_FUNCTION_NAME: "hygiene", MERGE_QUEUE_FUNCTION_NAME: "merge", SITE_DEPLOYER_FUNCTION_NAME: "site",
     TASK_API_BASE: "https://api.invalid", INTERNAL_HMAC_SECRET_ARN: "internal", CONTENT_REPO: "test/content",
     PLATFORM_REPO: "test/platform", AWS_REGION: "us-east-1",

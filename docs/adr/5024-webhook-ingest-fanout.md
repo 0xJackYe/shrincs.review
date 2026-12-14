@@ -25,3 +25,9 @@ orchestrator queue.
 
 ## Consequences
 The existing `routesFor` table and its tests are unchanged; side routes only apply when `IngestDeps.sideRoutes` is set.
+
+## Update 2026-12-14: merge-train route (ADR 5098)
+- Train queue (`TRAIN_QUEUE_URL`, required, `disabled` while `enable_merge_train = false`): `pull_request`
+  opened/reopened/synchronize/closed/edited/labeled/unlabeled/ready_for_review/converted_to_draft,
+  `pull_request_review` submitted/dismissed, `check_run`/`check_suite` completed, every `merge_group` and `push` event.
+  Wake-ups only: the consumer re-reads GitHub and dedups on `delivery`.

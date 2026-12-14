@@ -8,8 +8,9 @@ A `t4g.nano` (`standard` credits, 8 GiB encrypted gp3, IMDSv2 hop 1, SSM-only ro
 |---|---|---|
 | Orchestrator subnet | exactly the 03 §2.3 C list in [`allowlist-orchestrator.txt`](allowlist-orchestrator.txt) | none |
 | API host subnet | [`allowlist-api.txt`](allowlist-api.txt): `api.github.com`, `github.com` (OAuth device/web flow, GraphQL), `secretsmanager`, `ssm`, `ssmmessages`, `ec2messages`, `logs` in us-east-1; plus `lambda.us-east-1.amazonaws.com` while `enable_prelaunch_brokers = true` (broker-webhost) | `ports.ubuntu.com` (apt) |
+| Merge-train subnet (only while `enable_merge_train = true`; ADR 5098) | [`allowlist-train.txt`](allowlist-train.txt): `github.com` (git fetch and push of the local mirror), `api.github.com` (GraphQL, REST), `registry.npmjs.org` (`bun install` from `main`'s lockfile, integrity-checked), `shrincs.review` and `staging.shrincs.review` (implementer context index), and in us-east-1 `lambda` (broker-train), `sqs` (train events), `ssm`, `ssmmessages`, `ec2messages`, `logs` | `ports.ubuntu.com` (apt) |
 
-`raw.githubusercontent.com` and `gist.github.com` are allowed for nobody, and `github.com` only for the API host. Names are exact (`dstdomain -n`, no leading dot). S3 and DynamoDB never go through the proxy (gateway endpoints; clients set `NO_PROXY`). A change to a list is an infra PR with CODEOWNERS approval; the instance is rebuilt when its user data changes (it is stateless).
+`raw.githubusercontent.com` and `gist.github.com` are allowed for nobody, and `github.com` only for the API host and the merge-train host. With `train_client_cidr = null` the rendered `squid.conf` is byte-for-byte what it was before the train source existed, so turning the train off never rebuilds the proxy. Names are exact (`dstdomain -n`, no leading dot). S3 and DynamoDB never go through the proxy (gateway endpoints; clients set `NO_PROXY`). A change to a list is an infra PR with CODEOWNERS approval; the instance is rebuilt when its user data changes (it is stateless).
 
 Implements: 03 §2.1 principle 5, §2.3 C (Network), §3.2 (egress proxy row). Threats: T-19, T-20, A-01, A-10.
 

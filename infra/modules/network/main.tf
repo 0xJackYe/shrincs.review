@@ -17,7 +17,7 @@ locals {
   main_bucket_arns   = flatten([for b in var.main_vpc_bucket_names : ["arn:aws:s3:::${b}", "arn:aws:s3:::${b}/*"]])
   # 03 §2.3 B: DNS Firewall allows only the exact bucket FQDNs.
   runner_allowed_fqdns = [for b in var.runner_bucket_names : "${b}.s3.${var.region}.amazonaws.com."]
-  private_route_tables = { api = aws_route_table.api.id, orchestrator = aws_route_table.orchestrator.id }
+  private_route_tables = { api = aws_route_table.api.id, orchestrator = aws_route_table.orchestrator.id, train = aws_route_table.train.id }
 }
 
 # ---------------------------------------------------------------- main VPC
@@ -66,6 +66,15 @@ resource "aws_subnet" "orchestrator" {
   availability_zone       = var.azs[0]
   map_public_ip_on_launch = false
   tags                    = { Name = "${var.name_prefix}-orchestrator", "shrincs:role" = "orchestrator" }
+}
+
+# The merge-train host (modules/merge-train, ADR 5098): private, no public IP, egress only through the proxy.
+resource "aws_subnet" "train" {
+  vpc_id                  = aws_vpc.main.id
+  cidr_block              = var.train_subnet_cidr
+  availability_zone       = var.azs[0]
+  map_public_ip_on_launch = false
+  tags                    = { Name = "${var.name_prefix}-train", "shrincs:role" = "train" }
 }
 
 resource "aws_subnet" "bake" {
@@ -117,6 +126,16 @@ resource "aws_route_table" "orchestrator" {
 resource "aws_route_table_association" "orchestrator" {
   subnet_id      = aws_subnet.orchestrator.id
   route_table_id = aws_route_table.orchestrator.id
+}
+
+resource "aws_route_table" "train" {
+  vpc_id = aws_vpc.main.id
+  tags   = { Name = "${var.name_prefix}-train", "shrincs:role" = "train" }
+}
+
+resource "aws_route_table_association" "train" {
+  subnet_id      = aws_subnet.train.id
+  route_table_id = aws_route_table.train.id
 }
 
 resource "aws_vpc_endpoint" "main_s3" {

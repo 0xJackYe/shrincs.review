@@ -9,11 +9,12 @@ terraform {
 }
 
 locals {
-  lines = { for k, f in { orchestrator = "allowlist-orchestrator.txt", api = "allowlist-api.txt" } :
+  lines = { for k, f in { orchestrator = "allowlist-orchestrator.txt", api = "allowlist-api.txt", train = "allowlist-train.txt" } :
     k => [for l in split("\n", trimspace(file("${path.module}/${f}"))) : trimspace(l) if trimspace(l) != ""]
   }
 
-  # Each source subnet gets its own list. Only the API host may use plain HTTP, and only to the apt archive.
+  # Each source subnet gets its own list. Plain HTTP is GET/HEAD to the apt archive only, for the hosts that boot
+  # stock Ubuntu with pinned packages (API host, merge-train host).
   sources = merge(
     {
       api = {
@@ -27,6 +28,14 @@ locals {
         cidr            = var.orchestrator_client_cidr
         connect_domains = local.lines.orchestrator
         http_domains    = []
+      }
+    },
+    # ADR 5098. null (merge train off) leaves the rendered squid.conf, and so the proxy's user data, unchanged.
+    var.train_client_cidr == null ? {} : {
+      train = {
+        cidr            = var.train_client_cidr
+        connect_domains = local.lines.train
+        http_domains    = var.apt_domains
       }
     },
   )

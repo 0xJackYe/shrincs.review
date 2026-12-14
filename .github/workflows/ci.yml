@@ -48,6 +48,8 @@ jobs:
         env:
           GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
         run: |
           # A group's first parent may already contain platform changes from earlier entries.
           case "$GITHUB_EVENT_NAME" in
@@ -59,6 +61,13 @@ jobs:
               [[ $(git rev-parse HEAD) == "$GROUP_HEAD" ]] || exit 0
               git merge-base --is-ancestor "$GROUP_BASE" HEAD || exit 0
               base=$GROUP_BASE ;;
+            push)
+              # A merge-train batch (ADR 5098): the whole push, before..after on main, judged as a merge group.
+              [[ $GITHUB_REF == refs/heads/main ]] || exit 0
+              [[ $PUSH_BEFORE =~ ^[0-9a-f]{40}$ && $PUSH_BEFORE != 0000000000000000000000000000000000000000 ]] || exit 0
+              [[ $PUSH_AFTER =~ ^[0-9a-f]{40}$ && $(git rev-parse HEAD) == "$PUSH_AFTER" ]] || exit 0
+              git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null || git fetch --no-tags --quiet --depth=1 origin "$PUSH_BEFORE" || exit 0
+              base=$PUSH_BEFORE ;;
             *) exit 0 ;;
           esac
           git diff --raw -z --no-renames "$base" HEAD -- > "$RUNNER_TEMP/changes" || exit 0
@@ -70,7 +79,7 @@ jobs:
             [[ $change =~ ^:000000\ 100644\ 0+\ [0-9a-f]+\ A$ ]] || exit 0
             if [[ $path =~ ^graph/code/COD-[a-z0-9-]+\.md$ ]]; then
               graph=true
-            elif [[ $GITHUB_EVENT_NAME == merge_group && $path =~ ^findings/FND-[0-9]{6,}/evidence/[A-Za-z0-9._/-]+$ ]]; then
+            elif [[ $GITHUB_EVENT_NAME != pull_request && $path =~ ^findings/FND-[0-9]{6,}/evidence/[A-Za-z0-9._/-]+$ ]]; then
               # Evidence added beside a finding. Nothing in the suite or the site build reads its content (the site
               # links to the path), and the PR ran the full suite. Without this, one such entry held the head of the
               # queue for 4.5 minutes on 2026-12-13 while every other group took 47 s. PRs keep the full suite.
@@ -108,10 +117,27 @@ jobs:
         if: steps.scope.outputs.graph == 'true'
         run: bunx vitest run scripts/test/seed.test.ts -t 'graph seed'
 
+  # A push to main that only adds records (a merge-train batch, ADR 5098) already passed the record-group checks
+  # on its combined tree before it was pushed; check and infra would run them again. Classification only.
+  push-scope:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      records: ${{ steps.scope.outputs.records }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - *record-scope
+
   # A skipped record-pr (push or merge group) or missing output must not suppress full checks.
   check:
-    needs: record-pr
-    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' }}
+    needs: [record-pr, push-scope]
+    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' && needs.push-scope.outputs.records != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -220,8 +246,8 @@ jobs:
   # Static OpenTofu checks with NO cloud credentials (03 §4.1). plan/apply happen only on the admin box, by hand.
   # `init -backend=false` downloads providers from the public registry; the lock files pin their hashes.
   infra:
-    needs: record-pr
-    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' }}
+    needs: [record-pr, push-scope]
+    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' && needs.push-scope.outputs.records != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

@@ -18,6 +18,7 @@ import { handleHygiene, PR_REEVALUATE, REVIEW_REEVALUATE, type HygieneDeps, type
 import type { QueueCheckpoint } from "./queue-attempt.ts";
 import { reconcileQueueEligibility, requireNativeQueueCi, reconcileQueueGate } from "./queue-gate.ts";
 import { isQueueTip } from "./queue-identity.ts";
+import { isTrainVerdictRequest, trainVerdict, trainVerdictPrs, TRAIN_VERDICT_KIND, type TrainVerdictRequest, type TrainVerdictResult } from "./train-verdict.ts";
 
 export const REQUIRED_ENV = ["CONTENT_REPO", "TASK_API_BASE", "INTERNAL_HMAC_SECRET_ARN", "BROKER_FUNCTION_NAME", "AWS_REGION"] as const;
 export const OPTIONAL_ENV = ["DEFAULT_BRANCH", "GITHUB_API_BASE", "GITHUB_CALL_BUDGET", "DISCUSSION_QUEUE_URL", "VERIFY_MERGE_GROUP_CI", "QUEUE_CI_BUCKET", "ORCHESTRATOR_BOT_USER_ID", "READ_BROKER_FUNCTION_NAME"] as const;
@@ -77,11 +78,49 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
   // 01 REQ-762: hygiene owns 55% of 5,000/h; one invocation may use at most this many calls.
   const budget = intEnv(cfg.GITHUB_CALL_BUDGET, 120, 10, 2000);
 
-  return async (event: NormalizedEvent | SqsEvent): Promise<HygieneResult | { batchItemFailures: { itemIdentifier: string }[] }> => {
+  // Merge-train verdict (ADR 5098): a synchronous invoke from the train host's role (the only other principal the
+  // function's resource policy allows). The merge-group evaluation without writing anything.
+  async function verdict(req: TrainVerdictRequest): Promise<TrainVerdictResult> {
+    if (req.repo !== cfg.CONTENT_REPO || typeof req.delivery !== "string") throw new Error("train.verdict: wrong repository");
+    const prs = trainVerdictPrs(req);
+    const steps = times = new StepTimes();
+    const gh = new GitHubClient({ tokens, readTokens, repo: cfg.CONTENT_REPO, baseUrl: cfg.GITHUB_API_BASE, fetch: timedFetch("github_http"), sleep: timedSleep, budget });
+    const trees = new HeadTrees(gh, ports.scratchDir, undefined, steps, headFiles);
+    // Evaluated as a merge group (head files always read, no open-PR count), never as a queue tip.
+    const ev: NormalizedEvent = {
+      kind: TRAIN_VERDICT_KIND, delivery: req.delivery.replace(/[^A-Za-z0-9-]/g, "-").slice(0, 80), repo: cfg.CONTENT_REPO,
+      sender: { id: null, login: null }, merge_group: { head_sha: prs[0]!.head_sha, head_ref: "refs/heads/merge-train" },
+    };
+    try {
+      const trusted = await trustedLoader.load(gh);
+      const res = await trainVerdict({
+        policy: trusted.policy,
+        orchestratorBotUserId: cfg.ORCHESTRATOR_BOT_USER_ID,
+        isQueueTip: async () => false,
+        github: makeGithubPort(gh, trees, trusted, ev),
+        api: makeTaskApiPort(api, gh, people, trusted, ev, timedSleep),
+        validateTree: async () => [],
+        repoUrl: `https://github.com/${cfg.CONTENT_REPO}`,
+      }, prs);
+      log.info("hygiene.train-verdict", {
+        delivery: ev.delivery, prs: prs.length,
+        passed: res.verdicts.filter((v) => v.conclusion === "success").length,
+        failed: res.verdicts.filter((v) => v.conclusion === "failure").map((v) => ({ pr: v.number, reasons: v.reasons })),
+        unavailable: res.verdicts.filter((v) => v.conclusion === "unavailable").map((v) => v.number),
+        github_calls: gh.used, step_ms: steps.report(),
+      });
+      return res;
+    } finally {
+      trees.cleanup();
+    }
+  }
+
+  return async (event: NormalizedEvent | SqsEvent | TrainVerdictRequest): Promise<HygieneResult | TrainVerdictResult | { batchItemFailures: { itemIdentifier: string }[] }> => {
     if (isSqs(event)) {
       log.warn("hygiene.sqs-ignored", { records: event.Records.length });
       return { batchItemFailures: [] };
     }
+    if (isTrainVerdictRequest(event)) return verdict(event);
     if (!event || typeof event.kind !== "string" || typeof event.delivery !== "string") throw new Error("hygiene: not a normalized event");
     if (event.repo !== null && event.repo !== cfg.CONTENT_REPO) {
       log.info("hygiene.other-repo", { delivery: event.delivery });
@@ -148,7 +187,7 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
 
 let cached: ReturnType<typeof makeHygieneHandler> | undefined;
 
-export async function handler(event: NormalizedEvent | SqsEvent) {
+export async function handler(event: NormalizedEvent | SqsEvent | TrainVerdictRequest) {
   cached ??= makeHygieneHandler(configFromEnv(), { secrets: new CachedSecretStore(), invoker: new LambdaInvoker() });
   return cached(event);
 }

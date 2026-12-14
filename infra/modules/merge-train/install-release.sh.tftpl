@@ -1,0 +1,41 @@
+#!/bin/bash
+# shrincs-install-release <version> <sha256>
+# Fetches s3://${bucket}/${release_prefix}<version>.tar.gz through the S3 gateway endpoint (never the proxy),
+# verifies its sha256, unpacks it to a temporary directory and runs merge-train-<version>/host/install.sh as root
+# (infra/train-host/README.md). install.sh copies the release to /opt/shrincs-train/releases/<version> and flips current.
+# Written by cloud-init (modules/merge-train); also used for upgrades over SSM Run Command.
+set -euo pipefail
+
+VERSION="$1"
+SHA256="$2"
+case "$VERSION" in
+  "" | *[!A-Za-z0-9._-]*) echo "invalid release version" >&2; exit 2 ;;
+esac
+case "$SHA256" in
+  *[!0-9a-f]*) echo "invalid sha256" >&2; exit 2 ;;
+esac
+if [ "$(printf '%s' "$SHA256" | wc -c)" -ne 64 ]; then echo "invalid sha256" >&2; exit 2; fi
+
+REGION="${region}"
+BUCKET="${bucket}"
+KEY="${release_prefix}$VERSION.tar.gz"
+IMDS="http://169.254.169.254"
+
+# Instance-role credentials from IMDSv2 (hop limit 1 keeps them on the host).
+TOKEN="$(curl -fsS --noproxy '*' -X PUT "$IMDS/latest/api/token" -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')"
+ROLE="$(curl -fsS --noproxy '*' -H "X-aws-ec2-metadata-token: $TOKEN" "$IMDS/latest/meta-data/iam/security-credentials/")"
+CREDS="$(curl -fsS --noproxy '*' -H "X-aws-ec2-metadata-token: $TOKEN" "$IMDS/latest/meta-data/iam/security-credentials/$ROLE")"
+field() { printf '%s' "$CREDS" | python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+AK="$(field AccessKeyId)"
+SK="$(field SecretAccessKey)"
+ST="$(field Token)"
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+curl -fsS --noproxy '*' --retry 5 --retry-all-errors \
+  --aws-sigv4 "aws:amz:$REGION:s3" --user "$AK:$SK" -H "x-amz-security-token: $ST" \
+  -o "$TMP/release.tar.gz" "https://$BUCKET.s3.$REGION.amazonaws.com/$KEY"
+echo "$SHA256  $TMP/release.tar.gz" | sha256sum -c --quiet -
+
+tar -xzf "$TMP/release.tar.gz" -C "$TMP" --no-same-owner
+"$TMP/merge-train-$VERSION/host/install.sh"

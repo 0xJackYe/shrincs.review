@@ -39,6 +39,12 @@ variable "orchestrator_subnet_cidr" {
   default     = "10.42.10.0/24"
 }
 
+variable "train_subnet_cidr" {
+  description = "Private /24 for the merge-train host (ADR 5098): no internet route, egress only through the proxy."
+  type        = string
+  default     = "10.42.11.0/24"
+}
+
 variable "bake_subnet_cidr" {
   description = "One /24 public subnet used only while an image bake runs (03 §3.1)."
   type        = string

@@ -20,6 +20,9 @@ export const SCAN_CURSOR_KEY = "merge-queue/scan-cursor.json";
 export function configFromEnv(env: Record<string, string | undefined>): MergeQueueConfig {
   const missing = REQUIRED_ENV.filter((k) => !env[k]);
   if (missing.length) throw new Error(`merge-queue: missing env ${missing.join(", ")}`);
+  if (env.DIRECT_MERGE_RECORDS === "true" && env.HAND_OFF_RECORDS_TO_TRAIN === "true") {
+    throw new Error("merge-queue: DIRECT_MERGE_RECORDS and HAND_OFF_RECORDS_TO_TRAIN are exclusive (ADR 5098)");
+  }
   const int = (k: string, d: number) => {
     const n = Number(env[k] ?? d);
     if (!Number.isInteger(n) || n < 1) throw new Error(`merge-queue: ${k} must be a positive integer`);
@@ -39,6 +42,7 @@ export function configFromEnv(env: Record<string, string | undefined>): MergeQue
     maxQueueRemovals: int("MAX_QUEUE_REMOVALS", 2),
     ...(env.MAX_SCAN_PAGES ? { maxScanPages: int("MAX_SCAN_PAGES", 20) } : {}),
     ...(env.DIRECT_MERGE_RECORDS === "true" ? { directMergeRecords: true } : {}),
+    ...(env.HAND_OFF_RECORDS_TO_TRAIN === "true" ? { handOffRecordsToTrain: true } : {}),
     ...(env.DIRECT_MERGE_PACE_MS !== undefined ? { directMergePaceMs: Math.max(0, Number(env.DIRECT_MERGE_PACE_MS) || 0) } : {}),
   };
 }
@@ -53,6 +57,8 @@ const summary = (p: RawPull): PullSummary => ({
 interface OpenPullNode {
   number: number; id: string; isDraft: boolean; baseRefName: string; headRefName: string; headRefOid: string; mergeable: string; updatedAt?: string;
   labels: { nodes: { name: string }[] } | null;
+  changedFiles?: number;
+  files?: { nodes: { path: string; changeType: string }[] } | null;
   mergeQueueEntry: { state: string } | null;
   timelineItems: { nodes: { createdAt: string; reason?: string | null }[] };
   commits?: { nodes: { commit: { oid: string; checkSuites: {
@@ -71,13 +77,13 @@ interface OpenPullNode {
 const gateRunsFragment = (ciGate: boolean) => `commits(last: 1) { nodes { commit { oid checkSuites(first: 10) { pageInfo { hasNextPage } nodes {
   checkRuns(first: ${ciGate ? 5 : 10}, filterBy: {checkName: $gate}) { pageInfo { hasNextPage } nodes { status conclusion completedAt } }${ciGate ? "\n  ciRuns: checkRuns(first: 3, filterBy: {checkName: $ciGate}) { pageInfo { hasNextPage } nodes { status conclusion } }" : ""}
 } } } } }`;
-export const openPullsQuery = (gate: boolean, ciGate = false) => `query($owner: String!, $name: String!, $base: String!, ${gate ? "$gate: String!, " : ""}${gate && ciGate ? "$ciGate: String!, " : ""}$first: Int!, $after: String) {
+export const openPullsQuery = (gate: boolean, ciGate = false, recordFiles = false) => `query($owner: String!, $name: String!, $base: String!, ${gate ? "$gate: String!, " : ""}${gate && ciGate ? "$ciGate: String!, " : ""}$first: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequests(states: OPEN, baseRefName: $base, first: $first, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number id isDraft baseRefName headRefName headRefOid mergeable updatedAt
-        labels(first: ${ciGate ? 20 : 50}) { nodes { name } }
+        labels(first: ${ciGate ? 20 : 50}) { nodes { name } }${recordFiles ? "\n        changedFiles files(first: 5) { nodes { path changeType } }" : ""}
         mergeQueueEntry { state }
         timelineItems(last: ${ciGate ? 5 : 10}, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } } }
         ${gate ? gateRunsFragment(ciGate) : ""}
@@ -139,7 +145,7 @@ export function githubPort(
       type Page = { repository: { pullRequests: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: OpenPullNode[] } } | null };
       const ciGate = Boolean(q.ciMergeGroupCheck);
       const maxWithChecks = ciGate ? 20 : 50;
-      const read = (gateEnabled = withGate) => gh.graphql<Page>(openPullsQuery(gateEnabled, ciGate), {
+      const read = (gateEnabled = withGate) => gh.graphql<Page>(openPullsQuery(gateEnabled, ciGate, Boolean(q.recordFiles)), {
         owner, name, base: q.base, first: gateEnabled ? Math.min(q.first, maxWithChecks) : q.first, after: q.after ?? null,
         ...(gateEnabled ? { gate: q.gateCheckName, ...(ciGate ? { ciGate: q.ciMergeGroupCheck } : {}) } : {}),
       });
@@ -160,6 +166,8 @@ export function githubPort(
           mergeable: n.mergeable === "MERGEABLE" ? true : n.mergeable === "CONFLICTING" ? false : null,
           queued: !!n.mergeQueueEntry, removed: n.timelineItems.nodes.map((e) => ({ at: e.createdAt, reason: e.reason ?? null })), updated_at: n.updatedAt, gateRuns: gateRuns(n),
           ...(ciGate && withGate ? { ciMergeGroupRuns: ciMergeGroupRuns(n) } : {}),
+          ...(n.files && n.changedFiles !== undefined && n.files.nodes.length === n.changedFiles
+            ? { files: n.files.nodes.map((f) => ({ filename: f.path, status: f.changeType === "ADDED" ? "added" : f.changeType.toLowerCase() })) } : {}),
         })),
         next: pageInfo.hasNextPage && pageInfo.endCursor ? pageInfo.endCursor : undefined,
       };

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { INFRA, read } from "./hcl.ts";
 
-const MODULES = ["network", "web-host", "egress-proxy", "runner-fleet", "orchestrator", "github-app-broker", "dns", "observability", "github", "auto-reviewer"];
+const MODULES = ["network", "web-host", "egress-proxy", "runner-fleet", "orchestrator", "github-app-broker", "dns", "observability", "github", "auto-reviewer", "merge-train"];
 
 describe("repo layout (03 §4.2)", () => {
   it("has exactly the expected modules", () => {

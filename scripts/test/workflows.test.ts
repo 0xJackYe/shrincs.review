@@ -186,12 +186,18 @@ describe("workflow files", () => {
     expect(jobs["record-pr"]!.if).toBe("github.event_name == 'pull_request'");
     expect(jobs["record-pr"]!.outputs).toEqual({ records: "${{ steps.scope.outputs.records }}" });
     // !cancelled() overrides the implicit success() when record-pr is skipped on pushes and merge groups.
-    expect(jobs.check!.needs).toBe("record-pr");
-    expect(jobs.infra!.needs).toBe("record-pr");
-    expect(jobs.check!.if).toBe("${{ !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' }}");
-    expect(jobs.infra!.if).toBe("${{ !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' }}");
+    expect(jobs.check!.needs).toEqual(["record-pr", "push-scope"]);
+    expect(jobs.infra!.needs).toEqual(["record-pr", "push-scope"]);
+    const skipRecords = "${{ !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' && needs.push-scope.outputs.records != 'true' }}";
+    expect(jobs.check!.if).toBe(skipRecords);
+    expect(jobs.infra!.if).toBe(skipRecords);
+    // ADR 5098: a push to main that only adds records (a merge-train batch) is classified, not re-checked.
+    expect(jobs["push-scope"]!.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
+    expect(jobs["push-scope"]!.outputs).toEqual({ records: "${{ steps.scope.outputs.records }}" });
+    expect(jobs["push-scope"]!.steps![1]).toEqual(jobs["record-pr"]!.steps![1]);
+    expect(jobs["push-scope"]!.steps!.length).toBe(2);
     // The ruleset checklist names these jobs; keep the set stable.
-    expect(Object.keys(jobs).sort()).toEqual(["check", "ci-merge-group", "infra", "queue-build", "queue-test", "record-pr"]);
+    expect(Object.keys(jobs).sort()).toEqual(["check", "ci-merge-group", "infra", "push-scope", "queue-build", "queue-test", "record-pr"]);
     expect(on, "ci.yml has no manual trigger").not.toHaveProperty("workflow_dispatch");
     const check = (jobs.check?.steps ?? []).map((s) => s.run ?? "").join("\n");
     for (const step of ["bun install --frozen-lockfile --ignore-scripts", "bunx playwright install --with-deps chromium", "bun run lint", "bun run typecheck", "bun run validate", "bun run test", "bun run build", "bun run e2e"]) {
@@ -359,7 +365,7 @@ const ORCH_PERMISSIONS = { metadata: "read", contents: "write", pull_requests: "
 const noWebhook = (m: Manifest) => m.hook_attributes === undefined || m.hook_attributes.active === false;
 
 describe("GitHub App manifests (03 §2.3 D)", () => {
-  const names = ["shrincs-review-login", "shrincs-review-bot", "shrincs-review-orchestrator"];
+  const names = ["shrincs-review-login", "shrincs-review-bot", "shrincs-review-orchestrator", "shrincs-review-train"];
 
   it("exist with the manifest fields and the right names", () => {
     for (const n of names) {
@@ -426,6 +432,17 @@ describe("GitHub App manifests (03 §2.3 D)", () => {
   });
 });
 
+describe("App: merge train (ADR 5098)", () => {
+  it("has exactly what broker-train can mint: contents and pull requests write, checks and merge queues read; no webhook", () => {
+    const m = manifest("shrincs-review-train");
+    expect(m.default_permissions).toEqual({ metadata: "read", contents: "write", pull_requests: "write", checks: "read", merge_queues: "read" });
+    expect(m.default_events).toEqual([]);
+    expect(m.hook_attributes).toBeUndefined();
+    expect(m.callback_urls ?? []).toEqual([]);
+    expect(m.public).toBe(false);
+  });
+});
+
 describe("ci.yml: record PR routing", () => {
   const jobs = parsed.get("ci.yml")!.jobs!;
   const steps = jobs["record-pr"]!.steps!;
@@ -447,11 +464,12 @@ describe("ci.yml: record PR routing", () => {
     // Keep Git hooks' GIT_DIR and GIT_INDEX_FILE out of the temporary repository.
     const env = { PATH: process.env.PATH, RUNNER_TEMP: cwd, GITHUB_OUTPUT: output, GIT_CONFIG_GLOBAL: "/dev/null" };
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=CI", "-c", "user.email=ci@example.org", ...args], { cwd, env, encoding: "utf8" }).trim();
-    function route(group?: { base: string; head: string }) {
+    function route(group?: { base: string; head: string }, push?: { before: string; after: string; ref?: string }) {
       writeFileSync(output, "");
       execFileSync("bash", ["-eo", "pipefail", "-c", script], { cwd, stdio: "pipe", env: {
-        ...env, GITHUB_EVENT_NAME: group ? "merge_group" : "pull_request",
+        ...env, GITHUB_EVENT_NAME: push ? "push" : group ? "merge_group" : "pull_request",
         GROUP_BASE: group?.base, GROUP_HEAD: group?.head,
+        ...(push ? { PUSH_BEFORE: push.before, PUSH_AFTER: push.after, GITHUB_REF: push.ref ?? "refs/heads/main" } : {}),
       } });
       return readFileSync(output, "utf8");
     }
@@ -507,6 +525,17 @@ describe("ci.yml: record PR routing", () => {
         classify([path], mode);
         expect(route({ base, head: git("rev-parse", "HEAD") }), JSON.stringify(path)).toBe("");
       }
+      // A push to main (a merge-train batch, ADR 5098) is judged as a merge group over before..after.
+      git("update-ref", "HEAD", withEvidence);
+      expect(route(undefined, { before: base, after: withEvidence }), "train push").toBe("graph=false\nrecords=true\n");
+      expect(route(undefined, { before: base, after: withEvidence, ref: "refs/heads/build/x" }), "other branch").toBe("");
+      expect(route(undefined, { before: "0".repeat(40), after: withEvidence }), "new branch").toBe("");
+      expect(route(undefined, { before: base, after: base }), "empty push").toBe("");
+      expect(route(undefined, { before: "f".repeat(40), after: withEvidence }), "unknown before").toBe("");
+      git("update-ref", "HEAD", base);
+      expect(route(undefined, { before: base, after: withEvidence }), "HEAD is not after").toBe("");
+      classify(["site/src/page.ts"]);
+      expect(route(undefined, { before: base, after: git("rev-parse", "HEAD") }), "platform push").toBe("");
       expect(classify([])).toBe("");
       expect(classify([existing], "100644", false, empty), "edit").toBe("");
       expect(classify([], "100644", true), "deletion").toBe("");

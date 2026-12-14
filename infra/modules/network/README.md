@@ -6,6 +6,7 @@ Builds the two project VPCs. There is no peering between them or with the defaul
   - two public `/24`s (`10.42.0.0/24` hosts the egress proxy; `10.42.1.0/24` is spare), routed to the IGW. CloudFront VPC origins also require the VPC to have an IGW;
   - private API `/24` (`10.42.2.0/24`) for the API host (owner decision: no public IP);
   - private orchestrator `/24` (`10.42.10.0/24`);
+  - private merge-train `/24` (`10.42.11.0/24`) for the merge-train host (ADR 5098); it exists whether or not the host does;
   - public bake `/24` (`10.42.20.0/24`), used only while an AMI bake runs.
   The private route tables have only `local` plus the **S3 and DynamoDB gateway endpoints**. Their policies allow only the project buckets and the `shrincs-review-*` tables. Everything else goes through the egress proxy.
 - **Runner VPC `shrincs-runners` `10.43.0.0/16`**: two private `/20` subnets, no IGW, no NAT, no peering. The only routes are `local` and the S3 gateway endpoint, whose policy allows only the staging and results buckets.

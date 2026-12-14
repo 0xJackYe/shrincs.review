@@ -1,0 +1,11 @@
+github.com
+api.github.com
+registry.npmjs.org
+shrincs.review
+staging.shrincs.review
+lambda.us-east-1.amazonaws.com
+sqs.us-east-1.amazonaws.com
+ssm.us-east-1.amazonaws.com
+ssmmessages.us-east-1.amazonaws.com
+ec2messages.us-east-1.amazonaws.com
+logs.us-east-1.amazonaws.com

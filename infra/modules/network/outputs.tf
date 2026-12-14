@@ -26,6 +26,19 @@ output "orchestrator_subnet_cidr" {
   value = aws_subnet.orchestrator.cidr_block
 }
 
+output "train_subnet_id" {
+  value = aws_subnet.train.id
+}
+
+output "train_subnet_cidr" {
+  value = aws_subnet.train.cidr_block
+}
+
+output "train_route_table_association_id" {
+  description = "The train subnet's route-table association (the train host boots only after it exists)."
+  value       = aws_route_table_association.train.id
+}
+
 output "bake_subnet_id" {
   value = aws_subnet.bake.id
 }

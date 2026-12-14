@@ -126,3 +126,16 @@ output "auto_reviewer_function_name" {
   description = "ADR 0035: AUTO_REVIEW_FUNCTION_NAME for /etc/shrincs/api.env (null when enable_auto_reviewer = false)."
   value       = one(module.auto_reviewer[*].function_name)
 }
+
+# Merge train (ADR 5098). Outputs only.
+output "merge_train_instance_id" {
+  value = one(module.merge_train[*].instance_id)
+}
+
+output "merge_train_state_table_name" {
+  value = one(module.merge_train[*].state_table_name)
+}
+
+output "merge_train_mode" {
+  value = var.enable_merge_train ? var.merge_train_mode : null
+}

@@ -1,0 +1,15 @@
+# Merge-train host (ADR 5098): network rule for the checker user. Installed by infra/train-host/install.sh.
+[Unit]
+Description=shrincs merge train: no network for the checker user
+Before=shrincs-train-checker.service shrincs-merge-train.service
+Wants=network-pre.target
+After=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/shrincs/train.nft
+ExecStop=/usr/sbin/nft delete table inet shrincs_train
+
+[Install]
+WantedBy=multi-user.target

@@ -4,7 +4,7 @@ import { BudgetExhaustedError, RateLimitedError } from "../lib/github.ts";
 import { isPlatformPath } from "../../../checker/src/pr.ts";
 import { loadPolicy } from "../../../checker/src/policy.ts";
 import { CALLS_TO_ENQUEUE, CALLS_TO_UNKNOWN, GATE_BACKSTOP_ENTRIES, GATE_BACKSTOP_GRACE_MS, GITHUB_QUEUE_CAPACITY, MAX_SCAN_CONSECUTIVE_UNPROCESSABLE, MAX_SCAN_PAGES, MERGEABLE_WAITS_MS, MergeQueue, PR_GATE_BACKSTOP_MAX, QUEUE_RETRY_COOLDOWN_MS, SCAN_INTERVAL_MS, failedChecks, isDirectMergeRecordFiles, latestGreenAt, makeHandler, pendingChecks, removalHold, touchesPlatform } from "../merge-queue/handler.ts";
-import { REQUIRED_ENV, configFromEnv, groupGateEvent } from "../merge-queue/main.ts";
+import { REQUIRED_ENV, configFromEnv, groupGateEvent, openPullsQuery } from "../merge-queue/main.ts";
 import type { CheckRun, MergeQueueDeps, PullDetail, QueueGroup } from "../merge-queue/ports.ts";
 
 const policy = loadPolicy(new URL("../../..", import.meta.url).pathname);
@@ -37,7 +37,7 @@ function setup(prs: FakePr[], over: Partial<MergeQueueDeps["config"]> = {}) {
   const deps: MergeQueueDeps = {
     config: { baseRef: "main", gateCheckName: "shrincs-gate", gateAppSlug: "shrincs-review-bot", maxEnqueuePerRun: 50, maxApiCalls: 200, pageSize: 2, ...over },
     github: {
-      listOpenPulls: async ({ first, after, ciMergeGroupCheck }) => {
+      listOpenPulls: async ({ first, after, ciMergeGroupCheck, recordFiles }) => {
         const from = Number(after ?? 0);
         calls.pages.push(from / first + 1);
         const pulls = prs.slice(from, from + first).map((p) => ({
@@ -47,6 +47,8 @@ function setup(prs: FakePr[], over: Partial<MergeQueueDeps["config"]> = {}) {
           ...(ciMergeGroupCheck && listing.gate ? {
             ciMergeGroupRuns: prs.flatMap((o) => o.checks).filter((c) => c.head_sha === p.head.sha && c.name === ciMergeGroupCheck).map((c) => ({ status: c.status, conclusion: c.conclusion })),
           } : {}),
+          // As main.ts maps them: only when the listing holds every file (at most 5).
+          ...(recordFiles && p.files.length <= 5 ? { files: p.files.map((f) => (typeof f === "string" ? { filename: f, status: "added" } : { filename: f.filename, status: f.status ?? "added" })) } : {}),
         }));
         return { pulls, next: from + first < prs.length ? String(from + first) : undefined };
       },
@@ -1028,6 +1030,33 @@ describe("merge-queue", () => {
     expect(calls.enqueued).toEqual([{ pullRequestId: "PR_3", expectedHeadOid: sha(3) }]);
     expect(historySpy).not.toHaveBeenCalled();
     expect(calls.sleeps).toEqual([250]);
+  });
+
+  it("handOffRecordsToTrain leaves record-only PRs to the merge train before any per-PR call, and still queues the rest (ADR 5098)", async () => {
+    const rec = pr(1, { files: ["graveyard/GRV-021759.md"] });
+    const many = pr(2, { files: Array.from({ length: 6 }, (_, i) => `findings/FND-028897/evidence/p${i}.txt`) }); // listing cannot hold all
+    const platform = pr(3, { files: ["baseline/check.md"] });
+    const modified = pr(4, { files: [{ filename: "reviews/REV-004603.md", status: "modified" }] });
+    const { mq, deps, calls } = setup([rec, many, platform, modified], { handOffRecordsToTrain: true, pageSize: 10 });
+    const checksSpy = vi.spyOn(deps.github, "listCheckRunsForRef");
+    deps.github.mergePullRequest = async () => { throw new Error("must not merge"); };
+    const r = await mq.run({ source: "aws.events", time: "2026-12-12T12:00:00Z" });
+    expect(r.skipped[1]).toBe("train");
+    expect(r.skipped[2]).toBe("train");
+    expect(r.enqueued.sort()).toEqual([3, 4]);
+    expect(r.merged ?? []).toEqual([]);
+    expect(calls.enqueued.map((e) => e.pullRequestId).sort()).toEqual(["PR_3", "PR_4"]);
+    // PR 1 was screened from the listing alone: no check-run read for its head.
+    expect(checksSpy.mock.calls.map((c) => c[0])).not.toContain(sha(1));
+  });
+
+  it("refuses DIRECT_MERGE_RECORDS together with HAND_OFF_RECORDS_TO_TRAIN, and maps the flag", () => {
+    const env = { CONTENT_REPO: "o/r", BROKER_FUNCTION_NAME: "b", AWS_REGION: "us-east-1" };
+    expect(() => configFromEnv({ ...env, DIRECT_MERGE_RECORDS: "true", HAND_OFF_RECORDS_TO_TRAIN: "true" })).toThrow(/exclusive/);
+    expect(configFromEnv({ ...env, HAND_OFF_RECORDS_TO_TRAIN: "true" }).handOffRecordsToTrain).toBe(true);
+    expect(configFromEnv(env).handOffRecordsToTrain).toBeUndefined();
+    expect(openPullsQuery(true, false, true)).toContain("changedFiles files(first: 5)");
+    expect(openPullsQuery(true, false)).not.toContain("files(");
   });
 
   it("directMergeRecords handles secondary RateLimitedError gracefully during scans without crashing", async () => {

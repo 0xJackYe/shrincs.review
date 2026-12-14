@@ -14,6 +14,7 @@ Providers (exact pins, lock files for linux_amd64 and linux_arm64 committed): `h
 | Main VPC `10.42.0.0/16`, public subnet | Egress proxy `t4g.nano` (squid, per-source allow-lists). The only internet path for private hosts; there is no NAT gateway | `modules/egress-proxy` |
 | Main VPC, private API subnet | API host `t4g.xlarge`, **no public IP, no public ingress**. CloudFront reaches it through a VPC origin over HTTP on port 8080. S3/DynamoDB through gateway endpoints, everything else through the proxy | `modules/web-host` |
 | Main VPC, private orchestrator subnet | Orchestrator Lambda (`enable_orchestrator`), egress only through the proxy | `modules/orchestrator` |
+| Main VPC, private train subnet `10.42.11.0/24` | Merge-train host `m9g.large` (`enable_merge_train`, ADR 5098), **no public IP, no ingress**; egress through the proxy's train source and the S3/DynamoDB endpoints; GitHub tokens only from `broker-train` | `modules/merge-train`, `train-host/` |
 | Outside the VPC | `auto-reviewer` Lambda (`enable_auto_reviewer`, ADR 0035): Bedrock profile only, HMAC secret only, API host invoke grant, ALERT alarms | `modules/auto-reviewer` |
 | Runner VPC `10.43.0.0/16` (no IGW, NAT or peering; S3 endpoint and DNS Firewall only) | One job VM per job and one checker VM per verdict (`enable_runner_fleet`) | `modules/network`, `modules/runner-fleet` |
 | Lambdas outside the VPC | webhook-ingest, hygiene, merge-queue, reconciler, sweeper, brokers (one per caller), site-deployer; with the fleet: dispatcher, result-collector, reaper | `modules/github-app-broker`, `modules/web-host`, `modules/runner-fleet` |
@@ -34,6 +35,7 @@ The decisions behind this layout: ADR 5001 (private API host and boot), 5002 (eg
 | `launch` | `false` | `false`: no record at the apex or `www` is created or changed. `true`: apex alias, `www` CNAME (redirected to the apex by a CloudFront Function), apex CAA and `_dmarc`. The apex MX (SES inbound), the DKIM CNAMEs and the SPF TXT are never touched (ADR 5081) |
 | `enable_prelaunch_brokers` | `true` | `broker-webhost` and `broker-deployer` (`contents:read` on the private repo) exist |
 | `enable_runner_fleet`, `enable_orchestrator`, `enable_github`, `enable_auto_reviewer` | `false` | The first deploy omits these modules |
+| `enable_merge_train`, `merge_train_mode` | `false`, `dry-run` | ADR 5098. Needs `train_app_id`/`train_installation_id` (the `shrincs-review-train` App) in both modes; `live` is the owner's go, and the Ruleset M bypass is a separate owner step |
 
 See `envs/prod/staging.tfvars.example` and `envs/prod/launch.tfvars.example`.
 
