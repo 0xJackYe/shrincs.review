@@ -164,6 +164,11 @@ export const deriveCtx: DeriveContext = {
     const prover = { advisory: d.advisory === true || d.proof_related === true, proof_related: d.proof_related === true, prover_verified: !!d.prover_verification };
     return { ...prover, object: d.object, verdict: d.verdict, severity: (d.severity ?? null) as Severity | null, duplicate_of: d.duplicate_of ?? null, effect: d.effect, confirmed: d.status === "confirmed", at: d.at };
   },
+  // Two-stage review, as in the API (api/src/tasks.ts deriveCtx): once automatic review runs, the reviews filed before
+  // a designation are its input and do not decide the finding on their own. The snapshot has no flag for it, so a
+  // snapshot that carries any designation counts as automatic review being on. Without this the site settled a
+  // finding from those reviews (e.g. medium on two reviews) while the API applied the confirmed designation (high).
+  requireFinalAutoReview: designations.size > 0,
   activeReviewLeases: (fid) =>
     snapshot.leases.filter((l) => l.state === "active" && l.kind === "finding-review" && leaseSubject(l.task) === fid).length,
   // The API says when a finding's escalation slots have closed (01 §5.11 step 4); without it a split vote never leaves escalated-review here.
