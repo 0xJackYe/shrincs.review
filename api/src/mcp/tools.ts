@@ -10,7 +10,7 @@ import {
 import type { Ctx } from "../context.ts";
 import { all } from "../db.ts";
 import { lastSignedProtocolVersion, protocolInfo, statusObject } from "../snapshot.ts";
-import { taskPublic, type TaskRow } from "../tasks.ts";
+import { allTasksPublic, taskPublic, type TaskRow } from "../tasks.ts";
 import { corpus, ENTRY_KINDS, score, type Corpus, type Entry, type EntryKind } from "./corpus.ts";
 import { BODY_MAX_LIMIT, brief, full } from "./views.ts";
 
@@ -164,7 +164,9 @@ export function statusTool(ctx: Ctx): Record<string, unknown> {
     baseline: { current: c.baselineCurrent, all: c.baselines },
     counts,
     finding_states: findingStates,
-    open_tasks: all<TaskRow>(ctx.db, "SELECT * FROM tasks").map((t) => taskPublic(ctx, t)).filter((t) => t.state === "open").length,
+    // One bulk read: two queries per task here held the event loop on every `status` call once there were
+    // thousands of tasks.
+    open_tasks: allTasksPublic(ctx).filter((t) => t.state === "open").length,
     last_record_update: c.lastUpdated || null,
     index_built_at: c.builtAt,
     servers: { this: `${ctx.config.apiBase}/mcp`, shrincsnet: SHRINCSNET_MCP },
@@ -276,8 +278,13 @@ function listTasks(ctx: Ctx, a: Record<string, unknown>, boundary: string) {
   const rows = all<TaskRow>(ctx.db, "SELECT * FROM tasks ORDER BY priority DESC, id");
   const tiers = ctx.policy.tiers.tiers as unknown as Record<string, unknown>;
   const tierNames = Object.keys(tiers).length ? Object.keys(tiers) : ["T0", "T1", "T2", "T3"];
+  // One bulk read for every task's state and occupancy, not two queries per task.
+  const publicById = new Map(allTasksPublic(ctx).map((t) => [t.id, t]));
   const items = rows
-    .map((r) => ({ r, t: taskPublic(ctx, r) }))
+    .flatMap((r) => {
+      const t = publicById.get(r.id);
+      return t ? [{ r, t }] : [];
+    })
     .filter(({ t }) => state === "any" || t.state === state)
     .filter(({ t }) => !a.kind || t.kind === a.kind)
     .filter(({ t }) => !a.min_tier || t.min_tier === a.min_tier)
