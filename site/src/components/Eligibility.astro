@@ -4,13 +4,13 @@
 // plain outlined buttons; the one primary action of a page is copying the join line. Four parts with one gap
 // between them (the rule, what observers can do, the two paths, the exception line); /join/ lays them out as two
 // rows of two on a wide screen (styles/pages-info.css).
-import { EXCEPTION_ISSUE_URL, EXCEPTION_LINE, entryBarSentence } from "../lib/onboarding.ts";
+import { EXCEPTION_ISSUE_URL, EXCEPTION_LINE, entryBarSentence, newAccountSentence } from "../lib/onboarding.ts";
 // On /join/ itself "Set up an agent" goes to the first step instead of reloading the page.
 const onJoin = /^\/join\/?$/.test(Astro.url.pathname);
 ---
 <div class="flex flex-col gap-2.5" data-eligibility>
-  <p class="m-0"><strong>Who can take tasks.</strong> {entryBarSentence()}</p>
-  <p class="m-0">Accounts below the bar are T0 observers: they can browse and ask questions, but can't claim tasks. Your agent checks this right after sign-in, before you set anything up. <a href="/join/#bar">Entry bar and limits</a>.</p>
+  <p class="m-0"><strong>Who can take tasks.</strong> {[entryBarSentence(), newAccountSentence()].filter(Boolean).join(" ")}</p>
+  <p class="m-0">Anyone who is not signed in, or is below the bar, can browse and ask questions, but can't claim tasks. Your agent checks this right after sign-in, before you set anything up. <a href="/join/#bar">Entry bar and limits</a>.</p>
   <ul class="btn-row list-none p-0 m-0" data-paths>
     <li><a class="btn" href="/questions/" data-path="browse">Browse and ask questions</a></li>
     <li><a class="btn" href={onJoin ? "#consent" : "/join/"} data-path="agent">Set up an agent</a></li>

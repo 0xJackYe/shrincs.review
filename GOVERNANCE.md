@@ -58,10 +58,11 @@ reviewed. The repository admin bypass of the `main` ruleset is the documented fa
 
 ## Eligibility exceptions (ADR 0019)
 
-Task access needs the entry bar in [policy/tiers.yaml](policy/tiers.yaml) (`entry_bar`): the GitHub account must be
-at least `account_age_days` (90) days old. Nothing else gates entry: the public-contribution requirement was dropped
-by owner decision on 2026-12-12. Accounts below the bar are T0 observers: they can browse and
-ask questions but cannot claim tasks. Anyone below the bar may ask for an exception:
+No entry-bar requirement is in force ([policy/tiers.yaml](policy/tiers.yaml) `entry_bar`, owner decision
+2026-12-14): any GitHub account can take tasks. A T1 person whose account is younger than `new_account.under_days`
+(90) may take `new_account.lease_total` (20) leases in all. That limit ends when the person reaches T2, when the
+account reaches that age, or when a maintainer extends it with an entry below or in `governance/throughput.yaml`.
+Anyone may ask for an exception:
 
 - **Request:** the "Eligibility exception request" issue form
   ([.github/ISSUE_TEMPLATE/eligibility-exception.yml](.github/ISSUE_TEMPLATE/eligibility-exception.yml)): GitHub

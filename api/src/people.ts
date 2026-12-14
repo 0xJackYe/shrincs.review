@@ -345,6 +345,24 @@ export function limits(ctx: Ctx, p: PersonRow): Limits {
   return { leases, open_prs: th.limits.open_prs ?? base.open_prs, submissions_per_day: th.limits.submissions_per_day, lease_penalty: penalty, throughput: th };
 }
 
+/**
+ * New-account lease allowance (policy/tiers.yaml `new_account`, owner decision 2026-12-14). Applies to a T1 person
+ * whose GitHub account is younger than `under_days` and who has no eligibility exception and no throughput profile.
+ * `used` counts every lease the person has ever held. Returns undefined when the rule does not apply.
+ */
+export function newAccountAllowance(ctx: Ctx, p: PersonRow): { total: number; used: number; under_days: number } | undefined {
+  const rule = (ctx.policy.tiers as { new_account?: { under_days?: number; lease_total?: number } }).new_account;
+  const under = Number(rule?.under_days ?? 0);
+  const total = Number(rule?.lease_total ?? 0);
+  if (!(under > 0) || !(total > 0)) return undefined;
+  if (effectiveTier(ctx, p) !== "T1" || isMaintainer(ctx, p.id)) return undefined;
+  const created = new Date(p.created_at).getTime();
+  if (!Number.isFinite(created) || ctx.now().getTime() - created >= under * DAY) return undefined;
+  if (tierException(ctx, p.id) || throughput(ctx, p).profile) return undefined;
+  const used = get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM leases WHERE holder = ?", p.id)?.n ?? 0;
+  return { total, used, under_days: under };
+}
+
 export function upsertFromViewer(ctx: Ctx, v: Viewer): { person: PersonRow; created: boolean } {
   const now = iso(ctx.now());
   const existing = personRow(ctx, v.databaseId);

@@ -13,7 +13,7 @@ import { TitleIndex } from "./dedup.ts";
 import { isSourcing, replenish, sourcingProgress, sourcingRefusal } from "./replenish.ts";
 import { lintText } from "./lint.ts";
 import {
-  effectiveTier, isBadge, isConflicted, limits, personRow, probation, requirePerson, syncException, throughput, type Capability, type PersonRow,
+  effectiveTier, isBadge, isConflicted, limits, newAccountAllowance, personRow, probation, requirePerson, syncException, throughput, type Capability, type PersonRow,
 } from "./people.ts";
 import { UNBOUNDED, UNSOLICITED, allSlotCounts, answerOf, answerRecordAuthors, answerRecordLease, answeredDuplicateIndex, answeredOrPendingTaskIds, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, taskDisplayTitle, taskRow, singleAnswerKinds, withheld, withheldSets, type SlotCounts, type TaskRow, type Withheld } from "./tasks.ts";
 import { ApiError, DAY, HOUR, MIN, SEV_RANK, TIER_RANK, addMs, canonical, iso, isStringArray, parseJson, sha256 } from "./util.ts";
@@ -618,6 +618,10 @@ function preflight(ctx: Ctx, p: PersonRow, wantResearch: boolean): void {
   const lim = limits(ctx, p);
   const active = get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'active'", p.id)?.n ?? 0;
   if (active >= lim.leases) throw new ApiError("limit-reached", "concurrent-leases");
+  const fresh = newAccountAllowance(ctx, p);
+  if (fresh && fresh.used >= fresh.total) {
+    throw new ApiError("limit-reached", `new-account-leases: a GitHub account under ${fresh.under_days} days old can take ${fresh.total} leases in all. The limit ends when one of your outputs is accepted (tier T2) or a maintainer extends it: file an eligibility exception request.`);
+  }
 }
 
 /**
