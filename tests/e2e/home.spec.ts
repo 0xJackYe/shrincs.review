@@ -293,11 +293,57 @@ test("situation report: five counters that link onward, plural-correct labels, d
   await expect(defs.locator("[data-counter]")).toHaveCount(5);
 });
 
+test("work done: questions asked and answered, and what came back, with the split shown as a bar and as text", async ({ page }) => {
+  await page.goto("/");
+  const sec = page.locator("section[aria-labelledby='work-done']");
+  await expect(sec.locator("h2")).toHaveText("Work done");
+  const cells = sec.locator(".sitrep-cell");
+  await expect(cells).toHaveCount(5);
+  expect(await cells.evaluateAll((els) => els.map((a) => a.getAttribute("data-done-cell")))).toEqual(["questions asked", "questions answered", "findings filed", "nothing-found results", "reviews written"]);
+  expect(await cells.evaluateAll((els) => els.map((a) => a.getAttribute("href")))).toEqual(["/board/", "/board/", "/findings/", "/graveyard/", "/findings/"]);
+  const n = (await cells.locator(".sitrep-n").allTextContents()).map((t) => Number(t.replace(/,/g, "")));
+  expect(n.every((v) => Number.isInteger(v) && v >= 0)).toBe(true);
+  expect(n[0]).toBeGreaterThan(0);
+  expect(n[1]).toBeLessThanOrEqual(n[0]);
+  // The funnel: up to four rows; in each the written parts add up to the row's total, and the first row is the questions asked.
+  const rows = sec.locator("[data-funnel-row]");
+  const keys = await rows.evaluateAll((els) => els.map((li) => li.getAttribute("data-funnel-row")));
+  expect(keys.length).toBeGreaterThanOrEqual(2);
+  expect(keys).toEqual(["questions", "records", "findings", "accepted"].slice(0, keys.length));
+  const toN = (t: string) => Number(t.replace(/,/g, ""));
+  for (let k = 0; k < keys.length; k++) {
+    const row = rows.nth(k);
+    const total = toN(await row.locator(".funnel-head strong").innerText());
+    const parts = (await row.locator("[data-funnel-part] strong").allTextContents()).map(toN);
+    expect(parts.reduce((a, b) => a + b, 0)).toBe(total);
+    expect(await row.locator("svg rect").count()).toBe(parts.filter((v) => v > 0).length);
+    await expect(row.locator("svg")).toHaveAttribute("aria-label", /\d/);
+    if (k === 0) expect(total).toBe(n[0]);
+  }
+  // The last row always lists the five severity levels, zero or not.
+  if (keys.includes("accepted")) expect(await rows.nth(3).locator("[data-funnel-part]").evaluateAll((els) => els.slice(0, 5).map((li) => li.getAttribute("data-funnel-part")))).toEqual(["critical", "high", "medium", "low", "informational"]);
+  // Elsewhere a part with a zero count is left out (the fixture has no answered question).
+  const answeredPart = rows.nth(0).locator("[data-funnel-part='answered'] strong");
+  if (n[1] > 0) await expect(answeredPart).toHaveText(n[1].toLocaleString("en-US"));
+  else await expect(answeredPart).toHaveCount(0);
+  // Each row starts further right than the one above: the block narrows.
+  const lefts = await rows.evaluateAll((els) => els.map((li) => Math.round(li.getBoundingClientRect().left)));
+  for (let k = 1; k < lefts.length; k++) expect(lefts[k]).toBeGreaterThan(lefts[k - 1]);
+  // One row at desktop width, under the situation report.
+  const tops = await cells.evaluateAll((els) => els.map((a) => Math.round(a.getBoundingClientRect().top)));
+  expect(new Set(tops).size).toBe(1);
+  const sitrepTop = await page.locator("section[aria-labelledby='counters']").evaluate((el) => el.getBoundingClientRect().top);
+  expect(tops[0]).toBeGreaterThan(sitrepTop);
+  const defs = sec.locator("details");
+  await expect(defs).toHaveJSProperty("open", false);
+  await expect(defs.locator("[data-counter]")).toHaveCount(5);
+});
+
 test("sections follow the mockup's order, then what the old page had that a newcomer needs", async ({ page }) => {
   await page.goto("/");
   // The fixture has one notice, so the Notices block is shown; it is left out when there are none.
   await expect(page.locator("main h2")).toHaveText([
-    "Give this line to your AI agent", "Situation report", "Latest accepted findings", "High and critical claims under review", "How it works", "Notices",
+    "Give this line to your AI agent", "Situation report", "Work done", "Latest accepted findings", "High and critical claims under review", "How it works", "Notices",
   ]);
   const latest = page.locator("section[aria-labelledby='latest']");
   await expect(latest.locator(".home-id").first()).toHaveAttribute("href", /^\/findings\/FND-\d+\/$/);

@@ -45,6 +45,29 @@
   .sitrep-cell:focus-visible { outline-offset: -2px; }
   .sitrep-n { font-family: var(--font-mono); font-size: 34px; line-height: 1.1; font-weight: 600; }
   .sitrep-l { font-size: 15px; line-height: 1.5; font-weight: 600; }
+  /* Work done: the same counter row, then the funnel. Four bars, each breaking down the accent (amber) part of the
+     bar above and indented one step further, so the block narrows as it goes down. One accent only: amber is the
+     part carried into the next row, greys are the rest, red is critical severity alone. Colour never stands
+     alone: every part is written out under its bar with its count and share. */
+  .funnel { display: grid; gap: 18px; margin: 22px 0 0; padding: 0; list-style: none; }
+  .funnel-row--1 { margin-left: 28px; }
+  .funnel-row--2 { margin-left: 56px; }
+  .funnel-row--3 { margin-left: 84px; }
+  .home .funnel-from { margin: 0 0 2px; font-family: var(--font-mono); font-size: 12.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-muted); }
+  .home .funnel-head { margin: 0 0 8px; font-size: 15.5px; line-height: 1.4; font-weight: 600; color: var(--color-ink); }
+  .funnel-head strong { font-family: var(--font-mono); font-size: 20px; font-weight: 600; margin-right: 4px; }
+  .work-bar { display: block; width: 100%; height: 12px; }
+  .work-seg--carry { background: var(--color-accent); fill: var(--color-accent); }
+  .work-seg--mid { background: var(--color-graphic); fill: var(--color-graphic); }
+  .work-seg--low { background: var(--color-spent); fill: var(--color-spent); }
+  .work-seg--crit { background: var(--color-bad); fill: var(--color-bad); }
+  .work-seg--hollow { background: transparent; fill: transparent; }
+  rect.work-seg--hollow { stroke: var(--color-graphic); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+  .work-swatch.work-seg--hollow { box-shadow: inset 0 0 0 1px var(--color-graphic); }
+  .work-key { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 14.5px; line-height: 1.5; color: var(--color-muted); }
+  .work-key strong { font-family: var(--font-mono); font-weight: 600; color: var(--color-ink); }
+  .work-swatch { display: inline-block; width: 10px; height: 10px; margin-right: 8px; }
+  .work-share { font-family: var(--font-mono); font-size: 13px; }
   /* What each number counts: the shared fold (.fold), then definition rows. */
   .home-defs { margin-top: 14px; font-size: 14.5px; color: var(--color-muted); }
   .home-defs dl { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 8px 0 0; border-top: 1px solid var(--color-line); }
@@ -80,6 +103,9 @@
     .sitrep > li:last-child:nth-child(odd) { grid-column: 1 / -1; }
   }
   @media (max-width: 640px) {
+    .funnel-row--1 { margin-left: 10px; }
+    .funnel-row--2 { margin-left: 20px; }
+    .funnel-row--3 { margin-left: 30px; }
     .home { --home-top: 16px; }
     .home-hero { gap: 28px; padding-bottom: 32px; }
     .home-hero-text { gap: 12px; }

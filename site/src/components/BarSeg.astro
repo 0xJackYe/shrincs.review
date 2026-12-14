@@ -1,0 +1,6 @@
+---
+// One segment of a home-page funnel bar: an SVG rect with a native tooltip (its count, what it is and its share).
+interface Props { tone: string; x: number; w: number; label: string }
+const { tone, x, w, label } = Astro.props;
+---
+<rect class={`work-seg work-seg--${tone}`} x={x} y="0" width={w} height="10"><title>{label}</title></rect>

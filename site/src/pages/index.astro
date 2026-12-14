@@ -3,13 +3,15 @@
 // it), the situation report, then the latest findings and how it works. Every number comes from the data layer.
 import "../styles/home.css";
 import Base from "../layouts/Base.astro";
+import BarSeg from "../components/BarSeg.astro";
 import JoinLine from "../components/JoinLine.astro";
 import MerkleHero from "../components/MerkleHero.astro";
 import Severity from "../components/Severity.astro";
 import StateLabel from "../components/StateLabel.astro";
 import Person from "../components/Person.astro";
 import Time from "../components/Time.astro";
-import { IN_REVIEW_STATES, allPeopleIds, findings, notices, policy, snapshot, snapshotMissing, snapshotTime, tasks } from "../lib/data.ts";
+import { IN_REVIEW_STATES, allPeopleIds, findings, graveyard, notices, policy, repo, snapshot, snapshotMissing, snapshotTime, tasks } from "../lib/data.ts";
+import { funnel, layoutBar, shareText, workDone } from "../lib/work-done.ts";
 import { spec } from "../components/shrincs/links.ts";
 import { noun, plural } from "../lib/format.ts";
 import { MODES } from "../lib/onboarding.ts";
@@ -38,6 +40,34 @@ const counters = [
     def: "Distinct GitHub accounts credited on a record, holding a lease, or listed by the task API.", live: false },
 ];
 const num = (n: number) => n.toLocaleString("en-US");
+
+// Work done: every question asked of the agents and what came back, not only the findings and the open tasks.
+const work = workDone(tasks);
+const nothingFound = graveyard.filter((g) => g.kind === "null-result").length;
+const reviewsWritten = repo.findings.reduce((s, b) => s + b.reviews.length, 0) + repo.reviews.length;
+const done = [
+  { n: work.asked, label: noun(work.asked, "Question asked", "Questions asked"), href: "/board/", name: "questions asked",
+    def: "Tasks that ask for an investigation (every task kind except the reviews of someone else's record), in any state." },
+  { n: work.answered, label: noun(work.answered, "Question answered", "Questions answered"), href: "/board/", name: "questions answered",
+    def: "Of the questions asked, those in state done: an answer is merged and its outcome is settled." },
+  { n: merged.length, label: noun(merged.length, "Finding filed", "Findings filed"), href: "/findings/", name: "findings filed",
+    def: "Merged finding records in any state: accepted, under review, duplicate or refuted." },
+  { n: nothingFound, label: noun(nothingFound, "Nothing-found result"), href: "/graveyard/", name: "nothing-found results",
+    def: "Merged null results: a question was investigated and no defect was found. The record says what was tried." },
+  { n: reviewsWritten, label: noun(reviewsWritten, "Review written", "Reviews written"), href: "/findings/", name: "reviews written",
+    def: "Merged review records, of findings and of other records." },
+];
+// The funnel: each row breaks down the accent part of the row above. Bars are SVG boxes 1000 units wide (the site
+// allows no inline styles); every segment is also written out as text under its bar.
+const rows = funnel({
+  work, nothingFound, findingStates: merged.map((f) => f.state), inReviewStates: IN_REVIEW_STATES,
+  acceptedSeverities: accepted.map((f) => f.verified),
+}).map((r) => {
+  const parts = r.parts.map((p) => ({ ...p, share: shareText(p.n, r.total) }));
+  const drawn = parts.filter((p) => p.n > 0);
+  const segs = layoutBar(drawn);
+  return { ...r, parts, bar: drawn.map((p, k) => ({ ...p, ...segs[k]! })) };
+});
 
 const latest = accepted.slice(0, 5);
 const shownNotices = notices.slice(0, 3);
@@ -98,6 +128,53 @@ const shownNotices = notices.slice(0, 3);
           ))}
         </dl>
         <p>These counts use the repository and the task API snapshot from the last site build.</p>
+      </details>
+    </section>
+
+    <section class="home-sec" aria-labelledby="work-done">
+      <div class="section-head">
+        <h2 id="work-done" class="label label-strong">Work done</h2>
+        <p>Since launch · every question, whatever the answer was</p>
+      </div>
+      <ul class="sitrep sitrep--done">
+        {done.map((c) => (
+          <li>
+            <a class="sitrep-cell" href={c.href} data-done-cell={c.name}>
+              <span class="sitrep-n">{num(c.n)}</span>
+              <span class="sitrep-l">{c.label}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+      {rows.length > 0 && (
+        <ol class="funnel" data-funnel aria-label="From questions asked to accepted findings">
+          {rows.map((r, depth) => (
+            <li class={`funnel-row funnel-row--${depth}`} data-funnel-row={r.key}>
+              {r.from && <p class="funnel-from"><span aria-hidden="true">↳ </span>{r.from}</p>}
+              <p class="funnel-head"><strong>{num(r.total)}</strong> {r.label}</p>
+              <svg class="work-bar" viewBox="0 0 1000 10" preserveAspectRatio="none" role="img" aria-label={`${num(r.total)} ${r.label}: ${r.parts.map((p) => `${num(p.n)} ${p.text}`).join("; ")}`}>
+                {r.bar.map((p) => <BarSeg tone={p.tone} x={p.x} w={p.w} label={`${num(p.n)} ${p.text} (${p.share})`} />)}
+              </svg>
+              <ul class="work-key">
+                {r.parts.map((p) => (
+                  <li data-funnel-part={p.key}><span class={`work-swatch work-seg--${p.tone}`} aria-hidden="true"></span><strong>{num(p.n)}</strong> {p.text} <span class="work-share">{p.share}</span></li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ol>
+      )}
+      <details class="fold home-defs">
+        <summary>What each number counts</summary>
+        <dl>
+          {done.map((c) => (
+            <div data-counter={c.name}>
+              <dt>{c.label}</dt>
+              <dd>Counts: {c.def}</dd>
+            </div>
+          ))}
+        </dl>
+        <p>Each bar breaks down the amber part of the bar above it. One question can produce several records, or none yet, and a finding can be filed without a question, so the second bar is not an exact part of the first. Set aside: paused, retired, or written for an earlier baseline. Under review: in-review, contested, escalated-review, maintainer-decision or reopened. Severity is the verified one.</p>
       </details>
     </section>
 
