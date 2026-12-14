@@ -1,0 +1,60 @@
+A. Signature sets the tests hand to MrLeaf::satisfy
+   rust-miniscript-dev descriptor                                      L1315 pk_mr #0            k=1 present=0 -> None            all five agree
+   rust-miniscript-dev descriptor                                      L1315 pk_mr #1            k=1 present=0 -> None            all five agree
+   rust-miniscript-dev descriptor                                      L1315 pk_mr #2            k=1 present=0 -> None            all five agree
+   rust-miniscript-dev descriptor                                      L1317 pk_mr #0            k=1 present=1 -> [549]           all five agree
+   rust-miniscript-dev descriptor                                      L1317 pk_mr #1            k=1 present=0 -> None            all five agree
+   rust-miniscript-dev descriptor                                      L1317 pk_mr #2            k=1 present=1 -> [133]           all five agree
+   rust-miniscript-dev descriptor                                      L1324 pk_mr #0            k=1 present=1 -> [549]           all five agree
+   rust-miniscript-dev descriptor                                      L1324 pk_mr #1            k=1 present=0 -> None            all five agree
+   rust-miniscript-dev descriptor                                      L1324 pk_mr #2            k=1 present=0 -> None            all five agree
+   rust-miniscript-dev psbt_update_and_finalize                        L1394 pk_mr #0            k=1 present=0 -> None            all five agree
+   rust-miniscript-dev psbt_update_and_finalize                        L1394 pk_mr #1            k=1 present=0 -> None            all five agree
+   rust-miniscript-dev psbt_update_and_finalize                        L1401 pk_mr #0            k=1 present=0 -> None            all five agree
+   rust-miniscript-dev psbt_update_and_finalize                        L1401 pk_mr #1            k=1 present=1 -> [132]           all five agree
+   rust-miniscript-dev secp256k1_hybrid_psbt_finalize                  L1738 pk_mr               k=1 present=1 -> [745]           all five agree
+   rust-miniscript-dev secp256k1_hybrid_psbt_finalize                  L1738 multi_mr 2-of-2     k=2 present=0 -> None            all five agree
+   rust-miniscript-dev secp256k1_hybrid_psbt_finalize                  L1760 pk_mr               k=1 present=0 -> None            all five agree
+   rust-miniscript-dev secp256k1_hybrid_psbt_finalize                  L1760 multi_mr 2-of-2     k=2 present=1 -> None            all five agree
+   rust-miniscript-dev secp256k1_hybrid_psbt_finalize                  L1764 pk_mr               k=1 present=0 -> None            all five agree
+   rust-miniscript-dev secp256k1_hybrid_psbt_finalize                  L1764 multi_mr 2-of-2     k=2 present=2 -> [197, 196]      all five agree
+   bdk-dev             checksigadd_multisig_with_secp256k1_hybrid_keys L889  multi_mr 2-of-3 PQC k=2 present=1 -> None            all five agree
+   bdk-dev             checksigadd_multisig_with_secp256k1_hybrid_keys L889  multi_mr 2-of-3 ECC k=2 present=0 -> None            all five agree
+   bdk-dev             checksigadd_multisig_with_secp256k1_hybrid_keys L892  multi_mr 2-of-3 PQC k=2 present=2 -> [549, <>, 745]  all five agree
+   bdk-dev             checksigadd_multisig_with_secp256k1_hybrid_keys L892  multi_mr 2-of-3 ECC k=2 present=0 -> None            all five agree
+   bdk-dev             checksigadd_multisig_with_secp256k1_hybrid_keys L939  multi_mr 2-of-3 PQC k=2 present=0 -> None            all five agree
+   bdk-dev             checksigadd_multisig_with_secp256k1_hybrid_keys L939  multi_mr 2-of-3 ECC k=2 present=1 -> None            all five agree
+   bdk-dev             checksigadd_multisig_with_secp256k1_hybrid_keys L943  multi_mr 2-of-3 PQC k=2 present=0 -> None            all five agree
+   bdk-dev             checksigadd_multisig_with_secp256k1_hybrid_keys L943  multi_mr 2-of-3 ECC k=2 present=2 -> [196, 132, <>]  all five agree
+   calls: 27 | all five functions agree on: 27 | largest (present - k): 0
+
+B. More signatures than the threshold (witness items, last key first)
+   bdk-dev tests/p2mr.rs 911-921: the PSBT with three signatures, built and never finalized
+     lengths by key: [761, 681, 565], k = 2
+     rule as read           [565, 681, <>]              1253 bytes  script accepts
+     1 keep all             [565, 681, 761]             2016 bytes  script REJECTS <- differs from the rule as read
+     2 no sort              [<>, 681, 761]              1449 bytes  script accepts <- differs from the rule as read
+     3 keep largest         [<>, 681, 761]              1449 bytes  script accepts <- differs from the rule as read
+     4 later key wins ties  [565, 681, <>]              1253 bytes  script accepts
+   2-of-3, three SHRINCS keys at the same counter (equal lengths)
+     lengths by key: [565, 565, 565], k = 2
+     rule as read           [<>, 565, 565]              1137 bytes  script accepts
+     1 keep all             [565, 565, 565]             1704 bytes  script REJECTS <- differs from the rule as read
+     2 no sort              [<>, 565, 565]              1137 bytes  script accepts
+     3 keep largest         [565, 565, <>]              1137 bytes  script accepts <- differs from the rule as read
+     4 later key wins ties  [565, 565, <>]              1137 bytes  script accepts <- differs from the rule as read
+   2-of-3, the lengths of the multi_mux test (mux.rs 786-792)
+     lengths by key: [64, 548, 64], k = 2
+     rule as read           [64, <>, 64]                 131 bytes  script accepts
+     1 keep all             [64, 548, 64]                681 bytes  script REJECTS <- differs from the rule as read
+     2 no sort              [<>, 548, 64]                617 bytes  script accepts <- differs from the rule as read
+     3 keep largest         [64, 548, <>]                617 bytes  script accepts <- differs from the rule as read
+     4 later key wins ties  [64, <>, 64]                 131 bytes  script accepts
+   3-of-5, SHRINCS keys at counters 4, 0, 2, 1, 3
+     lengths by key: [613, 549, 581, 565, 597], k = 3
+     rule as read           [<>, 565, 581, 549, <>]     1706 bytes  script accepts
+     1 keep all             [597, 565, 581, 549, 613]   2920 bytes  script REJECTS <- differs from the rule as read
+     2 no sort              [<>, <>, 581, 549, 613]     1754 bytes  script accepts <- differs from the rule as read
+     3 keep largest         [597, <>, 581, <>, 613]     1802 bytes  script accepts <- differs from the rule as read
+     4 later key wins ties  [<>, 565, 581, 549, <>]     1706 bytes  script accepts
+   sets on which at least one variant differs: 4 of 4
