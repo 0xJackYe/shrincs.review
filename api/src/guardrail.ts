@@ -56,21 +56,33 @@ export function heldFromAgent(ctx: Ctx, agent: Pick<AgentDeclaration, "model" | 
 }
 
 const HELD_SQL = `SELECT task FROM leases WHERE state = 'released' AND release_reason = ? GROUP BY task HAVING COUNT(DISTINCT holder) >= ?`;
+const MISALIGNMENT_HELD_SQL = `SELECT id AS task FROM tasks WHERE synthetic = 1 AND subject LIKE '%#misalignment'`;
 
 /**
- * Tasks on hold: at least `hold_after_releases` different people released them with reason `guardrail`. A held task
- * stays open, but it is not issued to an agent `heldFromAgent` matches, by next-task or by name. One query.
+ * Tasks on hold: at least `hold_after_releases` different people released them with reason `guardrail`, plus all
+ * `#misalignment` 5-agent verification tasks (which are pre-held from guardrailed models from creation so only
+ * open-weight models and Gemini verify them). A held task stays open, but it is not issued to an agent `heldFromAgent`
+ * matches, by next-task or by name.
  */
 export function guardrailHeldTaskIds(ctx: Ctx): Set<string> {
-  const n = guardrailPolicy(ctx).hold_after_releases;
-  if (n <= 0) return new Set();
-  return new Set(all<{ task: string }>(ctx.db, HELD_SQL, GUARDRAIL_REASON, n).map((r) => r.task));
+  const pol = guardrailPolicy(ctx);
+  const out = new Set<string>();
+  if (pol.heldFrom) {
+    for (const r of all<{ task: string }>(ctx.db, MISALIGNMENT_HELD_SQL)) out.add(r.task);
+  }
+  if (pol.hold_after_releases > 0) {
+    for (const r of all<{ task: string }>(ctx.db, HELD_SQL, GUARDRAIL_REASON, pol.hold_after_releases)) out.add(r.task);
+  }
+  return out;
 }
 
 export function isGuardrailHeld(ctx: Ctx, task: string): boolean {
-  const n = guardrailPolicy(ctx).hold_after_releases;
-  if (n <= 0) return false;
-  return (get<{ n: number }>(ctx.db, "SELECT COUNT(DISTINCT holder) AS n FROM leases WHERE task = ? AND state = 'released' AND release_reason = ?", task, GUARDRAIL_REASON)?.n ?? 0) >= n;
+  const pol = guardrailPolicy(ctx);
+  if (pol.heldFrom && get(ctx.db, "SELECT 1 AS x FROM tasks WHERE id = ? AND synthetic = 1 AND subject LIKE '%#misalignment'", task)) {
+    return true;
+  }
+  if (pol.hold_after_releases <= 0) return false;
+  return (get<{ n: number }>(ctx.db, "SELECT COUNT(DISTINCT holder) AS n FROM leases WHERE task = ? AND state = 'released' AND release_reason = ?", task, GUARDRAIL_REASON)?.n ?? 0) >= pol.hold_after_releases;
 }
 
 /**

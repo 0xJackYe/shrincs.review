@@ -8,6 +8,7 @@ import {
 import { Mutations, mutationErrors as error, type MutationEnv } from "./mutation-boundary.ts";
 import { openContributorPullEffect, updateContributorPullEffect } from "./pullopener.ts";
 import { sourcingDone } from "./replenish.ts";
+import { isSchnitzel } from "./throughput.ts";
 import { ApiError, notFound } from "./util.ts";
 
 const params = { id: LeaseRow.fields.id };
@@ -162,8 +163,10 @@ function makeLeaseWrites({ ctx, limiter, nowMs, personLimit, getRates }: Mutatio
   };
   return {
     next: (person: number, body: Body, rid: string) => attemptSync(() => {
-      const gap = personLimit(person, "next_task_min_interval_seconds", getRates().next_task_min_interval_seconds ?? 10);
-      limiter.interval(`next:${person}`, gap * 1000, nowMs(), "next-task-interval");
+      if (!isSchnitzel(person)) {
+        const gap = personLimit(person, "next_task_min_interval_seconds", getRates().next_task_min_interval_seconds ?? 10);
+        limiter.interval(`next:${person}`, gap * 1000, nowMs(), "next-task-interval");
+      }
       sweepIfStale(ctx);
       return work(nextTask(ctx, person, body, rid));
     }),

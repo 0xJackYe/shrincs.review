@@ -210,6 +210,73 @@ const MIGRATIONS: string[] = [
   // v17: covering index for settleSourcingPay() / per-(event, subject) ledger lookups, plus dispatch-timeout retry count on auto_review_jobs.
   `CREATE INDEX IF NOT EXISTS ledger_event_subject ON ledger(event, subject);
    ALTER TABLE auto_review_jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;`,
+  // v18: Schnitzel graveyard cross-check mission (batch leases, 25cp credit) and 5-agent MISALIGNMENT verification & promotion.
+  `CREATE TABLE graveyard_mission_items (
+     grv_id TEXT PRIMARY KEY,
+     grv_num INTEGER NOT NULL,
+     kind TEXT NOT NULL,
+     subject TEXT,
+     authors TEXT NOT NULL DEFAULT '[]',
+     original_model TEXT,
+     state TEXT NOT NULL,
+     active_lease TEXT,
+     verdict TEXT,
+     verdict_lease TEXT,
+     verdict_model TEXT,
+     verdict_note TEXT,
+     misalignment_id TEXT,
+     enrolled_at TEXT NOT NULL,
+     decided_at TEXT
+   );
+   CREATE INDEX graveyard_mission_state_num ON graveyard_mission_items(state, grv_num);
+   CREATE TABLE graveyard_mission_leases (
+     id TEXT PRIMARY KEY,
+     grv_id TEXT NOT NULL,
+     holder INTEGER NOT NULL,
+     agent TEXT NOT NULL,
+     state TEXT NOT NULL,
+     release_reason TEXT,
+     issued_at TEXT NOT NULL,
+     last_heartbeat_at TEXT NOT NULL,
+     expires_at TEXT NOT NULL,
+     ended_at TEXT
+   );
+   CREATE INDEX graveyard_mission_leases_state ON graveyard_mission_leases(state, expires_at);
+   CREATE INDEX graveyard_mission_leases_grv ON graveyard_mission_leases(grv_id, state);
+   CREATE TABLE misalignments (
+     id TEXT PRIMARY KEY,
+     grv_id TEXT NOT NULL UNIQUE,
+     mission_lease TEXT NOT NULL,
+     proposer INTEGER NOT NULL,
+     title TEXT NOT NULL,
+     proposal TEXT NOT NULL,
+     evidence TEXT,
+     declared_model TEXT,
+     task_id TEXT NOT NULL,
+     state TEXT NOT NULL,
+     confirm_count INTEGER NOT NULL DEFAULT 0,
+     refute_count INTEGER NOT NULL DEFAULT 0,
+     guardrail_disregarded_count INTEGER NOT NULL DEFAULT 0,
+     required_checks INTEGER NOT NULL DEFAULT 5,
+     promote_threshold INTEGER NOT NULL DEFAULT 3,
+     created_at TEXT NOT NULL,
+     decided_at TEXT,
+     promoted_at TEXT
+   );
+   CREATE INDEX misalignments_state_created ON misalignments(state, created_at DESC);
+   CREATE INDEX misalignments_task ON misalignments(task_id);
+   CREATE TABLE misalignment_checks (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     misalignment_id TEXT NOT NULL,
+     lease_id TEXT NOT NULL UNIQUE,
+     verifier INTEGER NOT NULL,
+     model TEXT NOT NULL,
+     outcome TEXT NOT NULL,
+     record_id TEXT,
+     note TEXT,
+     at TEXT NOT NULL
+   );
+   CREATE INDEX misalignment_checks_mis ON misalignment_checks(misalignment_id, outcome);`,
 ];
 
 export function openDb(path = ":memory:"): Db {

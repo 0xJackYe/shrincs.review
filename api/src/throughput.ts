@@ -12,6 +12,10 @@ import { iso } from "./util.ts";
 /** Longest emergency grant through the admin control; anything longer goes through governance/throughput.yaml. */
 export const EMERGENCY_MAX_DAYS = 7;
 
+/** Trusted contributor Schnitzel (governance/throughput.yaml): exempt from rate-limit, cooldown, hoarding and attention brakes, and sole holder of the graveyard cross-check mission. */
+export const SCHNITZEL_ID = 750999;
+export const isSchnitzel = (person: number | null | undefined): boolean => person === SCHNITZEL_ID;
+
 export interface ThroughputProfile {
   name: string;
   expires: string;

@@ -12,6 +12,7 @@ import * as History from "./http-history.ts";
 import * as Internal from "./http-internal.ts";
 import * as Leases from "./http-leases.ts";
 import * as LeaseWrites from "./http-lease-writes.ts";
+import { misalignmentPublicReads, missionLayer } from "./http-graveyard-mission.ts";
 import * as SessionWrites from "./http-session-writes.ts";
 import { mutationLayer } from "./mutation-boundary.ts";
 import { readPublicBoard } from "./board.ts";
@@ -31,6 +32,7 @@ import { parseScope, watchItems, watchRss } from "./implementers.ts";
 import { RateLimiter } from "./ratelimit.ts";
 import { INTAKE_CSP, readSnapshot, renderIntake } from "./snapshot.ts";
 import { importRepo } from "./tasks.ts";
+import { isSchnitzel } from "./throughput.ts";
 import { ApiError, hmacHex, iso } from "./util.ts";
 
 export { PUBLIC_BODY_LIMIT, INTERNAL_BODY_LIMIT } from "./http-boundary.ts";
@@ -41,6 +43,7 @@ export const CACHE_MAX_BYTES = 64 * 1024 * 1024;
 const CACHE_PARAMS_BY_PATH = new Map<string, readonly string[]>([
   ["/api/v1/tasks", ["kind", "state"]],
   ["/api/v1/audit", ["after", "limit", "object", "op"]],
+  ["/api/v1/misalignments", ["state"]],
 ]);
 
 /** Route path plus only the parameters this route reads, in a fixed order, so ignored query strings share one entry. */
@@ -223,7 +226,14 @@ export function createApp(deps: Deps): App {
     return th?.profile ? (th.limits[key] ?? fallback) : fallback;
   }
 
+  function isSchnitzelBearer(authorization: string | undefined): boolean {
+    if (!authorization) return false;
+    const a = authenticate(ctx, authorization, undefined);
+    return Boolean(a && a.session.role !== "orchestrator" && isSchnitzel(a.person));
+  }
+
   function publicRead(c: Pick<TaskRequest, "headers">): void {
+    if (isSchnitzelBearer(c.headers.authorization)) return;
     limiter.take(`read:${addrKey(c)}`, getRates().public_burst ?? 30, (getRates().public_reads_per_minute ?? 120) / 60_000, nowMs(), "public-reads");
   }
 
@@ -265,7 +275,7 @@ export function createApp(deps: Deps): App {
   const shutdown = new AbortController();
   const env = { ctx, limiter, getRates, nowMs, addrKey, unauthCall, requireAuth, personLimit };
   const writes = Layer.mergeAll(
-    SessionWrites.layer(env), LeaseWrites.layer(env), CommunityWrites.layer(ctx), AdminWrites.layer(env),
+    SessionWrites.layer(env), LeaseWrites.layer(env), CommunityWrites.layer(ctx), AdminWrites.layer(env), missionLayer(env),
   ).pipe(Layer.provide(mutationLayer(env)));
 
   // ---- public reads ----------------------------------------------------------------------------
@@ -284,6 +294,7 @@ export function createApp(deps: Deps): App {
     HttpApiBuilder.layer(Leases.api).pipe(Layer.provide(Leases.layer(ctx, (c) => unauthCall(c, "internal")))),
     HttpRouter.add("GET", "/api/v1/questions/queue", Effect.sync(() => HttpServerResponse.jsonUnsafe({ generated_at: iso(ctx.now()), ...queueView(ctx) }))),
     HttpRouter.add("GET", "/api/v1/guardrails", Effect.sync(() => HttpServerResponse.jsonUnsafe({ generated_at: iso(ctx.now()), ...guardrailStats(ctx) }))),
+    misalignmentPublicReads(ctx),
     HttpRouter.use((router) => Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* router.add("GET", "/api/v1/snapshot", readSnapshot(ctx).pipe(
@@ -316,9 +327,12 @@ export function createApp(deps: Deps): App {
     const c = yield* CurrentRequest;
     const body = yield* attemptSync(() => {
       // The shared public-read bucket and a dedicated per-address MCP bucket (policy/rates.yaml mcp_*).
-      publicRead(c);
-      const perMin = getRates().mcp_calls_per_minute_per_address ?? 60;
-      limiter.take(`mcp:${addrKey(c)}`, getRates().mcp_burst ?? 20, perMin / 60_000, nowMs(), "mcp-calls-per-address");
+      // Schnitzel's authenticated bearer bypasses both per-IP buckets for swarm throughput.
+      if (!isSchnitzelBearer(c.headers.authorization)) {
+        publicRead(c);
+        const perMin = getRates().mcp_calls_per_minute_per_address ?? 60;
+        limiter.take(`mcp:${addrKey(c)}`, getRates().mcp_burst ?? 20, perMin / 60_000, nowMs(), "mcp-calls-per-address");
+      }
     }).pipe(
       Effect.andThen(() => readBody(c, getRates().mcp_body_limit_bytes ?? 131_072)),
       Effect.result,
@@ -339,7 +353,7 @@ export function createApp(deps: Deps): App {
       person: mcpAuth && mcpAuth.session.role !== "orchestrator" ? mcpAuth.person : null,
       requestId: c.requestId,
       takeWrite: () => {
-        if (mcpAuth) {
+        if (mcpAuth && !isSchnitzel(mcpAuth.person)) {
           const perMin = personLimit(mcpAuth.person, "contributor_mutations_per_minute", getRates().contributor_mutations_per_minute ?? 30);
           limiter.take(`mut:${mcpAuth.person}`, perMin, perMin / 60_000, nowMs(), "contributor-mutations");
         }

@@ -27,6 +27,7 @@ import {
 import { appendAudit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
 import { all, get, run, tx } from "./db.ts";
+import { promotedMisalignmentDesignations } from "./graveyard-mission.ts";
 import { settleLedger } from "./settle.ts";
 import { deriveCtxWithoutDesignations, refreshAllTiers } from "./tasks.ts";
 import { ApiError, iso } from "./util.ts";
@@ -118,9 +119,10 @@ export function designationRow(ctx: Ctx, object: string): DesignationRow | undef
 /** For DeriveContext.designation. */
 export function designationLookup(ctx: Ctx): (id: string) => Designation | undefined {
   const rows = new Map(all<DesignationRow>(ctx.db, "SELECT * FROM designations").map((r) => [r.object, r]));
+  const promotedMis = promotedMisalignmentDesignations(ctx);
   return (id) => {
     const r = rows.get(id);
-    if (!r) return undefined;
+    if (!r) return promotedMis.get(id);
     return { object: r.object, verdict: r.verdict, severity: r.severity, duplicate_of: r.duplicate_of, effect: r.effect, confirmed: r.confirmed_by !== null, at: r.at,
       proof_related: r.proof_related === 1, prover_verified: r.prover_verified_by !== null };
   };

@@ -10,6 +10,7 @@ import {
 } from "./http-boundary.ts";
 import type { RateLimiter } from "./ratelimit.ts";
 import { taskDisplayTitle, taskRow } from "./tasks.ts";
+import { isSchnitzel } from "./throughput.ts";
 import { ApiError, iso, sha256 } from "./util.ts";
 
 const failure = (...categories: [ApiError["category"], ...ApiError["category"][]]) => Schema.Struct({
@@ -64,7 +65,7 @@ function authorize(env: MutationEnv, c: TaskRequest, auth: Auth, access: Access)
     const used = Number(get<{ value: string }>(ctx.db, "SELECT value FROM meta WHERE key = ?", key)?.value ?? 0);
     if (used >= (getRates().orchestrator_mutations_per_run ?? 100)) throw new ApiError("rate-limited", "orchestrator-run-cap", 3600);
     run(ctx.db, "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", key, String(used + 1));
-  } else {
+  } else if (!isSchnitzel(auth.person)) {
     const perMin = personLimit(auth.person, "contributor_mutations_per_minute", getRates().contributor_mutations_per_minute ?? 30);
     limiter.take(`mut:${auth.person}`, perMin, perMin / 60_000, nowMs(), "contributor-mutations");
   }

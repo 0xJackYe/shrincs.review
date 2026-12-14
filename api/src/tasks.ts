@@ -1,5 +1,6 @@
 // Task import from the repo (REQ-301) and synthesis of review slots / unsolicited-finding (REQ-301, REQ-591).
 import { designationLookup, enqueueFromImport } from "./autoreview.ts";
+import { enrollGraveyardMission, isMisalignmentTask, settleMisalignmentRepoDeliverables } from "./graveyard-mission.ts";
 import { settleLedger } from "./settle.ts";
 import {
   FOLLOW_UP_SUBJECT_PREFIX, GENERATED_TASK_ID_FLOOR, LEAD_AUTO_ID, autoTaskFollowUps, deriveFinding, deriveFollowUps, deriveNodeStatus, followUpPolicy, loadGovernance, loadRepo, type DeriveContext, type RepoContent, type Severity, type Tier, type CommonFrontMatter, type RecordFile,
@@ -194,7 +195,7 @@ export function repairTaskCounters(ctx: Ctx): void {
 }
 
 /** Tables that name a task by ID (besides `tasks` itself). */
-const TASK_REFERENCES: readonly [table: string, column: string][] = [["leases", "task"], ["notes", "task"], ["implementer_entries", "round_task"]];
+const TASK_REFERENCES: readonly [table: string, column: string][] = [["leases", "task"], ["notes", "task"], ["implementer_entries", "round_task"], ["misalignments", "task_id"]];
 
 /** Gives a generated task a fresh ID in the generated range; its leases, notes and round entries follow it. */
 function moveGeneratedTask(ctx: Ctx, t: TaskRow, now: string, actor: string, requestId: string): string {
@@ -230,7 +231,7 @@ function repairInPlaceTakeovers(ctx: Ctx, now: string, actor: string, requestId:
     const target = get<{ id: string }>(ctx.db, "SELECT id FROM tasks WHERE synthetic = 1 AND kind = ? AND subject = ? AND subject_round = ?", replaced.kind, replaced.subject, replaced.round ?? 1);
     if (!target) continue; // the subject no longer needs a generated task (decided, promoted); the leases stay where they are
     for (const [table, column] of TASK_REFERENCES) {
-      if (table === "implementer_entries") continue;
+      if (table === "implementer_entries" || table === "misalignments") continue;
       run(ctx.db, `UPDATE ${table} SET ${column} = ? WHERE ${column} = ? AND ${table === "leases" ? "id" : "lease"} IN (${mine.map(() => "?").join(",")})`, target.id, e.object, ...mine);
     }
     appendAudit(ctx.db, { at: now, actor, op: "lease.retask", object: e.object, request_id: requestId, reason: "task-id-collision", data: { to: target.id, leases: mine } });
@@ -333,6 +334,8 @@ const TRACK_BY_NODE: Record<string, string> = { PRF: "formal-methods", TVS: "eng
 export interface SynthSpec {
   /** Rebuild only: restore this exact task ID (and availability) instead of drawing the next one. */
   restore?: { id: string; available_at: string };
+  /** Skip review slot jitter so the synthetic task is claimable immediately. */
+  immediate?: boolean;
   kind: string;
   subject: string;
   round: number;
@@ -393,7 +396,7 @@ export function ensureSynthetic(ctx: Ctx, spec: SynthSpec, requestId: string, ac
   const [jlo, jhi] = ctx.policy.quorum.review_slot_jitter_minutes;
   const jitter = (jlo + ctx.random() * (jhi - jlo)) * MIN;
   const base = merged ? new Date(merged) : now;
-  const available = spec.restore?.available_at ?? iso(addMs(base, jitter));
+  const available = spec.restore?.available_at ?? (spec.immediate ? iso(now) : iso(addMs(base, jitter)));
   // Generated tasks take IDs above GENERATED_TASK_ID_FLOOR from their own counter; repo task files stay at or below it
   // (validator rule task.id-range), so the two can never meet.
   const id = spec.restore?.id ?? nextGeneratedTaskId(ctx);
@@ -522,8 +525,12 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
       appendAudit(ctx.db, { at: now, actor, op: "task.synthesize", object: UNSOLICITED, new_state: "open", request_id: requestId });
     }
     res.synthesized += synthesize(ctx, repo, requestId, actor);
+    enrollGraveyardMission(ctx, repo);
     repairInPlaceTakeovers(ctx, now, actor, requestId);
-    if (opts.settle !== false) settleAnsweredTasks(ctx, requestId, actor);
+    if (opts.settle !== false) {
+      settleMisalignmentRepoDeliverables(ctx, repo, requestId, actor);
+      settleAnsweredTasks(ctx, requestId, actor);
+    }
   }));
   if (opts.settle !== false) res.ledger_posted = settleLedger(ctx, repo, requestId);
   if (ctx.autoReview) tx(ctx.db, () => enqueueFromImport(ctx, repo, requestId));
@@ -827,7 +834,7 @@ interface AnsweredDupCache {
 const answeredDupCaches = new WeakMap<Db, AnsweredDupCache>();
 
 const isSourcingTask = (t: { synthetic: number; subject: string | null }): boolean =>
-  t.synthetic === 1 && !!t.subject?.endsWith("#sourcing");
+  t.synthetic === 1 && (!!t.subject?.endsWith("#sourcing") || !!t.subject?.endsWith("#misalignment"));
 
 function answeredPolicyKey(ctx: Ctx, strictKinds: readonly string[]): string {
   const pol = followUpPolicy(ctx.policy);
@@ -1102,8 +1109,10 @@ export function singleAnswerKinds(ctx: Ctx): string[] {
  * when the lease expires or is released without a submission, or the pull request closes unmerged. Review kinds are
  * never listed: they need several independent holders (quorum). Leases already active are not touched.
  */
-export function withheld(ctx: Ctx, t: Pick<TaskRow, "id" | "kind">): Withheld | null {
+export function withheld(ctx: Ctx, t: Pick<TaskRow, "id" | "kind"> & Partial<Pick<TaskRow, "synthetic" | "subject">>): Withheld | null {
   if (!singleAnswerKinds(ctx).includes(t.kind)) return null;
+  const row = t.synthetic !== undefined ? t : taskRow(ctx, t.id);
+  if (isMisalignmentTask(row)) return null;
   if (answerOf(ctx, t) !== null) return "answered";
   if (get(ctx.db,
     `SELECT 1 AS x FROM leases l JOIN submissions s ON s.lease = l.id LEFT JOIN prs p ON p.pr = s.pr
@@ -1226,7 +1235,7 @@ export function settleAnswered(
   opts: { duplicateMatch?: string | null } = {},
 ): "retired" | "reopened" | null {
   const t = taskRow(ctx, taskId);
-  if (!t || !answerableKinds(ctx).includes(t.kind)) return null;
+  if (!t || !answerableKinds(ctx).includes(t.kind) || isMisalignmentTask(t)) return null;
   const ans = answerOf(ctx, t);
   if (ans) noteAnsweredDuplicate(ctx, t);
   const now = iso(ctx.now());

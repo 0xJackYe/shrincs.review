@@ -38,7 +38,9 @@ export const TRIM_ABOVE_SIZES = 2;
  * be offered at once. Written out here, not imported from replenish.ts, so this module depends on no task code.
  */
 const SOURCING_SUFFIX = "#sourcing";
-const notSourcing = (alias: string): string => `(${alias}synthetic = 0 OR ${alias}subject IS NULL OR ${alias}subject NOT LIKE '%${SOURCING_SUFFIX}')`;
+const MISALIGNMENT_SUFFIX = "#misalignment";
+const notSourcing = (alias: string): string =>
+  `(${alias}synthetic = 0 OR ${alias}subject IS NULL OR (${alias}subject NOT LIKE '%${SOURCING_SUFFIX}' AND ${alias}subject NOT LIKE '%${MISALIGNMENT_SUFFIX}'))`;
 const marks = (list: readonly unknown[]): string => list.map(() => "?").join(",");
 
 interface Windowable {
@@ -50,9 +52,10 @@ interface Windowable {
 
 export const taskWindow = (ctx: Ctx): WindowPolicy => windowPolicy(ctx.policy);
 
-/** Whether the window applies to this task: its kind is listed, it has bounded slots and it is not a sourcing task. */
+/** Whether the window applies to this task: its kind is listed, it has bounded slots and it is not a sourcing or misalignment task. */
 export function windowed(pol: WindowPolicy, t: Windowable): boolean {
-  return pol.enabled && pol.kinds.includes(t.kind) && t.slots !== 0 && !(t.synthetic === 1 && !!t.subject?.endsWith(SOURCING_SUFFIX));
+  const unwindowedSynthetic = t.synthetic === 1 && (!!t.subject?.endsWith(SOURCING_SUFFIX) || !!t.subject?.endsWith(MISALIGNMENT_SUFFIX));
+  return pol.enabled && pol.kinds.includes(t.kind) && t.slots !== 0 && !unwindowedSynthetic;
 }
 
 /** Whether an open task waits in the backlog. Always false while the window is switched off. */

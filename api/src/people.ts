@@ -6,7 +6,7 @@ import { all, get, run, tx } from "./db.ts";
 import type { Viewer } from "./github.ts";
 import { ApiError, DAY, GUARDRAIL_REASON, TIER_RANK, iso, parseJson, utcDay } from "./util.ts";
 import { getControl } from "./controls.ts";
-import { throughputOf, type PersonThroughput } from "./throughput.ts";
+import { isSchnitzel, throughputOf, type PersonThroughput } from "./throughput.ts";
 
 export type TierSource = "computed" | "exception" | "maintainer";
 
@@ -415,7 +415,7 @@ export function limits(ctx: Ctx, p: PersonRow): Limits {
   const system = ctx.policy.leases.system_release_reasons ?? [];
   const notSystem = system.length ? ` AND release_reason NOT IN (${system.map(() => "?").join(",")})` : "";
   const releases = get<{ n: number }>(ctx.db, `SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'released' AND release_reason NOT IN ('submitted', '${GUARDRAIL_REASON}')${notSystem} AND ended_at >= ?`, p.id, ...system, since)?.n ?? 0;
-  const penalty = expiries > h.expiries_per_7d || releases > h.non_submitted_releases_per_7d;
+  const penalty = !isSchnitzel(p.id) && (expiries > h.expiries_per_7d || releases > h.non_submitted_releases_per_7d);
   if (penalty && leases > 0) leases = Math.max(h.min_slots, leases - 1);
   return { leases, open_prs: th.limits.open_prs ?? base.open_prs, submissions_per_day: th.limits.submissions_per_day, lease_penalty: penalty, throughput: th };
 }

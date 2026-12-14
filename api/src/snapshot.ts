@@ -18,6 +18,7 @@ import { ANSWERED_RETIRED, ANSWER_REVERTED, ESCALATION_SUFFIX, ROUND_SUPERSEDED,
 import { FOCUS_SUFFIX, QUESTION_OP, QUESTION_SUFFIX, restoreAskTask, restoreSecondLook, snapshotSection } from "./implementers.ts";
 import { QUEUE_OP, REVIEW_OP, questionViews } from "./questions.ts";
 import { SOURCING_CLOSE_REASONS, SOURCING_SUFFIX, restoreSourcingTask } from "./replenish.ts";
+import { MISALIGNMENT_SUFFIX, replayGraveyardMissionAudit, restoreMisalignmentTask } from "./graveyard-mission.ts";
 import { canonical, iso, parseIdNumber, parseJson, sha256 } from "./util.ts";
 import { replayPlacement, replayWindow, windowStatus } from "./window.ts";
 
@@ -317,6 +318,14 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
               suppressed.delete(db);
             }
           }
+          if (String(d.subject ?? "").endsWith(MISALIGNMENT_SUFFIX)) {
+            suppressed.add(db);
+            try {
+              restoreMisalignmentTask(ctx, e.object, d);
+            } finally {
+              suppressed.delete(db);
+            }
+          }
           if (d.available_at) run(db, "UPDATE tasks SET available_at = ? WHERE id = ?", s("available_at"), e.object);
           replayPlacement(ctx, e); // active task window (ADR 0041): backlog or active, as recorded
           break;
@@ -428,12 +437,13 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
               e.new_state, e.object, s("subject"), `${s("subject")}${ESCALATION_SUFFIX}`, Number(d.prior_round));
             break;
           }
-          if (e.reason !== ANSWERED_RETIRED && e.reason !== ANSWER_REVERTED && !SOURCING_CLOSE_REASONS.includes(e.reason ?? "")) continue;
+          if (e.reason !== ANSWERED_RETIRED && e.reason !== ANSWER_REVERTED && e.reason !== "misalignment-decided" && !SOURCING_CLOSE_REASONS.includes(e.reason ?? "")) continue;
           run(db, "UPDATE tasks SET base_state = ? WHERE id = ?", e.new_state, e.object);
           break;
         default:
           if (replayAutoReview(ctx, e)) break; // ADR 0035: designations, confirmations, clears
           if (replayWindow(ctx, e)) break; // ADR 0041: promotions, the first trim, flags cleared
+          if (replayGraveyardMissionAudit(ctx, e)) break;
           continue;
       }
       replayed++;

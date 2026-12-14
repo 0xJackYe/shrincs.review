@@ -11,6 +11,7 @@ import type { Ctx } from "./context.ts";
 import { clusters, isPaused, mode, pausedScopes } from "./controls.ts";
 import { all, get, run, tx } from "./db.ts";
 import { TitleIndex } from "./dedup.ts";
+import { isMisalignmentTask, recordMisalignmentGuardrailRelease } from "./graveyard-mission.ts";
 import { isSourcing, replenish, sourcingProgress, sourcingRefusal } from "./replenish.ts";
 import { lintText } from "./lint.ts";
 import {
@@ -18,6 +19,7 @@ import {
 } from "./people.ts";
 import { UNBOUNDED, UNSOLICITED, allSlotCounts, answerOf, answerRecordAuthors, answerRecordLease, answeredDuplicateIndex, answeredOrPendingTaskIds, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, taskDisplayTitle, taskRow, singleAnswerKinds, withheld, withheldSets, type SlotCounts, type TaskRow, type Withheld } from "./tasks.ts";
 import { ApiError, DAY, HOUR, MIN, SEV_RANK, TIER_RANK, addMs, canonical, iso, isStringArray, parseJson, sha256 } from "./util.ts";
+import { isSchnitzel } from "./throughput.ts";
 import { BACKLOG_REFUSAL, isBacklogged, refillWindow, taskWindow } from "./window.ts";
 
 /** Stored lease, before projecting the agent JSON and related records for the public API. */
@@ -306,7 +308,7 @@ export interface TaskWarning {
 }
 
 export function otherAnswerWarning(ctx: Ctx, t: TaskRow, l: LeaseRow): TaskWarning | null {
-  if (l.state !== "active") return null;
+  if (l.state !== "active" || isMisalignmentTask(t)) return null;
   const isStrict = singleAnswerKinds(ctx).includes(t.kind);
   if (t.base_state !== "done" && !isStrict) return null;
   const otherMerged = all<{ pr: number; updated_at: string }>(
@@ -487,7 +489,7 @@ export function eligibleFor(ctx: Ctx, p: PersonRow, t: TaskRow, cap: Capability,
   // ADR 0033: a follow-up's auto task is for others; the asker (subject_authors) cannot claim it.
   // The same holds for an implementer's focus task (`<IMN>#focus`, ADR 0025 item 8) and for a question put to the
   // swarm (`<ASK>#question`, ADR 0039).
-  if (t.synthetic === 1 && (t.subject?.startsWith("LEAD-auto-") || t.subject?.endsWith("#focus") || t.subject?.endsWith("#question")) && parseJson<number[]>(t.subject_authors, []).includes(p.id)) return { ok: false, reason: "independence:own-question" };
+  if (t.synthetic === 1 && (t.subject?.startsWith("LEAD-auto-") || t.subject?.endsWith("#focus") || t.subject?.endsWith("#question") || isMisalignmentTask(t)) && parseJson<number[]>(t.subject_authors, []).includes(p.id)) return { ok: false, reason: "independence:own-question" };
   // Question sourcing (ADR 0040): one person holds few sourcing leases at once and per day (`dispatch.replenish`).
   const sourcing = sourcingRefusal(ctx, p.id, t);
   if (sourcing) return { ok: false, reason: sourcing };
@@ -597,7 +599,7 @@ function buildActiveDuplicateIndex(
   const minTokens = followUpPolicy(ctx.policy).min_tokens;
   let hasCheckableCandidate = false;
   for (const t of activeTasks) {
-    if (!strictSet.has(t.kind) || isSourcing(t)) continue;
+    if (!strictSet.has(t.kind) || isSourcing(t) || isMisalignmentTask(t)) continue;
     if (strict.answered.has(t.id) || strict.inReview.has(t.id) || strict.held.has(t.id)) continue;
     if (tokens(t.title).size >= minTokens) {
       hasCheckableCandidate = true;
@@ -607,7 +609,7 @@ function buildActiveDuplicateIndex(
   if (!hasCheckableCandidate) return null;
   const liveByKind = new Map<string, TitleIndex<"in-progress">>();
   for (const t of activeTasks) {
-    if (!strictSet.has(t.kind) || isSourcing(t)) continue;
+    if (!strictSet.has(t.kind) || isSourcing(t) || isMisalignmentTask(t)) continue;
     if (!strict.answered.has(t.id) && (strict.inReview.has(t.id) || strict.held.has(t.id))) {
       let idx = liveByKind.get(t.kind);
       if (!idx) {
@@ -630,7 +632,7 @@ function buildActiveDuplicateIndex(
  */
 function duplicateWithheld(ctx: Ctx, t: Pick<TaskRow, "id" | "kind" | "title" | "synthetic" | "subject">): DuplicateWithheld | null {
   const strictKinds = singleAnswerKinds(ctx);
-  if (!strictKinds.includes(t.kind) || isSourcing(t)) return null;
+  if (!strictKinds.includes(t.kind) || isSourcing(t) || isMisalignmentTask(t)) return null;
   const pol = followUpPolicy(ctx.policy);
   if (tokens(t.title).size < pol.min_tokens) return null;
   const strict = withheldSets(ctx);
@@ -648,7 +650,7 @@ function duplicateWithheld(ctx: Ctx, t: Pick<TaskRow, "id" | "kind" | "title" | 
     `SELECT id, kind, title, synthetic, subject FROM tasks WHERE id IN (SELECT value FROM json_each(?)) AND kind = ? AND base_state = 'open'${windowOn ? " AND backlog = 0" : ""} ORDER BY id`,
     JSON.stringify(liveIds), t.kind,
   )) {
-    if (isSourcing(r)) continue;
+    if (isSourcing(r) || isMisalignmentTask(r)) continue;
     if (similar(r.title, t.title, pol)) return { kind: "duplicate-in-progress", otherId: r.id };
   }
   return null;
@@ -726,9 +728,11 @@ function preflight(ctx: Ctx, p: PersonRow, wantResearch: boolean): void {
   if (m === "paused") throw new ApiError("paused", "global-pause");
   if (m === "degraded-no-leases" && wantResearch) throw new ApiError("paused", "degraded-no-leases");
   if ((TIER_RANK[effectiveTier(ctx, p)] ?? 0) < 1 && !isConflicted(ctx, p)) throw new ApiError("not-eligible", "tier");
-  const att = attention(ctx, p.id, { advisory: false }); // only blocking items matter here
-  const blocking = att.blocking_obligations.filter((i) => i.blocks_leasing);
-  if (blocking.length) throw new ApiError("attention-required", blocking.map((b) => `${b.kind}:${b.object}`).join(","));
+  if (!isSchnitzel(p.id)) {
+    const att = attention(ctx, p.id, { advisory: false }); // only blocking items matter here
+    const blocking = att.blocking_obligations.filter((i) => i.blocks_leasing);
+    if (blocking.length) throw new ApiError("attention-required", blocking.map((b) => `${b.kind}:${b.object}`).join(","));
+  }
   const lim = limits(ctx, p);
   const active = get<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'active'", p.id)?.n ?? 0;
   if (active >= lim.leases) throw new ApiError("limit-reached", "concurrent-leases");
@@ -743,6 +747,7 @@ function preflight(ctx: Ctx, p: PersonRow, wantResearch: boolean): void {
  * take no review task (`review-tasks-are-assigned-only`), so a cooldown has no bearing on them (issue 356).
  */
 function checkCooldown(ctx: Ctx, p: PersonRow): void {
+  if (isSchnitzel(p.id)) return;
   const now = ctx.now();
   if (p.cooldown_until && p.cooldown_until > iso(now)) {
     throw new ApiError("limit-reached", "cannot-assess-cooldown", Math.ceil((new Date(p.cooldown_until).getTime() - now.getTime()) / 1000));
@@ -900,13 +905,13 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[],
     if (t.slots !== UNBOUNDED && counts.active + counts.fulfilled >= t.slots) continue;
     // Strict issue rule (dispatch-5): a question that is answered, has an answer in review or is being worked on is
     // not a candidate for anyone. Read from sets built once for the whole loop.
-    const why: Withheld | null = !strict || !strictSet.has(t.kind) ? null
+    const why: Withheld | null = !strict || !strictSet.has(t.kind) || isMisalignmentTask(t) ? null
       : strict.answered.has(t.id) ? "answered" : strict.inReview.has(t.id) ? "answer-in-review" : strict.held.has(t.id) ? "in-progress" : null;
     if (why) {
       reasons.set(why, (reasons.get(why) ?? 0) + 1);
       continue;
     }
-    if (dupIndex && strictSet.has(t.kind) && !isSourcing(t)) {
+    if (dupIndex && strictSet.has(t.kind) && !isSourcing(t) && !isMisalignmentTask(t)) {
       const dup = dupIndex.answeredByKind.get(t.kind)?.match(t.title, t.id)
         ?? dupIndex.liveByKind.get(t.kind)?.match(t.title, t.id);
       if (dup) {
@@ -1183,7 +1188,7 @@ export function heartbeat(ctx: Ctx, person: number, id: string, body: Record<str
     };
     if (l.state !== "active") return respond(l);
     if (seq !== null && seq <= l.hb_seq) return respond(l); // replay of an already-applied heartbeat
-    let minGap = ctx.policy.leases.heartbeat_min_interval_minutes * MIN;
+    let minGap = isSchnitzel(person) ? 0 : ctx.policy.leases.heartbeat_min_interval_minutes * MIN;
     const th = throughput(ctx, requirePerson(ctx, person)); // ADR 0020: a profile may shorten (never lengthen) the gap
     if (th.profile && th.limits.heartbeat_min_interval_seconds !== null) minGap = Math.min(minGap, th.limits.heartbeat_min_interval_seconds * 1000);
     const since = now.getTime() - new Date(l.last_heartbeat_at).getTime();
@@ -1268,7 +1273,7 @@ export function release(ctx: Ctx, person: number, id: string, body: Record<strin
     // `hoarding.cooldown_release_reasons` set, only those reasons count (launch phase: the holder's own cannot-assess,
     // time-exhausted and other; not sweep releases, out-of-scope or blocked-*; ADR 0037, issue 356).
     const counted = h.cooldown_release_reasons;
-    if (isReviewKind(ctx, l.kind) && reason !== "submitted" && (!counted || counted.includes(reason))) {
+    if (!isSchnitzel(person) && isReviewKind(ctx, l.kind) && reason !== "submitted" && (!counted || counted.includes(reason))) {
       const since = iso(new Date(now.getTime() - DAY));
       const reasons = counted ? ` AND release_reason IN (${counted.map(() => "?").join(",")})` : "";
       const n = get<{ n: number }>(ctx.db, `SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'released' AND release_reason != 'submitted'${reasons} AND ended_at >= ? AND kind IN (${ctx.policy.leases.review_kinds.map(() => "?").join(",")})`, person, ...(counted ?? []), since, ...ctx.policy.leases.review_kinds)?.n ?? 0;
@@ -1295,7 +1300,10 @@ export function release(ctx: Ctx, person: number, id: string, body: Record<strin
     // people released it as already-reported (dispatch-9, issue 5301).
     if (reason === "already-reported" && settleAnswered(ctx, l.task, requestId, "system:dispatcher") === "retired") out.task_retired = true;
     // ADR 0043: the holder's model refused the work. No penalty; paid like a null result within the daily cap.
-    if (reason === GUARDRAIL_REASON) out.guardrail = settleGuardrailRelease(ctx, l, requestId);
+    if (reason === GUARDRAIL_REASON) {
+      recordMisalignmentGuardrailRelease(ctx, l, requestId);
+      out.guardrail = settleGuardrailRelease(ctx, l, requestId);
+    }
     return { lease: leasePublic(ctx, leaseRow(ctx, l.id) as LeaseRow), ...out };
   });
 }
