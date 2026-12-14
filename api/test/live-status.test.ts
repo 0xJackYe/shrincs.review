@@ -171,6 +171,12 @@ describe("GET /api/v1/status/live", () => {
 
     expect(live.stuck.summary.categories_flagged).toBe(6);
     expect(live.recent_events[0]).toMatchObject({ actor: "alice-ops", op: "lease.heartbeat", object: "LSE-000702" });
+    expect(live.sitrep).toMatchObject({
+      free_task_slots: live.queues.tasks.open_slots,
+      active_leases: live.queues.tasks.active_leases,
+    });
+    expect(live.sitrep.contributors).toBeGreaterThanOrEqual(2);
+    expect(live.sitrep.questions_asked).toBeGreaterThanOrEqual(live.sitrep.questions_answered);
 
     // Strict privacy assertions: no private notes, internal Lambda error strings, or private tables leak
     for (const secret of [

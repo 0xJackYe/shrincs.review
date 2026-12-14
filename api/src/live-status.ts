@@ -1,6 +1,7 @@
 // Public live operational telemetry and stuck-work triage detector (GET /api/v1/status/live).
 // Memoized for 2 seconds per database handle so rapid browser polling (every 3–5 s across tabs) stays sub-millisecond
 // while remaining strictly public (never reads sessions, operator_audit, implementer_reservations, report notes, or raw errors).
+import { deriveAll, deriveFollowUps, deriveGraveyard, type RepoContent } from "@shrincs/checker";
 import { AUTO_REVIEW_LIMITS, DEFAULT_MAX_IN_FLIGHT } from "./autoreview.ts";
 import { BUG_LIMITS } from "./bugreport.ts";
 import type { Ctx } from "./context.ts";
@@ -11,6 +12,7 @@ import { stuckState, type LeaseRow } from "./leases.ts";
 import { queuePolicy } from "./questions.ts";
 import { releaseVersion } from "./release.ts";
 import { protocolInfo } from "./snapshot.ts";
+import { allSlotCounts, deriveCtx, liveState, type TaskRow } from "./tasks.ts";
 import { DAY, HOUR, MIN, iso } from "./util.ts";
 import { windowStatus } from "./window.ts";
 
@@ -258,6 +260,178 @@ export interface LiveStatus {
     object: string;
     new_state: string | null;
   }[];
+  sitrep: LiveSitrep;
+}
+
+export interface LiveSitrep {
+  accepted_findings: number;
+  findings_under_review: number;
+  free_task_slots: number;
+  active_leases: number;
+  contributors: number;
+  questions_asked: number;
+  questions_answered: number;
+  questions_awaiting: number;
+  questions_open: number;
+  questions_set_aside: number;
+  findings_filed: number;
+  findings_duplicate: number;
+  findings_refuted: number;
+  nothing_found: number;
+  reviews_written: number;
+  accepted_severities: {
+    critical: number;
+    high: number;
+    medium: number;
+    low: number;
+    informational: number;
+    unrated: number;
+  };
+}
+
+const IN_REVIEW_FINDING_STATES = new Set(["in-review", "contested", "escalated-review", "maintainer-decision", "reopened"]);
+const CHECK_TASK_KINDS = new Set(["finding-review", "object-review", "refute-attempt", "unknown"]);
+
+interface RepoSitrepCache {
+  key: string;
+  accepted_findings: number;
+  findings_under_review: number;
+  findings_filed: number;
+  findings_duplicate: number;
+  findings_refuted: number;
+  nothing_found: number;
+  reviews_written: number;
+  accepted_severities: LiveSitrep["accepted_severities"];
+  authorIds: number[];
+}
+
+const repoSitrepCache = new WeakMap<RepoContent, RepoSitrepCache>();
+
+function collectAuthors(set: Set<number>, ids: unknown): void {
+  if (Array.isArray(ids)) {
+    for (const id of ids) if (typeof id === "number" && Number.isInteger(id)) set.add(id);
+  }
+}
+
+function computeRepoSitrep(ctx: Ctx): Omit<RepoSitrepCache, "key"> {
+  const repo = ctx.repo;
+  const emptySev = { critical: 0, high: 0, medium: 0, low: 0, informational: 0, unrated: 0 };
+  if (!repo) {
+    return {
+      accepted_findings: 0, findings_under_review: 0, findings_filed: 0, findings_duplicate: 0, findings_refuted: 0,
+      nothing_found: 0, reviews_written: 0, accepted_severities: emptySev, authorIds: [],
+    };
+  }
+  const drow = get<{ n: number; latest: string | null }>(
+    ctx.db,
+    "SELECT COUNT(*) AS n, MAX(COALESCE(confirmed_at, at)) AS latest FROM designations",
+  );
+  const key = `${drow?.n ?? 0}:${drow?.latest ?? ""}`;
+  const hit = repoSitrepCache.get(repo);
+  if (hit && hit.key === key) return hit;
+
+  const derived = deriveAll(repo, deriveCtx(ctx));
+  const outcomes = [...derived.findings.values()];
+  let accepted_findings = 0;
+  let findings_under_review = 0;
+  let findings_duplicate = 0;
+  let findings_refuted = 0;
+  const sev = { ...emptySev };
+  for (const o of outcomes) {
+    if (o.state === "accepted") {
+      accepted_findings++;
+      const vs = o.verified_severity;
+      if (vs && vs in sev) sev[vs as keyof typeof sev]++;
+      else sev.unrated++;
+    } else if (IN_REVIEW_FINDING_STATES.has(o.state)) findings_under_review++;
+    else if (o.state === "duplicate") findings_duplicate++;
+    else if (o.state === "refuted") findings_refuted++;
+  }
+  const nothing_found = deriveGraveyard(repo, outcomes).filter((g) => g.kind === "null-result").length;
+  const reviews_written = repo.findings.reduce((s, b) => s + b.reviews.length, 0) + repo.reviews.length;
+
+  const authors = new Set<number>();
+  for (const m of repo.governance.maintainers ?? []) if (typeof m.id === "number") authors.add(m.id);
+  for (const b of repo.governance.badges ?? []) if (typeof b.id === "number") authors.add(b.id);
+  for (const x of repo.governance.exceptions ?? []) if (typeof x.id === "number") authors.add(x.id);
+  for (const p of repo.people ?? []) if (typeof p.data?.id === "number") authors.add(p.data.id);
+  for (const p of repo.pins) collectAuthors(authors, (p.data as { authors?: unknown }).authors);
+  for (const n of repo.nodes) collectAuthors(authors, n.data.authors);
+  for (const t of repo.tasks) collectAuthors(authors, t.data.authors);
+  for (const b of repo.findings) {
+    collectAuthors(authors, b.finding.data.authors);
+    for (const r of b.reviews) collectAuthors(authors, r.data.authors);
+    for (const d of b.decisions) collectAuthors(authors, d.data.authors);
+  }
+  for (const r of repo.reviews) collectAuthors(authors, r.data.authors);
+  for (const d of repo.decisions) collectAuthors(authors, d.data.authors);
+  for (const l of repo.leads) collectAuthors(authors, l.data.authors);
+  for (const g of repo.graveyard) collectAuthors(authors, g.data.authors);
+  for (const f of deriveFollowUps(repo)) collectAuthors(authors, f.credited);
+
+  const built: RepoSitrepCache = {
+    key,
+    accepted_findings,
+    findings_under_review,
+    findings_filed: repo.findings.length,
+    findings_duplicate,
+    findings_refuted,
+    nothing_found,
+    reviews_written,
+    accepted_severities: sev,
+    authorIds: [...authors],
+  };
+  repoSitrepCache.set(repo, built);
+  return built;
+}
+
+function buildLiveSitrep(ctx: Ctx, openSlots: number, activeLeases: number): LiveSitrep {
+  const r = computeRepoSitrep(ctx);
+  const people = new Set<number>(r.authorIds);
+  for (const row of all<{ id: number }>(ctx.db,
+    `SELECT id FROM people
+     UNION SELECT DISTINCT holder AS id FROM leases
+     UNION SELECT DISTINCT author AS id FROM intake
+     UNION SELECT DISTINCT author AS id FROM implementer_entries`)) {
+    if (typeof row.id === "number" && Number.isInteger(row.id)) people.add(row.id);
+  }
+
+  const slotMap = allSlotCounts(ctx);
+  let questions_asked = 0;
+  let questions_answered = 0;
+  let questions_awaiting = 0;
+  let questions_open = 0;
+  let questions_set_aside = 0;
+  for (const t of all<TaskRow>(ctx.db, "SELECT * FROM tasks WHERE NOT (base_state = 'retired' AND path IS NULL)")) {
+    if (!t.kind || CHECK_TASK_KINDS.has(t.kind)) continue;
+    questions_asked++;
+    const raw = slotMap.get(t.id);
+    const counts = raw ? { active: raw.active, fulfilled: raw.fulfilled, merged: 0 } : { active: 0, fulfilled: 0, merged: 0 };
+    const st = liveState(ctx, t, counts);
+    if (st === "done") questions_answered++;
+    else if (st === "awaiting-outcome") questions_awaiting++;
+    else if (st === "open" || st === "full" || st === "proposed") questions_open++;
+    else questions_set_aside++;
+  }
+
+  return {
+    accepted_findings: r.accepted_findings,
+    findings_under_review: r.findings_under_review,
+    free_task_slots: openSlots,
+    active_leases: activeLeases,
+    contributors: people.size,
+    questions_asked,
+    questions_answered,
+    questions_awaiting,
+    questions_open,
+    questions_set_aside,
+    findings_filed: r.findings_filed,
+    findings_duplicate: r.findings_duplicate,
+    findings_refuted: r.findings_refuted,
+    nothing_found: r.nothing_found,
+    reviews_written: r.reviews_written,
+    accepted_severities: r.accepted_severities,
+  };
 }
 
 const emptyWindow = (): ThroughputWindow => ({
@@ -931,6 +1105,7 @@ export function liveStatusObject(ctx: Ctx): LiveStatus {
       },
     },
     recent_events: recentEvents,
+    sitrep: buildLiveSitrep(ctx, taskQ.open_slots, taskQ.active_leases),
   };
 }
 

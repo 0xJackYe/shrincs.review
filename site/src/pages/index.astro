@@ -24,7 +24,12 @@ const urgent = inReview
   .filter((f) => (f.claimed === "high" || f.claimed === "critical") && f.support >= 1)
   .sort((a, b) => b.created.localeCompare(a.created));
 const openTasks = tasks.filter((t) => t.state === "open");
-const freeSlots = openTasks.reduce((s, t) => s + Math.max(0, t.slots - t.active - t.fulfilled), 0);
+const singleAnswerKinds = new Set(Array.isArray(policy.dispatch?.single_answer_kinds) ? (policy.dispatch.single_answer_kinds as string[]) : []);
+const freeSlots = openTasks.reduce((s, t) => {
+  if (t.slots === 0) return s;
+  if (singleAnswerKinds.has(t.kind)) return s + (t.active === 0 && t.fulfilled === 0 ? 1 : 0);
+  return s + Math.max(0, t.slots - t.active - t.fulfilled);
+}, 0);
 const activeLeases = snapshot.leases.filter((l) => l.state === "active").length;
 
 const counters = [
@@ -72,7 +77,7 @@ const rows = funnel({
 const latest = accepted.slice(0, 5);
 const shownNotices = notices.slice(0, 3);
 ---
-<Base title="shrincs.review" scripts={["/js/copy.js", "/js/merkle-hero.js"]} description="An open, adversarial, agent-assisted security review of SHRINCS, the hash-based signature proposal for Bitcoin.">
+<Base title="shrincs.review" scripts={["/js/copy.js", "/js/merkle-hero.js", "/js/home-freshness.js"]} description="An open, adversarial, agent-assisted security review of SHRINCS, the hash-based signature proposal for Bitcoin.">
   <div class="home">
     <section class="home-hero" aria-labelledby="hero-title">
       <div class="home-hero-text">
