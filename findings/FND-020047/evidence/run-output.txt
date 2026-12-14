@@ -1,0 +1,108 @@
+# Reproduction: andrepatta/hashsig at da711b11f03c4af0d610996f89848e9e15770b73
+
+## Mutation (pin -> mutant), only change in the tree
+--- /tmp/opencode/cx-h2/pin/go/shrincs/shrincs.go	2026-12-12 21:30:56.921259973 -0800
++++ /tmp/opencode/cx-h2/mut/go/shrincs/shrincs.go	2026-12-13 19:38:53.749959914 -0800
+@@ -387,9 +387,6 @@
+ // splitPublicKey returns (pkSeed, combinedRoot) parsed from a 32-byte
+ // SHRINCS pubkey. Returns false if the pubkey is the wrong length.
+ func splitPublicKey(pk []byte) (pkSeed, root []byte, ok bool) {
+-	if len(pk) != pubKeySize {
+-		return nil, nil, false
+-	}
+ 	return pk[:shrincsN], pk[shrincsN:], true
+ }
+ 
+
+## Documented command: cd go && go test ./...  (README.md L227, Makefile L27-28)
+Container: docker run --rm --network none -v <tree>:/r -w /r/go -e GOFLAGS=-mod=mod golang:1.25-alpine go test ./...
+
+### Pin, exit status 0
+?   	github.com/andrepatta/hashsig/go	[no test files]
+?   	github.com/andrepatta/hashsig/go/cmd/genvectors	[no test files]
+ok  	github.com/andrepatta/hashsig/go/hd	0.004s
+ok  	github.com/andrepatta/hashsig/go/internal/hash	0.004s
+?   	github.com/andrepatta/hashsig/go/internal/testvectors	[no test files]
+ok  	github.com/andrepatta/hashsig/go/octopus	0.006s
+ok  	github.com/andrepatta/hashsig/go/pors	0.137s
+ok  	github.com/andrepatta/hashsig/go/shrimps	63.042s
+ok  	github.com/andrepatta/hashsig/go/shrincs	21.001s
+ok  	github.com/andrepatta/hashsig/go/sphincs	5.130s
+ok  	github.com/andrepatta/hashsig/go/state	0.005s
+ok  	github.com/andrepatta/hashsig/go/state/advisorylock	0.012s
+ok  	github.com/andrepatta/hashsig/go/state/filestate	0.014s
+ok  	github.com/andrepatta/hashsig/go/wotsc	0.011s
+ok  	github.com/andrepatta/hashsig/go/xmss	0.316s
+
+### Mutant (guard at L390-392 deleted), exit status 0
+?   	github.com/andrepatta/hashsig/go	[no test files]
+?   	github.com/andrepatta/hashsig/go/cmd/genvectors	[no test files]
+ok  	github.com/andrepatta/hashsig/go/hd	0.004s
+ok  	github.com/andrepatta/hashsig/go/internal/hash	0.006s
+?   	github.com/andrepatta/hashsig/go/internal/testvectors	[no test files]
+ok  	github.com/andrepatta/hashsig/go/octopus	0.009s
+ok  	github.com/andrepatta/hashsig/go/pors	0.146s
+ok  	github.com/andrepatta/hashsig/go/shrimps	63.732s
+ok  	github.com/andrepatta/hashsig/go/shrincs	20.203s
+ok  	github.com/andrepatta/hashsig/go/sphincs	5.372s
+ok  	github.com/andrepatta/hashsig/go/state	0.004s
+ok  	github.com/andrepatta/hashsig/go/state/advisorylock	0.019s
+ok  	github.com/andrepatta/hashsig/go/state/filestate	0.020s
+ok  	github.com/andrepatta/hashsig/go/wotsc	0.010s
+ok  	github.com/andrepatta/hashsig/go/xmss	0.302s
+
+## Verbose pin run of package shrincs: 27 top-level tests, 27 passed, 0 failed
+--- PASS: TestStatelessFallbackTransition (5.52s)
+--- PASS: TestLiquidRoundtrip (0.57s)
+--- PASS: TestPool_RejectsZeroSize (0.00s)
+--- PASS: TestPool_RejectsNilFactory (0.00s)
+--- PASS: TestPool_MembersHaveDistinctPKs (0.17s)
+--- PASS: TestPool_DeterministicFromRootSeed (0.27s)
+--- PASS: TestPool_SignRoutesToLowestAvailable (0.14s)
+--- PASS: TestPool_SignAdvancesMembersOnExhaustion (0.14s)
+--- PASS: TestPool_SignErrorsWhenAllExhausted (0.09s)
+--- PASS: TestPool_GrowAppendsMembers (0.22s)
+--- PASS: TestPool_GrowZeroIsNoop (0.05s)
+--- PASS: TestRestoredKey_SharesPublicKey (0.09s)
+--- PASS: TestRestoredKey_SignVerifiesAsStateless (1.12s)
+--- PASS: TestRestoredKey_CrossVerifiesStatefulKeyPub (0.97s)
+--- PASS: TestRoundTripStateful (0.05s)
+--- PASS: TestCounterAdvancesAndPersists (0.11s)
+--- PASS: TestPersistBeforeSign (0.05s)
+--- PASS: TestAutoFallbackWhenExhausted (6.85s)
+--- PASS: TestVerifyRejectsWrongMessage (0.05s)
+--- PASS: TestVerifyRejectsWrongPubKey (0.09s)
+--- PASS: TestVerifyRejectsTamperedSibling (0.05s)
+--- PASS: TestSigSerializationRoundTrip (0.05s)
+--- PASS: TestStateFileCorruptedRejected (0.04s)
+--- PASS: TestSlotHealth (0.05s)
+--- PASS: TestStatefulKey_CustomStateIO (0.05s)
+--- PASS: TestStatefulKey_NilStateIO (0.05s)
+--- PASS: TestSHRINCSVectors (3.34s)
+ok  	github.com/andrepatta/hashsig/go/shrincs	20.175s
+
+## Probe: exported entry point with public keys of 0, 1, 15, 16, 32 and 33 bytes
+sig := &shrincs.Sig{Body: make([]byte, 324)}
+for _, n := range []int{0, 1, 15, 16, 32, 33} { fmt.Printf("len(pk)=%d -> %v\n", n, shrincs.Verify(make([]byte, n), []byte("m"), sig)) }
+
+### Pin, exit status 0
+len(pk)=0 -> false
+len(pk)=1 -> false
+len(pk)=15 -> false
+len(pk)=16 -> false
+len(pk)=32 -> false
+len(pk)=33 -> false
+
+### Mutant, exit status 1
+panic: runtime error: slice bounds out of range [:16] with capacity 0
+
+goroutine 1 [running]:
+github.com/andrepatta/hashsig/go/shrincs.splitPublicKey(...)
+	/r/mut/go/shrincs/shrincs.go:390
+github.com/andrepatta/hashsig/go/shrincs.verifyWithParams({0xc00013eeb0?, 0xc00013ed88?, 0x427b3c?}, {_, _, _}, _, {0x10, 0x9, 0x10, ...}, ...)
+	/r/mut/go/shrincs/shrincs.go:607 +0x293
+github.com/andrepatta/hashsig/go/shrincs.Verify({0xc00013eeb0, 0x0, 0x0}, {0xc00013ee9f, 0x1, 0x1}, 0xc00013ef20)
+	/r/mut/go/shrincs/shrincs.go:591 +0x1b2
+main.main()
+	/r/probe-mut/main.go:13 +0xe5
+exit status 2
