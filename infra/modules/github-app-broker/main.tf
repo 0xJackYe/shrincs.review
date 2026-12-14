@@ -116,7 +116,7 @@ locals {
       MAX_ENQUEUE_PER_RUN    = "250"
       MAX_API_CALLS_PER_RUN  = "1500"
       DIRECT_MERGE_RECORDS   = "true"
-      DIRECT_MERGE_PACE_MS   = "700"
+      DIRECT_MERGE_PACE_MS   = "150"
     }
     reconciler = {
       BROKER_FUNCTION_NAME  = "${var.name_prefix}-broker-reconciler"

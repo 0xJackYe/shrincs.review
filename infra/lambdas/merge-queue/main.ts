@@ -229,7 +229,7 @@ export function githubPort(
       }
     },
     mergePullRequest: async (i) => {
-      const delays = [300, 700, 1400];
+      const delays = [250, 500, 900, 1500, 2200];
       for (let attempt = 0; ; attempt++) {
         const res = await gh.request<{ merged?: boolean; message?: string }>(
           "PUT",
@@ -241,16 +241,14 @@ export function githubPort(
         );
         if (res.status === 200 && res.data?.merged) return "merged";
         const msg = typeof res.data?.message === "string" ? res.data.message : "";
-        if (res.status === 409) {
-          // Concurrent merges advancing `main` return 409 "Base branch was modified"; retry briefly with jitter.
-          if (/base branch was modified/i.test(msg) && attempt < delays.length) {
-            await sleep(delays[attempt]! + Math.floor(Math.random() * 150));
-            continue;
-          }
-          warn("merge-queue.direct-merge-rejected", { pr: i.pullNumber, status: res.status, message: msg.slice(0, 200) });
-          return "conflict";
+        const transientRace = (res.status === 405 || res.status === 409)
+          && /base branch was modified|merge already in progress/i.test(msg);
+        if (transientRace && attempt < delays.length) {
+          await sleep(delays[attempt]! + Math.floor(Math.random() * 200));
+          continue;
         }
         warn("merge-queue.direct-merge-rejected", { pr: i.pullNumber, status: res.status, message: msg.slice(0, 200) });
+        if (res.status === 409 || transientRace) return "conflict";
         return "unprocessable";
       }
     },
