@@ -15,9 +15,12 @@ import { all, get } from "./db.ts";
 import { QUESTION_SUFFIX } from "./implementers.ts";
 import { postLedger } from "./ops.ts";
 import { deriveCtx } from "./tasks.ts";
+import { parseJson } from "./util.ts";
 
 interface LedgerRow {
   seq: number;
+  /** JSON of the agent declaration stored with the row, or null. Not part of the reconciliation. */
+  agent?: string | null;
   person: number;
   centipoints: number;
   event: string;
@@ -131,6 +134,48 @@ function reversalTarget(rows: LedgerRow[], d: LedgerDraft): number | null {
   return null;
 }
 
+type AgentBlock = Record<string, unknown>;
+interface AuthoredRecord { authors: readonly unknown[]; agent: AgentBlock | null }
+
+const agentBlock = (v: unknown): AgentBlock | null => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as AgentBlock) : null);
+const authored = (data: { authors?: unknown; agent?: unknown }): AuthoredRecord => ({ authors: Array.isArray(data.authors) ? data.authors : [], agent: agentBlock(data.agent) });
+
+/**
+ * The agent declared for the work a settled entry pays for (issue 13342): for a review event, the `agent` block of
+ * the person's review of the subject; otherwise that of the subject's own record, when the person is one of its
+ * authors. Whichever of the two the event does not prefer is the fallback. Null when the person wrote neither (a
+ * follow-up credit goes to the asker) or the record declares no agent. Built on first use: most settlements post
+ * nothing.
+ */
+function agentLookup(repo: RepoContent): (person: number, event: string, subject: string) => AgentBlock | null {
+  let records: Map<string, AuthoredRecord> | undefined;
+  let reviews: Map<string, AuthoredRecord[]> | undefined;
+  const build = () => {
+    records = new Map();
+    reviews = new Map();
+    const addReview = (subject: unknown, data: { authors?: unknown; agent?: unknown }) => {
+      if (typeof subject !== "string") return;
+      const list = reviews!.get(subject);
+      if (list) list.push(authored(data));
+      else reviews!.set(subject, [authored(data)]);
+    };
+    for (const b of repo.findings) {
+      records.set(b.finding.data.id, authored(b.finding.data));
+      for (const r of b.reviews) addReview(b.finding.data.id, r.data);
+    }
+    for (const n of [...repo.nodes, ...repo.graveyard]) if (typeof n.data.id === "string") records.set(n.data.id, authored(n.data));
+    for (const r of repo.reviews) addReview(r.data.subject, r.data);
+  };
+  return (person, event, subject) => {
+    if (!records || !reviews) build();
+    const record = records!.get(subject);
+    const own = record?.authors.includes(person) ? record.agent : null;
+    // The person's latest review of the subject (a later round replaces an earlier one).
+    const review = (reviews!.get(subject) ?? []).findLast((r) => r.authors[0] === person)?.agent ?? null;
+    return event.includes("review-matched") ? (review ?? own) : (own ?? review);
+  };
+}
+
 /**
  * Post the difference between the desired and the posted ledger. A take-back is a `reversal` when the outcome no
  * longer stands and a `reconcile-adjust` when only an amount changed (a policy value or cap, links, authors, cap
@@ -139,15 +184,22 @@ function reversalTarget(rows: LedgerRow[], d: LedgerDraft): number | null {
 export function settleLedger(ctx: Ctx, repo: RepoContent, requestId: string): number {
   const pp = ctx.policy.points as unknown as PointsPolicy;
   const desired = desiredLedger(ctx, repo);
-  const rows = all<LedgerRow>(ctx.db, "SELECT seq, person, centipoints, event, subject, policy_version, reverses FROM ledger ORDER BY seq");
+  const rows = all<LedgerRow>(ctx.db, "SELECT seq, person, centipoints, event, subject, policy_version, reverses, agent FROM ledger ORDER BY seq");
   const posted = postedDrafts(rows).filter(isSettled);
   let standing: Set<string> | undefined;
   const stands = (d: LedgerDraft) => (standing ??= standingKeys(ctx, repo)).has(ledgerKey(d));
   const delta = reconcileLedger(posted, desired, pp.version, { stands });
+  const agentOf = agentLookup(repo);
+  const bySeq = new Map(rows.map((r) => [r.seq, r]));
   for (const d of delta) {
     // A take-back must point at the row it reverses, so the next settlement counts it (and never reverses twice).
     const reverses = isReversalEvent(d.event) ? reversalTarget(rows, d) : null;
-    postLedger(ctx, { person: d.person, centipoints: d.centipoints, event: d.event, subject: d.subject }, "system:settle", requestId, reverses);
+    // A take-back carries the agent of the row it takes back; a row from before agents were recorded has none, so
+    // the record on main is asked instead, under the event that was reversed.
+    const reversed = reverses !== null ? bySeq.get(reverses) : undefined;
+    const event = isReversalEvent(d.event) ? (reversed?.event ?? (d.note?.startsWith("reversal-of:") ? d.note.slice("reversal-of:".length) : d.event)) : d.event;
+    const agent = (reversed?.agent ? agentBlock(parseJson<unknown>(reversed.agent, null)) : null) ?? agentOf(d.person, event, d.subject);
+    postLedger(ctx, { person: d.person, centipoints: d.centipoints, event: d.event, subject: d.subject, ...(agent ? { agent } : {}) }, "system:settle", requestId, reverses);
   }
   return delta.length;
 }
