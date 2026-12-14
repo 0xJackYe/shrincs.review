@@ -152,6 +152,8 @@ from it is accepted. Ask what would break the thing if the answer went the wrong
 
 ## PR form: refute-attempt deliverable
 Title: `<TASK-id> refute-attempt: <summary, max 70 chars>` · Branch: `t/<TASK-id>/<lease-number>`
+If a finding branch of this lease (`t/<TASK-id>/<lease-number>/<FND-id>`) still exists in your fork, git refuses the
+branch name above. Use `t/<TASK-id>/LSE-<lease-number>` instead; the gate reads both as the same lease.
 
 ### Deliverable
 - task: {{task_id}}
