@@ -1,0 +1,179 @@
+FND-008244 — static evidence that the P2MR undefined-leaf-version refusal is unexercised
+Pinned tree: shrincsnet/mempool @ 8423dac7a6d3fa7ab3f7f04fa17844443a944d8e (PIN-R1-net-explorer)
+Read-only inspection; no repository code, test or server was run.
+
+1. Pin
+   $ git rev-parse HEAD
+   8423dac7a6d3fa7ab3f7f04fa17844443a944d8e
+
+2. The refusal
+   $ nl -ba backend/src/api/common.ts | sed -n '320,342p'
+     320      // Pay-to-Merkle-Root (BIP 360) with the PQC (0xc2) and ECC (0xc4) leaf versions
+     321      if (vin.prevout?.scriptpubkey_type === 'v2_p2mr' && vin.witness?.length) {
+     322        const hasAnnex = vin.witness.length > 2 && vin.witness[vin.witness.length - 1].startsWith('50');
+     323        // annex is non-standard
+     324        if (hasAnnex) {
+     325          return true;
+     326        }
+     327        const controlBlock = vin.witness[vin.witness.length - 1] || '';
+     328        // an empty control block, or one of a tree of a single leaf (anyone-can-spend), is non-standard
+     329        if (vin.witness.length < 2 || controlBlock.length < 66) {
+     330          return true;
+     331        }
+     332        const leafVersion = parseInt(controlBlock.slice(0, 2), 16) & 0xfe;
+     333        if (leafVersion !== 0xc2 && leafVersion !== 0xc4) {
+     334          return true;
+     335        }
+     336        // stack items of the ECC leaf version must be within MAX_STANDARD_P2MR_ECC_STACK_ITEM_SIZE
+     337        if (leafVersion === 0xc4 && vin.witness.slice(0, -2).some(v => v.length > 197 * 2)) {
+     338          return true;
+     339        }
+     340      }
+     341      // TODO: other bad-witness-nonstandard cases
+   `leafVersion` is still read at L337, so deleting L333-335 leaves no unused variable.
+
+3. The documented rule
+   $ nl -ba P2MR.md | sed -n '12,29p'
+     12  - **Spends.** The witness of a P2MR input is annotated like a taproot script path spend: stack
+     13    items, leaf script and control block (which has no internal key and no parity). A **P2MR spend**
+     14    panel decodes it:
+     15    - the leaf version: `0xc2`, the PQC leaf version, or `0xc4`, the ECC leaf version;
+     ...
+     21    - warnings for a tree of a single leaf (spendable by anyone) and for undefined leaf versions.
+     ...
+     28  - **Standardness.** P2MR spends follow the node's policy: an annex, a tree of a single leaf, an
+     29    undefined leaf version and oversized stack items of the ECC leaf version are non-standard.
+   $ nl -ba frontend/src/app/shared/p2mr.utils.ts | sed -n '20,21p'
+     20  export const P2MR_LEAF_PQC = 0xc2;
+     21  export const P2MR_LEAF_ECC = 0xc4;
+
+4. The only test, and its fixtures
+   $ nl -ba backend/src/__tests__/api/common.ts | sed -n '1,40p'
+      4  const randomTransactions = require('./test-data/transactions-random.json');
+      5  const replacedTransactions = require('./test-data/transactions-replaced.json');
+      6  const rbfTransactions = require('./test-data/transactions-rbfs.json');
+      7  const nonStandardTransactions = require('./test-data/non-standard-txs.json');
+     ...
+     27    describe('Mempool Goggles', () => {
+     28      test('should detect nonstandard transactions', () => {
+     29        nonStandardTransactions.forEach((tx) => {
+     30          expect(Common.isNonStandard(tx)).toEqual(true);
+     31        });
+     32      });
+     33
+     34      test('should not misclassify as nonstandard transactions', () => {
+     35        randomTransactions.forEach((tx) => {
+     36          expect(Common.isNonStandard(tx)).toEqual(false);
+     37        });
+     38      });
+   Row counts:
+     non-standard-txs.json     1
+     transactions-random.json  4
+     transactions-rbfs.json    2
+     transactions-replaced.json 2
+   $ for f in backend/src/__tests__/api/test-data/*.json; do echo -n "$f "; grep -ic p2mr "$f"; done
+     .../fee-mempool-blocks.json 0
+     .../non-standard-txs.json 0
+     .../transactions-random.json 0
+     .../transactions-rbfs.json 0
+     .../transactions-replaced.json 0
+   $ grep -rin p2mr backend/src/__tests__ | wc -l
+   0
+   So the ‘v2_p2mr’ branch at L321 is never entered, and L332-335 is never evaluated.
+
+5. Coverage threshold cannot notice
+   $ cat backend/jest.config.ts
+     preset: 'ts-jest', testEnvironment: 'node', automock: false,
+     collectCoverage: true, collectCoverageFrom: ['./src/**/**.ts'],
+     coverageProvider: 'v8', coverageThreshold: { global: { lines: 1 } },
+     testPathIgnorePatterns: ['/node_modules/', '/__integration_tests__/']
+   The global line threshold is 1%, so three never-covered lines cannot fail the run.
+
+6. The frontend twin is untested by construction
+   $ nl -ba frontend/src/app/shared/transaction.utils.ts | sed -n '590,609p'
+     590      // Pay-to-Merkle-Root (BIP 360) with the PQC (0xc2) and ECC (0xc4) leaf versions
+     591      if (vin.prevout?.scriptpubkey_type === 'v2_p2mr' && vin.witness?.length) {
+     592        const p2mrInfo = parseP2mr(vin.witness);
+     593        // annex is non-standard
+     594        if (p2mrInfo.annex) { return true; }
+     597        // a missing control block, or one of a tree of a single leaf (anyone-can-spend), is non-standard
+     598        if (!p2mrInfo.scriptPath || !p2mrInfo.scriptPath.merkleBranches.length) { return true; }
+     601        const leafVersion = p2mrInfo.scriptPath.leafVersion;
+     602        if (leafVersion !== P2MR_LEAF_PQC && leafVersion !== P2MR_LEAF_ECC) { return true; }
+     605        // stack items of the ECC leaf version must be within MAX_STANDARD_P2MR_ECC_STACK_ITEM_SIZE
+     606        if (leafVersion === P2MR_LEAF_ECC && p2mrInfo.stack.some(v => v.length > 197 * 2)) { return true; }
+   $ python3 -c "import json;d=json.load(open('frontend/angular.json'))['projects'];[print(k,sorted(v.get('architect',{}))) for k,v in d.items()]"
+     mempool ['build', 'cypress-open', 'cypress-run', 'e2e', 'extract-i18n', 'prerender', 'serve', 'serve-ssr', 'server']
+   (no 'test' target)
+   $ nl -ba .github/workflows/ci.yml | sed -n '88,91p;253,259p'
+     88        - name: Unit Tests
+     89          if: ${{ matrix.flavor == 'dev'}}
+     90          run: npm run test:ci
+     91          working-directory: ${{ matrix.node }}/${{ matrix.flavor }}/backend
+    253        - name: Lint
+    254          if: ${{ matrix.flavor == 'dev'}}
+    255          run: npm run lint
+    256          working-directory: ${{ matrix.node }}/${{ matrix.flavor }}/frontend
+    258        # - name: Test
+    259        #   run: npm run test
+   So the backend is tested and the frontend Test step is commented out.
+
+7. parseP2mr accepts an undefined version
+   $ nl -ba frontend/src/app/shared/p2mr.utils.ts | sed -n '140,159p'
+     140    // the annex is only there if at least three elements remain
+     141    const hasAnnex = witness.length >= 3 && witness[witness.length - 1].startsWith('50');
+     146    parsed.controlBlockIndex = witness.length - (hasAnnex ? 2 : 1);
+     147    parsed.scriptIndex = witness.length - (hasAnnex ? 3 : 2);
+     148    parsed.controlBlock = witness[parsed.controlBlockIndex];
+     149    const leafVersionByte = parseInt(parsed.controlBlock.slice(0, 2), 16) || 0;
+     150    parsed.scriptPath = {
+     152      leafVersion: leafVersionByte & 0xfe,
+     154      parity: leafVersionByte & 0x01,
+   An undefined byte such as 0xc7 parses to leafVersion 0xc6 and parity 1; nothing throws.
+
+8. The flag and the reachable input
+   $ nl -ba backend/src/api/common.ts | sed -n '825,829p'
+     825        if (this.isNonStandard(tx, height)) {
+     826          flags |= TransactionFlags.nonstandard;
+     827        }
+   $ nl -ba backend/src/api/common.ts | sed -n '846,848p'
+     846      static classifyTransactions(txs: TransactionExtended[], height?: number): TransactionClassified[] {
+     847        return txs.map(tx => Common.classifyTransaction(tx, height));
+     848      }
+   $ nl -ba backend/src/api/blocks.ts | sed -n '231,236p'
+     231      public summarizeBlockTransactions(hash: string, height: number, transactions: TransactionExtended[]): BlockSummary {
+     232        return {
+     233          id: hash,
+     234          transactions: Common.classifyTransactions(transactions, height),
+     235        };
+     236      }
+   Confirmed block transactions therefore reach isNonStandard, and a miner can include a 0xc6
+   spend: the node records GRV-000344, GRV-000444, GRV-000465, GRV-001695 and GRV-002403
+   establish that an unknown P2MR leaf version is consensus-valid after the Merkle-root check
+   and block-only under policy.
+
+   MemPool entries use the same path:
+   $ nl -ba backend/src/api/mempool.ts | sed -n '145,149p'
+     147          this.mempoolCache[txid].flags = Common.getTransactionFlags(this.mempoolCache[txid]);
+
+9. Counterexample walk-through (static, nothing executed)
+   Input: prevout.scriptpubkey_type = 'v2_p2mr'; witness =
+     ['00', '<script>', 'c7' + '00' * 32]; one ordinary output above dust; version 2.
+   * L322: last item starts 'c7', not '50' -> hasAnnex false.
+   * L329: witness.length 3, controlBlock.length 66 -> not refused.
+   * L332: parseInt('c7', 16) & 0xfe = 0xc6.
+   * L333: 0xc6 is neither 0xc2 nor 0xc4 -> pinned code returns true (non-standard).
+   * delete L333-335: L337 tests leafVersion === 0xc4 (false); the branch ends; output
+     validation passes; isNonStandard returns false (standard).
+   Weakening variant: 'if (leafVersion !== 0xc2)' makes every 0xc4 spend non-standard and is
+   likewise invisible, because no fixture is P2MR.
+
+10. Duplicate screen
+    Findings on PIN-R1-net-explorer on main: FND-001735, FND-002162, FND-004666, FND-004669,
+    FND-005076, FND-006241 and neighbours. FND-004666 is the same function but reports checks
+    that are absent (empty witness, parity, control-block length, stack count, 0xc2 item size,
+    odd-byte isValidLeafVersion); its review REV-000961 lists those omissions and does not name
+    the undefined-leaf-version refusal.
+    Open-PR corpus (1,394 records) screened for isNonStandard, undefined leaf, leafVersion:
+    #6447 (the FND-004666 review) and #6551/FND-006798 (bitcoin-dev 0xc2 sighash vectors) only.
+    No record claims this refusal has no test.
