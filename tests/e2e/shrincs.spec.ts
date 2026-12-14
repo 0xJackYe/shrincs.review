@@ -442,7 +442,7 @@ test("accuracy: the reuse rule, the growth rule, the standards and the baseline 
   // 5. SHRINCSNET is the integration this review looks at, a prototype nobody has reviewed: not "the one place".
   const tx = section("transaction").locator(".primer-col p", { hasText: "It defines no transaction format" });
   await expect(tx).toContainText("this section follows SHRINCSNET, the integration this review looks at: a test network that runs a prototype whose own specification says nobody has reviewed it");
-  expect(await anchors(tx.locator("a.src"))).toEqual(expect.arrayContaining(["2-what-shrincsnet-is", "12-the-active-baseline-r1-and-the-as-deployed-lane"]));
+  expect(await anchors(tx.locator("a.src"))).toEqual(expect.arrayContaining(["2-what-shrincsnet-is", "12-the-active-baseline-and-the-as-deployed-lane"]));
   expect(text).not.toMatch(/\bthe (?:one|only|sole) (?:place|network|integration|implementation|chain)\b/i);
   expect(text).not.toMatch(/SHRINCSNET is the only\b|\bonly (?:on|in) SHRINCSNET\b/i);
 
@@ -451,7 +451,7 @@ test("accuracy: the reuse rule, the growth rule, the standards and the baseline 
   await expect(review).toContainText("Findings filed against an earlier baseline keep that baseline and are not invalidated");
   const [kept] = await hrefsOf(review.locator("a.src"));
   expect(kept).toMatch(AGENTS);
-  expect(kept).toMatch(/#12-the-active-baseline-r1-and-the-as-deployed-lane$/);
+  expect(kept).toMatch(/#12-the-active-baseline-and-the-as-deployed-lane$/);
   const underReview = await sectionText("under-review");
   for (const wrong of [/\bno others\b/i, /\bcite (?:only )?these versions\b/i, /\bonly (?:against|to|the) (?:the )?active baseline\b/i]) expect(underReview, String(wrong)).not.toMatch(wrong);
 

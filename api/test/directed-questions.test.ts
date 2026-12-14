@@ -138,11 +138,17 @@ describe("directed questions in next-task (ADR 0037 amendment, dispatch-2)", () 
     expect((await nextTask(env, t)).task?.kind).toBe("object-review");
   });
 
-  it("on the repository's own tasks, finding reviews (priority 60) are offered ahead of bulk lead-research (capped < 50)", async () => {
+  it("on the repository's own tasks, finding reviews (priority 60) are offered ahead of directed maintainer questions (>= 50) and bulk lead-research (capped < 50)", async () => {
     const env = makeEnv({ root: REAL_ROOT });
     env.clock.advance(16 * MIN);
-    const bulkMax = (env.ctx.db.prepare("SELECT COALESCE(MAX(priority), 0) AS m FROM tasks WHERE synthetic = 0 AND kind = 'lead-research' AND base_state = 'open'").get() as { m: number }).m;
+    const bulkMax = (env.ctx.db.prepare("SELECT COALESCE(MAX(priority), 0) AS m FROM tasks WHERE synthetic = 0 AND scope_by_maintainer = 0 AND kind = 'lead-research' AND base_state = 'open'").get() as { m: number }).m;
     expect(bulkMax).toBeLessThan(50);
+    const maintainerDirected = env.ctx.db.prepare("SELECT id, kind, priority FROM tasks WHERE synthetic = 0 AND scope_by_maintainer = 1 AND kind = 'lead-research' AND base_state = 'open'").all() as { id: string; kind: string; priority: number }[];
+    expect(maintainerDirected.length).toBeGreaterThanOrEqual(20);
+    for (const row of maintainerDirected) {
+      expect(row.priority).toBeGreaterThanOrEqual(50);
+      expect(isDirected(env.ctx, row)).toBe(true);
+    }
     const reviewSlots = (env.ctx.db.prepare("SELECT COALESCE(SUM(slots), 0) AS n FROM tasks WHERE base_state = 'open' AND kind = 'finding-review'").get() as { n: number }).n;
     expect(reviewSlots).toBeGreaterThan(20);
     for (let i = 0; i < 4; i++) {

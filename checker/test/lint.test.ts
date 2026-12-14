@@ -38,20 +38,27 @@ describe("content lint (REQ-576) returns flags only", () => {
 });
 
 describe("notification lint (REQ-1218)", () => {
-  it("rejects standalone mentions, cross-repo refs and upstream issue/PR URLs", () => {
+  it("rejects standalone mentions, cross-repo refs and upstream issue/PR URLs across all non-shrincsnet orgs", () => {
     expect(notify("thanks @alice for the hint")).toEqual(["notify.mention"]);
     expect(notify("@org/team please look")).toEqual(["notify.mention"]);
     expect(notify("see SHRINCS/shrincs-bip#29")).toEqual(["notify.cross-ref"]);
+    expect(notify("see bitcoin/bips#2407")).toEqual(["notify.cross-ref"]);
     expect(notify("see https://github.com/SHRINCS/shrincs-bip/issues/29")).toEqual(["notify.upstream-url"]);
     expect(notify("see https://github.com/shrincs/shrincs-bip/pull/3/files")).toEqual(["notify.upstream-url"]);
+    expect(notify("see https://github.com/bitcoin/bips/pull/2407")).toEqual(["notify.upstream-url"]);
+    expect(notify("see https://github.com/bitcoin/bips/commit/7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de")).toEqual(["notify.upstream-url"]);
+    expect(notify("see https://github.com/pqc-workgroup/CHECKSIGMUX/issues/1")).toEqual(["notify.upstream-url"]);
   });
-  it("allows trailer emails, code spans, fences, sha attributions and blob URLs", () => {
+  it("allows trailer emails, code spans, fences, sha attributions, blob/tree URLs, and shrincsnet URLs", () => {
     expect(notify("Signed-off-by: A Person <a@example.org>")).toEqual([]);
     expect(notify("Signed-off-by: A Person <@weird>")).toEqual(["notify.mention"]);
-    expect(notify("use `@[simp]` and `@alice` and `SHRINCS/shrincs-bip` issue 29")).toEqual([]);
-    expect(notify("```\n@decorator\nSHRINCS/x#1\n```\n")).toEqual([]);
+    expect(notify("use `@[simp]` and `@alice` and `SHRINCS/shrincs-bip` issue 29 and `bitcoin/bips PR 2407`")).toEqual([]);
+    expect(notify("`https://github.com/bitcoin/bips/pull/2407`")).toEqual([]);
+    expect(notify("```\n@decorator\nSHRINCS/x#1\nhttps://github.com/bitcoin/bips/pull/2407\n```\n")).toEqual([]);
     expect(notify(`pinned SHRINCS/shrincs-bip@${COMMIT} ok`)).toEqual([]);
     expect(notify(`https://github.com/SHRINCS/shrincs-bip/blob/${COMMIT}/SHRINCS.md#L1`)).toEqual([]);
+    expect(notify("https://github.com/SHRINCS/bips/blob/7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de/bip-XXXX.md#L1-L20")).toEqual([]);
+    expect(notify("https://github.com/shrincsnet/shrincs.review/issues/123")).toEqual([]);
     expect(notify("mail me at bob@example.org")).toEqual([]);
   });
   it("maskCode keeps line positions", () => {

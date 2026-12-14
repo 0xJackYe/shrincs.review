@@ -78,8 +78,8 @@ const pin = (k: string) => r1.get(k)!.data;
 const MAIN = "4a01ad55578d83931ffa4b29f6a8931691725a12";
 
 describe("baseline R1", () => {
-  it("is current, keeps R0, and carries every R0 key except the retired bip-snapshot", () => {
-    expect(repo.baselineCurrent).toBe("R1");
+  it("is preserved immutably alongside R0 (while baseline/CURRENT has advanced to R3) and carries every R0 key except the retired bip-snapshot", () => {
+    expect(repo.baselineCurrent).toBe("R3");
     expect(r0Keys).toHaveLength(29);
     for (const k of r0Keys) if (k !== "bip-snapshot") expect(r1.has(k), k).toBe(true);
     expect(r1.has("bip-snapshot")).toBe(false);

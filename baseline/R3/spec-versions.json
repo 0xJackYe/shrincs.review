@@ -1,0 +1,153 @@
+{
+  "baseline": "R3",
+  "source": "R2 spec-versions.json, extended to SHRINCS/shrincs-bip main at aba7b30 (+7 commits after 4a01ad5, 2026-12-14). PIN-R3-bip pins the BIP submission head (SHRINCS/bips 7bfbd44, rendered from 4a01ad5); PIN-R3-bip-src, PIN-R3-bip-impl and PIN-R3-bip-vectors pin aba7b30. Each commit is an ancestor of the next.",
+  "repo": "SHRINCS/shrincs-bip",
+  "chain": [
+    {
+      "commit": "4cd63a6497a0ba7c5e99699b94d33973546d9e37",
+      "date": "2026-09-14",
+      "subject": "Warn signers about untrusted tree structures",
+      "label": "shrincs-gsr (script verifier on a GSR node)",
+      "used_by": [
+        "PIN-R3-impl-gsr"
+      ],
+      "commits_to_next": 12,
+      "commits_behind_r1": 214
+    },
+    {
+      "commit": "a5891ec5b360a732c097e1d6af1ae59515a2560a",
+      "date": "2026-09-27",
+      "subject": "Merge pull request #64 from SHRINCS/address-types",
+      "label": "chialisp-shrincs and rue-shrincs verifiers",
+      "used_by": [
+        "PIN-R3-impl-chialisp",
+        "PIN-R3-impl-rue"
+      ],
+      "commits_to_next": 10,
+      "commits_behind_r1": 202
+    },
+    {
+      "commit": "86cfca6ddcf79da87cd9a6d0ddc388cf43176b95",
+      "date": "2026-10-18",
+      "subject": "Use start and stop indexes for WOTS chains",
+      "label": "libshrincs (Rocq proofs and C WOTS+C leaf)",
+      "used_by": [
+        "PIN-R3-libshrincs"
+      ],
+      "commits_to_next": 9,
+      "commits_behind_r1": 192
+    },
+    {
+      "commit": "0329bb2c0909a626c8135d1c8fbda01e50195b68",
+      "date": "2026-10-28",
+      "subject": "Use uniform hypertree loops",
+      "label": "SHRINCS-MPC",
+      "used_by": [
+        "PIN-R3-impl-mpc"
+      ],
+      "commits_to_next": 8,
+      "commits_behind_r1": 183,
+      "signatures_valid_fp": "193d8f0873593ae6fa65848ac05e99c51bc3a2a6c06bef1de1f358839db9f0bc"
+    },
+    {
+      "commit": "ad93be730f0a774631b4e8aac9905f0071b1276b",
+      "date": "2026-11-09",
+      "subject": "fix outdated doc comment",
+      "label": "shrincs-bench verifier",
+      "used_by": [
+        "PIN-R3-impl-bench"
+      ],
+      "commits_to_next": 1,
+      "commits_behind_r1": 175,
+      "signatures_valid_fp": "193d8f0873593ae6fa65848ac05e99c51bc3a2a6c06bef1de1f358839db9f0bc"
+    },
+    {
+      "commit": "8a0c3050b3801d44527b6bdca514f2ac86c10fc1",
+      "date": "2026-11-19",
+      "subject": "leaf version BIP: remove authors",
+      "label": "shrincs-bench vectors only",
+      "used_by": [
+        "PIN-R3-impl-bench"
+      ],
+      "commits_to_next": 51,
+      "commits_behind_r1": 174,
+      "signatures_valid_fp": "193d8f0873593ae6fa65848ac05e99c51bc3a2a6c06bef1de1f358839db9f0bc"
+    },
+    {
+      "commit": "ab78e53e09736576adc53a76a0e6aa0efbc8b6b7",
+      "date": "2026-11-30",
+      "subject": "Limit BXMSS depth to 64 (#93)",
+      "label": "bdk-dev wallet crate",
+      "used_by": [
+        "PIN-R3-net-wallet"
+      ],
+      "commits_to_next": 39,
+      "commits_behind_r1": 123,
+      "signatures_valid_fp": "25e48a0ead2232b13102fb3f91c4fc75ca3400160dc05c94cb48ffbdffa548c4"
+    },
+    {
+      "commit": "f6ec72bce4835a4b881a759c464c34c1aeb6d7a8",
+      "date": "2026-12-07",
+      "subject": "Merge pull request #101 from SHRINCS/bipscript",
+      "label": "SHRINCSNET node; Tier-1 implementations",
+      "used_by": [
+        "PIN-R3-net-node",
+        "PIN-R3-impl-appliedpqc",
+        "PIN-R3-impl-yuvadm"
+      ],
+      "commits_to_next": 27,
+      "commits_behind_r1": 84,
+      "signatures_valid_fp": "d63891b6bbc7076b8e7b2b7e8c8e6a8ed346d45f1b2f77c2d37f49a9e21c364a"
+    },
+    {
+      "commit": "5a6878a03bb9e7be713b310f3d7ca31d8a05ec14",
+      "date": "2026-12-10",
+      "subject": "Merge pull request #151 from SHRINCS/shape-byte-rework",
+      "label": "baseline R0 (canonical pin)",
+      "used_by": [
+        "PIN-R0-bip",
+        "PIN-R0-bip-impl",
+        "PIN-R0-bip-vectors"
+      ],
+      "commits_to_next": 50,
+      "commits_behind_r1": 57,
+      "signatures_valid_fp": "d63891b6bbc7076b8e7b2b7e8c8e6a8ed346d45f1b2f77c2d37f49a9e21c364a"
+    },
+    {
+      "commit": "4a01ad55578d83931ffa4b29f6a8931691725a12",
+      "date": "2026-12-10",
+      "subject": "Review: editorial changes (#128)",
+      "label": "BIP PR 2407 rendered content (PIN-R3-bip, primary spec); baseline R1/R2",
+      "used_by": [
+        "PIN-R3-bip",
+        "PIN-R1-bip",
+        "PIN-R2-bip"
+      ],
+      "commits_to_next": 7,
+      "commits_behind_r1": 7,
+      "signatures_valid_fp": "d63891b6bbc7076b8e7b2b7e8c8e6a8ed346d45f1b2f77c2d37f49a9e21c364a"
+    },
+    {
+      "commit": "aba7b302fbd97059a52f06c3feb2acde9d3f56e0",
+      "date": "2026-12-13",
+      "subject": "Merge pull request #166 from SHRINCS/state-management-guide",
+      "label": "SHRINCS/shrincs-bip main head at R3 (drafting repo, impl, vectors)",
+      "used_by": [
+        "PIN-R3-bip-src",
+        "PIN-R3-bip-impl",
+        "PIN-R3-bip-vectors"
+      ],
+      "commits_to_next": null,
+      "commits_behind_r1": 0,
+      "signatures_valid_fp": "d63891b6bbc7076b8e7b2b7e8c8e6a8ed346d45f1b2f77c2d37f49a9e21c364a"
+    }
+  ],
+  "fingerprint_change": "signatures_valid.csv is 193d8f08... at 0329bb2, ad93be7 and 8a0c305, 25e48a0e... at ab78e53, and d63891b6... from f6ec72b through aba7b30. commits_behind_r1 counts commits behind aba7b30, the tip of SHRINCS/shrincs-bip at R3 (7 commits ahead of 4a01ad5, from which PIN-R3-bip / bitcoin/bips PR 2407 was rendered).",
+  "not_on_chain": [
+    {
+      "pin": "PIN-R3-impl-flockroot",
+      "bip_window": "unpinned",
+      "reason": "no spec commit is stated at the pinned commit; it also changes the stateful WOTS+C parameters (w = 2)"
+    }
+  ]
+}

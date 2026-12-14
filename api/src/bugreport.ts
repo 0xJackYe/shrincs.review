@@ -138,7 +138,15 @@ export function redact(input: BugInput): { clean: BugInput; removed: { field: st
 export interface ServerFacts { reported_at: string; protocol_version: string; protocol_sha256: string; release: string; reporter: string | null; requests: { id: string; recorded: string }[] }
 
 const fence = (s: string) => `\`\`\`\n${s.replace(/```/g, "ˋˋˋ")}\n\`\`\``;
-const text = (s: string) => s.replace(/@(?=[A-Za-z0-9-])/g, "@\u200b"); // never notify anyone from a filed report
+// Never notify anyone or create cross-repo backlinks outside shrincsnet from a filed GitHub issue (protocol F4, F5).
+const text = (s: string) =>
+  s
+    .replace(/@(?=[A-Za-z0-9-])/g, "@\u200b")
+    .replace(/\b(?!shrincsnet\/)([A-Za-z0-9][\w.-]*\/[\w.-]+)#(\d+)\b/gi, "$1#\u200b$2")
+    .replace(
+      /(?<!`)\b(https?:\/\/(?:www\.)?github\.com\/(?!shrincsnet\/)[^/\s]+\/[^/\s]+\/(?:issues|pull|pulls|discussions|commit|commits)(?:\/[^\s<>)\]`]*)?)/gi,
+      "`$1`",
+    );
 
 const kindOf = (b: BugInput): BugKind => b.kind === "feature" ? "feature" : "bug";
 

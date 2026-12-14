@@ -44,7 +44,7 @@ import FigTimeline from "../../components/shrincs/FigTimeline.astro";
 import FigTrust from "../../components/shrincs/FigTrust.astro";
 import FigTwoPaths from "../../components/shrincs/FigTwoPaths.astro";
 import PrimerSection from "../../components/shrincs/PrimerSection.astro";
-import { SPEC_FILE, STATE_GUIDE_FILE, agents, pinByKey, pinLink, spec, stateGuide } from "../../components/shrincs/links.ts";
+import { agents, pinByKey, pinLink, spec, specFile, stateGuide, stateGuideFile } from "../../components/shrincs/links.ts";
 import { CONTENT_ROOT, repoUrl } from "../../lib/config.ts";
 import { activeBaselinePins, repo } from "../../lib/data.ts";
 import "../../styles/shrincs.css";
@@ -92,9 +92,12 @@ const baseline = repo.baselineCurrent;
 const laneOf = (p: (typeof pins)[number]) => String(p.data.lane ?? "spec");
 const short = (commit: unknown) => String(commit).slice(0, 7);
 /** The pins this page names one by one: the specification, its reference implementation, the submitted BIP text. */
+const activeSpecFile = specFile();
+const activeStateGuideFile = stateGuideFile();
 const named: { key: string; path: string; what: string }[] = [
-  { key: "bip", path: SPEC_FILE, what: "The specification." },
+  { key: "bip", path: activeSpecFile, what: "The specification." },
   { key: "bip-impl", path: "impl/shrincs.py", what: "The reference implementation in Python, which the specification names as the normative source for its algorithms." },
+  { key: "bip-src", path: "SHRINCS.md", what: "The authors' upstream drafting source before BIP link rewriting." },
   { key: "bip-pr", path: "bip-XXXX.md", what: "The same specification in the format submitted as a BIP." },
 ];
 const namedRows = named.flatMap((n) => {
@@ -116,15 +119,16 @@ const nodeVersion = node && sv ? sv.chain.find((c) => c.used_by.includes(String(
 
 // ---- Sources: the pinned files this page links into (pinned permalinks only; checked by tests/e2e).
 const pinnedFiles = [
-  { key: "bip", path: SPEC_FILE, note: "the specification" },
-  { key: "bip", path: STATE_GUIDE_FILE, note: "its guide for implementers of stateful signers" },
+  { key: "bip", path: activeSpecFile, note: "the specification" },
+  { key: "bip", path: activeStateGuideFile, note: "its guide for implementers of stateful signers" },
   { key: "bip-impl", path: "impl/shrincs.py", note: "the reference implementation" },
+  { key: "bip-src", path: "SHRINCS.md", note: "the upstream drafting source" },
   { key: "bip-pr", path: "bip-XXXX.md", note: "the BIP-formatted text submitted upstream" },
 ].flatMap((f) => {
   const href = pinLink(f.key, f.path);
   return href ? [{ ...f, href, id: String(pinByKey(f.key)!.data.id) }] : [];
 });
-const bipPr = pinByKey("bip-pr");
+const bipPr = pinByKey("bip-pr") ?? pinByKey("bip");
 const bugFormUrl = `${repoUrl()}/issues/new?template=bug.yml`;
 
 // Publications cited by title and year. No links and no authors: the site names no person, and copies nothing.
@@ -515,7 +519,7 @@ const publications = [
               the scheme this section follows SHRINCSNET, the integration this review looks at: a test network that runs
               a prototype whose own specification says nobody has reviewed it
               (<a class="src" href={agents("2-what-shrincsnet-is")}>AGENTS.md, section 2</a>;
-              <a class="src" href={agents("12-the-active-baseline-r1-and-the-as-deployed-lane")}>section 1.2</a>).
+              <a class="src" href={agents("12-the-active-baseline-and-the-as-deployed-lane")}>section 1.2</a>).
               {nodeVersion && (
                 <span data-node-draft>The prototype implements an earlier draft, commit <span class="mono">{short(nodeVersion.commit)}</span>{typeof nodeVersion.commits_behind_r1 === "number" && nodeVersion.commits_behind_r1 > 0 && <>, {nodeVersion.commits_behind_r1} commits before the one this review pins</>}
                   (<a class="src" href="/baseline/#sv-h">spec-version map</a>).</span>
@@ -679,7 +683,7 @@ const publications = [
             <p data-under-review>Review work is against a fixed set of versions, the active baseline
               <span class="mono">{baseline}</span>: {count(pins.length, "pinned revision", "pinned revisions")}, each a repository
               at a full commit hash. Findings filed against an earlier baseline keep that baseline and are not invalidated
-              (<a class="src" href={agents("12-the-active-baseline-r1-and-the-as-deployed-lane")}>AGENTS.md, section 1.2</a>).</p>
+              (<a class="src" href={agents("12-the-active-baseline-and-the-as-deployed-lane")}>AGENTS.md, section 1.2</a>).</p>
             {pins.length === 0 ? <p data-pins-empty>No pins are recorded for {baseline} in this build.</p> : (
               <dl class="kv primer-pins" data-pins>
                 {namedRows.map((r) => (

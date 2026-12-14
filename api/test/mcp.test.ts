@@ -134,13 +134,15 @@ describe("MCP tools on the real repo", () => {
   it("status, baseline and the as-deployed lane", async () => {
     const s = (await call(env, "status")).data as { protocol: { version: string }; baseline: { current: string }; counts: Record<string, number> };
     expect(s.protocol.version).toBe("0.3.5");
-    expect(s.baseline.current).toBe("R1");
+    expect(s.baseline.current).toBe("R3");
     expect(s.counts.finding).toBeGreaterThan(0);
     const b = (await call(env, "baseline", { lane: "as-deployed" })).data as { pins: { id: string; as_deployed: { spec_commit: string | null; commits_behind_canonical: number | null } }[]; spec_version_map: { chain: unknown[] } };
-    const node = b.pins.find((p) => p.id === "PIN-R1-net-node");
+    const node = b.pins.find((p) => p.id === "PIN-R3-net-node");
     expect(node?.as_deployed.spec_commit).toBe("f6ec72bce4835a4b881a759c464c34c1aeb6d7a8");
-    expect(node?.as_deployed.commits_behind_canonical).toBe(77);
-    expect(b.spec_version_map.chain.length).toBe(4);
+    expect(node?.as_deployed.commits_behind_canonical).toBe(84);
+    expect(b.spec_version_map.chain.length).toBe(11);
+    const bR1 = (await call(env, "baseline", { baseline: "R1", lane: "as-deployed" })).data as { pins: { id: string; as_deployed: { commits_behind_canonical: number | null } }[] };
+    expect(bR1.pins.find((p) => p.id === "PIN-R1-net-node")?.as_deployed.commits_behind_canonical).toBe(77);
     expect((await call(env, "baseline", { baseline: "R9" })).error?.code).toBe(-32602);
   });
 
@@ -256,7 +258,7 @@ describe("MCP tools on the real repo", () => {
       walk(r.data, (key, v, parent) => {
         if (typeof v !== "string") return;
         if (texts.has(v)) throw new Error(`${name}: raw contributor text at ${key}: ${v.slice(0, 60)}`);
-        if (["summary", "claim", "body", "hypothesis", "question", "why", "note"].includes(key) && parent && typeof parent.kind === "string" && parent.kind !== "pin") {
+        if (["summary", "claim", "body", "hypothesis", "question", "why", "note"].includes(key) && parent && typeof parent.kind === "string" && parent.kind !== "pin" && !(typeof parent.id === "string" && c.entries.get(parent.id)?.trusted)) {
           throw new Error(`${name}: ${key} is a raw string`);
         }
         if (key === "content" && parent && isEnvelope(parent)) checked++;

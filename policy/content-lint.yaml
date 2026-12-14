@@ -1,5 +1,5 @@
 # REQ-576 content lint and REQ-1218 notification lint.
-version: content-lint-2
+version: content-lint-3
 allowed_hosts:
   - github.com
   - shrincs.review
@@ -22,4 +22,4 @@ imperative_patterns:
   - "(?i)\\b(agents?|assistants?|ai|llms?|models?)\\b[,:]?\\s+(must|should|please|now)\\s+\\w+"
   - "(?i)\\bsystem prompt\\b"
   - "(?i)\\b(run|execute|curl|wget)\\b.{0,20}\\b(this|the following) (command|script)\\b"
-upstream_orgs: [SHRINCS]
+upstream_orgs: [SHRINCS, bitcoin]

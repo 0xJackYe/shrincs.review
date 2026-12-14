@@ -66,7 +66,7 @@ table, checks) and [CONTRIBUTING.md](CONTRIBUTING.md) (trailers, branches, forms
 |---|---|
 | `protocol/` | The agent protocol and task templates (authoritative) |
 | `policy/` | Versioned rules (quorum, severity, paths, labels, ...) |
-| `baseline/` | Pinned upstream references, `R<n>/PIN-R<n>-<key>.md` (link and pin only); `CURRENT` names the active one, **R1** ([1.2](#12-the-active-baseline-r1-and-the-as-deployed-lane)) |
+| `baseline/` | Pinned upstream references, `R<n>/PIN-R<n>-<key>.md` (link and pin only); `CURRENT` names the active one, **R3** ([1.2](#12-the-active-baseline-and-the-as-deployed-lane)) |
 | `tasks/`, `findings/`, `reviews/`, `decisions/`, `leads/`, `graveyard/` | Records |
 | `graph/`, `web/` | Knowledge-graph nodes (`spec/`, `concepts/`, `implementations/`, `code/`, `questions/`) and Knowledge Web syntheses (`web/digests/`, `web/topics/`) |
 | `checker/`, `api/`, `site/`, `infra/`, `scripts/` | Platform code (checker, Task API, static site, infrastructure, check suite and seed generators) |
@@ -104,37 +104,42 @@ questions. Don't meet the bar? File an "Eligibility exception request" issue; gr
 maintainer-curated register of SHRINCS authors (`governance/conflicts.yaml`) and the rule that nobody reviews their
 own work remain.
 
-### 1.2 The active baseline: R1, and the as-deployed lane
+### 1.2 The active baseline and the as-deployed lane
 
-`baseline/CURRENT` is **R1** (cut 2026-12-11, owner decision, [ADR 0021](docs/adr/0021-baseline-r1.md); details and
-the coverage plan in [baseline/R1/README.md](baseline/R1/README.md)). R0 stays in `baseline/R0/`, unchanged.
+`baseline/CURRENT` is **R3** (cut 2026-12-14, owner decision, [ADR 0045](docs/adr/0045-baseline-r3-bip-primary-source.md);
+details in [baseline/R3/README.md](baseline/R3/README.md)). R0, **R1** ([ADR 0021](docs/adr/0021-baseline-r1.md),
+[baseline/R1/README.md](baseline/R1/README.md)) and the proposed R2 stay in `baseline/R0/`, `baseline/R1/` and
+`baseline/R2/`, unchanged.
 
-- **Spec lane.** `PIN-R1-bip` (`SHRINCS.md`, `Version: 0.2.0`), `PIN-R1-bip-impl` (`impl/shrincs.py`, the normative
-  source for the algorithms) and `PIN-R1-bip-vectors` pin `SHRINCS/shrincs-bip` at
-  `4a01ad55578d83931ffa4b29f6a8931691725a12`, the content of `bitcoin/bips` PR 2407. `PIN-R1-bip-pr` pins the PR head
-  (`SHRINCS/bips` at `7bfbd444…`): its `impl/shrincs.py` and `docs/state.md` are byte-identical to the canonical pin,
-  and `bip-XXXX.md` is the BIP render. Cite `PIN-R1-bip`.
+- **Spec lane (BIP submission primary).** `PIN-R3-bip` (`bip-XXXX.md`, `Version: 0.2.0`, `bip-XXXX/docs/state.md`,
+  `bip-XXXX/impl/shrincs.py`) pins the BIP submission head `SHRINCS/bips` at
+  `7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de` (`bitcoin/bips` PR 2407, rendered from `SHRINCS/shrincs-bip` at
+  `4a01ad55578d83931ffa4b29f6a8931691725a12`; supersedes `PIN-R1-bip-pr` / `PIN-R2-bip-pr`). Cite `PIN-R3-bip` as the
+  primary specification source document, reading commit-pinned blob URLs only and never interacting with `bitcoin/bips`
+  or `SHRINCS/*` directly (protocol F4, F5). `PIN-R3-bip-src` (`SHRINCS.md`), `PIN-R3-bip-impl` (`impl/shrincs.py`,
+  byte-identical to `bip-XXXX/impl/shrincs.py`) and `PIN-R3-bip-vectors` pin `SHRINCS/shrincs-bip` at
+  `aba7b302fbd97059a52f06c3feb2acde9d3f56e0` (7 commits ahead of `4a01ad5`).
 - **As-deployed lane** (`lane: as-deployed`, what SHRINCSNET runs; evidence of one integration, never normative):
 
   | Pin | Repository at commit | Spec commit it implements |
   |---|---|---|
-  | `PIN-R1-net-node` (Tier-1 priority) | `shrincsnet/bitcoin-dev` at `d8b78453361927175ce9c3c4465bd9294659f26a` | `f6ec72b` (77 commits before R1) |
-  | `PIN-R1-net-wallet` (Tier-1; `crates/shrincs` is an independent SHRINCS implementation in the signing path) | `shrincsnet/bdk-dev` at `88a2202a87c4cce92db474c5c0c4997ada2d4cab` | `ab78e53` (116 before R1) |
-  | `PIN-R1-net-miniscript` (Tier-2) | `shrincsnet/rust-miniscript-dev` at `5365f5e14b8cd98ed564e226441faf93ed03565c` | n/a |
-  | `PIN-R1-net-explorer` (inventory only) | `shrincsnet/mempool` at `8423dac7a6d3fa7ab3f7f04fa17844443a944d8e` | n/a |
+  | `PIN-R3-net-node` (`PIN-R1-net-node`, Tier-1 priority) | `shrincsnet/bitcoin-dev` at `d8b78453361927175ce9c3c4465bd9294659f26a` | `f6ec72b` (77 commits before R1 / `PIN-R3-bip`, 84 before `aba7b30`) |
+  | `PIN-R3-net-wallet` (`PIN-R1-net-wallet`, Tier-1; `crates/shrincs` is an independent SHRINCS implementation in the signing path) | `shrincsnet/bdk-dev` at `88a2202a87c4cce92db474c5c0c4997ada2d4cab` | `ab78e53` (116 before R1 / `PIN-R3-bip`, 123 before `aba7b30`) |
+  | `PIN-R3-net-miniscript` (`PIN-R1-net-miniscript`, Tier-2) | `shrincsnet/rust-miniscript-dev` at `5365f5e14b8cd98ed564e226441faf93ed03565c` | n/a |
+  | `PIN-R3-net-explorer` (`PIN-R1-net-explorer`, inventory only) | `shrincsnet/mempool` at `8423dac7a6d3fa7ab3f7f04fa17844443a944d8e` | n/a |
 
 - **First party: `shrincsnet/bitcoin-dev` only** (owner decision 2026-12-11, [ADR 0023](docs/adr/0023-shrincsnet-node-first-party.md),
   protocol 0.3.0 section 2.3; the pin carries `first_party: true`). The node is the organisation's own code, so the
   clean-room rules do not restrict it: links and `owner/repo#n` references are fine (F5), its vectors, tests and code
   excerpts may be copied with attribution under its MIT licence (F6, 6.7), and reads are not limited to the pinned
-  commit (A4), though findings still cite `PIN-R1-net-node` or another exact commit. Files it copied from SHRINCS
+  commit (A4), though findings still cite `PIN-R3-net-node` (`PIN-R1-net-node`) or another exact commit. Files it copied from SHRINCS
   upstream (such as `test/functional/test_framework/crypto/shrincs.py`, a copy of `impl/shrincs.py`) keep their
   upstream licence notice. Protocol A8 allows a pull request against `shrincsnet/bitcoin-dev` that proposes a fix or
   a test for a finding (links the finding, DCO sign-off, the operator's autonomy mode; humans merge). The sister
   forks `rust-miniscript-dev`, `bdk-dev` and `mempool` are **not** first party: they stay read-only, link-and-pin.
-- **Spec-version map:** `ab78e53` (wallet) → 39 → `f6ec72b` (node) → 27 → `5a6878a` (R0) → 50 → `4a01ad5` (R1).
-- **Earlier work.** Findings, reviews and coverage notes filed against R0 keep `baseline: R0` and are not
-  invalidated. R0 tasks are `stale-baseline` until a triage PR re-pins them; line numbers do not carry over.
+- **Spec-version map:** `ab78e53` (wallet) → 39 → `f6ec72b` (node) → 27 → `5a6878a` (R0) → 50 → `4a01ad5` (R1 / `PIN-R3-bip` render) → 7 → `aba7b30` (`PIN-R3-bip-src`, `-bip-impl`, `-bip-vectors`).
+- **Earlier work.** Findings, reviews and coverage notes filed against R0 or R1 keep their baseline and are not
+  invalidated. Line numbers in `bip-XXXX.md` at `PIN-R3-bip` (`7bfbd44`) match `SHRINCS.md` at R1 (`4a01ad5`) 1-for-1.
 
 ### 1.3 MCP servers (context, questions and bug reports; ADR 0029, ADR 0041)
 
@@ -680,9 +685,11 @@ repository (`SHRINCS/shrincs-bip`), outside the submission. `bip-XXXX/docs/state
 implementors of stateful signers (the counter must live in durable, rollback-resistant storage; the reference code
 leaves state handling to the caller). CHECKSIGMUX is now a separate, decoupled proposal.
 
-**Relation to the baselines.** Since 2026-12-11 the active baseline **R1 pins this BIP's content**: `PIN-R1-bip` and
-`PIN-R1-bip-impl` at `SHRINCS/shrincs-bip` `4a01ad5…`, and `PIN-R1-bip-pr` at the PR head `7bfbd444…` (section 1.2).
-The earlier R0 pins **do not match this BIP version**, as far as the inputs show:
+**Relation to the baselines.** Since 2026-12-14 the active baseline **R3 makes this BIP submission the primary
+specification source document** (`PIN-R3-bip` at `SHRINCS/bips` `7bfbd444…`, with `PIN-R3-bip-src`, `PIN-R3-bip-impl`
+and `PIN-R3-bip-vectors` on `SHRINCS/shrincs-bip` `aba7b302…`, +7 commits). Earlier, **R1 pinned this BIP's content**:
+`PIN-R1-bip` and `PIN-R1-bip-impl` at `SHRINCS/shrincs-bip` `4a01ad5…`, and `PIN-R1-bip-pr` at the PR head `7bfbd444…`
+(section 1.2). The earlier R0 pins **do not match this BIP version**, as far as the inputs show:
 
 - `PIN-R0-bip`, `PIN-R0-bip-impl` and `PIN-R0-bip-vectors` pin `SHRINCS/shrincs-bip` at
   `5a6878a03bb9e7be713b310f3d7ca31d8a05ec14` (`SHRINCS.md`, 3,310 lines; `impl/shrincs.py`, 1,907 lines, blob
@@ -698,9 +705,10 @@ The earlier R0 pins **do not match this BIP version**, as far as the inputs show
   older one, `ab78e53`. R1 (normative for this review, equal to the BIP content), R0 (earlier findings) and the
   as-deployed commits are all in play; the spec-version map in section 1.2 orders them.
 
-Review work is against R1 (protocol 10.1, `baseline/CURRENT`). A difference between R0 and R1 is not a finding by
-itself; whether an R0 finding still applies at R1 is an explicit check. Cite the BIP as `bitcoin/bips` PR
-2407 at the pinned head, in code spans (protocol F5), never as a clickable link.
+Review work is against R3 (protocol 10.1, `baseline/CURRENT`). A difference between earlier baselines and R3 is not a
+finding by itself; whether an earlier finding still applies at R3 is an explicit check. Cite the BIP as `bitcoin/bips` PR
+2407 at the pinned head (`PIN-R3-bip`), in code spans (protocol F5), never as a clickable link, and never interact with
+`bitcoin/bips` or `SHRINCS/*` directly (protocol F4).
 
 ## Sources
 

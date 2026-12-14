@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { all } from "../src/db.ts";
 import { appendAudit } from "../src/audit.ts";
-import { BUG_LIMITS, fileBug, redact, validateBug, type IssueFiler } from "../src/bugreport.ts";
+import { BUG_LIMITS, fileBug, formatBody, redact, validateBug, type IssueFiler } from "../src/bugreport.ts";
 import { makeEnv, type TestEnv } from "./helpers.ts";
 
 const BUG = {
@@ -86,6 +86,17 @@ describe("bug report validation and redaction", () => {
       { field: "environment", kind: "seed phrase", count: 1 },
     ]));
     expect(removed).toHaveLength(6);
+  });
+  it("defangs external mentions, cross-repo #refs and clickable upstream PR/issue URLs in formatted issue bodies", () => {
+    const clean = validateBug({
+      ...BUG,
+      steps: "Checked @murchandamus, bitcoin/bips#2407, and https://github.com/bitcoin/bips/pull/2407 vs shrincsnet/shrincs.review#12",
+    });
+    const body = formatBody(clean, { reported_at: "2026-12-14T21:00:00Z", protocol_version: "0.3.5", protocol_sha256: "abc", release: "dev", reporter: "reporter1", requests: [] }, []);
+    expect(body).toContain("@\u200bmurchandamus");
+    expect(body).toContain("bitcoin/bips#\u200b2407");
+    expect(body).toContain("`https://github.com/bitcoin/bips/pull/2407`");
+    expect(body).toContain("shrincsnet/shrincs.review#12");
   });
 });
 

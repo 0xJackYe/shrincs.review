@@ -17,6 +17,10 @@ createServer((req, res) => {
   if (existsSync(p) && statSync(p).isDirectory()) p = join(p, "index.html");
   else if (!existsSync(p) && existsSync(`${p}.html`)) p = `${p}.html`;
   if (!existsSync(p)) {
+    if (url.pathname.startsWith("/api/")) {
+      res.writeHead(204).end();
+      return;
+    }
     const nf = join(root, "404.html");
     res.writeHead(404, { "content-type": "text/html; charset=utf-8" }).end(existsSync(nf) ? readFileSync(nf) : "not found");
     return;

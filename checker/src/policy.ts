@@ -35,15 +35,15 @@ export interface StrataPolicy {
 }
 
 export const DEFAULT_STRATA_POLICY: StrataPolicy = {
-  version: "strata-2",
+  version: "strata-3",
   strata: {
     "core-protocol": {
       order: 1,
       perimeter: "core",
       title: "SHRINCS Specification, Reference & Formal Proofs",
       short_title: "Spec & Formal Proofs",
-      summary: "The normative SHRINCS specification (SHRINCS.md, BIP PR 2407), Python reference implementation (impl/shrincs.py), official vector generator, Security Analysis papers, and Rocq/Lean formalizations.",
-      pin_keys: ["bip", "bip-pr", "bip-impl", "bip-vectors", "bip-snapshot", "libshrincs", "sa", "sa-lean-1", "sa-lean-2"],
+      summary: "The normative SHRINCS BIP specification (bip-XXXX.md, BIP PR 2407; SHRINCS.md), Python reference implementation (impl/shrincs.py), official vector generator, Security Analysis papers, and Rocq/Lean formalizations.",
+      pin_keys: ["bip", "bip-src", "bip-pr", "bip-impl", "bip-vectors", "bip-snapshot", "libshrincs", "sa", "sa-lean-1", "sa-lean-2"],
     },
     "core-consensus": {
       order: 2,

@@ -24,9 +24,16 @@ it (protocol 0.3.0 section 2.3). Its own licence applies: MIT (Bitcoin Core). Pr
 - nothing else is exempt. `shrincsnet/rust-miniscript-dev`, `shrincsnet/bdk-dev` and `shrincsnet/mempool` stay
   link-and-pin sources under the limits below, like every `SHRINCS/*` repository.
 
+## Baseline R3 (2026-12-14, ADR 0045)
+
+The active baseline is R3 (`baseline/R3/`). Changes from R1/R2:
+
+- `PIN-R3-bip` makes the BIP submission (`SHRINCS/bips` at `7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de`, head of `bitcoin/bips PR 2407`) the primary specification source document: `bip-XXXX.md` declares `CC0-1.0 OR MIT` (300/800 words, Template A); its copied `bip-XXXX/impl/shrincs.py` and `bip-XXXX/docs/state.md` carry no standalone licence header (50/150 words).
+- `PIN-R3-bip-src`, `PIN-R3-bip-impl` and `PIN-R3-bip-vectors` advance `SHRINCS/shrincs-bip` 7 commits to `aba7b302fbd97059a52f06c3feb2acde9d3f56e0` under the same licence treatment as R1 (`SHRINCS.md` `CC0-1.0 OR MIT`, 300/800 words; `impl/shrincs.py`, `docs/state.md` and `tools/*` unlicensed, 50/150 words).
+
 ## Baseline R1 (2026-12-11, ADR 0021)
 
-The active baseline is R1 (`baseline/R1/`); the attribution lines and licence notes of each R1 pin are in its pin
+At R1 (`baseline/R1/`), the attribution lines and licence notes of each R1 pin are in its pin
 file. The R0 record below is unchanged and still governs quotations cited at R0. Changes at R1:
 
 - At `SHRINCS/shrincs-bip` `4a01ad55578d83931ffa4b29f6a8931691725a12`, `SHRINCS.md` still declares `CC0-1.0 OR MIT`

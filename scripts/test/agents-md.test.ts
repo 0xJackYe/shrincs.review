@@ -47,9 +47,9 @@ describe("AGENTS.md section 8: the SHRINCS BIP", () => {
   it("names the PR, pinned head, version, status and what it specifies", () => {
     for (const s of ["`bitcoin/bips` PR 2407", "7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de", "`Version: 0.2.0`", "`Status: Draft`", "stateful", "stateless", "SHA-256", "NIST security category 1", "shrincs.py"]) expect(sec, s).toContain(s);
   });
-  it("says R1 pins the BIP content, that R0 does not match, and names the R0 pins and SHRINCSNET's commit", () => {
-    expect(sec).toContain("the active baseline **R1 pins this BIP's content**");
-    for (const s of ["PIN-R1-bip", "PIN-R1-bip-pr", "4a01ad5"]) expect(sec, s).toContain(s);
+  it("says R3 makes the BIP primary, R1 pinned the BIP content, that R0 does not match, and names the R0 pins and SHRINCSNET's commit", () => {
+    expect(sec).toContain("the active baseline **R3 makes this BIP submission the primary\nspecification source document**");
+    for (const s of ["PIN-R3-bip", "PIN-R1-bip", "PIN-R1-bip-pr", "4a01ad5", "aba7b302"]) expect(sec, s).toContain(s);
     expect(sec).toContain("The earlier R0 pins **do not match this BIP version**");
     for (const s of ["PIN-R0-bip", "PIN-R0-bip-impl", "PIN-R0-bip-snapshot", "5a6878a03bb9e7be713b310f3d7ca31d8a05ec14", "f6ec72bce483"]) expect(sec, s).toContain(s);
   });
@@ -88,11 +88,11 @@ describe("AGENTS.md is linked", () => {
   }
 });
 
-describe("AGENTS.md section 1.2: the active baseline R1 and the as-deployed lane", () => {
+describe("AGENTS.md section 1.2: the active baseline R3 and the as-deployed lane", () => {
   const text = read("AGENTS.md");
   const sec = text.slice(text.indexOf("### 1.2 The active baseline"), text.indexOf("## 2. What SHRINCSNET is"));
-  it("names R1, the canonical commit and every as-deployed pin with its commit and spec commit", () => {
-    expect(read("baseline/CURRENT").trim()).toBe("R1");
-    for (const s of ["**R1**", "4a01ad55578d83931ffa4b29f6a8931691725a12", "PIN-R1-bip-pr", "PIN-R1-net-node", "d8b78453361927175ce9c3c4465bd9294659f26a", "PIN-R1-net-wallet", "88a2202a87c4cce92db474c5c0c4997ada2d4cab", "PIN-R1-net-miniscript", "PIN-R1-net-explorer", "`f6ec72b`", "`ab78e53`", "invalidated"]) expect(sec, s).toContain(s);
+  it("names R3, the BIP submission commit, the drafting head, and every as-deployed pin with its commit and spec commit", () => {
+    expect(read("baseline/CURRENT").trim()).toBe("R3");
+    for (const s of ["**R3**", "7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de", "aba7b302fbd97059a52f06c3feb2acde9d3f56e0", "4a01ad55578d83931ffa4b29f6a8931691725a12", "PIN-R3-bip", "PIN-R3-bip-src", "PIN-R3-net-node", "d8b78453361927175ce9c3c4465bd9294659f26a", "PIN-R3-net-wallet", "88a2202a87c4cce92db474c5c0c4997ada2d4cab", "PIN-R3-net-miniscript", "PIN-R3-net-explorer", "`f6ec72b`", "`ab78e53`", "invalidated"]) expect(sec, s).toContain(s);
   });
 });

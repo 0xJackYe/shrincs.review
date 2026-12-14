@@ -52,18 +52,28 @@ function lineOf(text: string, idx: number): number {
 
 /**
  * Lint PR text. `where` names the field (e.g. "PR title", "commit 1"). `upstreamOrgs` comes from policy/content-lint.yaml.
- * Allowed: emails in Signed-off-by trailers, anything in code spans/fences, `owner/repo@<sha>`, commit-pinned blob URLs.
+ * Clickable GitHub issue/PR/discussion/commit URLs are rejected for every non-`shrincsnet` repository (plus any org
+ * explicitly listed in `upstreamOrgs`), so submissions can never generate cross-repo backlinks on `bitcoin/bips`,
+ * `SHRINCS/*`, or any other external repository (protocol F4, F5, REQ-1218).
+ * Allowed: emails in Signed-off-by trailers, anything in code spans/fences, `owner/repo@<sha>`, commit-pinned blob/tree URLs,
+ * and URLs inside the `shrincsnet` organisation.
  */
-export function lintNotifications(text: string, where: string, upstreamOrgs: string[]): Issue[] {
+const EXTERNAL_ACTIVITY_URL_RE =
+  /^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/[^/\s]+\/(?:issues|pull|pulls|discussions|commit|commits)(?:\/|[?#]|$)/i;
+
+export function lintNotifications(text: string, where: string, upstreamOrgs: string[] = []): Issue[] {
   const out: Issue[] = [];
   const masked = maskTrailerEmails(maskCode(text));
-  // Strip URLs in a single O(L) pass so their paths are not mistaken for mentions or cross-refs; check upstream issue/PR/discussion/commit URLs.
-  const orgs = upstreamOrgs.map((o) => o.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  // Strip URLs in a single O(L) pass so their paths are not mistaken for mentions or cross-refs; check external issue/PR/discussion/commit URLs.
+  const extra = new Set(upstreamOrgs.map((o) => o.toLowerCase()));
   const urlRe = /\bhttps?:\/\/[^\s<>)\]]+/gi;
-  const upstreamRe = orgs ? new RegExp(`^https?://(?:www\\.)?github\\.com/(?:${orgs})/[^/\\s]+/(?:issues|pull|discussions|commit)/\\S+`, "i") : null;
   const noUrls = masked.replace(urlRe, (url, offset: number) => {
-    if (upstreamRe?.test(url)) {
-      out.push(err(where, "notify.upstream-url", `line ${lineOf(masked, offset)}: clickable upstream issue/PR URL ${url} creates a backlink; put it in a code span`));
+    const m = EXTERNAL_ACTIVITY_URL_RE.exec(url);
+    if (m) {
+      const owner = m[1]!.toLowerCase();
+      if (owner !== "shrincsnet" || extra.has(owner)) {
+        out.push(err(where, "notify.upstream-url", `line ${lineOf(masked, offset)}: clickable upstream issue/PR URL ${url} creates a backlink; put it in a code span`));
+      }
     }
     return " ".repeat(url.length);
   });

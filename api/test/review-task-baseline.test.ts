@@ -55,4 +55,15 @@ describe("review task baseline and pins", () => {
     ensureSynthetic(env.ctx, { ...spec, baseline: "R3", pins: [] }, "r3", "test");
     expect(taskOf(env)).toMatchObject({ baseline: "R2", pins: JSON.stringify(["PIN-R1-bip"]), base_state: "done" });
   });
+
+  it("completed earlier-baseline file tasks stay done (never downgraded to stale-baseline) when baselineCurrent advances", () => {
+    const env = makeEnv({ root: CONTENT });
+    importRepo(env.ctx, "r0", "system:import", base);
+    run(env.ctx.db, "UPDATE tasks SET base_state = 'done' WHERE id = 'TASK-000001'");
+    importRepo(env.ctx, "r3", "system:import", { ...base, baselineCurrent: "R3" });
+    const doneRow = get<{ base_state: string }>(env.ctx.db, "SELECT base_state FROM tasks WHERE id = 'TASK-000001'");
+    const openRow = get<{ base_state: string }>(env.ctx.db, "SELECT base_state FROM tasks WHERE id = 'TASK-000002'");
+    expect(doneRow?.base_state).toBe("done");
+    expect(openRow?.base_state).toBe("stale-baseline");
+  });
 });

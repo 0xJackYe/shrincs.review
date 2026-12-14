@@ -11,14 +11,14 @@
 implementers:
   - id: 2582071
     login: "jonasnick"
-    scope: ["bip", "bip-pr", "bip-impl", "bip-vectors"]
+    scope: ["bip", "bip-src", "bip-pr", "bip-impl", "bip-vectors"]
     affiliation: "Blockstream Research"
     granted_by: "Rob1Ham"
     granted_at: "2026-12-12"
     expires: "2027-12-12"
   - id: 130806907
     login: "conduition"
-    scope: ["bip", "bip-pr", "bip-impl", "bip-vectors"]
+    scope: ["bip", "bip-src", "bip-pr", "bip-impl", "bip-vectors"]
     affiliation: "Brink"
     granted_by: "Rob1Ham"
     granted_at: "2026-12-12"

@@ -39,7 +39,7 @@ describe("Knowledge Web in lease work packets, MCP, and ledger settlement", () =
       baseline: string;
       strata: { id: string; counts: { findings: number; graveyard_active_holds: number }; top_topics: { id: string; title: unknown }[] }[];
     };
-    expect(map.baseline).toBe("R1");
+    expect(map.baseline).toBe("R3");
     expect(map.strata.map((s) => s.id)).toEqual(["core-protocol", "core-consensus", "core-node", "auxiliary-apps"]);
     for (const s of map.strata) {
       expect(s.counts.findings).toBeGreaterThan(0);

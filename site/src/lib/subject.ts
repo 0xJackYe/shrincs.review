@@ -50,7 +50,7 @@ export function pinKey(pinId: string): string | null {
 
 /** The subject a baseline pin key belongs to, or null for a key this table does not know. */
 export function subjectOfPinKey(key: string): SubjectKey | null {
-  if (key === "bip" || key === "bip-pr" || key === "bip-snapshot") return "spec";
+  if (key === "bip" || key === "bip-src" || key === "bip-pr" || key === "bip-snapshot") return "spec";
   if (key === "bip-impl" || key === "bip-vectors") return "reference";
   if (key === "sa" || key.startsWith("sa-") || key === "libshrincs") return "analysis";
   if (key === "csm") return "integration";
