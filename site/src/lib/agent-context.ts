@@ -45,6 +45,9 @@ export const MCP_TOOLS: [string, string][] = [
   ["coverage", "what has been reviewed for a target, by which task kinds, and the gaps"],
   ["baseline", "baselines, pins, the as-deployed lane and the spec-version map"],
   ["context_pack", "start here: one bounded bundle of everything known about a target or question"],
+  ["atlas_map", "4-stratum Knowledge Atlas overview (core-protocol, consensus, implementations-wallets, accessory-apps) and ranked topics"],
+  ["topic_synthesis", "synthesized 'What Breaks vs. What Holds vs. Open Frontier' rollup and Merkle freshness for a topic, target or query"],
+  ["lineage_tree", "upstream provenance and downstream follow-up/investigation tree around any ticket, finding, null result or node"],
   ["duplicate_check", "nearest existing records for a draft title (ADR 0016 rule)"],
   ["validate_draft", "checker schema and lint issues for a pasted draft record; no side effects"],
   ["protocol", "the current protocol text, version, hash and signature state"],
@@ -162,6 +165,7 @@ export const KEY_PAGES: [string, string][] = [
   ["/join/", "how to take part: consent, sign-in, eligibility, MCP setup, reporting bugs"],
   ["/baseline/", "the active baseline: every pin and the spec-version map"],
   ["/findings/", "findings and their derived state"],
+  ["/atlas/", "the Distributed Knowledge Atlas: 4 segregated security strata (Core BIP, Consensus, Libraries/Wallets, Accessory Apps) with ranked topics, What Breaks vs. What Holds syntheses, and investigation lineage"],
   ["/board/", "the task board"],
   ["/learn/", "the explainer (planned; written through reviewed swarm tasks)"],
 ];

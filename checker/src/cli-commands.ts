@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ImplementerContextIndex } from "./implementer-context.ts";
 import type { Issue } from "./issues.ts";
+import { buildKnowledgeAtlas, planDigestShards, rankGraveyardForReverification } from "./knowledge-web.ts";
+import { STRATA, type Stratum } from "./model.ts";
 import { deriveAll, defaultContext } from "./derive.ts";
 import { lintNotifications } from "./lint-notify.ts";
 import { loadRepo } from "./loader.ts";
@@ -119,8 +121,35 @@ export async function runCli(args: string[]): Promise<number> {
       }
       const tree = validated ? await runValidate(root, args, flags) : 0;
       return result.errors.length || tree ? 1 : 0;
+    } else if (cmd === "rank-graveyard") {
+      const value = (name: string) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+      const strataArg = value("strata");
+      const strata = strataArg
+        ? strataArg.split(",").map((s) => s.trim()).filter((s): s is Stratum => (STRATA as readonly string[]).includes(s))
+        : undefined;
+      const limit = value("limit") ? Number(value("limit")) : undefined;
+      const policy = loadPolicy(root);
+      const repo = loadRepo(root);
+      const atlas = buildKnowledgeAtlas(repo, { policy });
+      const ranked = rankGraveyardForReverification(repo, atlas, { strata, limit });
+      if (flags.has("--jsonl")) {
+        for (const r of ranked) console.log(JSON.stringify(r));
+      } else {
+        console.log(JSON.stringify({ baseline: atlas.baseline, total: ranked.length, items: ranked }, null, 2));
+      }
+      return 0;
+    } else if (cmd === "atlas") {
+      const value = (name: string) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+      const only = value("stratum") as Stratum | undefined;
+      const policy = loadPolicy(root);
+      const repo = loadRepo(root);
+      const atlas = buildKnowledgeAtlas(repo, { policy });
+      const strataOut = only && (STRATA as readonly string[]).includes(only) ? { [only]: atlas.strata[only] } : atlas.strata;
+      const shards = flags.has("--shards") ? planDigestShards(atlas) : undefined;
+      console.log(JSON.stringify({ baseline: atlas.baseline, strata: strataOut, ...(shards ? { shards_total: shards.length, shards } : {}) }, null, 2));
+      return 0;
     } else {
-      throw new CommandError(`unknown command: ${cmd} (expected validate, derive, lint-pr-body or presubmit)`, 2);
+      throw new CommandError(`unknown command: ${cmd} (expected validate, derive, lint-pr-body, presubmit, rank-graveyard or atlas)`, 2);
     }
   } catch (error) {
     console.error((error as Error).message);

@@ -25,6 +25,7 @@ export const NAV: readonly NavEntry[] = [
 /** First path segment -> entry. A segment that is missing here belongs to no entry (the home page, the 404 page). */
 const SECTION_OF: Readonly<Record<string, NavId>> = {
   findings: "findings",
+  atlas: "findings",
   questions: "findings",
   leads: "findings",
   graveyard: "findings",

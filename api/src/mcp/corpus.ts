@@ -5,7 +5,7 @@ import { designationLookup, designationRow, publicDesignation } from "../autorev
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
-  deriveAll, deriveFollowUps, defaultContext, tokens, type DerivedLead, type FindingOutcome, type Link, type PinRef, type RepoContent,
+  buildKnowledgeAtlas, deriveAll, deriveFollowUps, defaultContext, tokens, type DerivedLead, type FindingOutcome, type KnowledgeAtlas, type Link, type PinRef, type RepoContent,
 } from "@shrincs/checker";
 import type { Ctx } from "../context.ts";
 import { get } from "../db.ts";
@@ -55,6 +55,7 @@ export interface Corpus {
   incoming: Map<string, Set<string>>;
   outcomes: Map<string, FindingOutcome>;
   followUps: DerivedLead[];
+  atlas: KnowledgeAtlas;
   baselineCurrent: string;
   baselines: string[];
   specVersions: Record<string, SpecVersions>;
@@ -108,7 +109,15 @@ export function corpus(ctx: Ctx): Corpus {
 }
 
 function emptyCorpus(ctx: Ctx): Corpus {
-  return { entries: new Map(), incoming: new Map(), outcomes: new Map(), followUps: [], baselineCurrent: "R0", baselines: [], specVersions: {}, lastUpdated: "", builtAt: ctx.now().toISOString() };
+  const emptyRepo: RepoContent = {
+    root: ctx.repoRoot, baselineCurrent: "R0", pins: [], tasks: [], findings: [], reviews: [], decisions: [], leads: [], graveyard: [], nodes: [], coverage: [], people: [],
+    governance: ctx.governance,
+  };
+  return {
+    entries: new Map(), incoming: new Map(), outcomes: new Map(), followUps: [],
+    atlas: buildKnowledgeAtlas(emptyRepo, { policy: ctx.policy }),
+    baselineCurrent: "R0", baselines: [], specVersions: {}, lastUpdated: "", builtAt: ctx.now().toISOString(),
+  };
 }
 
 function build(ctx: Ctx, repo: RepoContent): Corpus {
@@ -257,7 +266,13 @@ function build(ctx: Ctx, repo: RepoContent): Corpus {
       }
     }
   }
-  return { entries, incoming, outcomes, followUps, baselineCurrent: repo.baselineCurrent, baselines, specVersions, lastUpdated, builtAt: ctx.now().toISOString() };
+  const atlas = buildKnowledgeAtlas(repo, {
+    policy: ctx.policy,
+    outcomes: derived.findings,
+    nodeStatuses: derived.nodes,
+    followUps,
+  });
+  return { entries, incoming, outcomes, followUps, atlas, baselineCurrent: repo.baselineCurrent, baselines, specVersions, lastUpdated, builtAt: ctx.now().toISOString() };
 }
 
 /** Score an entry against a query token set (title hits weigh 3, other text 1; exact ID match wins). */

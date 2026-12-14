@@ -1,0 +1,82 @@
+# Domain strata and knowledge-web synthesis rules for shrincs.review.
+# Segregates Core BIP & Proofs, Consensus validation, Libraries/Wallets/Policy, and Accessory Apps by locus of defect.
+version: strata-1
+
+strata:
+  core-protocol:
+    order: 1
+    title: "Core Protocol, Reference & Formal Proofs"
+    short_title: "Core BIP & Proofs"
+    summary: "The SHRINCS specification (SHRINCS.md, BIP PR 2407), normative Python reference (impl/shrincs.py), official vector generator, Security Analysis papers, and Rocq/Lean formalizations."
+    pin_keys: ["bip", "bip-pr", "bip-impl", "bip-vectors", "bip-snapshot", "libshrincs", "sa", "sa-lean-1", "sa-lean-2"]
+  consensus:
+    order: 2
+    title: "Bitcoin Consensus & Script Verification"
+    short_title: "Consensus & Verifiers"
+    summary: "Block, transaction, witness, sighash, and script validity rules where a discrepancy risks a chain split or invalid spend: bitcoin-dev consensus verifiers, CHECKSIGMUX, GSR, and Simplicity verifiers."
+    pin_keys: ["csm", "impl-gsr", "famB-simplicity", "net-node"]
+  implementations-wallets:
+    order: 3
+    title: "Libraries, Wallets, Stateful Signers & Node Policy"
+    short_title: "Libraries, Wallets & Policy"
+    summary: "Independent cryptographic crates, stateful/MPC signing services, BDK wallet, Miniscript/PSBT descriptors, and non-consensus bitcoin-dev mempool, relay policy, RPC, and test code."
+    pin_keys:
+      - "net-wallet"
+      - "net-miniscript"
+      - "impl-appliedpqc"
+      - "impl-yuvadm"
+      - "impl-flockroot"
+      - "impl-mpc"
+      - "impl-chialisp"
+      - "impl-rue"
+      - "famB-spec"
+      - "famB-c"
+      - "famB-cpp"
+      - "famB-rs"
+      - "famB-ledger"
+      - "famB-lock"
+      - "famC-hashsig"
+      - "famC-quip"
+  accessory-apps:
+    order: 4
+    title: "Accessory, Contest, Sandbox & Explorer Applications"
+    short_title: "Accessory Apps"
+    summary: "Supporting applications, contest harnesses, macOS/Linux sandboxes, block explorers, benchmarks, and related-work research kits outside protocol and wallet/library security."
+    pin_keys: ["rel-golf", "rel-camus", "rel-ff", "net-explorer", "impl-bench"]
+
+# Code-location and path overrides inside multi-role repositories (e.g. PIN-R1-net-node / shrincsnet/bitcoin-dev).
+overrides:
+  concept_strata:
+    CON-p2mr: "consensus"
+  net_node_non_consensus_cod_patterns:
+    - "-rpc-"
+    - "-mempool-"
+    - "-policy"
+    - "-eviction"
+    - "-tests"
+    - "-vectors"
+  net_node_non_consensus_path_prefixes:
+    - "src/rpc/"
+    - "src/wallet/"
+    - "src/policy/"
+    - "src/txmempool"
+    - "src/test/"
+    - "test/"
+    - "qa/"
+    - "bench/"
+  net_node_consensus_path_prefixes:
+    - "src/script/interpreter"
+    - "src/crypto/shrincs/"
+    - "src/crypto/p521/"
+    - "src/consensus/"
+
+# Sharded Map-Reduce parameters and Merkle dirty-refresh thresholds.
+synthesis:
+  target_records_per_digest: 40
+  min_records_per_digest: 10
+  max_records_per_digest: 60
+  refresh_min_dirty_records: 3
+  refresh_immediate_on_graveyard_upgrade: true
+  refresh_immediate_on_severity_at_least: "medium"
+  dispatch_graveyard_reevaluation_to_swarm: false
+  graveyard_upgrade_guardrail_amnesty: true

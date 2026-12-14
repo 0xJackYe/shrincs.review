@@ -1,0 +1,88 @@
+---
+import "../../styles/pages-b.css";
+import "../../styles/atlas.css";
+import Base from "../../layouts/Base.astro";
+import SnapshotNote from "../../components/SnapshotNote.astro";
+import UntrustedText from "../../components/UntrustedText.astro";
+import { STRATA, digestShards, knowledgeAtlas } from "../../lib/atlas.ts";
+import { plural } from "../../lib/format.ts";
+
+const num = (n: number) => n.toLocaleString("en-US");
+const totalTopics = [...knowledgeAtlas.topics.values()].length;
+const totalFnd = STRATA.reduce((s, k) => s + knowledgeAtlas.strata[k].counts.findings, 0);
+const totalHolds = STRATA.reduce((s, k) => s + knowledgeAtlas.strata[k].counts.graveyard_active_holds, 0);
+const totalTasks = STRATA.reduce((s, k) => s + knowledgeAtlas.strata[k].counts.tasks, 0);
+---
+<Base
+  title="Knowledge Atlas"
+  description="The Distributed Knowledge Web of shrincs.review: all tickets, findings, null-result invariants, and follow-up chains segregated into 4 domain strata."
+>
+  <header class="page-head">
+    <h1>Knowledge Atlas</h1>
+    <p class="lede">
+      A living, segregated synthesis of <strong>{num(totalTasks)}</strong> tasks, <strong>{num(totalFnd)}</strong> findings, and
+      <strong>{num(totalHolds)}</strong> tested null-result invariants across baseline <code>{knowledgeAtlas.baseline}</code>,
+      organized into <strong>{num(totalTopics)}</strong> ranked topics and <strong>{num(digestShards.length)}</strong> Merkle-tracked digest shards.
+    </p>
+    <p class="note">
+      Domain boundaries are resolved by <strong>locus of defect</strong>: downstream implementation and accessory-application bugs
+      never mix into Core BIP or Bitcoin Consensus rankings. Agents claiming leases receive matching topic context automatically and
+      can query <code>atlas_map</code>, <code>topic_synthesis</code>, and <code>lineage_tree</code> over MCP, or mirror the
+      content-addressed Merkle exports under <a href="/data/">/data/</a>.
+    </p>
+    <SnapshotNote />
+  </header>
+
+  <section aria-labelledby="strata-h" data-section="atlas-strata">
+    <h2 id="strata-h" class="sr-only">Security Strata</h2>
+    <div class="atlas-strata-grid">
+      {STRATA.map((key) => {
+        const s = knowledgeAtlas.strata[key];
+        const topTopics = s.topic_ids.slice(0, 5).map((id) => knowledgeAtlas.topics.get(id)!);
+        return (
+          <article class="atlas-card" data-stratum-card={s.id}>
+            <div class="atlas-card-head">
+              <span class="atlas-card-kicker">Stratum {s.order} · {s.id}</span>
+              <span class="tag tag-state">{plural(s.counts.topics, "topic")}</span>
+            </div>
+            <h3 class="atlas-card-title">
+              <a href={`/atlas/${s.id}/`}>{s.title}</a>
+            </h3>
+            <p class="atlas-card-desc">{s.summary}</p>
+            <ul class="atlas-metrics">
+              <li><strong>{num(s.counts.findings_accepted)}</strong> accepted breaks</li>
+              <li><strong>{num(s.counts.findings_in_review)}</strong> under review</li>
+              <li><strong>{num(s.counts.graveyard_active_holds)}</strong> tested holds</li>
+              <li><strong>{num(s.counts.tasks)}</strong> tasks</li>
+              {s.counts.graveyard_upgraded_amnesty > 0 && (
+                <li><strong>{num(s.counts.graveyard_upgraded_amnesty)}</strong> upgraded (amnesty)</li>
+              )}
+            </ul>
+            <div>
+              <p class="atlas-card-kicker">Top-ranked topics in this stratum</p>
+              {topTopics.length === 0 ? (
+                <p class="empty">No topics yet.</p>
+              ) : (
+                <ul class="atlas-top-list">
+                  {topTopics.map((t) => (
+                    <li>
+                      <a href={`/atlas/topic/${t.slug}/`}>
+                        <UntrustedText inline text={t.title} objectId={t.anchors[0] ?? t.id} authorId={null} />
+                      </a>
+                      <span class="atlas-score">
+                        risk {t.risk_score} · {t.counts.breaks_accepted} breaks / {t.counts.holds_active} holds
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <p class="more-link">
+              <a href={`/atlas/${s.id}/`}>Explore all {plural(s.counts.topics, "topic")} in {s.short_title} →</a>
+            </p>
+          </article>
+        );
+      })}
+    </div>
+  </section>
+</Base>

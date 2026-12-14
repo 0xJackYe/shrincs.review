@@ -49,6 +49,10 @@ export const GRAVEYARD_REASONS = [
 ] as const;
 export type GraveyardReason = (typeof GRAVEYARD_REASONS)[number];
 
+/** Domain strata of the Distributed Knowledge Web, ordered by protocol criticality. */
+export const STRATA = ["core-protocol", "consensus", "implementations-wallets", "accessory-apps"] as const;
+export type Stratum = (typeof STRATA)[number];
+
 /** Node types of the knowledge graph (01 §11.4) and their ID prefixes. */
 export const NODE_TYPES = {
   concept: "CON-",
@@ -68,6 +72,8 @@ export const NODE_TYPES = {
   explainer: "EXP-",
   "baseline-pin": "PIN-",
   coverage: "COV-",
+  "web-digest": "DIG-",
+  "web-topic": "TOP-",
 } as const;
 export type NodeType = keyof typeof NODE_TYPES;
 
@@ -261,6 +267,45 @@ export interface GraveyardFrontMatter extends CommonFrontMatter {
   where_it_broke: string;
   reusable_parts?: string;
   lease?: string;
+  /** Finding ID when the owner's separate model track upgrades a null-result under full guardrail amnesty. */
+  promoted_to_finding?: string;
+  follow_ups?: FollowUp[];
+}
+
+/** Fingerprint of one child record pinned inside a DIG- or TOP- Merkle rollup. */
+export interface WebRecordInput {
+  id: string;
+  sha256: string;
+  state: string;
+  severity?: Severity;
+}
+
+/** Map-tier batch digest card (`web/digests/DIG-nnnnnn.md`). */
+export interface WebDigestFrontMatter extends CommonFrontMatter {
+  type: "web-digest";
+  stratum: Stratum;
+  targets: string[];
+  themes: string[];
+  inputs_merkle_root: string;
+  records: WebRecordInput[];
+  cross_stratum_refs?: string[];
+  lease?: string;
+  task?: string;
+  follow_ups?: FollowUp[];
+}
+
+/** Reduce-tier topic synthesis node (`web/topics/TOP-<slug>.md`). */
+export interface WebTopicFrontMatter extends CommonFrontMatter {
+  type: "web-topic";
+  stratum: Stratum;
+  targets: string[];
+  themes: string[];
+  inputs_merkle_root: string;
+  digests?: WebRecordInput[];
+  records: WebRecordInput[];
+  cross_stratum_refs?: string[];
+  lease?: string;
+  task?: string;
   follow_ups?: FollowUp[];
 }
 

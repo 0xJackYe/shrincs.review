@@ -1,6 +1,6 @@
 // Points (01 §9.1–9.3, REQ-901–909, policy/points.yaml). Pure: outcomes in, ledger entry drafts out.
 // All amounts are integer centipoints. The API assigns seq/time and appends; nothing is edited (REQ-903).
-import { deriveNodeStatus, nodeAcceptedAt, supersessions, type CountedReview, type DeriveContext, type FindingOutcome } from "./derive.ts";
+import { deriveNodeStatus, isAmnestyPromotedGraveyard, nodeAcceptedAt, supersessions, type CountedReview, type DeriveContext, type FindingOutcome } from "./derive.ts";
 import type { CommonFrontMatter, FindingBundle, RecordFile, RepoContent, ReviewFrontMatter, Severity } from "./model.ts";
 
 export interface PointsPolicy {
@@ -37,6 +37,9 @@ export interface PointsPolicy {
   follow_up_credit?: number;
   /** ADR 0040: pay for a full batch of sourced questions (`batchPay`); the Task API posts it per sourcing lease. */
   question_batch_full?: number;
+  /** Knowledge Web Map digest card and Reduce topic synthesis payouts. */
+  web_digest_accepted?: number;
+  web_topic_accepted?: number;
   pair_cap_per_30d: number;
 }
 
@@ -191,7 +194,7 @@ export function findingPoints(bundle: FindingBundle, outcome: FindingOutcome, pp
 }
 
 export interface DeliverableInput {
-  kind: "failed-refutation" | "null-result" | "explainer" | "proof" | "proof-recheck" | "vectors" | "adapter" | "model";
+  kind: "failed-refutation" | "null-result" | "explainer" | "proof" | "proof-recheck" | "vectors" | "adapter" | "model" | "web-digest" | "web-topic";
   subject: string;
   authors: number[];
   /**
@@ -210,6 +213,8 @@ const DELIVERABLE_EVENT: Record<DeliverableInput["kind"], string> = {
   vectors: "vectors-accepted",
   adapter: "adapter-accepted",
   model: "model-accepted",
+  "web-digest": "web-digest-accepted",
+  "web-topic": "web-topic-accepted",
 };
 
 /** Points for an accepted deliverable (REQ-908), split equally among its authors. */
@@ -218,6 +223,8 @@ export function deliverablePoints(d: DeliverableInput, pp: PointsPolicy): Ledger
   if (d.kind === "failed-refutation") total = pp.failed_refutation_accepted;
   else if (d.kind === "null-result") total = pp.null_result_accepted;
   else if (d.kind === "explainer") total = pp.explainer_module;
+  else if (d.kind === "web-digest") total = pp.web_digest_accepted ?? 200;
+  else if (d.kind === "web-topic") total = pp.web_topic_accepted ?? 600;
   else {
     const [lo, hi] = pp.deliverable_range;
     total = Math.min(hi, Math.max(lo, d.points_locked ?? lo));
@@ -263,7 +270,7 @@ export const GRAPH_NODE_PREFIXES: readonly string[] = ["CON", "SPC", "COD", "IMP
  */
 export const OBJECT_POINT_EVENTS: readonly string[] = [
   "graph-accepted", "null-result-accepted", "failed-refutation-accepted", "vectors-accepted", "adapter-accepted", "explainer-approved",
-  "object-review-matched",
+  "web-digest-accepted", "web-topic-accepted", "object-review-matched",
 ];
 
 /** Ledger event of a matched object review. Not an accepted output for tiers (it counts for T3 as a matched review). */
@@ -303,7 +310,9 @@ export function matchedObjectReviews(repo: RepoContent, ctx: DeriveContext): Mat
     const reviews = bySubject.get(id);
     const authors = cleanAuthors(n.data.authors);
     if (!reviews || authors.length === 0) continue;
-    const status = deriveNodeStatus(n, reviews, ctx, sup.get(id), repo.decisions);
+    const amnesty = ctx.policy.strata?.synthesis?.graveyard_upgrade_guardrail_amnesty !== false && isAmnestyPromotedGraveyard(n);
+    const evalNode = amnesty ? ({ ...n, data: { ...n.data, deprecated: undefined, promoted_to_finding: undefined } } as RecordFile<CommonFrontMatter>) : n;
+    const status = deriveNodeStatus(evalNode, reviews, ctx, amnesty ? undefined : sup.get(id), repo.decisions);
     const side = status === "accepted" ? OBJECT_SUPPORT : status === "rejected" ? OBJECT_REFUTE : undefined;
     if (!side) continue;
     const seen = new Set<number>();
@@ -360,8 +369,10 @@ export function acceptedObjects(repo: RepoContent, ctx: DeriveContext): Accepted
     const id = n.data.id;
     if (!event || typeof id !== "string") return;
     const reviews = bySubject.get(id) ?? [];
-    if (deriveNodeStatus(n, reviews, ctx, sup.get(id), repo.decisions) !== "accepted") return;
-    const at = nodeAcceptedAt(n, reviews, ctx, repo.decisions);
+    const amnesty = ctx.policy.strata?.synthesis?.graveyard_upgrade_guardrail_amnesty !== false && isAmnestyPromotedGraveyard(n);
+    const evalNode = amnesty ? ({ ...n, data: { ...n.data, deprecated: undefined, promoted_to_finding: undefined } } as RecordFile<CommonFrontMatter>) : n;
+    if (deriveNodeStatus(evalNode, reviews, ctx, amnesty ? undefined : sup.get(id), repo.decisions) !== "accepted") return;
+    const at = nodeAcceptedAt(evalNode, reviews, ctx, repo.decisions);
     const authors = cleanAuthors(n.data.authors);
     if (!at || authors.length === 0) return;
     out.push({ subject: id, event, authors, at, day: at.slice(0, 10), ...(links === undefined ? {} : { links }) });
@@ -369,7 +380,7 @@ export function acceptedObjects(repo: RepoContent, ctx: DeriveContext): Accepted
   for (const n of repo.nodes) {
     const prefix = String(n.data.id ?? "").split("-")[0] ?? "";
     if (GRAPH_NODE_PREFIXES.includes(prefix)) consider(n, "graph-accepted", Array.isArray(n.data.links) ? n.data.links.length : 0);
-    else consider(n, prefix === "TVS" ? "vectors-accepted" : prefix === "ADP" ? "adapter-accepted" : prefix === "EXP" ? "explainer-approved" : undefined);
+    else consider(n, prefix === "TVS" ? "vectors-accepted" : prefix === "ADP" ? "adapter-accepted" : prefix === "EXP" ? "explainer-approved" : prefix === "DIG" ? "web-digest-accepted" : prefix === "TOP" ? "web-topic-accepted" : undefined);
   }
   for (const g of repo.graveyard) {
     consider(g as RecordFile<CommonFrontMatter>, g.data.kind === "null-result" ? "null-result-accepted" : g.data.kind === "failed-refutation" ? "failed-refutation-accepted" : undefined);
@@ -379,7 +390,7 @@ export function acceptedObjects(repo: RepoContent, ctx: DeriveContext): Accepted
 
 const DELIVERABLE_KIND: Record<string, DeliverableInput["kind"]> = {
   "null-result-accepted": "null-result", "failed-refutation-accepted": "failed-refutation", "vectors-accepted": "vectors",
-  "adapter-accepted": "adapter", "explainer-approved": "explainer",
+  "adapter-accepted": "adapter", "explainer-approved": "explainer", "web-digest-accepted": "web-digest", "web-topic-accepted": "web-topic",
 };
 
 /**

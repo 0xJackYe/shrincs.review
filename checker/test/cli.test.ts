@@ -33,7 +33,7 @@ describe("validate (REQ-565)", () => {
   it("keeps command errors out of JSON output and distinguishes usage from bad input", () => {
     const root = tempRepo();
     const run = (...args: string[]) => spawnSync("bun", [join(ROOT, "checker/src/cli.ts"), ...args, "--json"], { encoding: "utf8" });
-    expect(run("unknown")).toMatchObject({ status: 2, stdout: "", stderr: "unknown command: unknown (expected validate, derive, lint-pr-body or presubmit)\n" });
+    expect(run("unknown")).toMatchObject({ status: 2, stdout: "", stderr: "unknown command: unknown (expected validate, derive, lint-pr-body, presubmit, rank-graveyard or atlas)\n" });
     const context = join(root, "context.json");
     writeFileSync(context, "{");
     expect(run("validate", root, `--implementer-context=${context}`)).toMatchObject({ status: 1, stdout: "", stderr: expect.stringMatching(/JSON/i) });

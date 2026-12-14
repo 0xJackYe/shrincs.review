@@ -210,7 +210,14 @@ describe("deliverables (REQ-908)", () => {
   });
   it("names every event it can emit in OBJECT_POINT_EVENTS", () => {
     const repo = emptyRepo({
-      nodes: [conRec("a"), node("crosstest/vectors/TVS-000001.md", "TVS-000001", "test-vector-set"), node("crosstest/adapters/ADP-x/ADP-x.md", "ADP-x", "adapter"), node("explainer/modules/EXP-01-a.md", "EXP-01-a", "explainer")],
+      nodes: [
+        conRec("a"),
+        node("crosstest/vectors/TVS-000001.md", "TVS-000001", "test-vector-set"),
+        node("crosstest/adapters/ADP-x/ADP-x.md", "ADP-x", "adapter"),
+        node("explainer/modules/EXP-01-a.md", "EXP-01-a", "explainer"),
+        node("web/digests/DIG-000001.md", "DIG-000001", "web-digest"),
+        node("web/topics/TOP-core-protocol-a.md", "TOP-core-protocol-a", "web-topic"),
+      ],
       graveyard: [grv("GRV-000001", "null-result"), grv("GRV-000002", "failed-refutation")],
     });
     repo.reviews = [...repo.nodes, ...repo.graveyard].flatMap((n) => two(String(n.data.id)));

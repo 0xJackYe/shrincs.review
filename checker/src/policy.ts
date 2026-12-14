@@ -1,6 +1,90 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
+import type { Severity, Stratum } from "./model.ts";
+
+export interface StratumRule {
+  order: number;
+  title: string;
+  short_title: string;
+  summary: string;
+  pin_keys: string[];
+}
+
+export interface StrataPolicy {
+  version: string;
+  strata: Record<Stratum, StratumRule>;
+  overrides: {
+    concept_strata: Record<string, Stratum>;
+    net_node_non_consensus_cod_patterns: string[];
+    net_node_non_consensus_path_prefixes: string[];
+    net_node_consensus_path_prefixes: string[];
+  };
+  synthesis: {
+    target_records_per_digest: number;
+    min_records_per_digest: number;
+    max_records_per_digest: number;
+    refresh_min_dirty_records: number;
+    refresh_immediate_on_graveyard_upgrade: boolean;
+    refresh_immediate_on_severity_at_least: Severity;
+    dispatch_graveyard_reevaluation_to_swarm: boolean;
+    graveyard_upgrade_guardrail_amnesty: boolean;
+  };
+}
+
+export const DEFAULT_STRATA_POLICY: StrataPolicy = {
+  version: "strata-1",
+  strata: {
+    "core-protocol": {
+      order: 1,
+      title: "Core Protocol, Reference & Formal Proofs",
+      short_title: "Core BIP & Proofs",
+      summary: "The SHRINCS specification (SHRINCS.md, BIP PR 2407), normative Python reference (impl/shrincs.py), official vector generator, Security Analysis papers, and Rocq/Lean formalizations.",
+      pin_keys: ["bip", "bip-pr", "bip-impl", "bip-vectors", "bip-snapshot", "libshrincs", "sa", "sa-lean-1", "sa-lean-2"],
+    },
+    consensus: {
+      order: 2,
+      title: "Bitcoin Consensus & Script Verification",
+      short_title: "Consensus & Verifiers",
+      summary: "Block, transaction, witness, sighash, and script validity rules where a discrepancy risks a chain split or invalid spend: bitcoin-dev consensus verifiers, CHECKSIGMUX, GSR, and Simplicity verifiers.",
+      pin_keys: ["csm", "impl-gsr", "famB-simplicity", "net-node"],
+    },
+    "implementations-wallets": {
+      order: 3,
+      title: "Libraries, Wallets, Stateful Signers & Node Policy",
+      short_title: "Libraries, Wallets & Policy",
+      summary: "Independent cryptographic crates, stateful/MPC signing services, BDK wallet, Miniscript/PSBT descriptors, and non-consensus bitcoin-dev mempool, relay policy, RPC, and test code.",
+      pin_keys: [
+        "net-wallet", "net-miniscript", "impl-appliedpqc", "impl-yuvadm", "impl-flockroot", "impl-mpc",
+        "impl-chialisp", "impl-rue", "famB-spec", "famB-c", "famB-cpp", "famB-rs", "famB-ledger", "famB-lock",
+        "famC-hashsig", "famC-quip",
+      ],
+    },
+    "accessory-apps": {
+      order: 4,
+      title: "Accessory, Contest, Sandbox & Explorer Applications",
+      short_title: "Accessory Apps",
+      summary: "Supporting applications, contest harnesses, macOS/Linux sandboxes, block explorers, benchmarks, and related-work research kits outside protocol and wallet/library security.",
+      pin_keys: ["rel-golf", "rel-camus", "rel-ff", "net-explorer", "impl-bench"],
+    },
+  },
+  overrides: {
+    concept_strata: { "CON-p2mr": "consensus" },
+    net_node_non_consensus_cod_patterns: ["-rpc-", "-mempool-", "-policy", "-eviction", "-tests", "-vectors"],
+    net_node_non_consensus_path_prefixes: ["src/rpc/", "src/wallet/", "src/policy/", "src/txmempool", "src/test/", "test/", "qa/", "bench/"],
+    net_node_consensus_path_prefixes: ["src/script/interpreter", "src/crypto/shrincs/", "src/crypto/p521/", "src/consensus/"],
+  },
+  synthesis: {
+    target_records_per_digest: 40,
+    min_records_per_digest: 10,
+    max_records_per_digest: 60,
+    refresh_min_dirty_records: 3,
+    refresh_immediate_on_graveyard_upgrade: true,
+    refresh_immediate_on_severity_at_least: "medium",
+    dispatch_graveyard_reevaluation_to_swarm: false,
+    graveyard_upgrade_guardrail_amnesty: true,
+  },
+};
 
 // Loosely typed policy accessors. Each file carries a `version` (REQ-312, REQ-5101).
 export interface Policy {
@@ -18,6 +102,8 @@ export interface Policy {
   quotes: Record<string, unknown> & { version: string };
   /** Throughput profiles (ADR 0020); see throughput.ts. */
   throughput: { version: string; profiles: Record<string, Record<string, number>> };
+  /** 4-stratum Locus-of-Defect and Distributed Knowledge Web rules. */
+  strata?: StrataPolicy;
 }
 
 export interface QuorumPolicy {
@@ -86,7 +172,7 @@ export interface LinkTypeRule {
   acyclic?: boolean;
 }
 
-const FILES: Record<keyof Policy, string> = {
+const FILES: Record<Exclude<keyof Policy, "strata">, string> = {
   quorum: "quorum.yaml",
   severity: "severity.yaml",
   points: "points.yaml",
@@ -107,5 +193,9 @@ export function loadPolicy(repoRoot: string): Policy {
   for (const [key, file] of Object.entries(FILES)) {
     out[key] = parseYaml(readFileSync(join(repoRoot, "policy", file), "utf8"), { schema: "core" });
   }
+  const strataPath = join(repoRoot, "policy", "strata.yaml");
+  out.strata = existsSync(strataPath)
+    ? (parseYaml(readFileSync(strataPath, "utf8"), { schema: "core" }) as StrataPolicy)
+    : DEFAULT_STRATA_POLICY;
   return out as unknown as Policy;
 }

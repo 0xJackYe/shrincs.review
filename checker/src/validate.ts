@@ -1,5 +1,6 @@
 // Repo-wide validation: schemas, IDs, pins, typed links, cycles, required links, content and quote lints.
 // Used by the CLI (REQ-565) and by the hygiene gate on a PR's merged tree.
+import { recordContentSha256, validateKnowledgeWeb } from "./knowledge-web.ts";
 import { checkPlainWriting, checkPlainWritingAll } from "./plain-writing.ts";
 import { checkImplementerContext, type ImplementerContextIndex } from "./implementer-context.ts";
 import { validateFollowUps } from "./follow-ups.ts";
@@ -50,6 +51,8 @@ export interface PrecheckedRecord {
   subagents: Issue[];
   plainWriting?: Issue[];
   pinCitations?: Issue[];
+  sha256?: string;
+  webBody?: string;
 }
 
 const EMPTY_ISSUES: Issue[] = [];
@@ -101,12 +104,20 @@ function compactFrontMatter(kind: RecordKind, raw: unknown): Record<string, unkn
   switch (kind) {
     case "task":
       copy("retired");
+      copy("paused");
       copy("created");
       copy("title");
+      copy("targets");
+      copy("pins");
+      copy("parent");
       break;
     case "finding":
       copy("authors");
       copy("claimed_severity");
+      copy("finding_type");
+      copy("targets");
+      copy("pins");
+      copy("task");
       copy("created");
       copy("title");
       copy("claim");
@@ -116,6 +127,14 @@ function compactFrontMatter(kind: RecordKind, raw: unknown): Record<string, unkn
       break;
     case "review":
       copy("subject");
+      copy("review_round");
+      copy("verdict");
+      copy("duplicate_of");
+      copy("severity_assessment");
+      copy("reproduction");
+      copy("authors");
+      copy("agent");
+      copy("human_confirmed");
       copy("created");
       copy("implementer_context");
       break;
@@ -124,20 +143,46 @@ function compactFrontMatter(kind: RecordKind, raw: unknown): Record<string, unkn
       copy("authors");
       copy("kind");
       copy("outcome");
+      copy("verified_severity");
+      copy("duplicate_of");
+      copy("review_round_new");
+      copy("created");
       break;
     case "lead":
       copy("state");
       copy("created");
       copy("title");
       copy("hypothesis");
+      copy("targets");
+      copy("pins");
       copy("from_follow_ups");
       copy("resulting_tasks");
       copy("asker_credit");
       break;
     case "graveyard":
       copy("subject");
+      copy("kind");
+      copy("reason_code");
+      copy("targets");
+      copy("pins");
+      copy("promoted_to_finding");
+      copy("created");
+      break;
+    case "web-digest":
+    case "web-topic":
+      copy("stratum");
+      copy("targets");
+      copy("themes");
+      copy("inputs_merkle_root");
+      copy("records");
+      copy("digests");
+      copy("cross_stratum_refs");
+      copy("authors");
+      copy("created");
       break;
     default:
+      copy("pins");
+      copy("targets");
       break;
   }
   return out;
@@ -171,7 +216,9 @@ export function streamChecksWhileLoading(pins: PinFrontMatter[], policy: Policy)
       pinCitations = checkNodePinCitations(rec.path, typeof d.baseline === "string" ? d.baseline : undefined, refs, pinMap);
       if (pinCitations.length > 0) pinIssuesByPath.set(rec.path, pinCitations);
     }
-    if (schema.length || content.length || quoteIss.length || subagents.length || (plainWriting && plainWriting.length) || (pinCitations && pinCitations.length)) {
+    const recSha = recordContentSha256(rec);
+    const webBody = kind === "web-digest" || kind === "web-topic" ? rec.body : undefined;
+    if (schema.length || content.length || quoteIss.length || subagents.length || (plainWriting && plainWriting.length) || (pinCitations && pinCitations.length) || webBody !== undefined) {
       results.set(rec, {
         schema: schema.length ? schema : EMPTY_ISSUES,
         content: content.length ? content : EMPTY_ISSUES,
@@ -179,9 +226,11 @@ export function streamChecksWhileLoading(pins: PinFrontMatter[], policy: Policy)
         subagents: subagents.length ? subagents : EMPTY_ISSUES,
         plainWriting: plainWriting ? (plainWriting.length ? plainWriting : EMPTY_ISSUES) : undefined,
         pinCitations: pinCitations ? (pinCitations.length ? pinCitations : EMPTY_ISSUES) : EMPTY_ISSUES,
+        sha256: recSha,
+        webBody,
       });
     } else {
-      results.set(rec, EMPTY_PRECHECKED);
+      results.set(rec, { ...EMPTY_PRECHECKED, sha256: recSha });
     }
     rec.body = "";
     rec.data = compactFrontMatter(kind, rec.data);
@@ -302,6 +351,18 @@ export function validateContent(repo: RepoContent, policy: Policy, opts: Validat
   }
   issues.push(...validateFollowUps(repo, policy, index, opts.cache));
   issues.push(...checkImplementerContext(repo, opts.implementerContext));
+  let streamOpts: { shaByPath: Map<string, string>; webBodyByPath: Map<string, string> } | undefined;
+  if (opts.prechecked) {
+    const shaByPath = new Map<string, string>();
+    const webBodyByPath = new Map<string, string>();
+    for (const [, rec] of allRecords) {
+      const done = opts.prechecked.get(rec);
+      if (done?.sha256) shaByPath.set(rec.path, done.sha256);
+      if (done?.webBody !== undefined) webBodyByPath.set(rec.path, done.webBody);
+    }
+    streamOpts = { shaByPath, webBodyByPath };
+  }
+  issues.push(...validateKnowledgeWeb(repo, policy, streamOpts));
   return issues;
 }
 

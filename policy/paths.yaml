@@ -28,7 +28,7 @@ kinds:
   proof-recheck: ["proofs/registry/PRF-*.md", "proofs/lean/review/**", "proofs/rocq/**"]
   proof-new: ["proofs/registry/PRF-*.md", "proofs/lean/review/**", "proofs/rocq/**"]
   explainer-module: ["explainer/modules/EXP-*.md"]
-  graph-curation: ["graph/**", "people/u*.md"]
+  graph-curation: ["graph/**", "web/**", "people/u*.md"]
   triage: ["tasks/TASK-*.md", "leads/LEAD-*.md"]
   baseline-update: ["baseline/**"]
 lease_free:

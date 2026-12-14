@@ -3,7 +3,8 @@
 import { GUARDRAIL_REASON, guardrailHeldTaskIds, heldFromAgent, isGuardrailHeld, settleGuardrailRelease } from "./guardrail.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { MAX_SUBAGENTS, envelope, followUpPolicy, newBoundary, similar, tokens, type AgentDeclaration, type Envelope, type SubagentDeclaration } from "@shrincs/checker";
+import { MAX_SUBAGENTS, buildLeaseKnowledgeContext, envelope, followUpPolicy, newBoundary, similar, tokens, type AgentDeclaration, type Envelope, type SubagentDeclaration } from "@shrincs/checker";
+import { corpus } from "./mcp/corpus.ts";
 import { Schema, Struct } from "effect";
 import { appendAudit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
@@ -980,6 +981,19 @@ export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
       .map((e) => ({ id: e.id, label: "Implementer", category: e.category, version: e.version, supersedes: e.supersedes, link: e.link, at: e.at, body: envelope(e.body, e.id, e.author, boundary) }));
   }
   const reserved = all<{ id: string }>(ctx.db, "SELECT id FROM lease_ids WHERE lease = ? ORDER BY id", l.id).map((r) => r.id);
+  const targets = parseJson<string[]>(t.targets, []);
+  const pins = parseJson<string[]>(t.pins, []);
+  const knowledge_context = ctx.repo
+    ? buildLeaseKnowledgeContext(corpus(ctx).atlas, { taskId: t.id, targets, pins, subject: t.subject, siteOrigin: ctx.config.siteOrigin }, boundary)
+    : {
+        atlas_url: `${ctx.config.siteOrigin}/atlas/`,
+        guidance:
+          "Consult the Knowledge Web before and during your analysis: inspect prior findings ('What Breaks'), tested null-result invariants ('What Holds'), and follow-up lineage on your targets via MCP (topic_synthesis, context_pack, lineage_tree, duplicate_check) or /atlas/ so you build on established work and avoid duplicates.",
+        recommended_mcp_calls: [
+          ...(targets[0] ? [{ tool: "topic_synthesis", args: { target: targets[0] } }, { tool: "context_pack", args: { target: targets[0] } }] : [{ tool: "atlas_map", args: {} }]),
+          { tool: "lineage_tree", args: { id: targets[0] ?? t.id } },
+        ],
+      };
   return {
     boundary,
     lease: leasePublic(ctx, l, boundary),
@@ -989,15 +1003,16 @@ export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
       title: t.scope_by_maintainer ? taskDisplayTitle(t) : envelope(t.title, t.id, null, boundary),
       scope,
       scope_trusted: t.scope_by_maintainer === 1,
-      targets: parseJson<string[]>(t.targets, []),
+      targets,
       baseline: t.baseline,
-      pins: parseJson<string[]>(t.pins, []),
+      pins,
       deliverable: t.deliverable,
       template: `protocol/templates/${t.kind}.md`,
       skill_track: t.skill_track,
       subject: t.subject,
     },
     subject,
+    knowledge_context,
     reserved_ids: reserved,
     heartbeat: { interval_minutes: ctx.policy.leases.heartbeat_interval_minutes, min_interval_minutes: ctx.policy.leases.heartbeat_min_interval_minutes },
     notes: notesFor(ctx, t.id, 0, boundary),

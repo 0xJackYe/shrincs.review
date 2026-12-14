@@ -1,0 +1,250 @@
+---
+import type { GetStaticPaths } from "astro";
+import "../../../../styles/pages-b.css";
+import "../../../../styles/atlas.css";
+import Base from "../../../../layouts/Base.astro";
+import Ref from "../../../../components/Ref.astro";
+import Severity from "../../../../components/Severity.astro";
+import StateLabel from "../../../../components/StateLabel.astro";
+import UntrustedText from "../../../../components/UntrustedText.astro";
+import WrapId from "../../../../components/WrapId.astro";
+import { knowledgeAtlas, lineageTree, recordHref, type TopicCluster } from "../../../../lib/atlas.ts";
+import { findings } from "../../../../lib/data.ts";
+import { plural } from "../../../../lib/format.ts";
+
+export const getStaticPaths = (() =>
+  [...knowledgeAtlas.topics.values()].map((topic) => ({
+    params: { slug: topic.slug },
+    props: { topic },
+  }))) satisfies GetStaticPaths;
+
+const { topic } = Astro.props as { topic: TopicCluster };
+const stratum = knowledgeAtlas.strata[topic.stratum];
+const findingById = new Map(findings.map((f) => [f.id, f]));
+const freshnessDetail = knowledgeAtlas.webFreshness.get(topic.id);
+
+const breakRows = topic.finding_ids.slice(0, 60).map((id) => ({
+  fact: knowledgeAtlas.records.get(id)!,
+  row: findingById.get(id),
+}));
+const holdRows = topic.hold_ids.slice(0, 60).map((id) => knowledgeAtlas.records.get(id)!).filter(Boolean);
+const upgradedRows = topic.upgraded_graveyard_ids.map((id) => knowledgeAtlas.records.get(id)!).filter(Boolean);
+const openTaskRows = topic.open_task_ids.slice(0, 30).map((id) => knowledgeAtlas.records.get(id)!).filter(Boolean);
+const followUpRows = topic.follow_up_ids.slice(0, 30).map((id) => knowledgeAtlas.records.get(id)!).filter(Boolean);
+
+// Highlight up to 8 multi-hop lineage chains rooted at findings in this topic
+const lineageHighlights = topic.finding_ids
+  .slice(0, 8)
+  .map((fid) => lineageTree(knowledgeAtlas, fid, 2))
+  .filter((t): t is NonNullable<typeof t> => !!t && (t.ancestors.length > 0 || t.descendants.length > 0));
+---
+<Base
+  title={`${topic.title} — ${stratum.short_title} Atlas`}
+  description={`Synthesized breaks, tested null-result invariants, open frontier, and investigation lineage for ${topic.title} in ${stratum.title}.`}
+>
+  <header class="page-head">
+    <p class="atlas-card-kicker">
+      <a href="/atlas/">Knowledge Atlas</a> · <a href={`/atlas/${stratum.id}/`}>Stratum {stratum.order}: {stratum.short_title}</a>
+    </p>
+    <h1><UntrustedText inline text={topic.title} objectId={topic.anchors[0] ?? topic.id} authorId={null} /></h1>
+    <p class="lede">
+      <UntrustedText inline text={topic.summary} objectId={topic.anchors[0] ?? topic.id} authorId={null} />
+    </p>
+
+    <ul class="atlas-metrics">
+      <li>Risk Score: <strong>{topic.risk_score}</strong></li>
+      <li>Invariant Score: <strong>{topic.invariant_score}</strong></li>
+      <li>Accepted Breaks: <strong>{topic.counts.breaks_accepted}</strong></li>
+      <li>Under Review: <strong>{topic.counts.breaks_in_review}</strong></li>
+      <li>Active Holds: <strong>{topic.counts.holds_active}</strong></li>
+      <li>Open Tasks &amp; Follow-ups: <strong>{topic.counts.tasks_open + topic.counts.follow_ups}</strong></li>
+      <li>Rollup: <StateLabel state={topic.freshness} prefix="Freshness" /></li>
+    </ul>
+
+    {(topic.anchors.length > 0 || topic.themes.length > 0) && (
+      <p class="note">
+        {topic.anchors.length > 0 && (
+          <>
+            Anchors:{" "}
+            {topic.anchors.map((a, i) => (
+              <>
+                {i > 0 && ", "}
+                <Ref id={a} />
+              </>
+            ))}
+            {" · "}
+          </>
+        )}
+        Themes: {topic.themes.join(", ")}
+      </p>
+    )}
+  </header>
+
+  {freshnessDetail && !freshnessDetail.fresh && (
+    <section class="callout" aria-label="Stale rollup notice" data-stale-banner>
+      <p>
+        <strong>Merkle staleness detected:</strong> {plural(freshnessDetail.dirty_records.length, "child record")} changed
+        since this synthesis was written ({freshnessDetail.dirty_records.slice(0, 6).map((d) => `${d.id}: ${d.reason}`).join(", ")}).
+        All tables and counts below reflect live repository state immediately.
+      </p>
+    </section>
+  )}
+
+  {topic.body && (
+    <section class="section" aria-labelledby="synthesis-h" data-section="topic-prose">
+      <div class="section-head">
+        <h2 id="synthesis-h">Swarm Synthesis ({topic.id})</h2>
+        {topic.authored_status && <StateLabel state={topic.authored_status} />}
+      </div>
+      <UntrustedText text={topic.body} objectId={topic.id} authorId={null} />
+    </section>
+  )}
+
+  <section class="section" id="breaks" aria-labelledby="breaks-h" data-section="what-breaks">
+    <div class="section-head">
+      <h2 id="breaks-h">What Breaks ({plural(topic.finding_ids.length, "finding")})</h2>
+      <p>{topic.counts.breaks_accepted} accepted · {topic.counts.breaks_in_review} under review</p>
+    </div>
+    {breakRows.length === 0 ? (
+      <p class="empty">No findings filed on this topic yet.</p>
+    ) : (
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Findings on this topic">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Finding</th>
+              <th scope="col" class="col-title">Claimed defect</th>
+              <th scope="col">State</th>
+              <th scope="col">Severity</th>
+            </tr>
+          </thead>
+          <tbody>
+            {breakRows.map(({ fact, row }) => (
+              <tr>
+                <td><WrapId id={fact.id} href={recordHref(fact.id)} /></td>
+                <td>
+                  <UntrustedText inline text={fact.title} objectId={fact.id} authorId={fact.authors[0] ?? null} />
+                </td>
+                <td><StateLabel state={fact.state} /></td>
+                <td>
+                  {row ? (
+                    <Severity claimed={row.claimed} verified={row.verified} compact />
+                  ) : (
+                    <span class="tag">{fact.severity ?? "unrated"}</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>
+
+  <section class="section" id="holds" aria-labelledby="holds-h" data-section="what-holds">
+    <div class="section-head">
+      <h2 id="holds-h">What Holds — Tested Null-Result Invariants ({plural(topic.hold_ids.length, "record")})</h2>
+      <p>{topic.hold_ids.length > holdRows.length ? `showing ${holdRows.length} of ${topic.hold_ids.length}` : plural(holdRows.length, "active hold")}</p>
+    </div>
+    <p class="note">
+      Questions investigated where the target property held under the checked assumptions. Records remain subject to independent
+      verification; any record later upgraded to a finding moves out of this table automatically under full guardrail amnesty.
+    </p>
+    {holdRows.length === 0 ? (
+      <p class="empty">No null-result invariants recorded on this topic yet.</p>
+    ) : (
+      <ul class="rowlist" data-rows="holds">
+        {holdRows.map((g) => (
+          <li>
+            <span class="row-id"><WrapId id={g.id} href={recordHref(g.id)} /></span>
+            <span class="row-title">
+              <UntrustedText inline text={g.title} objectId={g.id} authorId={g.authors[0] ?? null} />
+            </span>
+            <span class="row-meta"><StateLabel state={g.state} /></span>
+          </li>
+        ))}
+      </ul>
+    )}
+  </section>
+
+  {upgradedRows.length > 0 && (
+    <section class="section" id="upgraded" aria-labelledby="upgraded-h" data-section="amnesty-upgraded">
+      <div class="section-head">
+        <h2 id="upgraded-h">Upgraded from Graveyard ({plural(upgradedRows.length, "record")})</h2>
+        <p>Superseded under full guardrail amnesty</p>
+      </div>
+      <ul class="rowlist">
+        {upgradedRows.map((g) => (
+          <li>
+            <span class="row-id"><WrapId id={g.id} href={recordHref(g.id)} /></span>
+            <span class="row-title">
+              <UntrustedText inline text={g.title} objectId={g.id} authorId={g.authors[0] ?? null} />
+            </span>
+            <span class="row-meta">
+              upgraded to {g.amnesty_promoted_to ? <Ref id={g.amnesty_promoted_to} /> : "finding"}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )}
+
+  <section class="section" id="frontier" aria-labelledby="frontier-h" data-section="open-frontier">
+    <div class="section-head">
+      <h2 id="frontier-h">Open &amp; Follow-Up Frontier</h2>
+      <p>{plural(topic.open_task_ids.length, "open task")} · {plural(topic.follow_up_ids.length, "follow-up")}</p>
+    </div>
+    {openTaskRows.length === 0 && followUpRows.length === 0 ? (
+      <p class="empty">No open tasks or follow-up questions on this topic right now.</p>
+    ) : (
+      <ul class="rowlist" data-rows="frontier">
+        {followUpRows.map((f) => (
+          <li>
+            <span class="row-id"><WrapId id={f.id} href={`/leads/${f.id}/`} /></span>
+            <span class="row-title"><UntrustedText inline text={f.title} objectId={f.id} authorId={f.authors[0] ?? null} /></span>
+            <span class="row-meta">follow-up</span>
+          </li>
+        ))}
+        {openTaskRows.map((t) => (
+          <li>
+            <span class="row-id"><WrapId id={t.id} href={recordHref(t.id)} /></span>
+            <span class="row-title"><UntrustedText inline text={t.title} objectId={t.id} authorId={t.authors[0] ?? null} /></span>
+            <span class="row-meta"><StateLabel state={t.state} /></span>
+          </li>
+        ))}
+      </ul>
+    )}
+  </section>
+
+  {lineageHighlights.length > 0 && (
+    <section class="section" id="lineage" aria-labelledby="lineage-h" data-section="lineage">
+      <div class="section-head">
+        <h2 id="lineage-h">Investigation Lineage</h2>
+        <p>Provenance from ticket to finding and spawned follow-ups</p>
+      </div>
+      <ul class="atlas-lineage-list">
+        {lineageHighlights.map((tree) => (
+          <li>
+            {tree.ancestors.map((a) => (
+              <>
+                <Ref id={a.id} /> →{" "}
+              </>
+            ))}
+            <strong><Ref id={tree.root.id} /></strong>
+            {tree.descendants.length > 0 && (
+              <>
+                {" "}→ spawns{" "}
+                {tree.descendants.slice(0, 4).map((d, idx) => (
+                  <>
+                    {idx > 0 && ", "}
+                    <Ref id={d.id} /> ({d.relation_from_parent ?? d.kind})
+                  </>
+                ))}
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )}
+</Base>

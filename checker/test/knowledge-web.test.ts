@@ -1,0 +1,270 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildKnowledgeAtlas,
+  buildLeaseKnowledgeContext,
+  computeInputsMerkleRoot,
+  defaultContext,
+  deriveAll,
+  lineageTree,
+  objectPoints,
+  planDigestShards,
+  rankGraveyardForReverification,
+  reconcileLedger,
+  recordContentSha256,
+  validateContent,
+  type CommonFrontMatter,
+  type FindingBundle,
+  type GraveyardFrontMatter,
+  type PointsPolicy,
+  type RepoContent,
+  type WebDigestFrontMatter,
+  type WebTopicFrontMatter,
+} from "../src/index.ts";
+import { BLOB, COMMIT, agent, common, findingData, pinRec, policy, rec, spcRec } from "./fixtures.ts";
+
+function minimalRepo(overrides: Partial<RepoContent> = {}): RepoContent {
+  return {
+    root: "/tmp/test",
+    baselineCurrent: "R1",
+    pins: [
+      pinRec("bip", { id: "PIN-R1-bip", baseline: "R1" }),
+      pinRec("net-node", { id: "PIN-R1-net-node", key: "net-node", baseline: "R1", repo: "shrincsnet/bitcoin-dev", lane: "as-deployed" }),
+      pinRec("impl-flockroot", { id: "PIN-R1-impl-flockroot", key: "impl-flockroot", baseline: "R1", repo: "starius/flockroot" }),
+      pinRec("rel-golf", { id: "PIN-R1-rel-golf", key: "rel-golf", baseline: "R1", repo: "Layr-Labs/shrincs.golf" }),
+    ],
+    tasks: [],
+    findings: [],
+    reviews: [],
+    decisions: [],
+    leads: [],
+    graveyard: [],
+    nodes: [
+      spcRec("fxmss", { id: "SPC-fxmss", baseline: "R1", pins: [{ pin: "PIN-R1-bip", path: "SHRINCS.md", blob: BLOB, lines: "1-30" }], links: [{ type: "part-of", target: "PIN-R1-bip" }] }),
+      rec("graph/code/COD-net-node-p2mr-witness.md", common("COD-net-node-p2mr-witness", "code-location", {
+        baseline: "R1",
+        pins: [{ pin: "PIN-R1-net-node", path: "src/script/interpreter.cpp", blob: BLOB, lines: "10-50" }],
+        links: [{ type: "part-of", target: "PIN-R1-net-node" }],
+      }) as never),
+      rec("graph/code/COD-net-node-rpc-tripwire.md", common("COD-net-node-rpc-tripwire", "code-location", {
+        baseline: "R1",
+        pins: [{ pin: "PIN-R1-net-node", path: "src/rpc/tripwire.cpp", blob: BLOB, lines: "10-50" }],
+        links: [{ type: "part-of", target: "PIN-R1-net-node" }],
+      }) as never),
+      rec("graph/code/COD-flockroot-signer.md", common("COD-flockroot-signer", "code-location", {
+        baseline: "R1",
+        pins: [{ pin: "PIN-R1-impl-flockroot", path: "src/signer.rs", blob: BLOB, lines: "10-50" }],
+        links: [{ type: "part-of", target: "PIN-R1-impl-flockroot" }],
+      }) as never),
+    ],
+    coverage: [],
+    people: [],
+    governance: { maintainers: [{ id: 1, login: "maint", since: "2026-12-01", reason: "owner", granted_by: "self" }], badges: [], exceptions: [], conflicts: [] },
+    ...overrides,
+  };
+}
+
+function makeBundle(id: string, extra: Record<string, unknown> = {}): FindingBundle {
+  return {
+    dir: `findings/${id}`,
+    finding: rec(`findings/${id}/finding.md`, findingData(id, {
+      baseline: "R1",
+      pins: [{ pin: "PIN-R1-bip", path: "SHRINCS.md", blob: BLOB, lines: "1-5" }],
+      links: [{ type: "about", target: "SPC-fxmss" }],
+      targets: ["SPC-fxmss"],
+      ...extra,
+    })),
+    reviews: [],
+    decisions: [],
+    evidence: [],
+  };
+}
+
+function makeGraveyard(id: string, extra: Partial<GraveyardFrontMatter> = {}) {
+  return rec(`graveyard/${id}.md`, {
+    ...(common(id, "graveyard") as unknown as CommonFrontMatter),
+    type: "graveyard",
+    kind: "null-result",
+    subject: "SPC-fxmss",
+    reason_code: "claim-survived",
+    what_was_tried: "Checked leaf uniqueness.",
+    where_it_broke: "Invariant held.",
+    ...extra,
+  } as GraveyardFrontMatter);
+}
+
+describe("4-stratum Locus-of-Defect attribution", () => {
+  it("separates Core BIP, Consensus, bitcoin-dev RPC/policy, Wallet/Libraries, and Accessory Apps even when SPC-* is cited", () => {
+    const fCore = makeBundle("FND-000001", { finding_type: "math", targets: ["SPC-fxmss"] });
+    const fConsensus = makeBundle("FND-000002", {
+      finding_type: "impl-bug",
+      targets: ["COD-net-node-p2mr-witness", "SPC-fxmss"],
+      pins: [{ pin: "PIN-R1-net-node", path: "src/script/interpreter.cpp", blob: BLOB, lines: "10-20" }],
+    });
+    const fNodeRpc = makeBundle("FND-000003", {
+      finding_type: "impl-bug",
+      targets: ["COD-net-node-rpc-tripwire", "SPC-fxmss"],
+      pins: [{ pin: "PIN-R1-net-node", path: "src/rpc/tripwire.cpp", blob: BLOB, lines: "10-20" }],
+    });
+    const fLib = makeBundle("FND-000004", {
+      finding_type: "impl-bug",
+      targets: ["COD-flockroot-signer", "SPC-fxmss"],
+      pins: [{ pin: "PIN-R1-impl-flockroot", path: "src/signer.rs", blob: BLOB, lines: "10-20" }],
+    });
+    const fAccessory = makeBundle("FND-000005", {
+      finding_type: "impl-bug",
+      targets: ["SPC-fxmss"],
+      pins: [
+        { pin: "PIN-R1-rel-golf", path: "c1run.c", blob: BLOB, lines: "1-5" },
+        { pin: "PIN-R1-bip", path: "SHRINCS.md", blob: BLOB, lines: "1-5" },
+      ],
+    });
+
+    const repo = minimalRepo({ findings: [fCore, fConsensus, fNodeRpc, fLib, fAccessory] });
+    const atlas = buildKnowledgeAtlas(repo, { policy });
+
+    expect(atlas.records.get("FND-000001")?.stratum).toBe("core-protocol");
+    expect(atlas.records.get("FND-000002")?.stratum).toBe("consensus");
+    expect(atlas.records.get("FND-000003")?.stratum).toBe("implementations-wallets");
+    expect(atlas.records.get("FND-000004")?.stratum).toBe("implementations-wallets");
+    expect(atlas.records.get("FND-000005")?.stratum).toBe("accessory-apps");
+
+    expect(atlas.strata["core-protocol"].counts.findings).toBe(1);
+    expect(atlas.strata.consensus.counts.findings).toBe(1);
+    expect(atlas.strata["implementations-wallets"].counts.findings).toBe(2);
+    expect(atlas.strata["accessory-apps"].counts.findings).toBe(1);
+  });
+});
+
+describe("Graveyard upgrade guardrail amnesty & Merkle staleness", () => {
+  it("grants full point amnesty (zero clawback) when GRV-* is promoted_to_finding, while dirtying Merkle rollups", () => {
+    const grv1 = makeGraveyard("GRV-000001", { authors: [42] });
+    const fnd1 = makeBundle("FND-000010", { authors: [99] });
+    const repoBefore = minimalRepo({ findings: [fnd1], graveyard: [grv1] });
+    const ctx = defaultContext(policy, repoBefore);
+    const pp = policy.points as unknown as PointsPolicy;
+
+    // 1. Before upgrade: GRV-000001 is accepted and pays 100 cp to author 42
+    const derivedBefore = deriveAll(repoBefore, ctx);
+    expect(derivedBefore.nodes["GRV-000001"]).toBe("accepted");
+    const ledgerBefore = objectPoints(repoBefore, ctx, pp);
+    expect(ledgerBefore.find((e) => e.subject === "GRV-000001" && e.person === 42)?.centipoints).toBe(100);
+
+    // Build an authored TOP-* node referencing FND-000010 and GRV-000001
+    const atlasBefore = buildKnowledgeAtlas(repoBefore, { policy, ctx });
+    const inputs = [
+      { id: "FND-000010", sha256: atlasBefore.records.get("FND-000010")!.sha256, state: atlasBefore.records.get("FND-000010")!.state, severity: atlasBefore.records.get("FND-000010")!.severity! },
+      { id: "GRV-000001", sha256: atlasBefore.records.get("GRV-000001")!.sha256, state: atlasBefore.records.get("GRV-000001")!.state },
+    ];
+    const rootHash = computeInputsMerkleRoot(inputs);
+    const topRec = rec<WebTopicFrontMatter>(
+      "web/topics/TOP-core-protocol-fxmss.md",
+      {
+        ...(common("TOP-core-protocol-fxmss", "web-topic") as unknown as CommonFrontMatter),
+        type: "web-topic",
+        stratum: "core-protocol",
+        targets: ["SPC-fxmss"],
+        themes: ["fxmss-uniqueness"],
+        inputs_merkle_root: rootHash,
+        records: inputs,
+        links: [{ type: "about", target: "SPC-fxmss" }],
+      },
+      "## Scope\nFXMSS leaf checks.\n\n## What breaks\n- Leaf collision issue under shared structure [FND-000010].\n\n## What holds\n- Leaf uniqueness held in single batch [GRV-000001].\n",
+    );
+
+    const repoWithTop = minimalRepo({ findings: [fnd1], graveyard: [grv1], nodes: [...repoBefore.nodes, topRec as never] });
+    const validIssues = validateContent(repoWithTop, policy);
+    expect(validIssues.filter((i) => i.level === "error" && i.path.startsWith("web/"))).toEqual([]);
+    const atlasFresh = buildKnowledgeAtlas(repoWithTop, { policy });
+    expect(atlasFresh.webFreshness.get("TOP-core-protocol-fxmss")?.fresh).toBe(true);
+
+    // 2. Owner's separate model track upgrades GRV-000001 -> FND-000010
+    const grvPromoted = makeGraveyard("GRV-000001", { authors: [42], promoted_to_finding: "FND-000010" });
+    const repoAfter = minimalRepo({ findings: [fnd1], graveyard: [grvPromoted], nodes: [...repoBefore.nodes, topRec as never] });
+    const derivedAfter = deriveAll(repoAfter, defaultContext(policy, repoAfter));
+
+    // Derived status becomes deprecated so it drops out of active "What Holds"
+    expect(derivedAfter.nodes["GRV-000001"]).toBe("deprecated");
+
+    // AMNESTY: reconcileLedger produces ZERO clawbacks or reversals against author 42!
+    const ledgerAfter = objectPoints(repoAfter, defaultContext(policy, repoAfter), pp);
+    expect(ledgerAfter.find((e) => e.subject === "GRV-000001" && e.person === 42)?.centipoints).toBe(100);
+    expect(reconcileLedger(ledgerBefore, ledgerAfter, pp.version)).toEqual([]);
+
+    // MERKLE DIRTYING: TOP-core-protocol-fxmss is automatically flagged stale & needs_refresh without breaking main CI with hard errors!
+    const atlasStale = buildKnowledgeAtlas(repoAfter, { policy });
+    const freshAfter = atlasStale.webFreshness.get("TOP-core-protocol-fxmss")!;
+    expect(freshAfter.fresh).toBe(false);
+    expect(freshAfter.needs_refresh).toBe(true);
+    expect(freshAfter.dirty_records[0]?.reason).toBe("graveyard-upgraded");
+    expect(atlasStale.strata["core-protocol"].counts.graveyard_active_holds).toBe(0);
+    expect(atlasStale.strata["core-protocol"].counts.graveyard_upgraded_amnesty).toBe(1);
+
+    const driftIssues = validateContent(repoAfter, policy);
+    expect(driftIssues.filter((i) => i.level === "error" && i.path.startsWith("web/"))).toEqual([]);
+    expect(driftIssues.some((i) => i.rule === "web.stale-merkle" && i.level === "flag")).toBe(true);
+    expect(driftIssues.some((i) => i.rule === "web.stale-citation" && i.level === "flag")).toBe(true);
+
+    // Lineage links GRV-000001 -> FND-000010
+    const tree = lineageTree(atlasStale, "GRV-000001", 2);
+    expect(tree?.descendants.some((c) => c.id === "FND-000010" && c.relation_from_parent === "amnesty-upgraded-to")).toBe(true);
+  });
+
+  it("rejects uncited claims, hallucinated IDs, and cross-stratum records without cross_stratum_refs", () => {
+    const fCore = makeBundle("FND-000001", { targets: ["SPC-fxmss"] });
+    const fLib = makeBundle("FND-000004", {
+      finding_type: "impl-bug",
+      targets: ["COD-flockroot-signer"],
+      pins: [{ pin: "PIN-R1-impl-flockroot", path: "src/signer.rs", blob: BLOB, lines: "10-20" }],
+    });
+    const baseRepo = minimalRepo({ findings: [fCore, fLib] });
+    const badDig = rec<WebDigestFrontMatter>(
+      "web/digests/DIG-000001.md",
+      {
+        ...(common("DIG-000001", "web-digest") as unknown as CommonFrontMatter),
+        type: "web-digest",
+        stratum: "core-protocol",
+        targets: ["SPC-fxmss"],
+        themes: ["fxmss"],
+        inputs_merkle_root: "0".repeat(64),
+        records: [
+          { id: "FND-000001", sha256: recordContentSha256(fCore.finding), state: "in-review", severity: "medium" },
+          { id: "FND-000004", sha256: recordContentSha256(fLib.finding), state: "in-review", severity: "medium" },
+        ],
+        links: [{ type: "about", target: "SPC-fxmss" }],
+      },
+      "## What breaks\n- Uncited claim without brackets.\n- Hallucinated [FND-999999].\n",
+    );
+    const repo = minimalRepo({ findings: [fCore, fLib], nodes: [...baseRepo.nodes, badDig as never] });
+    const rules = validateContent(repo, policy).map((i) => i.rule);
+    expect(rules).toContain("web.stratum-boundary");
+    expect(rules).toContain("web.uncited-claim");
+    expect(rules).toContain("web.undeclared-citation");
+  });
+
+  it("ranks graveyard candidates core-first and builds lease knowledge context", () => {
+    const grvCore = makeGraveyard("GRV-000001", { subject: "SPC-fxmss" });
+    const grvLib = makeGraveyard("GRV-000002", {
+      subject: "COD-flockroot-signer",
+      pins: [{ pin: "PIN-R1-impl-flockroot", path: "src/signer.rs", blob: BLOB, lines: "10-20" }],
+    });
+    const fCore = makeBundle("FND-000001", { targets: ["SPC-fxmss"] });
+    const repo = minimalRepo({ findings: [fCore], graveyard: [grvLib, grvCore] });
+    const atlas = buildKnowledgeAtlas(repo, { policy });
+
+    const ranked = rankGraveyardForReverification(repo, atlas);
+    expect(ranked.map((r) => r.id)).toEqual(["GRV-000001", "GRV-000002"]);
+
+    const shards = planDigestShards(atlas);
+    expect(shards.length).toBeGreaterThanOrEqual(2);
+
+    const kctx = buildLeaseKnowledgeContext(atlas, {
+      taskId: "TASK-000001",
+      targets: ["SPC-fxmss"],
+      pins: ["PIN-R1-bip"],
+      siteOrigin: "https://shrincs.review",
+    }, "BND");
+    expect(kctx.stratum).toBe("core-protocol");
+    expect((kctx.prior_breaks as unknown[]).length).toBe(1);
+    expect((kctx.prior_holds as unknown[]).length).toBe(1);
+  });
+});

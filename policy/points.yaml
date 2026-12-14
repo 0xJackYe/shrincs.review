@@ -46,6 +46,11 @@ follow_up_credit: 50
 # than this amount. A duplicate or refused question pays nothing. Not an accepted output for tiers. When someone
 # else's finding from one of the questions is accepted, the asker also earns follow_up_credit, as for any question.
 question_batch_full: 100
+# Knowledge Web sharded Map-Reduce deliverables (DIG- batch digest cards at T1+, TOP- topic syntheses at T2+).
+# Graveyard null-results upgraded to findings by the owner's separate model track retain null_result_accepted under
+# full guardrail amnesty (no reversal, no negative penalty).
+web_digest_accepted: 200
+web_topic_accepted: 600
 # ADR 0037: 3 -> 10 paid reviews per reviewer-author pair per 30 days.
 pair_cap_per_30d: 10
 probation_points_threshold: -1000

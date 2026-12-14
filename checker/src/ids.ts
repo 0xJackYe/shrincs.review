@@ -12,6 +12,10 @@ export const PIN_ID = new RegExp(`^PIN-(R\\d+)-(${PIN_KEY_SRC})$`);
 export const EXP_ID = /^EXP-\d{2}-[a-z0-9-]+$/;
 /** Coverage notes are `COV-<lease>`; the lease may be written with or without its `LSE-` prefix (ADR-1001). */
 export const COV_ID = /^COV-(?:LSE-)?\d{6,}$/;
+/** Knowledge-web Map digest cards (`DIG-000001` or `DIG-core-protocol-0001`). */
+export const DIG_ID = /^DIG-(?:\d{6,}|[a-z0-9][a-z0-9-]*)$/;
+/** Knowledge-web Reduce topic syntheses (`TOP-<stratum>-<slug>`). */
+export const TOP_ID = /^TOP-[a-z0-9][a-z0-9-]*$/;
 export const PERSON_ID = /^u\d+$/;
 export const HEX_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
@@ -41,6 +45,10 @@ export function isValidId(id: string, type?: NodeType): boolean {
       return EXP_ID.test(id);
     case "coverage":
       return COV_ID.test(id);
+    case "web-digest":
+      return DIG_ID.test(id);
+    case "web-topic":
+      return TOP_ID.test(id);
     case "spec-section":
     case "code-location":
     case "concept":

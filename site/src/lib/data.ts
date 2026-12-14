@@ -480,7 +480,7 @@ const nodeStatusCache = new Map<string, NodeStatus | null>();
 export function nodeStatus(id: string): NodeStatus | null {
   if (nodeStatusCache.has(id)) return nodeStatusCache.get(id)!;
   const n = nodeIndex.get(id);
-  if (!n || !/^(CON|SPC|COD|IMP|QST|EXP|TVS|ADP|PRF|GRV)-/.test(id)) {
+  if (!n || !/^(CON|SPC|COD|IMP|QST|EXP|TVS|ADP|PRF|GRV|DIG|TOP)-/.test(id)) {
     nodeStatusCache.set(id, null);
     return null;
   }
@@ -793,7 +793,7 @@ export function objectTypeOf(id: string): string {
   if (id.startsWith("LEAD-")) return "leads";
   if (id.startsWith("GRV-")) return "graveyard";
   if (id.startsWith("NTC-")) return "notices";
-  if (/^(CON|SPC|COD|IMP|QST|EXP|PRF|TVS|ADP|PIN)-/.test(id)) return "graph";
+  if (/^(CON|SPC|COD|IMP|QST|EXP|PRF|TVS|ADP|PIN|DIG|TOP)-/.test(id)) return "graph";
   return "other";
 }
 

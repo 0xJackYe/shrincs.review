@@ -2,6 +2,7 @@
 import {
   activity, findings, graveyard, nodeIndex, outcomes, policy, protocol, repo, sha256, snapshotTime, tasks, allPeopleIds, personInfo,
 } from "./data.ts";
+import { STRATA, digestShards, knowledgeAtlas, topicFingerprint } from "./atlas.ts";
 
 export interface ExportFile {
   name: string;
@@ -35,6 +36,20 @@ export const exportFiles: ExportFile[] = [
   file("activity", "Activity feed items.", activity),
   file("policy-versions", "Versions of every policy file used for this build.", Object.entries(policy).map(([k, v]) => ({ policy: k, version: (v as { version?: string }).version ?? null }))),
   file("protocol", "Protocol versions mirrored on this site.", protocol.versions.map((v) => ({ version: v.version, sha256: v.sha256 }))),
+  file("web-atlas", "4-stratum Distributed Knowledge Web overview with segregated counts and content-addressed topic pointers.",
+    STRATA.map((s) => {
+      const st = knowledgeAtlas.strata[s];
+      return {
+        ...st,
+        topics: st.topic_ids.map((id) => {
+          const t = knowledgeAtlas.topics.get(id)!;
+          return { id: t.id, slug: t.slug, title: t.title, risk_score: t.risk_score, invariant_score: t.invariant_score, freshness: t.freshness, sha256: topicFingerprint(t) };
+        }),
+      };
+    })),
+  file("web-topics", "Synthesized Knowledge Web topics across all 4 strata: Breaks, Holds, Amnesty-Upgraded graveyard items, and Open Frontier.",
+    [...knowledgeAtlas.topics.values()].map((t) => ({ ...t, sha256: topicFingerprint(t) }))),
+  file("web-shards", "Deterministic conflict-free Map digest shards and their live Merkle input roots.", digestShards),
 ];
 
 export const manifestBody = `${JSON.stringify({

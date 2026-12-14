@@ -7,15 +7,16 @@ types:
   proved-by: { from: [spec-section, concept], to: [proof], inverse: "proves", declared_on: target }
   tested-by: { from: [spec-section, code-location, implementation], to: [test-vector-set], inverse: "tests", declared_on: target }
   asks-about: { from: [question, lead], to: [any], inverse: "asked about in", declared_on: source }
-  about: { from: [finding, review, graveyard, task, decision], to: [spec-section, code-location, implementation, proof, explainer, finding, lead, task, concept, baseline-pin], inverse: "discussed in", declared_on: source }
+  about: { from: [finding, review, graveyard, task, decision, web-digest, web-topic], to: [spec-section, code-location, implementation, proof, explainer, finding, lead, task, concept, baseline-pin, web-digest, web-topic], inverse: "discussed in", declared_on: source }
+  summarizes: { from: [web-digest, web-topic], to: [any], inverse: "summarized in", declared_on: source }
   implements: { from: [code-location, implementation, adapter], to: [spec-section, implementation], inverse: "implemented by", declared_on: source }
   explains: { from: [explainer, concept], to: [concept, spec-section], inverse: "explained by", declared_on: source }
   part-of: { from: [any], to: [same-family], inverse: "has part", declared_on: source, acyclic: true }
   instance-of: { from: [concept], to: [concept], inverse: "has instance", declared_on: source }
   duplicates: { from: [finding, question, concept], to: [same], inverse: "duplicated by", declared_on: source }
   supersedes: { from: [any], to: [same], inverse: "superseded by", declared_on: source }
-  refutes: { from: [graveyard, review], to: [finding, lead, concept, spec-section, code-location, implementation, question, proof, test-vector-set, adapter, explainer], inverse: "refuted by", declared_on: source }
-  reviews: { from: [review], to: [finding, proof, explainer, test-vector-set, adapter, graveyard, concept, spec-section, code-location, implementation, question], inverse: "reviewed by", declared_on: source }
+  refutes: { from: [graveyard, review], to: [finding, lead, concept, spec-section, code-location, implementation, question, proof, test-vector-set, adapter, explainer, web-digest, web-topic], inverse: "refuted by", declared_on: source }
+  reviews: { from: [review], to: [finding, proof, explainer, test-vector-set, adapter, graveyard, concept, spec-section, code-location, implementation, question, web-digest, web-topic], inverse: "reviewed by", declared_on: source }
   answers: { from: [question], to: [question, concept], inverse: "answered by", declared_on: source }
   derived-from: { from: [lead, task], to: [question, finding], inverse: "gave rise to", declared_on: source }
   cites: { from: [any], to: [any, url], inverse: "cited by", declared_on: source }

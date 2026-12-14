@@ -465,6 +465,16 @@ function nodeDecisionOutcome(
  * unless disputed by a counted refuting/duplicate review, rejected by a designation, or overridden by a decision (issue #3980).
  * Rounds: only reviews in the latest round present count (a reopened node starts fresh).
  */
+/**
+ * Whether a graveyard record has been upgraded into a finding by the owner's separate model track under full
+ * guardrail amnesty (`promoted_to_finding: FND-nnnnnn`). Such a record is superseded as a "What Holds" claim
+ * (`deriveNodeStatus` -> `"deprecated"`), while its original `null-result-accepted` payout stands untouched.
+ */
+export function isAmnestyPromotedGraveyard(node: RecordFile<CommonFrontMatter>): boolean {
+  const d = node.data as CommonFrontMatter & { promoted_to_finding?: unknown };
+  return d.type === "graveyard" && typeof d.promoted_to_finding === "string" && /^FND-\d{6,}$/.test(d.promoted_to_finding);
+}
+
 export function deriveNodeStatus(
   node: RecordFile<CommonFrontMatter>,
   reviews: RecordFile<ReviewFrontMatter>[],
@@ -472,7 +482,7 @@ export function deriveNodeStatus(
   supersededBy: string[] = [],
   decisions: RecordFile<DecisionFrontMatter>[] = [],
 ): NodeStatus {
-  if (node.data.deprecated || supersededBy.length > 0) return "deprecated";
+  if (node.data.deprecated || supersededBy.length > 0 || isAmnestyPromotedGraveyard(node)) return "deprecated";
   const dec = nodeDecisionOutcome(String(node.data.id), decisions);
   if (dec) return dec.status;
   const autoNull = isAutoAcceptedNullResult(node, ctx);

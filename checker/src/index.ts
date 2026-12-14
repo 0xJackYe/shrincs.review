@@ -30,3 +30,4 @@ export * from "./plain-writing.ts";
 export * from "./replenish.ts";
 export * from "./ask.ts";
 export * from "./window.ts";
+export * from "./knowledge-web.ts";

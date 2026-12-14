@@ -28,7 +28,7 @@ async function call(env: TestEnv, name: string, args: Record<string, unknown> = 
 
 const EXPECTED_TOOLS = [
   "status", "search", "get", "graph_neighbors", "list_findings", "list_leads", "list_follow_ups", "list_tasks", "coverage", "baseline",
-  "context_pack", "duplicate_check", "validate_draft", "protocol", "testing_guide",
+  "context_pack", "atlas_map", "topic_synthesis", "lineage_tree", "duplicate_check", "validate_draft", "protocol", "testing_guide",
 ];
 
 /** One representative call per tool (real repo), reused by the envelope and private-field scans. */
@@ -51,6 +51,10 @@ const CALLS: [string, Record<string, unknown>][] = [
   ["context_pack", { target: "IMP-bip-impl" }],
   ["context_pack", { question: "two signatures from one counter after a backup restore" }],
   ["context_pack", { target: "PIN-R1-net-node" }],
+  ["atlas_map", {}],
+  ["atlas_map", { stratum: "consensus", topics_per_stratum: 5 }],
+  ["topic_synthesis", { target: "SPC-budget" }],
+  ["lineage_tree", { id: "FND-000004", depth: 2 }],
   ["duplicate_check", { title: "One seed under two FXMSS structures yields keys that share the stateless key" }],
   ["validate_draft", { path: "findings/FND-000004/finding.md", content: readFileSync(join(REAL_ROOT, "findings/FND-000004/finding.md"), "utf8") }],
   ["protocol", { max_chars: 5000 }],
@@ -273,7 +277,9 @@ describe("MCP serves public data only", () => {
       ["status", {}], ["search", { query: "counter rollback backup restore" }], ["search", { query: "SENTINEL" }], ["get", { id: "FND-000001" }], ["get", { id: "TASK-000001" }],
       ["graph_neighbors", { id: "FND-000001", depth: 3 }], ["list_findings", {}], ["list_leads", {}], ["list_follow_ups", {}], ["list_tasks", { state: "any" }],
       ["coverage", { target: "SPC-state" }].filter(Boolean) as [string, Record<string, unknown>], ["baseline", { include_paths: true }],
-      ["context_pack", { target: "FND-000001" }], ["context_pack", { question: "privacy probe sentinel intake" }], ["duplicate_check", { title: "SENTINEL-INTAKE-TITLE" }],
+      ["context_pack", { target: "FND-000001" }], ["context_pack", { question: "privacy probe sentinel intake" }],
+      ["atlas_map", {}], ["topic_synthesis", { target: "SPC-state" }], ["lineage_tree", { id: "FND-000001" }],
+      ["duplicate_check", { title: "SENTINEL-INTAKE-TITLE" }],
       ["validate_draft", { path: "findings/FND-000001/finding.md", content: readFileSync(join(FIXTURE, "findings/FND-000001/finding.md"), "utf8") }],
       ["protocol", {}], ["testing_guide", {}],
     ];
