@@ -1,0 +1,9 @@
+vector: depth 4 signature, 2138 bytes
+H_msg_sf outer inner-then-leaf  H_grind zeros(4): weight 71 != 64                    verifies=False
+H_msg_sf outer inner-then-leaf  H_grind zeros(8): weight 68 != 64                    verifies=False
+H_msg_sf outer leaf-then-inner  H_grind zeros(4): weight 64, root matches            verifies=True
+H_msg_sf outer leaf-then-inner  H_grind zeros(8): weight 64, root MISMATCH           verifies=False
+
+reference for the two outer orders:
+  SHRINCS.md L1210 / impl/shrincs.py L561:  sha256(R + pk_seed + inner + leaf)
+  src/shrincs.rs  L567-571:                 sha256(R + pk_seed + leaf + inner)
