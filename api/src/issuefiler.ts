@@ -97,9 +97,13 @@ export class BrokerIssueFiler implements IssueFiler {
     return (await Effect.runPromise(this.credential.get, { signal })).permissions.issues === "write";
   }
 
-  async searchOpenBugs(signal?: AbortSignal) {
-    const rows = await this.gh(OpenIssues, `/repos/${this.repo}/issues?state=open&labels=bug&per_page=100`, signal);
+  async searchOpenIssues(label: "bug" | "enhancement" = "bug", signal?: AbortSignal) {
+    const rows = await this.gh(OpenIssues, `/repos/${this.repo}/issues?state=open&labels=${encodeURIComponent(label)}&per_page=100`, signal);
     return rows.filter((i) => !i.pull_request).map((i) => ({ number: i.number, url: i.html_url, title: i.title, labels: i.labels.map((l) => (typeof l === "string" ? l : (l.name ?? ""))) }));
+  }
+
+  async searchOpenBugs(signal?: AbortSignal) {
+    return this.searchOpenIssues("bug", signal);
   }
 
   async create(title: string, body: string, labels: string[], signal?: AbortSignal) {

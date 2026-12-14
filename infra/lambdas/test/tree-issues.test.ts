@@ -56,6 +56,10 @@ describe("resolveMergeResult", () => {
     const never = gh([{ mergeable: null, merge_commit_sha: MERGE }]);
     await expect(resolveMergeResult(never.client, 5, HEAD, { sleep: never.sleep, attempts: 3 })).rejects.toBeInstanceOf(MergeResultPendingError);
     expect(never.calls.pr).toBe(3);
+    const defaults = gh([{ mergeable: null, merge_commit_sha: MERGE }]);
+    await expect(resolveMergeResult(defaults.client, 5, HEAD, { sleep: defaults.sleep })).rejects.toBeInstanceOf(MergeResultPendingError);
+    expect(defaults.calls.pr).toBe(8);
+    expect(defaults.calls.sleeps).toEqual(Array(7).fill(3000));
   });
   it("never accepts a test merge of another head, or a malformed one", async () => {
     for (const parents of [[BASE, "9".repeat(40)], [HEAD, BASE], [HEAD], [BASE], [BASE, HEAD, HEAD]]) {

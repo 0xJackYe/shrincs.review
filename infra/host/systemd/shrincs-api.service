@@ -23,6 +23,7 @@ Environment=RELEASE_FILE=/opt/shrincs/current/release.json
 # Content sync from main (ADR 0031): versioned checkouts under /var/lib/shrincs/content, fallback timer 150 s.
 Environment=CONTENT_STATE_DIR=/var/lib/shrincs/content
 Environment=CONTENT_SYNC_INTERVAL_SECONDS=150
+Environment=CONTENT_SYNC_MIN_GAP_SECONDS=25
 Environment=DB_PATH=/var/lib/shrincs/api.sqlite
 EnvironmentFile=/etc/shrincs/api.env
 # Written by ExecStartPre. Marked optional because systemd also reads it before ExecStartPre runs; the API

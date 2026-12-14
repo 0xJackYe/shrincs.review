@@ -9,6 +9,7 @@ import { type Db, openDb } from "./db.ts";
 import { HttpGitHubClient } from "./github.ts";
 import { BrokerIssueFiler, brokerReadToken, lambdaInvoker } from "./issuefiler.ts";
 import { GitHubPullReader, PR_RECONCILE, reconcilePrs, type CheckedAt } from "./pr-reconcile.ts";
+import { BrokerPullOpener } from "./pullopener.ts";
 import { exportData } from "./snapshot.ts";
 import { systemClock } from "./util.ts";
 
@@ -59,9 +60,15 @@ export const serveApi = Effect.gen(function* () {
       Effect.catch(() => Effect.sync(() => logShutdownMessage("ALERT api-shutdown-failed: database close failed"))),
     ),
   );
-  // One broker client serves both reads and issue filing. A fixed read token takes precedence.
-  const broker = settings.broker.functionName
-    ? { name: settings.broker.functionName, invoker: yield* Effect.tryPromise(() => lambdaInvoker()) }
+  // One Lambda invoker serves broker-reporter (reads + issue filing) and broker-pulls (fork PR opening).
+  const sharedInvoker = settings.broker.functionName || settings.pullBroker.functionName
+    ? yield* Effect.tryPromise(() => lambdaInvoker())
+    : null;
+  const broker = settings.broker.functionName && sharedInvoker
+    ? { name: settings.broker.functionName, invoker: sharedInvoker }
+    : null;
+  const pullBroker = settings.pullBroker.functionName && sharedInvoker
+    ? { name: settings.pullBroker.functionName, invoker: sharedInvoker }
     : null;
   const readCredential = (settings.githubReadToken && Redacted.value(settings.githubReadToken)) ||
     (broker ? brokerReadToken(broker.invoker, broker.name) : null);
@@ -85,6 +92,11 @@ export const serveApi = Effect.gen(function* () {
         ? new BrokerIssueFiler(broker.invoker, broker.name, config.contentRepo)
         : undefined,
       issueFilerAbsence: settings.broker.issueFilerAbsence,
+      pullOpener: pullBroker
+        ? new BrokerPullOpener(pullBroker.invoker, pullBroker.name, config.contentRepo)
+        : undefined,
+      pullOpenerAbsence: settings.pullBroker.pullOpenerAbsence,
+      bootSha: sync?.boot.sha ?? null,
     })),
     ({ app }) => retained ? Effect.void : Effect.tryPromise(() => app.dispose()).pipe(
       Effect.timeout("1 second"),

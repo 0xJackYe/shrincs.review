@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
-import type { Severity, Stratum } from "./model.ts";
+import { err, type Issue } from "./issues.ts";
+import { BUG_CREDIT_SEVERITIES, type BugCreditSeverity, type PointsPolicy, type Severity, type Stratum } from "./model.ts";
 
 export interface StratumRule {
   order: number;
@@ -90,7 +91,7 @@ export const DEFAULT_STRATA_POLICY: StrataPolicy = {
 export interface Policy {
   quorum: QuorumPolicy;
   severity: Record<string, unknown> & { version: string; levels: string[]; definitions: Record<string, string> };
-  points: Record<string, unknown> & { version: string };
+  points: Record<string, unknown> & Partial<PointsPolicy> & { version: string };
   tiers: Record<string, unknown> & { version: string; tiers: Record<string, { leases: number; open_prs: number; submissions_per_day: number | null }> };
   leases: LeasePolicy;
   rates: Record<string, unknown> & { version: string };
@@ -198,4 +199,40 @@ export function loadPolicy(repoRoot: string): Policy {
     ? (parseYaml(readFileSync(strataPath, "utf8"), { schema: "core" }) as StrataPolicy)
     : DEFAULT_STRATA_POLICY;
   return out as unknown as Policy;
+}
+
+/** Parse and normalise `policy.points` as a `PointsPolicy`, keeping valid `bug_report_accepted` rates only. */
+export function pointsPolicy(policy: Policy): PointsPolicy {
+  const raw = policy.points as unknown as PointsPolicy;
+  const rates = raw?.bug_report_accepted;
+  if (!rates || typeof rates !== "object" || Array.isArray(rates)) return raw;
+  const clean: Partial<Record<BugCreditSeverity, number>> = {};
+  for (const k of BUG_CREDIT_SEVERITIES) {
+    const v = (rates as Record<string, unknown>)[k];
+    if (typeof v === "number" && Number.isInteger(v) && v >= 0) clean[k] = v;
+  }
+  return { ...raw, bug_report_accepted: clean };
+}
+
+/** Validate `policy/points.yaml` fields added in points-7 (`bug_report_accepted`). */
+export function validatePointsPolicy(policy: Policy): Issue[] {
+  const out: Issue[] = [];
+  const pPath = "policy/points.yaml";
+  const raw = policy.points as Record<string, unknown> | undefined;
+  if (!raw || raw.bug_report_accepted === undefined) return out;
+  const rates = raw.bug_report_accepted;
+  if (rates === null || typeof rates !== "object" || Array.isArray(rates)) {
+    out.push(err(pPath, "bug-credit.policy-shape", "bug_report_accepted: must be a mapping of severity to centipoints"));
+    return out;
+  }
+  for (const [k, v] of Object.entries(rates as Record<string, unknown>)) {
+    if (!(BUG_CREDIT_SEVERITIES as readonly string[]).includes(k)) {
+      out.push(err(pPath, "bug-credit.policy-shape", `bug_report_accepted.${k}: unknown severity (allowed: ${BUG_CREDIT_SEVERITIES.join(", ")})`));
+      continue;
+    }
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 0) {
+      out.push(err(pPath, "bug-credit.policy-shape", `bug_report_accepted.${k}: must be a non-negative integer`));
+    }
+  }
+  return out;
 }

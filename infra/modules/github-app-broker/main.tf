@@ -43,18 +43,22 @@ locals {
     webhost        = { enabled = var.enable_prelaunch_brokers, app = "bot", caller = var.callers.webhost, mode = "installation-token", permissions = { contents = "read" } }
     deployer       = { enabled = var.enable_prelaunch_brokers || var.enable_deployer_broker, app = "bot", caller = var.callers.deployer, mode = "installation-token", permissions = { contents = "read" } }
     # API host bug reports (POST /api/v1/reports/bug, MCP report_bug): issues only, never pre-launch-gated.
-    reporter     = { enabled = true, app = "bot", caller = var.callers.reporter, mode = "installation-token", permissions = { issues = "write" } }
+    reporter = { enabled = true, app = "bot", caller = var.callers.reporter, mode = "installation-token", permissions = { issues = "write" } }
+    # API host fork PR creation (POST /api/v1/pulls): bot App, fixed scope {pull_requests: write, contents: read} on content_repo.
+    pulls        = { enabled = true, app = "bot", caller = coalesce(var.callers.pulls, var.callers.reporter), mode = "installation-token", permissions = { pull_requests = "write", contents = "read" } }
     orchestrator = { enabled = var.enable_orchestrator, app = "orchestrator", caller = var.callers.orchestrator, mode = "installation-token", permissions = { contents = "write", pull_requests = "write", issues = "write", discussions = "write" } }
     # broker-backup is disabled (owner decision): no caller exists.
   }
   # One read-only broker per extra reader App (var.reader_apps): the gate spreads its reads over all of them.
   reader_broker_defs = { for app, ids in var.reader_apps : "hygiene-read-${app}" => { enabled = true, app = app, caller = aws_iam_role.fn["hygiene"].arn, mode = "installation-token", permissions = { contents = "read", pull_requests = "read" } } }
   broker_defs        = merge(local.fixed_broker_defs, local.reader_broker_defs)
-  # Brokers the gate may ask for a read token, in the order it lists them.
-  hygiene_read_brokers = [for k in concat(["hygiene-read"], sort(keys(local.reader_broker_defs))) : k if contains(keys(local.brokers), k)]
-  app_keys             = merge(var.app_keys, { for app, ids in var.reader_apps : "${app}-1" => { app = app } })
-  active_keys          = merge(var.active_keys, { for app, ids in var.reader_apps : app => "${app}-1" })
-  brokers              = { for k, v in local.broker_defs : k => v if v.enabled }
+  # Brokers the gate may ask for a read token: dedicated reader_apps only when configured (leaving the queue App to
+  # merge-queue), else falling back to hygiene-read when enabled.
+  hygiene_read_candidates = length(var.reader_apps) > 0 ? sort(keys(local.reader_broker_defs)) : ["hygiene-read"]
+  hygiene_read_brokers    = [for k in local.hygiene_read_candidates : k if contains(keys(local.brokers), k)]
+  app_keys                = merge(var.app_keys, { for app, ids in var.reader_apps : "${app}-1" => { app = app } })
+  active_keys             = merge(var.active_keys, { for app, ids in var.reader_apps : app => "${app}-1" })
+  brokers                 = { for k, v in local.broker_defs : k => v if v.enabled }
 
   # Key-policy principals allowed to sign with each App's key.
   signers = { for app in concat(["bot", "orchestrator", "queue"], keys(var.reader_apps)) : app => [for k, r in aws_iam_role.broker : r.arn if local.brokers[k].app == app] }
@@ -102,8 +106,14 @@ locals {
       READ_BROKER_FUNCTION_NAME = join(",", [for k in local.hygiene_read_brokers : "${var.name_prefix}-broker-${k}"])
     }
     "merge-queue" = {
-      BROKER_FUNCTION_NAME  = "${var.name_prefix}-broker-merge"
-      HYGIENE_FUNCTION_NAME = "${var.name_prefix}-hygiene"
+      BROKER_FUNCTION_NAME   = "${var.name_prefix}-broker-merge"
+      HYGIENE_FUNCTION_NAME  = "${var.name_prefix}-hygiene"
+      QUEUE_CI_BUCKET        = aws_s3_bucket.audit.bucket
+      WAIT_FOR_CHECKS        = "true"
+      REQUIRE_CI_MERGE_GROUP = "true"
+      MAX_QUEUE_REMOVALS     = "5"
+      MAX_ENQUEUE_PER_RUN    = "150"
+      MAX_API_CALLS_PER_RUN  = "800"
     }
     reconciler = {
       BROKER_FUNCTION_NAME  = "${var.name_prefix}-broker-reconciler"
@@ -310,7 +320,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "audit" {
     }
   }
   dynamic "rule" {
-    for_each = toset(["reconciler/", "sweeper/"])
+    for_each = toset(["reconciler/", "sweeper/", "merge-queue/"])
     content {
       id     = "checkpoint-versions-${trimsuffix(rule.value, "/")}"
       status = "Enabled"
@@ -491,6 +501,8 @@ resource "aws_iam_role_policy" "merge_queue" {
       { Sid = "BrokerMergeOnly", Effect = "Allow", Action = "lambda:InvokeFunction", Resource = aws_lambda_function.broker["merge"].arn },
       # Gate backstop (ADR 5034): ask hygiene again for the gate of a merge group at the head of the queue.
       { Sid = "GroupGateViaHygiene", Effect = "Allow", Action = "lambda:InvokeFunction", Resource = aws_lambda_function.fn["hygiene"].arn },
+      { Sid = "ScanCursor", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = "${aws_s3_bucket.audit.arn}/merge-queue/*" },
+      { Sid = "ScanCursorList", Effect = "Allow", Action = "s3:ListBucket", Resource = aws_s3_bucket.audit.arn, Condition = { StringLike = { "s3:prefix" = ["merge-queue/*"] } } },
       { Sid = "Logs", Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.fn["merge-queue"].arn}:*" }
     ]
   })

@@ -139,6 +139,7 @@ export function governancePaths(root: string) {
     throughput: join(g, "throughput.yaml"),
     implementers: join(g, "implementers.yaml"),
     org_admins: join(g, "org-admins.yaml"),
+    bug_credits: join(g, "bug-credits.yaml"),
   } satisfies Record<keyof GovernanceRoster, string>;
 }
 

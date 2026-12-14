@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
-import { ingest, signGithub, signInternal, verifyGithubSignature, type NormalizedEvent, type Route } from "../webhook-ingest/core.ts";
+import { ingest, normalize, signGithub, signInternal, verifyGithubSignature, type NormalizedEvent, type Route } from "../webhook-ingest/core.ts";
 import { makeHandler } from "../webhook-ingest/handler.ts";
 
 const secret = `test-${Math.random()}`;
@@ -128,5 +128,49 @@ describe("webhook-ingest", () => {
     const out = await h({ headers: { "X-GitHub-Event": "pull_request", "X-GitHub-Delivery": "d-77", "X-Hub-Signature-256": r.headers["x-hub-signature-256"] }, body: Buffer.from(r.body).toString("base64"), isBase64Encoded: true });
     expect(out.statusCode).toBe(202);
     expect(out.body).not.toContain("FND-000001");
+  });
+
+  it("attributes bot-opened fork PR webhooks to head.repo.owner while preserving same-repo bot PR authors", () => {
+    const forkBot = normalize("pull_request", "d-bot-fork", {
+      action: "opened",
+      repository: { full_name: "shrincs-review/shrincs.review", default_branch: "main" },
+      sender: { id: 999, login: "shrincs-review-bot[bot]" },
+      pull_request: {
+        number: 50,
+        title: "FND-000050 sec: x",
+        state: "open",
+        merged: false,
+        user: { id: 999, login: "shrincs-review-bot[bot]", type: "Bot" },
+        head: {
+          sha: "b".repeat(40),
+          ref: "t/TASK-000001/1/FND-000050",
+          repo: { full_name: "alice/shrincs.review", owner: { id: 7, login: "alice" } },
+        },
+        base: { ref: "main" },
+      },
+    });
+    expect(forkBot.pr?.author_id).toBe(7);
+    expect(forkBot.pr?.author_login).toBe("alice");
+
+    const sameRepoBot = normalize("pull_request", "d-bot-same", {
+      action: "opened",
+      repository: { full_name: "shrincs-review/shrincs.review", default_branch: "main" },
+      sender: { id: 888, login: "shrincs-review-orchestrator[bot]" },
+      pull_request: {
+        number: 51,
+        title: "orchestrator sched: proposal",
+        state: "open",
+        merged: false,
+        user: { id: 888, login: "shrincs-review-orchestrator[bot]", type: "Bot" },
+        head: {
+          sha: "c".repeat(40),
+          ref: "orchestrator/sched/1",
+          repo: { full_name: "shrincs-review/shrincs.review", owner: { id: 1, login: "shrincs-review" } },
+        },
+        base: { ref: "main" },
+      },
+    });
+    expect(sameRepoBot.pr?.author_id).toBe(888);
+    expect(sameRepoBot.pr?.author_login).toBe("shrincs-review-orchestrator[bot]");
   });
 });

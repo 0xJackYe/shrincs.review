@@ -31,8 +31,8 @@ export function configFromEnv(env: Record<string, string | undefined>): Reconcil
     return n;
   };
   return {
-    lookbackHours: int("LOOKBACK_HOURS", 24), maxRedeliveriesPerRun: int("MAX_REDELIVERIES_PER_RUN", 50), maxPages: int("MAX_PAGES", 160),
-    maxResyncPerRun: int("MAX_RESYNC_PER_RUN", 25), pageSize: int("PAGE_SIZE", 100), checkpointKey: env.CHECKPOINT_KEY ?? "reconciler/checkpoint.json",
+    lookbackHours: int("LOOKBACK_HOURS", 24), maxRedeliveriesPerRun: int("MAX_REDELIVERIES_PER_RUN", 200), maxPages: int("MAX_PAGES", 160),
+    maxResyncPerRun: int("MAX_RESYNC_PER_RUN", 150), pageSize: int("PAGE_SIZE", 100), checkpointKey: env.CHECKPOINT_KEY ?? "reconciler/checkpoint.json",
   };
 }
 
@@ -99,6 +99,7 @@ export function makeReconcilerHandler(env: Record<string, string | undefined>, p
       taskApiReachable: () => api.healthz(),
       invokeHygiene: (ev) => ports.invoker.invokeAsync(e.HYGIENE_FUNCTION_NAME, ev),
       now,
+      sleep: ports.sleep,
       log: (m, d) => log.info(m, d),
       warn: (m, d) => log.warn(m, d),
       error: (m, d) => log.error(m, d),

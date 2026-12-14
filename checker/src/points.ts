@@ -1,47 +1,9 @@
 // Points (01 §9.1–9.3, REQ-901–909, policy/points.yaml). Pure: outcomes in, ledger entry drafts out.
 // All amounts are integer centipoints. The API assigns seq/time and appends; nothing is edited (REQ-903).
 import { deriveNodeStatus, isAmnestyPromotedGraveyard, nodeAcceptedAt, supersessions, type CountedReview, type DeriveContext, type FindingOutcome } from "./derive.ts";
-import type { CommonFrontMatter, FindingBundle, RecordFile, RepoContent, ReviewFrontMatter, Severity } from "./model.ts";
+import type { CommonFrontMatter, FindingBundle, PointsPolicy, RecordFile, RepoContent, ReviewFrontMatter, Severity } from "./model.ts";
 
-export interface PointsPolicy {
-  version: string;
-  finding_accepted: Record<Severity, number>;
-  finding_refuted: Record<Severity, number>;
-  duplicate_spam_penalty: number;
-  duplicate_free_count_30d: number;
-  corroboration_window_hours: number;
-  review_matched_accept: Record<Severity, number>;
-  review_matched_duplicate: number;
-  /** Per matched review of a curated node or deliverable (owner decision 2026-12-12). Absent or 0 = not paid. */
-  review_matched_object?: number;
-  base_refute_rate: Record<Severity, number>;
-  failed_refutation_accepted: number;
-  null_result_accepted: number;
-  deliverable_range: [number, number];
-  /**
-   * An accepted vector set or adapter whose lease locked no amount (a `by-outcome` task, or no lease): the total
-   * paid, clamped to `deliverable_range` (owner decision 2026-12-12, ADR 0037 amendment). Absent = not paid.
-   */
-  vectors_by_outcome?: number;
-  adapter_by_outcome?: number;
-  explainer_module: number;
-  graph_node: number;
-  graph_link: number;
-  graph_daily_cap: number;
-  answer_accepted: number;
-  answer_accepted_badge: number;
-  answer_daily_cap: number;
-  question_promoted: number;
-  lead_produced_finding: number;
-  /** ADR 0033: asker credit when another person's finding from a follow-up's auto task is accepted. */
-  follow_up_credit?: number;
-  /** ADR 0040: pay for a full batch of sourced questions (`batchPay`); the Task API posts it per sourcing lease. */
-  question_batch_full?: number;
-  /** Knowledge Web Map digest card and Reduce topic synthesis payouts. */
-  web_digest_accepted?: number;
-  web_topic_accepted?: number;
-  pair_cap_per_30d: number;
-}
+export type { PointsPolicy } from "./model.ts";
 
 export interface LedgerDraft {
   person: number;
@@ -270,11 +232,14 @@ export const GRAPH_NODE_PREFIXES: readonly string[] = ["CON", "SPC", "COD", "IMP
  */
 export const OBJECT_POINT_EVENTS: readonly string[] = [
   "graph-accepted", "null-result-accepted", "failed-refutation-accepted", "vectors-accepted", "adapter-accepted", "explainer-approved",
-  "web-digest-accepted", "web-topic-accepted", "object-review-matched",
+  "web-digest-accepted", "web-topic-accepted", "object-review-matched", "bug-report-accepted",
 ];
 
 /** Ledger event of a matched object review. Not an accepted output for tiers (it counts for T3 as a matched review). */
 export const OBJECT_REVIEW_MATCHED_EVENT = "object-review-matched";
+
+/** Ledger event of a maintainer-confirmed platform bug or feature credit (governance/bug-credits.yaml). Not an accepted output for tiers. */
+export const BUG_REPORT_ACCEPTED_EVENT = "bug-report-accepted";
 
 const OBJECT_SUPPORT = new Set(["valid", "valid-narrower"]);
 const OBJECT_REFUTE = new Set(["invalid", "not-reproducible", "out-of-scope"]);
@@ -425,6 +390,17 @@ export function objectPoints(repo: RepoContent, ctx: DeriveContext, pp: PointsPo
   if (perReview > 0) {
     for (const m of matchedObjectReviews(repo, ctx)) {
       out.push({ person: m.reviewer, centipoints: perReview, event: OBJECT_REVIEW_MATCHED_EVENT, subject: m.subject, policy_version: pp.version, note: m.review });
+    }
+  }
+  const bugRates = pp.bug_report_accepted;
+  if (bugRates && typeof bugRates === "object" && !Array.isArray(bugRates)) {
+    const credits = [...(repo.governance?.bug_credits ?? [])].sort((a, b) => a.issue - b.issue || a.reporter - b.reporter);
+    for (const c of credits) {
+      if (!Number.isInteger(c.issue) || c.issue < 1 || !Number.isInteger(c.reporter) || c.reporter < 1) continue;
+      const centipoints = bugRates[c.severity] ?? 0;
+      if (typeof centipoints === "number" && centipoints > 0) {
+        out.push({ person: c.reporter, centipoints, event: BUG_REPORT_ACCEPTED_EVENT, subject: `ISSUE-${c.issue}`, policy_version: pp.version });
+      }
     }
   }
   return out;

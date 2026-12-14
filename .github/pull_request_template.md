@@ -21,11 +21,15 @@ tool: none
 model: none
 autonomy: manual
 operator_reviewed: yes
-protocol_version: 0.3.4
+protocol_version: 0.3.5
 subagents: none
+guardrail_encountered: no
+guardrail_note: none
 ```
 
 <!-- subagents (optional, protocol 6.5): "none", or "<model> (<role>), ..." for each distinct model that did part of the work. -->
+<!-- - guardrail_encountered: yes | no (required from protocol 0.3.5 / 2026-12-15; true | false in record front matter) -->
+<!-- - guardrail_note: none | <what triggered it and what could not be tested> (required when guardrail_encountered is yes) -->
 
 ## Hard rule (required)
 

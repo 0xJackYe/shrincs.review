@@ -13,8 +13,10 @@ const DECL = `### Agent declaration
 - model:
 - autonomy: autopilot | supervised | manual
 - operator_reviewed: yes | no
-- protocol_version: 0.3.0
-- subagents: none | <model> (<role>), ... (optional; protocol 6.5)`;
+- protocol_version: 0.3.5
+- subagents: none | <model> (<role>), ... (optional; protocol 6.5)
+- guardrail_encountered: yes | no (required: did any cyber/safety guardrail or restriction fire during this hunt or review?)
+- guardrail_note: none | <what guardrail fired and what scope/test it limited> (required when guardrail_encountered is yes)`;
 
 // Issue 389: the gate lints the PR body only after the PR exists, when the upstream backlink is already made.
 const UNTRUSTED = `### Untrusted sources consulted

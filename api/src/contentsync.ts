@@ -211,6 +211,7 @@ export class GitHubContentFetcher implements ContentFetcher {
 
 export interface SyncState extends CommitInfo {
   at: string;
+  synced_at?: string;
 }
 
 export type SyncOutcome =
@@ -235,6 +236,7 @@ const decodeRelease = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({
 })));
 const decodeSyncState = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({
   sha: CommitSha, date: Schema.String, at: Schema.String,
+  synced_at: Schema.optionalKey(Schema.String),
 })));
 
 /** The release's own commit and date (release.json beside content/, written by scripts/package/host.ts). */
@@ -261,15 +263,27 @@ export function readState(stateDir: string): SyncState | null {
 }
 
 /**
- * Boot choice (ADR 0031): the last synced content if it is strictly newer than the release's content, else the
- * release. A release without a recorded date is treated as newer (installing it is a deliberate act); the immediate
- * sync after boot then moves to the latest main either way.
+ * Boot choice (ADR 0031): the last synced content if it was synced or committed strictly after the release's commit,
+ * else the release. Merge-queue commits carry the timestamp when their queue group was built (which can be earlier
+ * than an intervening direct push's commit timestamp), so comparing `st.date` alone rolled content backward on restart
+ * and caused false ledger reversals; taking `max(st.synced_at ?? st.at, st.date)` keeps `state.json` authoritative
+ * whenever content-sync ran after the release commit was made, while a newly packaged release cut after `state.json`
+ * was written still wins. A release without a recorded date is treated as newer; the immediate sync after boot then
+ * moves to the latest main either way.
  */
 export function bootContentRoot(releaseRoot: string, stateDir: string): { root: string; source: "release" | "synced"; sha: string | null; date: string | null } {
   const rel = releaseInfo(releaseRoot);
   const st = readState(stateDir);
-  if (st && st.sha !== rel.sha && rel.date && st.date && Date.parse(st.date) > Date.parse(rel.date)) {
-    return { root: join(stateDir, st.sha), source: "synced", sha: st.sha, date: st.date };
+  if (st && st.sha !== rel.sha && rel.date) {
+    const relTime = Date.parse(rel.date);
+    const syncTime = Date.parse(st.synced_at ?? st.at);
+    const commitTime = st.date ? Date.parse(st.date) : NaN;
+    const stTime = Number.isFinite(syncTime) && Number.isFinite(commitTime)
+      ? Math.max(syncTime, commitTime)
+      : Number.isFinite(syncTime) ? syncTime : commitTime;
+    if (Number.isFinite(relTime) && Number.isFinite(stTime) && stTime > relTime) {
+      return { root: join(stateDir, st.sha), source: "synced", sha: st.sha, date: st.date };
+    }
   }
   return { root: releaseRoot, source: "release", sha: rel.sha ?? null, date: rel.date ?? null };
 }
@@ -585,7 +599,8 @@ export class ContentSync {
       if (lstatSync(link, { throwIfNoEntry: false })) symlinkSync(readlinkSync(link), priorLink);
       if (existsSync(stateFile)) writeFileSync(priorState, readFileSync(stateFile));
       symlinkSync(target.sha, nextLink);
-      const state: SyncState = { ...target, at: iso(ctx.now()) };
+      const syncedAt = iso(ctx.now());
+      const state: SyncState = { ...target, at: syncedAt, synced_at: syncedAt };
       writeFileSync(nextState, `${JSON.stringify(state)}\n`);
       // All nested imports use savepoints; a failed publication also rolls back the ledger and queue.
       const result = tx(ctx.db, () => {

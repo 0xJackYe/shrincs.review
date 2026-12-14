@@ -18,7 +18,7 @@ import { RecordCache } from "../../../checker/src/record-cache.ts";
 import { err, type Issue } from "../../../checker/src/issues.ts";
 import type { GovernanceRoster, Tier } from "../../../checker/src/model.ts";
 import type { CommitInput, PrFile } from "../../../checker/src/pr.ts";
-import { BudgetExhaustedError, RateLimitedError, type GitHubClient, type GhPull } from "../lib/github.ts";
+import { BudgetExhaustedError, RateLimitedError, effectivePrAuthor, type GitHubClient, type GhPull } from "../lib/github.ts";
 import { TaskApiError, type TaskApiClient } from "../lib/task-api.ts";
 import { retryDelay, runHttpClient } from "../lib/http-attempt.ts";
 import type { Sleep } from "../lib/ports.ts";
@@ -382,7 +382,7 @@ export class MergeResultPendingError extends Error {
  * reads this throws MergeResultPendingError. It never falls back to the bare head tree.
  */
 export async function resolveMergeResult(gh: GitHubClient, number: number, headSha: string, o: MergeResultOptions = {}): Promise<MergeResult> {
-  const attempts = Math.ceil(o.attempts ?? 4);
+  const attempts = Math.ceil(o.attempts ?? 8);
   if (!(attempts > 0)) throw new MergeResultPendingError(number);
   const read = Effect.gen(function* (): Effect.gen.Return<MergeResult | undefined, unknown> {
     const p = yield* Effect.tryPromise({ try: () => gh.getPr(number), catch: (e) => e });
@@ -397,7 +397,7 @@ export async function resolveMergeResult(gh: GitHubClient, number: number, headS
   });
   const poll = Schedule.recurs(attempts - 1).pipe(
     Schedule.while(({ input }) => input === undefined),
-    Schedule.tap(() => retryDelay(o.delayMs ?? 2000, o.sleep)),
+    Schedule.tap(() => retryDelay(o.delayMs ?? 3000, o.sleep)),
   );
   const result = await runHttpClient(Effect.repeat(read, { schedule: poll }));
   if (!result) throw new MergeResultPendingError(number);
@@ -451,7 +451,13 @@ export function makeGithubPort(gh: GitHubClient, trees: HeadTrees, trusted: Trus
     async getPr(n): Promise<PrDetails> {
       const p = await pull(n);
       const sameRepository = p.head.repo?.full_name?.toLowerCase() === gh.repo.toLowerCase();
-      return { number: p.number, head_sha: p.head.sha, head_ref: p.head.ref, sameRepository, title: p.title, body: p.body, author_id: p.user?.id ?? 0, author_login: p.user?.login ?? "", state: p.state, changed_files: p.changed_files };
+      const { author_id, author_login } = effectivePrAuthor({
+        targetRepo: gh.repo,
+        user: p.user,
+        headRepoFullName: p.head.repo?.full_name,
+        headRepoOwner: p.head.repo?.owner,
+      });
+      return { number: p.number, head_sha: p.head.sha, head_ref: p.head.ref, sameRepository, title: p.title, body: p.body, author_id, author_login, state: p.state, changed_files: p.changed_files };
     },
     async listCommits(n): Promise<CommitInput[]> {
       return (await gh.listPrCommits(n)).map((c) => ({ sha: c.sha, message: c.commit.message }));
@@ -575,9 +581,9 @@ export class PeopleCache {
     private readonly ttlMs = 60_000,
     private readonly now: () => number = Date.now,
   ) {}
-  async get(api: TaskApiClient): Promise<Map<number, SnapshotPerson>> {
+  async get(api: TaskApiClient, sleep?: Sleep, waits: readonly number[] = LEASE_RETRY_WAITS_MS): Promise<Map<number, SnapshotPerson>> {
     if (this.cached && this.now() - this.cached.at < this.ttlMs) return this.cached.people;
-    const snap = await api.publicGet<{ people?: SnapshotPerson[] }>("/api/v1/snapshot");
+    const snap = await verifyLeasePatiently(() => api.publicGet<{ people?: SnapshotPerson[] }>("/api/v1/snapshot"), sleep, waits);
     const people = new Map((snap.people ?? []).map((p) => [p.id, p]));
     this.cached = { at: this.now(), people };
     return people;
@@ -646,7 +652,7 @@ export function makeTaskApiPort(api: TaskApiClient, gh: GitHubClient, people: Pe
       await api.postEvent(ev, delivery);
     },
     async person(id) {
-      const p = (await people.get(api)).get(id);
+      const p = (await people.get(api, sleep)).get(id);
       if (!p) throw new PersonNotFoundError(id);
       // The open-PR cap applies only at admission. Queue reconciliation must not depend on Search.
       // After a closed PR (the re-run for the author's waiting PRs) the count is read from the issues listing:
@@ -665,10 +671,10 @@ export function makeTaskApiPort(api: TaskApiClient, gh: GitHubClient, people: Pe
     async approvers(pr, ids, subject) {
       if (!subject) {
         // No author context: fail closed for non-maintainers (only maintainer approvals can count).
-        const all = await people.get(api);
+        const all = await people.get(api, sleep);
         return ids.map((id) => ({ user_id: id, tier: all.get(id)?.tier ?? "T0", involved: !maintainers.has(id) }));
       }
-      const co = coAuthorIds(subject.commits, await people.get(api).catch(() => new Map<number, SnapshotPerson>()));
+      const co = coAuthorIds(subject.commits, await people.get(api, sleep).catch(() => new Map<number, SnapshotPerson>()));
       // REQ-813 / ADR 5014: tier + involvement from the Task API. Errors propagate; the handler then counts nothing.
       const r = await api.approverInvolvement({ pr, author: subject.author, approvers: ids, co_authors: co.filter((id) => id !== subject.author) });
       const byId = new Map(r.approvers.map((a) => [a.user_id, a]));

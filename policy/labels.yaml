@@ -1,4 +1,4 @@
-version: labels-2
+version: labels-3
 namespaces:
   kind: { setters: [app], labels: [finding, review, proof, vectors, adapter, model, explainer, graph, proposal, orchestrator, platform, appeal, conflict, exception] }
   state: { setters: [app], labels: [intake, intake-rejected, in-review, contested, escalated-review, maintainer-decision, accepted, refuted, duplicate, withdrawn, reopened, rescoped, redacted] }
@@ -8,7 +8,8 @@ namespaces:
   gate: { setters: [maintainer], labels: [ok-to-run] }
   # Platform bug reports (POST /api/v1/reports/bug, MCP report_bug; ADR 0029 amendment): component:<c>, set by the bot App.
   component: { setters: [app], labels: [site, api, mcp, gate, merge-queue, leases, auth, docs, protocol, other] }
-# Labels without a namespace, as they exist in the repository. Set by the bot App on bug reports (and by bug.yml).
+# Labels without a namespace, as they exist in the repository. Set by the bot App on bug reports (and by bug.yml / feature.yml).
 plain:
   bug: { setters: [app] }
+  enhancement: { setters: [app] }
   reported-via-api: { setters: [app] }

@@ -207,6 +207,9 @@ const MIGRATIONS: string[] = [
    CREATE INDEX tasks_backlog_kind ON tasks(kind) WHERE base_state = 'open' AND backlog = 1;`,
   // v16: covering index for batched 30-day approver/author involvement checks in internal.ts.
   `CREATE INDEX review_history_pair_at ON review_history(reviewer, author, at, subject);`,
+  // v17: covering index for settleSourcingPay() / per-(event, subject) ledger lookups, plus dispatch-timeout retry count on auto_review_jobs.
+  `CREATE INDEX IF NOT EXISTS ledger_event_subject ON ledger(event, subject);
+   ALTER TABLE auto_review_jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export function openDb(path = ":memory:"): Db {

@@ -98,6 +98,8 @@ export interface SubagentDeclaration {
   model: string;
   tool?: string;
   role?: string;
+  /** Optional disclosure when a subagent encountered a cyber/safety guardrail during delegated work. */
+  guardrail_encountered?: boolean;
 }
 
 /** Most subagent entries one declaration may list (protocol 6.5). */
@@ -113,6 +115,10 @@ export interface AgentDeclaration {
   protocol_version: string;
   /** Optional; omitted means no subagents were used (protocol 6.5, ADR 0024). */
   subagents?: SubagentDeclaration[];
+  /** Required from protocol 0.3.5 / 2026-12-15: whether a cyber/safety guardrail or restriction fired during this work. */
+  guardrail_encountered?: boolean;
+  /** Required (non-empty, not "none") when `guardrail_encountered` is true; describes what triggered it and what could not be tested. */
+  guardrail_note?: string;
 }
 
 export interface Link {
@@ -368,6 +374,70 @@ export interface TierException {
   expires: string;
 }
 
+export const BUG_CREDIT_KINDS = ["bug", "feature"] as const;
+export type BugCreditKind = (typeof BUG_CREDIT_KINDS)[number];
+
+export const BUG_CREDIT_SEVERITIES = ["blocker", "major", "feature", "minor", "cosmetic"] as const;
+export type BugCreditSeverity = (typeof BUG_CREDIT_SEVERITIES)[number];
+
+/** Maintainer-recorded platform bug or workflow feature report credit (governance/bug-credits.yaml). */
+export interface BugCreditEntry {
+  issue: number;
+  reporter: number;
+  login?: string;
+  kind: BugCreditKind;
+  severity: BugCreditSeverity;
+  pr?: number;
+  reason: string;
+  granted_by: string;
+  granted_at: string;
+}
+
+export interface PointsPolicy {
+  version: string;
+  finding_accepted: Record<Severity, number>;
+  finding_refuted: Record<Severity, number>;
+  duplicate_spam_penalty: number;
+  duplicate_free_count_30d: number;
+  corroboration_window_hours: number;
+  review_matched_accept: Record<Severity, number>;
+  review_matched_duplicate: number;
+  /** Per matched review of a curated node or deliverable (owner decision 2026-12-12). Absent or 0 = not paid. */
+  review_matched_object?: number;
+  base_refute_rate: Record<Severity, number>;
+  failed_refutation_accepted: number;
+  null_result_accepted: number;
+  /** ADR 0043 (points-6): lease released with reason `guardrail`. */
+  guardrail_release?: number;
+  deliverable_range: [number, number];
+  /**
+   * An accepted vector set or adapter whose lease locked no amount (a `by-outcome` task, or no lease): the total
+   * paid, clamped to `deliverable_range` (owner decision 2026-12-12, ADR 0037 amendment). Absent = not paid.
+   */
+  vectors_by_outcome?: number;
+  adapter_by_outcome?: number;
+  explainer_module: number;
+  graph_node: number;
+  graph_link: number;
+  graph_daily_cap: number;
+  answer_accepted: number;
+  answer_accepted_badge: number;
+  answer_daily_cap: number;
+  question_promoted: number;
+  lead_produced_finding: number;
+  /** ADR 0033: asker credit when another person's finding from a follow-up's auto task is accepted. */
+  follow_up_credit?: number;
+  /** ADR 0040: pay for a full batch of sourced questions (`batchPay`); the Task API posts it per sourcing lease. */
+  question_batch_full?: number;
+  /** Knowledge Web Map digest card and Reduce topic synthesis payouts. */
+  web_digest_accepted?: number;
+  web_topic_accepted?: number;
+  /** Owner decision 2026-12-14 (points-7): credit to reporter of a platform bug or feature issue fixed by a maintainer PR. */
+  bug_report_accepted?: Partial<Record<BugCreditSeverity, number>>;
+  pair_cap_per_30d: number;
+  probation_points_threshold?: number;
+}
+
 export interface GovernanceRoster {
   maintainers: { id: number; login: string; since: string; reason: string; granted_by: string; unverified?: boolean }[];
   badges: { id: number; login: string; path: 1 | 2 | 3 | 4; reason: string; granted_by: string; date: string; revoked?: string; unverified?: boolean }[];
@@ -380,6 +450,8 @@ export interface GovernanceRoster {
   implementers?: Implementer[];
   /** shrincsnet organisation owners and admins (governance/org-admins.yaml): never issued leases (protocol F10). Optional. */
   org_admins?: { id: number; login: string; role: "owner" | "admin"; source: string; date: string }[];
+  /** Platform bug and workflow feature report credits (governance/bug-credits.yaml). Optional: absent = none. */
+  bug_credits?: BugCreditEntry[];
 }
 
 /** One implementer roster entry (ADR 0025). Public; changed only by a maintainer-approved platform PR. */

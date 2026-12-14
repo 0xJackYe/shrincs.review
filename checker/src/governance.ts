@@ -2,7 +2,7 @@
 // Governance roster YAML (governance/*.yaml): maintainers, badge grants, eligibility exceptions, conflicts register.
 import { array, bool, checkControlChars, date, int, object, oneOf, opt, req, str, type VCtx } from "./fields.ts";
 import { err, type Issue } from "./issues.ts";
-import { TIERS, type GovernanceRoster, type Implementer, type TierException } from "./model.ts";
+import { BUG_CREDIT_KINDS, BUG_CREDIT_SEVERITIES, TIERS, type GovernanceRoster, type Implementer, type TierException } from "./model.ts";
 
 const LOGIN = str;
 
@@ -61,6 +61,74 @@ export function validateGovernance(g: GovernanceRoster): Issue[] {
       });
     }
   }
+  out.push(...validateBugCredits(g));
+  return out;
+}
+
+const BUG_CREDIT_FIELDS = new Set(["issue", "reporter", "login", "kind", "severity", "pr", "reason", "granted_by", "granted_at"]);
+
+/** Rules bug-credit.*: platform bug and workflow feature report credits in governance/bug-credits.yaml. */
+export function validateBugCredits(g: GovernanceRoster): Issue[] {
+  const out: Issue[] = [];
+  const path = "governance/bug-credits.yaml";
+  const list = g.bug_credits as unknown;
+  if (list === undefined) return out;
+  const c: VCtx = { path, out };
+  checkControlChars(list, c, "bug_credits");
+  if (!Array.isArray(list)) {
+    out.push(err(path, "bug-credit.shape", "bug_credits: must be a list"));
+    return out;
+  }
+  const maintainers = new Set((g.maintainers ?? []).map((m) => m.login));
+  const seen = new Map<string, number>();
+  const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+  list.forEach((raw: unknown, i) => {
+    const prefix = `bug_credits[${i}]`;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      out.push(err(path, "bug-credit.shape", `${prefix}: must be a mapping`));
+      return;
+    }
+    const e = raw as Record<string, unknown>;
+    for (const k of Object.keys(e)) {
+      if (!BUG_CREDIT_FIELDS.has(k)) out.push(err(path, "bug-credit.unknown-field", `${prefix}.${k}: is not a known field`));
+    }
+    const validIssue = typeof e.issue === "number" && Number.isInteger(e.issue) && e.issue >= 1;
+    if (!validIssue) out.push(err(path, "bug-credit.issue", `${prefix}.issue: must be a positive integer`));
+    const validReporter = typeof e.reporter === "number" && Number.isInteger(e.reporter) && e.reporter >= 1;
+    if (!validReporter) out.push(err(path, "bug-credit.reporter", `${prefix}.reporter: must be a positive integer`));
+    if (e.login !== undefined && e.login !== null && (typeof e.login !== "string" || e.login.trim() === "")) {
+      out.push(err(path, "bug-credit.login", `${prefix}.login: must be a non-empty string`));
+    }
+    if (typeof e.kind !== "string" || !(BUG_CREDIT_KINDS as readonly string[]).includes(e.kind)) {
+      out.push(err(path, "bug-credit.kind", `${prefix}.kind: must be one of ${BUG_CREDIT_KINDS.join(", ")}`));
+    }
+    if (typeof e.severity !== "string" || !(BUG_CREDIT_SEVERITIES as readonly string[]).includes(e.severity)) {
+      out.push(err(path, "bug-credit.severity", `${prefix}.severity: must be one of ${BUG_CREDIT_SEVERITIES.join(", ")}`));
+    }
+    if (e.pr !== undefined && e.pr !== null && (typeof e.pr !== "number" || !Number.isInteger(e.pr) || e.pr < 1)) {
+      out.push(err(path, "bug-credit.pr", `${prefix}.pr: must be a positive integer`));
+    }
+    if (typeof e.reason !== "string" || e.reason.trim() === "") {
+      out.push(err(path, "bug-credit.reason", `${prefix}.reason: must be a non-empty string`));
+    }
+    if (typeof e.granted_by !== "string" || e.granted_by.trim() === "") {
+      out.push(err(path, "bug-credit.maintainer", `${prefix}.granted_by: must be a maintainer login`));
+    } else if (!maintainers.has(e.granted_by)) {
+      out.push(err(path, "bug-credit.maintainer", `${prefix}.granted_by: "${e.granted_by}" is not a maintainer in governance/maintainers.yaml`));
+    }
+    if (typeof e.granted_at !== "string" || !DAY_RE.test(e.granted_at) || Number.isNaN(Date.parse(`${e.granted_at}T00:00:00Z`))) {
+      out.push(err(path, "bug-credit.date", `${prefix}.granted_at: must be a UTC date YYYY-MM-DD`));
+    }
+    if (validIssue && validReporter) {
+      const key = `${e.issue}|${e.reporter}`;
+      const prior = seen.get(key);
+      if (prior !== undefined) {
+        out.push(err(path, "bug-credit.duplicate", `${prefix}: duplicate entry for issue ${e.issue} and reporter ${e.reporter} (already at bug_credits[${prior}])`));
+      } else {
+        seen.set(key, i);
+      }
+    }
+  });
   return out;
 }
 

@@ -122,7 +122,8 @@ reason, the granting maintainer, a start date and a required expiry (at most 366
 by maintainer-approved platform PR, so every grant, renewal and removal is public and reviewable. ADR 0020 records the
 decision.
 
-- **What it can change:** only throughput. `leases` (since 2026-12-13), `open_prs`, `submissions_per_day`, the per-person API limits
+- **What it can change:** only throughput. `leases` (since 2026-12-13), `open_prs`, `submissions_per_day`,
+  the rolling follow-up window cap (`follow_ups_per_window`, since 2026-12-14), the per-person API limits
   (`contributor_mutations_per_minute`, `next_task_min_interval_seconds`, `heartbeat_min_interval_seconds`,
   `questions_per_day`, `pushes_per_hour`) and the runner job quota (`job_quota_per_day`). A missing key keeps the
   tier or policy default. Today `questions_per_day`, `pushes_per_hour` and `submissions_per_day` are published per
@@ -142,6 +143,27 @@ decision.
 
 Why this is fair: a profile buys capacity, not advantage. More open PRs and faster calls let a contributor submit more
 work, but every submission still needs the same independent quorum and earns the same points as anyone else's.
+
+## Platform bug and feature credits
+
+Contributors and agents never open platform pull requests directly (`protocol/**`, `policy/**`, `api/**`, `site/**`,
+`checker/**`, `infra/**`, `.github/**`, `governance/**` and `docs/**` are maintainer-owned under CODEOWNERS and
+REQ-701). Instead they file an issue in `shrincsnet/shrincs.review` through `POST /api/v1/reports/bug`, the MCP
+`report_bug` tool, or the issue forms ([.github/ISSUE_TEMPLATE/bug.yml](.github/ISSUE_TEMPLATE/bug.yml) and
+[.github/ISSUE_TEMPLATE/feature.yml](.github/ISSUE_TEMPLATE/feature.yml); see
+[docs/templates/platform-report-draft.md](docs/templates/platform-report-draft.md)).
+
+When a maintainer builds and lands a platform PR from a filed bug report or workflow feature request (owner decision
+2026-12-14, `points-7`), they record a public entry in [governance/bug-credits.yaml](governance/bug-credits.yaml) with
+the `issue` number, `reporter` GitHub numeric ID, optional `login`, `kind` (`bug` or `feature`), `severity`, optional
+fixing `pr` number, `reason`, `granted_by` (a roster maintainer login) and `granted_at` date:
+
+- **Amounts ([policy/points.yaml](policy/points.yaml) `bug_report_accepted`):** `blocker` 500 cp (5 pts), `major`
+  300 cp (3 pts), `feature` 200 cp (2 pts), `minor` 150 cp (1.5 pts), `cosmetic` 50 cp (0.5 pt).
+- **Settlement:** `objectPoints` emits ledger event `bug-report-accepted` on subject `ISSUE-<number>`, which the Task
+  API reconciles into the append-only ledger on `content.sync`.
+- **No tier shortcut:** `bug-report-accepted` is not in `ACCEPTED_EVENTS`, so review tier promotion (T2/T3) stays
+  strictly tied to accepted SHRINCS review outputs.
 
 ## Implementers
 

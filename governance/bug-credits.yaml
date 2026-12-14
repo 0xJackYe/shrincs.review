@@ -1,0 +1,20 @@
+# Platform bug and workflow feature report credits (owner decision 2026-12-14, GOVERNANCE.md "Platform bug and feature credits").
+# Contributors and agents never open platform PRs directly; they file an issue (POST /api/v1/reports/bug, MCP report_bug,
+# or .github/ISSUE_TEMPLATE/{bug,feature}.yml). When a maintainer lands a platform PR built from the issue, they record a
+# grant here (CODEOWNERS /governance/**, policy/paths.yaml platform).
+#
+# Each entry:
+#   issue       positive integer GitHub issue number in shrincsnet/shrincs.review
+#   reporter    positive integer GitHub numeric user ID of the reporter
+#   login       optional GitHub login of the reporter
+#   kind        "bug" | "feature"
+#   severity    "blocker" | "major" | "feature" | "minor" | "cosmetic" (amounts in policy/points.yaml bug_report_accepted)
+#   pr          optional positive integer number of the fixing maintainer platform PR
+#   reason      non-empty summary of what the issue identified and how it was resolved
+#   granted_by  maintainer login (must appear in governance/maintainers.yaml)
+#   granted_at  UTC date YYYY-MM-DD
+#
+# Validated by `bun run validate` (rules bug-credit.*): no duplicate (issue, reporter) pairs.
+# Settled on import by `objectPoints` as ledger event `bug-report-accepted`, subject `ISSUE-<issue>` (not an accepted
+# output for tiers: ACCEPTED_EVENTS is unchanged).
+bug_credits: []

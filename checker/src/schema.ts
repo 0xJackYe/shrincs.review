@@ -35,6 +35,7 @@ export const SUBAGENT = object(
     model: req(maxLen(100)),
     tool: opt(maxLen(100)),
     role: opt(maxLen(100)),
+    guardrail_encountered: opt(bool),
   },
   { closed: true },
 );
@@ -47,6 +48,8 @@ export const AGENT = object(
     operator_reviewed: req(bool),
     protocol_version: req(str),
     subagents: opt(array(SUBAGENT, { max: MAX_SUBAGENTS })),
+    guardrail_encountered: opt(bool),
+    guardrail_note: opt(maxLen(500)),
   },
   { closed: true },
 );
@@ -502,6 +505,15 @@ function semanticChecks(kind: RecordKind, d: Record<string, unknown>, path: stri
   const out: Issue[] = [];
   if (Array.isArray(d.pins) && d.pins.length > 0 && d.baseline === undefined) {
     out.push(err(path, "schema.required", "baseline: is required when pins are present (§11.2)"));
+  }
+  const ag = d.agent && typeof d.agent === "object" && !Array.isArray(d.agent) ? (d.agent as Record<string, unknown>) : undefined;
+  if (ag?.guardrail_encountered === true) {
+    const note = typeof ag.guardrail_note === "string" ? ag.guardrail_note.trim() : "";
+    if (!note || note.toLowerCase() === "none") {
+      out.push(err(path, "agent.guardrail_note.required", "agent.guardrail_note must describe what guardrail or restriction was encountered when guardrail_encountered is true"));
+    } else {
+      out.push(flag(path, "agent.guardrail-encountered", "agent reported encountering a cyber/safety guardrail during this work"));
+    }
   }
   if (kind === "finding") {
     const sev = d.claimed_severity;

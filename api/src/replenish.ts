@@ -13,10 +13,10 @@ import {
 } from "@shrincs/checker";
 import { appendAudit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
-import { isPaused } from "./controls.ts";
+import { pausedScopes } from "./controls.ts";
 import { all, get, run, tx } from "./db.ts";
 import { postLedger } from "./ops.ts";
-import { ANSWERABLE_KINDS, answerOf, ensureSynthetic, liveState, taskRow, type SynthSpec, type TaskRow } from "./tasks.ts";
+import { ANSWERABLE_KINDS, allSlotCounts, answeredOrPendingTaskIds, ensureSynthetic, liveState, taskRow, type SlotCounts, type SynthSpec, type TaskRow } from "./tasks.ts";
 import { ApiError, iso, parseJson } from "./util.ts";
 import { backlogCount, taskWindow } from "./window.ts";
 
@@ -79,21 +79,28 @@ export function sourcingProgress(ctx: Ctx, leaseId: string): string[] {
  * work in hand. Counting the active set alone would open sourcing tasks while thousands of questions wait. The
  * backlog is counted from its index, and only active rows are read one by one.
  */
+const ZERO_SLOT_COUNTS: SlotCounts = { active: 0, fulfilled: 0, merged: 0 };
+
 export function issuableQuestions(ctx: Ctx, cap = Number.MAX_SAFE_INTEGER): number {
   const window = taskWindow(ctx).enabled;
   const waiting = window ? backlogCount(ctx, ANSWERABLE_KINDS) : 0;
   if (waiting >= cap) return cap;
-  const set = (sql: string) => new Set(all<{ task: string }>(ctx.db, sql).map((r) => r.task));
-  const held = set("SELECT DISTINCT task FROM leases WHERE state = 'active'");
-  const submitted = set(
-    `SELECT DISTINCT l.task FROM submissions s JOIN leases l ON l.id = s.lease LEFT JOIN prs p ON p.pr = s.pr
-     WHERE (s.closing = 1 AND p.state = 'merged') OR ((s.closing = 1 OR s.finding_id IS NOT NULL) AND COALESCE(p.state, 'open') = 'open')`);
-  const inReview = set("SELECT DISTINCT l.task FROM prs p JOIN leases l ON l.id = p.lease WHERE p.state = 'open' AND p.lease IS NOT NULL");
+  const ps = pausedScopes(ctx);
+  if (ps.global) return waiting;
+  const slotMap = allSlotCounts(ctx);
+  const { answered, pending } = answeredOrPendingTaskIds(ctx);
   let n = waiting;
-  for (const t of all<TaskRow>(ctx.db, `SELECT * FROM tasks WHERE base_state = 'open'${window ? " AND backlog = 0" : ""} AND kind IN (${ANSWERABLE_KINDS.map(() => "?").join(",")}) ORDER BY id`, ...ANSWERABLE_KINDS)) {
+  for (const t of all<TaskRow>(
+    ctx.db,
+    `SELECT * FROM tasks WHERE base_state = 'open'${window ? " AND backlog = 0" : ""} AND kind IN (${ANSWERABLE_KINDS.map(() => "?").join(",")}) ORDER BY id`,
+    ...ANSWERABLE_KINDS,
+  )) {
     if (n >= cap) break;
-    if (isSourcing(t) || held.has(t.id) || submitted.has(t.id) || inReview.has(t.id)) continue;
-    if (isPaused(ctx, t.kind, t.id) || liveState(ctx, t) !== "open" || answerOf(ctx, t) !== null) continue;
+    if (isSourcing(t) || ps.kinds.has(t.kind) || ps.tasks.has(t.id)) continue;
+    if (answered.has(t.id) || pending.has(t.id)) continue;
+    const raw = slotMap.get(t.id);
+    const counts = raw ? { active: raw.active, fulfilled: raw.fulfilled, merged: 0 } : ZERO_SLOT_COUNTS;
+    if (counts.active > 0 || liveState(ctx, t, counts) !== "open") continue;
     n++;
   }
   return n;

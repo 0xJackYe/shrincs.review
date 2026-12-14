@@ -11,6 +11,8 @@ import { protocolInfo } from "./snapshot.ts";
 import { ApiError, iso, randomToken, utcDay } from "./util.ts";
 import { ISSUE_FILING_BUDGET_MS } from "./issuefiler.ts";
 
+export const BUG_KINDS = ["bug", "feature"] as const;
+export type BugKind = (typeof BUG_KINDS)[number];
 export const BUG_COMPONENTS = ["site", "api", "mcp", "gate", "merge-queue", "leases", "auth", "docs", "protocol", "other"] as const;
 export const BUG_SEVERITIES = ["blocker", "major", "minor", "cosmetic"] as const;
 export const BUG_FREQUENCIES = ["always", "sometimes", "once", "unknown"] as const;
@@ -19,12 +21,14 @@ export const BUG_LIMITS = { perPersonPerDay: 5, globalPerDay: 60, plusOnePerPers
 type Field = { type: "string" | "array"; max: number; required?: boolean; enum?: readonly string[]; items?: number; description: string };
 /** One schema for the API and the MCP tool, mirrored by .github/ISSUE_TEMPLATE/bug.yml. */
 export const BUG_FIELDS: Record<string, Field> = {
-  title: { type: "string", max: 120, required: true, description: "One line: what is broken, e.g. 'POST /leases/claim returns 500 for a review task'. No 'bug:' prefix." },
+  kind: { type: "string", max: 10, enum: BUG_KINDS, description: "bug (default: something broken) or feature (a platform improvement or workflow bottleneck suggestion)." },
+  title: { type: "string", max: 120, required: true, description: "One line: what is broken or what workflow improvement is proposed, e.g. 'POST /leases/claim returns 500 for a review task'. No 'bug:' or 'feature:' prefix." },
   component: { type: "string", max: 20, required: true, enum: BUG_COMPONENTS, description: "Which part of the platform: site, api, mcp, gate (PR checks), merge-queue, leases, auth (sign-in), docs, protocol (the document, not SHRINCS), other." },
   severity: { type: "string", max: 10, required: true, enum: BUG_SEVERITIES, description: "blocker: no work possible; major: a workflow is broken, no workaround; minor: workaround exists; cosmetic: wording or layout." },
-  steps: { type: "string", max: 4000, required: true, description: "What you did, as numbered steps someone else can repeat (exact calls, task kind, inputs)." },
-  expected: { type: "string", max: 2000, required: true, description: "What you expected to happen." },
-  actual: { type: "string", max: 4000, required: true, description: "What happened instead (quote the error)." },
+  steps: { type: "string", max: 4000, description: "What you did, as numbered steps someone else can repeat (exact calls, task kind, inputs). Required when kind is 'bug'; optional context when kind is 'feature'." },
+  expected: { type: "string", max: 2000, description: "What you expected to happen (required when kind is 'bug', or provide suggestion when kind is 'feature')." },
+  actual: { type: "string", max: 4000, description: "What happened instead (quote the error; required when kind is 'bug', or provide suggestion when kind is 'feature')." },
+  suggestion: { type: "string", max: 4000, description: "Proposed platform improvement or workflow unblock (when kind is 'feature', may be provided in place of expected/actual)." },
   request_ids: { type: "array", items: 10, max: 40, description: "X-Request-Id values (req_...) from the failing responses. Signed-in reports include recorded state changes." },
   lease_id: { type: "string", max: 40, description: "Lease ID (LSE-...) if a lease was involved." },
   task_id: { type: "string", max: 40, description: "Task ID (TASK-...) if a task was involved." },
@@ -72,6 +76,16 @@ function parseBug(body: Record<string, unknown>): Result.Result<BugInput, ApiErr
       out[k] = s;
     }
   }
+  const kind: BugKind = (out.kind as BugKind | undefined) ?? "bug";
+  if (kind === "bug") {
+    if (!out.steps) return invalid("steps required");
+    if (!out.expected) return invalid("expected required");
+    if (!out.actual) return invalid("actual required");
+  } else {
+    if (!out.suggestion && !(out.expected && out.actual)) {
+      return invalid("suggestion required (or provide expected and actual)");
+    }
+  }
   if (out.http_status && !/^[1-5]\d\d$/.test(out.http_status as string)) return invalid("http_status: three digits");
   for (const u of (out.urls as string[] | undefined) ?? []) if (!/^https:\/\/github\.com\/shrincsnet\/[\w.-]+\/(pull|issues)\/\d+$/.test(u)) return invalid("urls: only https://github.com/shrincsnet/<repo>/(pull|issues)/<n>");
   for (const r of (out.request_ids as string[] | undefined) ?? []) if (!/^req_[A-Za-z0-9_-]{4,36}$/.test(r)) return invalid("request_ids: req_... values");
@@ -115,7 +129,7 @@ export function redact(input: BugInput): { clean: BugInput; removed: { field: st
   const clean: BugInput = {};
   for (const [k, v] of Object.entries(input)) {
     if (v === undefined) continue;
-    clean[k] = Array.isArray(v) ? v.map((x) => scrub(k, x)) : ["component", "severity", "frequency", "http_status"].includes(k) ? v : scrub(k, v);
+    clean[k] = Array.isArray(v) ? v.map((x) => scrub(k, x)) : ["kind", "component", "severity", "frequency", "http_status"].includes(k) ? v : scrub(k, v);
   }
   return { clean, removed };
 }
@@ -126,9 +140,15 @@ export interface ServerFacts { reported_at: string; protocol_version: string; pr
 const fence = (s: string) => `\`\`\`\n${s.replace(/```/g, "ˋˋˋ")}\n\`\`\``;
 const text = (s: string) => s.replace(/@(?=[A-Za-z0-9-])/g, "@\u200b"); // never notify anyone from a filed report
 
-export function issueTitle(b: BugInput): string { return `bug: ${b.component}: ${(b.title as string).replace(/^bug:\s*/i, "").trim()}`; }
+const kindOf = (b: BugInput): BugKind => b.kind === "feature" ? "feature" : "bug";
+
+export function issueTitle(b: BugInput): string {
+  const kind = kindOf(b);
+  return `${kind}: ${b.component}: ${(b.title as string).replace(/^(?:bug|feature):\s*/i, "").trim()}`;
+}
 
 export function formatBody(b: BugInput, facts: ServerFacts, removed: { field: string; kind: string; count: number }[]): string {
+  const kind = kindOf(b);
   const line = (label: string, v: string | string[] | undefined) => v === undefined || (Array.isArray(v) && !v.length) ? null : `| ${label} | ${text(Array.isArray(v) ? v.join(", ") : v).replace(/\|/g, "\\|").replace(/\n/g, " ")} |`;
   const ctxRows = [
     line("Request IDs", b.request_ids), line("Lease", b.lease_id), line("Task", b.task_id), line("PR / issue", b.urls),
@@ -136,11 +156,12 @@ export function formatBody(b: BugInput, facts: ServerFacts, removed: { field: st
     line("Agent client", b.agent_client), line("Agent model", b.agent_model), line("Protocol version seen", b.protocol_version_seen),
   ].filter(Boolean);
   const parts = [
-    `**Component:** \`${b.component}\` · **Severity:** \`${b.severity}\``,
-    "", "### Steps to reproduce", text(b.steps as string),
-    "", "### Expected", text(b.expected as string),
-    "", "### Actual", text(b.actual as string),
+    `**Component:** \`${b.component}\` · **Severity:** \`${b.severity}\`${kind === "feature" ? " · **Kind:** `feature`" : ""}`,
   ];
+  if (b.steps) parts.push("", kind === "feature" ? "### Workflow context / steps" : "### Steps to reproduce", text(b.steps as string));
+  if (b.expected) parts.push("", "### Expected", text(b.expected as string));
+  if (b.actual) parts.push("", "### Actual", text(b.actual as string));
+  if (b.suggestion) parts.push("", "### Suggestion", text(b.suggestion as string));
   if (b.error_body) parts.push("", "### Error body", fence(b.error_body as string));
   if (ctxRows.length) parts.push("", "### Context", "| Field | Value |", "|---|---|", ...(ctxRows as string[]));
   if (b.environment) parts.push("", "### Environment", text(b.environment as string));
@@ -150,7 +171,8 @@ export function formatBody(b: BugInput, facts: ServerFacts, removed: { field: st
     `| Protocol served | ${facts.protocol_version} (\`${facts.protocol_sha256 || "unknown"}\`) |`, `| Release | ${facts.release} |`);
   for (const r of facts.requests) parts.push(`| \`${r.id}\` | ${r.recorded} |`);
   if (removed.length) parts.push("", `_Redacted before filing: ${removed.map((r) => `${r.count} ${r.kind} in ${r.field}`).join("; ")}._`);
-  parts.push("", "<sub>Filed with `report_bug` / `POST /api/v1/reports/bug` (labels `bug`, `reported-via-api`).</sub>");
+  const labelsNote = kind === "feature" ? "`kind:platform`, `enhancement`" : "`bug`, `reported-via-api`";
+  parts.push("", `<sub>Filed with \`report_bug\` / \`POST /api/v1/reports/bug\` (labels ${labelsNote}).</sub>`);
   return parts.join("\n");
 }
 
@@ -169,6 +191,7 @@ function serverFacts(ctx: Ctx, b: BugInput, reporter: string | null): ServerFact
 export interface IssueFiler {
   hasIssuesWrite(signal?: AbortSignal): Promise<boolean>;
   searchOpenBugs(signal?: AbortSignal): Promise<{ number: number; url: string; title: string; labels: string[] }[]>;
+  searchOpenIssues?(label: "bug" | "enhancement", signal?: AbortSignal): Promise<{ number: number; url: string; title: string; labels: string[] }[]>;
   create(title: string, body: string, labels: string[], signal?: AbortSignal): Promise<{ number: number; url: string }>;
   comment(issue: number, body: string, signal?: AbortSignal): Promise<{ url: string }>;
 }
@@ -177,7 +200,7 @@ export interface IssueFiler {
 export type FilerAbsence = "disabled" | "unconfigured";
 type FilingOptions = { budgetMs?: number; absence?: FilerAbsence };
 
-const norm = (s: string) => s.toLowerCase().replace(/^bug:\s*[a-z-]+:\s*/, "").replace(/[^a-z0-9]+/g, " ").trim();
+const norm = (s: string) => s.toLowerCase().replace(/^(?:bug|feature):\s*[a-z-]+:\s*/, "").replace(/[^a-z0-9]+/g, " ").trim();
 function similar(a: string, b: string): boolean {
   const x = norm(a), y = norm(b);
   if (x === y) return true;
@@ -187,7 +210,10 @@ function similar(a: string, b: string): boolean {
   return inter / new Set([...ta, ...tb]).size >= 0.8;
 }
 
-const issueLabels = (component: string) => ["bug", "reported-via-api", `component:${component}`];
+export const issueLabels = (component: string, kind: BugKind = "bug") =>
+  kind === "feature"
+    ? ["kind:platform", "enhancement", `component:${component}`]
+    : ["bug", "reported-via-api", `component:${component}`];
 
 // Do not carry provider errors (which may contain credentials) into the response or trace.
 class FilingFailure extends Schema.TaggedError<FilingFailure>()("BugReport.FilingFailure", {
@@ -204,18 +230,22 @@ export function makeBugReportFiler(filer: IssueFiler | undefined, opts: FilingOp
   return {
     status: "configured" as const,
     budgetMs: opts.budgetMs ?? ISSUE_FILING_BUDGET_MS,
-    findDuplicate: Effect.fn("BugReport.findDuplicate")(function* (component: string, title: string) {
+    findDuplicate: Effect.fn("BugReport.findDuplicate")(function* (component: string, title: string, kind: BugKind = "bug") {
       if (!(yield* invoke((signal) => filer.hasIssuesWrite(signal)))) {
         return yield* new FilingFailure({ reason: "github-app-lacks-issues-write" });
       }
-      const open = yield* invoke((signal) => filer.searchOpenBugs(signal));
+      const primaryLabel = kind === "feature" ? "enhancement" : "bug";
+      const open = yield* invoke((signal) =>
+        kind === "feature" && filer.searchOpenIssues
+          ? filer.searchOpenIssues("enhancement", signal)
+          : filer.searchOpenBugs(signal));
       return yield* Effect.try({
-        try: () => open.find((i) => i.labels.includes("bug") && i.labels.includes(`component:${component}`) && similar(i.title, title)),
+        try: () => open.find((i) => i.labels.includes(primaryLabel) && i.labels.includes(`component:${component}`) && similar(i.title, title)),
         catch: unavailable,
       });
     }),
-    create: (component: string, title: string, body: string) =>
-      invoke((signal) => filer.create(title, body, issueLabels(component), signal)),
+    create: (component: string, title: string, body: string, kind: BugKind = "bug") =>
+      invoke((signal) => filer.create(title, body, issueLabels(component, kind), signal)),
     comment: (issue: number, body: string) => invoke((signal) => filer.comment(issue, body, signal)),
   };
 }
@@ -223,9 +253,9 @@ export function makeBugReportFiler(filer: IssueFiler | undefined, opts: FilingOp
 /** Bug report filing authority and deadline; no implicit write-capable default. */
 export const BugReportFiler = Context.Service<ReturnType<typeof makeBugReportFiler>>("TaskApi.BugReportFiler");
 
-function manualFiling(ctx: Ctx, title: string, component: string) {
+function manualFiling(ctx: Ctx, title: string, component: string, kind: BugKind = "bug") {
   const repo = ctx.config.contentRepo;
-  const labels = issueLabels(component);
+  const labels = issueLabels(component, kind);
   const safeTitle = title.replace(/[\r\n\0]/g, " ").trim();
   const q = new URLSearchParams({ template: "bug.yml", title: safeTitle, labels: labels.join(",") });
   const formUrl = `https://github.com/${repo}/issues/new?${q.toString()}`;
@@ -235,9 +265,10 @@ function manualFiling(ctx: Ctx, title: string, component: string) {
 /** Unauthenticated path (MCP without a bearer): validate and format only. Never files. */
 export function previewBug(ctx: Ctx, body: Record<string, unknown>) {
   const { clean, removed } = redact(validateBug(body));
+  const kind = kindOf(clean);
   const title = issueTitle(clean);
   const md = formatBody(clean, serverFacts(ctx, clean, null), removed);
-  return { filed: false, reason: "not-signed-in: reports are never filed anonymously; file this one by hand", title, body: md, redacted: removed, ...manualFiling(ctx, title, clean.component as string) };
+  return { filed: false, reason: "not-signed-in: reports are never filed anonymously; file this one by hand", kind, title, body: md, redacted: removed, ...manualFiling(ctx, title, clean.component as string, kind) };
 }
 
 function reserveComment(ctx: Ctx, id: string, person: number, day: string, issue: string): boolean {
@@ -251,7 +282,9 @@ function reserveComment(ctx: Ctx, id: string, person: number, day: string, issue
 }
 
 function plusOneBody(login: string, clean: BugInput): string {
-  const details = [`+1 from \`${login}\` (${clean.severity}, ${clean.frequency ?? "frequency unknown"}).`, "", "**Actual:** " + text((clean.actual as string).slice(0, 800))];
+  const summaryLabel = clean.actual ? "**Actual:** " : "**Suggestion:** ";
+  const summaryText = ((clean.actual ?? clean.suggestion ?? clean.steps ?? "") as string).slice(0, 800);
+  const details = [`+1 from \`${login}\` (${clean.severity}, ${clean.frequency ?? "frequency unknown"}).`, "", summaryLabel + text(summaryText)];
   if (clean.request_ids) details.push(`**Request IDs:** ${(clean.request_ids as string[]).join(", ")}`);
   if (clean.agent_model) details.push(`**Model:** ${text(clean.agent_model as string)}`);
   return details.join("\n");
@@ -276,6 +309,7 @@ export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
   const d = utcDay(ctx.now());
   let releaseNewIssue = (): void => {};
   return yield* Effect.gen(function* () {
+    const kind = kindOf(clean);
     const title = issueTitle(clean);
     const md = formatBody(clean, serverFacts(ctx, clean, login), removed);
     const component = clean.component as string;
@@ -319,11 +353,11 @@ export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
       const now = iso(ctx.now());
       const updated = run(ctx.db, "UPDATE bug_reports SET outcome = ?, issue_url = ?, at = ? WHERE id = ? AND outcome = 'pending'", outcome, issue, now, id);
       if (!Number(updated.changes)) throw new Error("Bug report reservation missing");
-      appendAudit(ctx.db, { at: now, actor: `u${person}`, op: `report.bug.${outcome}`, object: id, new_state: outcome, request_id: requestId, data: { component, severity: clean.severity, issue, redacted: removed.length } });
+      appendAudit(ctx.db, { at: now, actor: `u${person}`, op: `report.bug.${outcome}`, object: id, new_state: outcome, request_id: requestId, data: { kind, component, severity: clean.severity, issue, redacted: removed.length } });
     });
     const manual = (reason: string, operator_step: string) => {
       record("manual", null);
-      return { report: id, filed: false, reason, operator_step, title, body: md, redacted: removed, ...manualFiling(ctx, title, component) };
+      return { report: id, filed: false, reason, operator_step, title, body: md, redacted: removed, ...manualFiling(ctx, title, component, kind) };
     };
     switch (issues.status) {
       case "disabled": return manual("issue-filer-disabled", "the operator turned the issue filer off (ISSUE_FILER=0); file this report by hand");
@@ -331,11 +365,11 @@ export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
     }
 
     const dispatch = Effect.gen(function* () {
-      const match = yield* issues.findDuplicate(component, title);
+      const match = yield* issues.findDuplicate(component, title, kind);
       if (!match) {
         const reserved = yield* Effect.try({ try: reserveNewIssue, catch: unavailable });
         if (!reserved) return yield* Effect.fail(new FilingFailure({ reason: "bug-reports-global-per-day" }));
-        const issue = yield* issues.create(component, title, md);
+        const issue = yield* issues.create(component, title, md, kind);
         return { outcome: "filed" as const, issue };
       }
       const allowed = yield* Effect.try({ try: () => reserveComment(ctx, id, person, d, match.url), catch: unavailable });

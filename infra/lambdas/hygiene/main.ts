@@ -119,7 +119,7 @@ export function makeHygieneHandler(cfg: HygieneConfig, ports: HygienePorts) {
           validateTree: async (pr, paths, groupSha, authorTiers) => {
             // Snapshot tiers for every person (cached), then the author's live tier on top (issue 2890).
             const tiers = new Map<number, Tier>();
-            for (const [id, p] of await people.get(api).catch(() => new Map<number, SnapshotPerson>())) tiers.set(id, p.tier);
+            for (const [id, p] of await people.get(api, timedSleep, []).catch(() => new Map<number, SnapshotPerson>())) tiers.set(id, p.tier);
             if (authorTiers) for (const [id, t] of authorTiers) tiers.set(id, t);
             return validateMergeTree(gh, trees, trusted, pr, paths, { groupSha, sleep: timedSleep, tiers: tiers.size > 0 ? tiers : undefined, memo: treeValidation });
           },

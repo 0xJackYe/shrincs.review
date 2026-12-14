@@ -283,4 +283,54 @@ describe("MCP report_bug", () => {
     const r = await env.req("POST", "/api/v1/mcp", { key: null, headers: H, body: { jsonrpc: "2.0", id: 2, method: "prompts/get", params: { name: "report-bug", arguments: {} } } });
     expect(JSON.stringify(await r.json())).toContain("X-Request-Id");
   });
+
+  it("supports kind='feature' with suggestion (optional expected/actual), feature: title prefix, and enhancement labels + dedupe", async () => {
+    const { env, token, filer } = await setup();
+    const featureBody = {
+      kind: "feature",
+      title: "Return open PR link directly from POST /api/v1/pulls",
+      component: "api",
+      severity: "minor",
+      suggestion: "Allow fork-only fine-grained tokens to open and link contributor PRs in one call without browser interaction.",
+    };
+    expect(() => validateBug({ ...featureBody, suggestion: undefined })).toThrow(/suggestion required/);
+    // Preview without auth uses feature: prefix and kind:platform + enhancement labels.
+    const preview = await env.req("POST", "/api/v1/mcp", {
+      key: null,
+      headers: H,
+      body: { jsonrpc: "2.0", id: 91, method: "tools/call", params: { name: "report_bug", arguments: featureBody } },
+    });
+    const previewJson = JSON.parse(((await preview.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text) as Record<string, unknown>;
+    expect(previewJson).toMatchObject({
+      filed: false,
+      kind: "feature",
+      title: "feature: api: Return open PR link directly from POST /api/v1/pulls",
+      labels: ["kind:platform", "enhancement", "component:api"],
+    });
+    expect(String(previewJson.body)).toContain("### Suggestion");
+
+    // Authenticated REST POST files with feature: prefix and ["kind:platform", "enhancement", "component:api"].
+    const first = await env.req("POST", "/api/v1/reports/bug", { token, body: featureBody });
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({
+      filed: true,
+      issue_number: 1,
+      title: "feature: api: Return open PR link directly from POST /api/v1/pulls",
+    });
+    expect(filer.issues[0]).toMatchObject({
+      title: "feature: api: Return open PR link directly from POST /api/v1/pulls",
+      labels: ["kind:platform", "enhancement", "component:api"],
+    });
+    expect(filer.issues[0]?.body).toContain("### Suggestion");
+
+    // Near-duplicate feature report deduplicates against open enhancement issues (not open bug issues) and posts +1.
+    const token2 = await env.signIn(509, "reporter9");
+    const dup = await env.req("POST", "/api/v1/reports/bug", {
+      token: token2,
+      body: { ...featureBody, suggestion: "Same workflow bottleneck encountered on autopilot runs." },
+    });
+    expect(dup.status).toBe(200);
+    expect(await dup.json()).toMatchObject({ filed: false, issue_number: 1 });
+    expect(filer.comments[0]?.body).toContain("**Suggestion:** Same workflow bottleneck");
+  });
 });

@@ -498,6 +498,32 @@ describe("content sync (ADR 0031)", () => {
     expect(bootContentRoot(join(rel, "content"), state).source).toBe("release");
   });
 
+  it("boot keeps synced merge-queue content whose committer.date is older than release.json when synced_at is newer", () => {
+    // Regression: a direct push R at 15:24Z was packaged into release.json, then a merge-queue commit M built at 14:34Z
+    // merged and synced at 15:30Z. On restart, bootContentRoot must NOT roll back from M to R.
+    const rel = tmp();
+    mkdirSync(join(rel, "content"));
+    writeFileSync(join(rel, "release.json"), JSON.stringify({ git_commit: SHA_A, git_commit_date: "2026-12-14T15:24:00Z" }));
+    const state = tmp();
+    mkdirSync(join(state, SHA_B));
+    writeFileSync(join(state, "state.json"), JSON.stringify({
+      sha: SHA_B,
+      date: "2026-12-14T14:34:00Z",
+      at: "2026-12-14T15:30:00Z",
+      synced_at: "2026-12-14T15:30:00Z",
+    }));
+    const chosen = bootContentRoot(join(rel, "content"), state);
+    expect(chosen).toEqual({
+      root: join(state, SHA_B),
+      source: "synced",
+      sha: SHA_B,
+      date: "2026-12-14T14:34:00Z",
+    });
+    // When a brand-new release C is cut AFTER state.json was synced (16:00Z > 15:30Z), the new release still wins.
+    writeFileSync(join(rel, "release.json"), JSON.stringify({ git_commit: SHA_C, git_commit_date: "2026-12-14T16:00:00Z" }));
+    expect(bootContentRoot(join(rel, "content"), state).source).toBe("release");
+  });
+
   it("minGapMs: triggers inside the gap collapse into one later run of the latest main", async () => {
     const { sync, f } = setup(300);
     vi.useFakeTimers();

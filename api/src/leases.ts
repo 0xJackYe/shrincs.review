@@ -53,9 +53,40 @@ const isFindingKind = (ctx: Ctx, kind: string): boolean => ctx.policy.leases.fin
 
 const AGENT_FIELDS = "agent needs tool, model, autonomy, operator_reviewed, protocol_version";
 
-export function parseAgent(v: unknown): AgentDeclaration {
-  const a = v as Partial<AgentDeclaration> | undefined;
-  if (!a || typeof a !== "object") throw new ApiError("invalid-input", `agent declaration required: ${AGENT_FIELDS}`);
+export type ExtendedAgentDeclaration = AgentDeclaration & {
+  guardrail_encountered?: boolean;
+  guardrail_note?: string;
+};
+
+function parseGuardrailFlag(v: unknown, bad: (field: string, want: string) => ApiError): boolean | undefined {
+  if (v === undefined) return undefined;
+  const b = v === "yes" ? true : v === "no" ? false : v;
+  if (typeof b !== "boolean") throw bad("guardrail_encountered", 'true | false (or "yes" | "no")');
+  return b;
+}
+
+function parseGuardrailNote(
+  v: unknown,
+  encountered: boolean | undefined,
+  bad: (field: string, want: string) => ApiError,
+): string | undefined {
+  if (v === undefined || v === null || (v === "" && encountered !== true)) {
+    if (encountered === true) throw bad("guardrail_note", "required string of 1-500 characters when guardrail_encountered is true");
+    return undefined;
+  }
+  if (typeof v !== "string") throw bad("guardrail_note", "a string of 1-500 characters");
+  const trimmed = v.trim();
+  if (!trimmed || [...trimmed].length > 500) {
+    throw bad("guardrail_note", encountered === true
+      ? "required string of 1-500 characters when guardrail_encountered is true"
+      : "a string of 1-500 characters");
+  }
+  return trimmed;
+}
+
+export function parseAgent(v: unknown): ExtendedAgentDeclaration {
+  const a = v as Partial<ExtendedAgentDeclaration> | undefined;
+  if (!a || typeof a !== "object" || Array.isArray(a)) throw new ApiError("invalid-input", `agent declaration required: ${AGENT_FIELDS}`);
   const bad = (field: string, want: string): ApiError => new ApiError("invalid-input", `agent.${field}: ${want}; ${AGENT_FIELDS}`);
   if (typeof a.tool !== "string" || !a.tool || a.tool.length > 100) throw bad("tool", "a string of 1-100 characters");
   if (typeof a.model !== "string" || !a.model || a.model.length > 100) throw bad("model", "a string of 1-100 characters");
@@ -64,10 +95,92 @@ export function parseAgent(v: unknown): AgentDeclaration {
   const reviewed = (a.operator_reviewed as unknown) === "yes" ? true : (a.operator_reviewed as unknown) === "no" ? false : a.operator_reviewed;
   if (typeof reviewed !== "boolean") throw bad("operator_reviewed", 'true | false (or "yes" | "no")');
   if (typeof a.protocol_version !== "string" || !a.protocol_version) throw bad("protocol_version", "a string such as the version of the protocol you fetched");
-  const out: AgentDeclaration = { tool: a.tool, model: a.model, autonomy: a.autonomy as AgentDeclaration["autonomy"], operator_reviewed: reviewed, protocol_version: a.protocol_version };
+  const guardrailEncountered = parseGuardrailFlag(a.guardrail_encountered, bad);
+  const guardrailNote = parseGuardrailNote(a.guardrail_note, guardrailEncountered, bad);
+  const out: ExtendedAgentDeclaration = {
+    tool: a.tool,
+    model: a.model,
+    autonomy: a.autonomy as AgentDeclaration["autonomy"],
+    operator_reviewed: reviewed,
+    protocol_version: a.protocol_version,
+    ...(guardrailEncountered !== undefined ? { guardrail_encountered: guardrailEncountered } : {}),
+    ...(guardrailNote !== undefined ? { guardrail_note: guardrailNote } : {}),
+  };
   const subagents = parseSubagents(a.subagents);
   if (subagents.length) out.subagents = subagents;
   return out;
+}
+
+/**
+ * Validate and persist optional cyber-guardrail disclosure (`guardrail_encountered`, `guardrail_note`, or a full/partial
+ * `agent` block) passed on `/leases/:id/notes`, `/leases/:id/submissions`, or `/pulls`.
+ */
+function applyGuardrailDisclosure(
+  ctx: Ctx,
+  l: LeaseRow,
+  body: Record<string, unknown>,
+): { guardrail_encountered?: boolean; guardrail_note?: string } {
+  const hasAgent = body.agent !== undefined;
+  const hasTopFlag = body.guardrail_encountered !== undefined;
+  const hasTopNote = body.guardrail_note !== undefined;
+  if (!hasAgent && !hasTopFlag && !hasTopNote) return {};
+
+  const bad = (field: string, want: string): ApiError => new ApiError("invalid-input", `${field}: ${want}`);
+  let fullAgent: ExtendedAgentDeclaration | null = null;
+  let agentFlag: boolean | undefined;
+  let agentNote: string | undefined;
+
+  if (hasAgent) {
+    if (!body.agent || typeof body.agent !== "object" || Array.isArray(body.agent)) {
+      throw new ApiError("invalid-input", `agent declaration required: ${AGENT_FIELDS}`);
+    }
+    const raw = body.agent as Record<string, unknown>;
+    const coreKeys = ["tool", "model", "autonomy", "operator_reviewed", "protocol_version", "subagents"];
+    if (coreKeys.some((k) => raw[k] !== undefined)) {
+      fullAgent = parseAgent(raw);
+      agentFlag = fullAgent.guardrail_encountered;
+      agentNote = fullAgent.guardrail_note;
+    } else {
+      for (const k of Object.keys(raw)) {
+        if (k !== "guardrail_encountered" && k !== "guardrail_note") {
+          throw new ApiError("invalid-input", `agent.${k}: unknown field`);
+        }
+      }
+      agentFlag = parseGuardrailFlag(raw.guardrail_encountered, (f, w) => bad(`agent.${f}`, w));
+      agentNote = parseGuardrailNote(raw.guardrail_note, agentFlag, (f, w) => bad(`agent.${f}`, w));
+    }
+  }
+
+  const topFlag = parseGuardrailFlag(body.guardrail_encountered, bad);
+  if (agentFlag !== undefined && topFlag !== undefined && agentFlag !== topFlag) {
+    throw new ApiError("invalid-input", "guardrail_encountered: agent.guardrail_encountered and guardrail_encountered disagree");
+  }
+  const encountered = topFlag ?? agentFlag;
+  const rawNote = hasTopNote ? body.guardrail_note : agentNote;
+  const note = hasTopNote
+    ? parseGuardrailNote(rawNote, encountered, bad)
+    : parseGuardrailNote(agentNote, encountered, (f, w) => bad(`agent.${f}`, w));
+
+  if (note !== undefined) {
+    const lint = lintText(ctx.policy, note);
+    if (lint.reject) throw new ApiError("invalid-input", lint.reject);
+  }
+
+  const prev = parseJson<Record<string, unknown>>(l.agent, {});
+  const next: Record<string, unknown> = fullAgent ? { ...fullAgent } : { ...prev };
+  if (encountered !== undefined) {
+    next.guardrail_encountered = encountered;
+    if (!encountered && note === undefined) delete next.guardrail_note;
+  }
+  if (note !== undefined) next.guardrail_note = note;
+  const encoded = JSON.stringify(next);
+  if (encoded !== l.agent) {
+    run(ctx.db, "UPDATE leases SET agent = ? WHERE id = ?", encoded, l.id);
+  }
+  return {
+    ...(encountered !== undefined ? { guardrail_encountered: encountered } : {}),
+    ...(note !== undefined ? { guardrail_note: note } : {}),
+  };
 }
 
 /** Optional `agent.subagents` (protocol 6.5, ADR 0024): closed entries, same limits as the checker's schema. */
@@ -1127,12 +1240,13 @@ export function postNote(ctx: Ctx, person: number, id: string, body: Record<stri
     }
     const lint = lintText(ctx.policy, content);
     if (lint.reject) throw new ApiError("invalid-input", lint.reject);
+    const guardrail = applyGuardrailDisclosure(ctx, l, body);
     const now = iso(ctx.now());
     const r = run(ctx.db, "INSERT INTO notes (lease, task, author, type, content, flags, at) VALUES (?,?,?,?,?,?,?)", l.id, l.task, person, type, content, JSON.stringify(lint.flags), now);
     const seq = Number(r.lastInsertRowid);
-    appendAudit(ctx.db, { at: now, actor: actorOf(person), op: "lease.note", object: l.id, new_state: type, request_id: requestId, reason: lint.flags.length ? `content-flag:${lint.flags.join(",")}` : null, data: { seq, task: l.task, type, content, flags: lint.flags } });
+    appendAudit(ctx.db, { at: now, actor: actorOf(person), op: "lease.note", object: l.id, new_state: type, request_id: requestId, reason: lint.flags.length ? `content-flag:${lint.flags.join(",")}` : null, data: { seq, task: l.task, type, content, flags: lint.flags, ...guardrail } });
     const boundary = newBoundary();
-    return { boundary, seq, type, at: now, flags: lint.flags, content: envelope(content, `${l.id}#note-${seq}`, person, boundary) };
+    return { boundary, seq, type, at: now, flags: lint.flags, content: envelope(content, `${l.id}#note-${seq}`, person, boundary), ...guardrail };
   });
 }
 
@@ -1312,6 +1426,7 @@ export function linkSubmission(ctx: Ctx, actor: string, l: LeaseRow, body: Recor
     const linkable = fresh.state === "active" || fresh.state === "fulfilled" || ((fresh.state === "expired" || (fresh.state === "released" && fresh.release_reason === "submitted")) && inGrace(ctx, fresh, now));
     if (!linkable) throw new ApiError("invalid-input", `lease-${fresh.state}-outside-grace`);
     if (findingId && !get(ctx.db, "SELECT 1 AS x FROM lease_ids WHERE id = ? AND lease = ?", findingId, l.id)) throw new ApiError("invalid-input", "finding-id-not-reserved-under-lease");
+    const guardrail = applyGuardrailDisclosure(ctx, fresh, body);
     const multi = fresh.kind === "area-review" || fresh.kind === "lead-research";
     const closing = typeof body.closing === "boolean" ? body.closing : !(multi && findingId);
     const hash = claimHash(claim, targets, evidence);
@@ -1325,8 +1440,8 @@ export function linkSubmission(ctx: Ctx, actor: string, l: LeaseRow, body: Recor
     const quickMin = Number((ctx.policy.leases as { quick_submission_flag_minutes?: number }).quick_submission_flag_minutes ?? 0);
     const quick = quickMin > 0 && now.getTime() - new Date(fresh.issued_at).getTime() < quickMin * MIN;
     if (quick && !prev) run(ctx.db, "INSERT OR IGNORE INTO advisory (kind, object, at) VALUES ('quick-submission', ?, ?)", `${l.id}#pr${pr}`, iso(now));
-    if (!prev || prev.claim_hash !== hash) {
-      appendAudit(ctx.db, { at: iso(now), actor, op: "lease.submission", object: l.id, prior_state: fresh.state, new_state: fresh.state, request_id: requestId, reason: prev ? "receipt-reset" : null, data: { pr, pr_url: prUrl, claim_hash: hash, receipt_time: receipt, closing, finding_id: findingId } });
+    if (!prev || prev.claim_hash !== hash || Object.keys(guardrail).length > 0) {
+      appendAudit(ctx.db, { at: iso(now), actor, op: "lease.submission", object: l.id, prior_state: fresh.state, new_state: fresh.state, request_id: requestId, reason: prev && prev.claim_hash !== hash ? "receipt-reset" : null, data: { pr, pr_url: prUrl, claim_hash: hash, receipt_time: receipt, closing, finding_id: findingId, ...guardrail } });
     }
     let state = fresh.state;
     if (closing && (fresh.state === "active" || fresh.state === "expired")) {
@@ -1336,7 +1451,7 @@ export function linkSubmission(ctx: Ctx, actor: string, l: LeaseRow, body: Recor
       const t = taskRow(ctx, l.task);
       if (t && isReviewKind(ctx, t.kind)) recordReviewHistory(ctx, l.holder, parseJson<number[]>(t.subject_authors, []), t.subject ?? t.id, iso(now), "lease");
     }
-    return { lease: l.id, pr, state, receipt_time: receipt, claim_hash: hash, closing, ...(quick ? { flags: ["quick-submission"] } : {}) };
+    return { lease: l.id, pr, state, receipt_time: receipt, claim_hash: hash, closing, ...(quick ? { flags: ["quick-submission"] } : {}), ...guardrail };
   });
 }
 

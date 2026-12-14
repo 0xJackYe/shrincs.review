@@ -985,8 +985,8 @@ None.
     // The limit in force is 200 (ADR 0037); these tests keep the 10 they were written for, to show the merged tree is
     // what the trusted policy is applied to.
     const rates = (yaml: string) => {
-      expect(yaml).toContain("per_person_window: 200,");
-      return yaml.replace("per_person_window: 200,", "per_person_window: 10,");
+      expect(yaml).toMatch(/per_person_window:\s*\d+,/);
+      return yaml.replace(/per_person_window:\s*\d+,/, "per_person_window: 10,");
     };
     const onMain = [["FND-000101", [4, 5, 6]], ["FND-000102", [7, 8, 9]], ["FND-000103", [10, 11, 12]]].map(([id, ns]) => ({ name: `findings/${id}/finding.md`, data: finding(id as string, 1, ns as number[]) }));
     const check = (s: ReturnType<typeof setup>) => s.gh.checks[0] as { conclusion: string; output: { summary: string } } | undefined;

@@ -12,7 +12,7 @@ import { PublicTaskSlots } from "./task-slots.ts";
 import type { Ctx } from "./context.ts";
 import { all, get, run, tx, type Db } from "./db.ts";
 import { TitleIndex } from "./dedup.ts";
-import { isBadge, isConflicted, isImplementerId, personRow, refreshTier } from "./people.ts";
+import { isBadge, isConflicted, isImplementerId, personRow, refreshAllTiers } from "./people.ts";
 import { ApiError, MIN, addMs, formatId, iso, parseIdNumber, parseJson } from "./util.ts";
 import { isBacklogged, placeNewTask, taskWindow, windowed, withPlacement } from "./window.ts";
 
@@ -1393,18 +1393,7 @@ export function markMatched(ctx: Ctx, subject: string, side: "support" | "refute
   }
 }
 
-/** Re-check every person's tier after an import (ADR 0032): outcomes count as soon as they are derived. */
-export function refreshAllTiers(ctx: Ctx, requestId: string): number {
-  let changed = 0;
-  for (const r of all<{ id: number }>(ctx.db, "SELECT id FROM people")) {
-    const t = refreshTier(ctx, r.id, undefined, requestId);
-    if (t.prior !== t.tier) {
-      changed++;
-      appendAudit(ctx.db, { at: iso(ctx.now()), actor: "system:tier", op: "person.tier", object: `u${r.id}`, prior_state: t.prior, new_state: t.tier, reason: "import", request_id: requestId, data: { inputs: t.inputs } });
-    }
-  }
-  return changed;
-}
+export { refreshAllTiers } from "./people.ts";
 
 export function recordReviewHistory(ctx: Ctx, reviewer: number | undefined, authors: number[], subject: string, at: string, source: string, matched: number | null = null): void {
   if (typeof reviewer !== "number") return;

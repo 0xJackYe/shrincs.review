@@ -5,15 +5,17 @@ import { parse as parseYaml } from "yaml";
 import { isPlatformPath } from "../../../checker/src/pr.ts";
 import type { Policy } from "../../../checker/src/policy.ts";
 import { LambdaInvoker } from "../lib/aws/lambda.ts";
+import { S3ObjectStore } from "../lib/aws/s3.ts";
 import { BrokerTokenSource } from "../lib/broker-client.ts";
 import { DEFAULT_REPO, makeLogger, readEnv, type Logger } from "../lib/env.ts";
 import { GitHubClient, GitHubError, RateLimitedError } from "../lib/github.ts";
-import type { FetchLike, FunctionInvoker, TokenSource } from "../lib/ports.ts";
+import type { FetchLike, FunctionInvoker, ObjectStore, TokenSource } from "../lib/ports.ts";
 import { MergeQueue, type MergeQueueEvent, type MergeQueueResult } from "./handler.ts";
-import type { CheckRun, MergeQueueConfig, MergeQueueGithubPort, OpenPull, PullDetail, PullSummary, QueueGroup } from "./ports.ts";
+import type { CheckRun, MergeQueueConfig, MergeQueueGithubPort, OpenPull, PullDetail, PullSummary, QueueGroup, ScanCursorState } from "./ports.ts";
 import type { NormalizedEvent } from "../webhook-ingest/core.ts";
 
 export const REQUIRED_ENV = ["AWS_REGION", "CONTENT_REPO", "BROKER_FUNCTION_NAME"] as const; // broker-merge
+export const SCAN_CURSOR_KEY = "merge-queue/scan-cursor.json";
 
 export function configFromEnv(env: Record<string, string | undefined>): MergeQueueConfig {
   const missing = REQUIRED_ENV.filter((k) => !env[k]);
@@ -32,6 +34,9 @@ export function configFromEnv(env: Record<string, string | undefined>): MergeQue
     pageSize: Math.min(100, int("PAGE_SIZE", 100)),
     ignoredChecks: (env.IGNORED_CHECKS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     waitForChecks: env.WAIT_FOR_CHECKS === "true",
+    requireCiMergeGroup: env.REQUIRE_CI_MERGE_GROUP === "true",
+    ciMergeGroupCheck: env.CI_MERGE_GROUP_CHECK ?? "ci-merge-group",
+    maxQueueRemovals: int("MAX_QUEUE_REMOVALS", 2),
   };
 }
 
@@ -49,16 +54,19 @@ interface OpenPullNode {
   timelineItems: { nodes: { createdAt: string; reason?: string | null }[] };
   commits?: { nodes: { commit: { oid: string; checkSuites: {
     pageInfo: { hasNextPage: boolean };
-    nodes: { checkRuns: { pageInfo: { hasNextPage: boolean }; nodes: { status: string; conclusion: string | null; completedAt: string | null }[] } | null }[];
+    nodes: {
+      checkRuns: { pageInfo: { hasNextPage: boolean }; nodes: { status: string; conclusion: string | null; completedAt: string | null }[] } | null;
+      ciRuns?: { pageInfo: { hasNextPage: boolean }; nodes: { status: string; conclusion: string | null }[] } | null;
+    }[];
   } | null } }[] };
 }
 
 // The gate's runs on the head commit, whichever App posted them: the scan only uses them to leave out PRs with
 // no passing run at all. Which App, which run is newest and whose `external_id` it carries is read over REST.
-const GATE_RUNS = `commits(last: 1) { nodes { commit { oid checkSuites(first: 10) { pageInfo { hasNextPage } nodes {
-  checkRuns(first: 10, filterBy: {checkName: $gate}) { pageInfo { hasNextPage } nodes { status conclusion completedAt } }
+const gateRunsFragment = (ciGate: boolean) => `commits(last: 1) { nodes { commit { oid checkSuites(first: 10) { pageInfo { hasNextPage } nodes {
+  checkRuns(first: 10, filterBy: {checkName: $gate}) { pageInfo { hasNextPage } nodes { status conclusion completedAt } }${ciGate ? "\n  ciRuns: checkRuns(first: 10, filterBy: {checkName: $ciGate}) { pageInfo { hasNextPage } nodes { status conclusion } }" : ""}
 } } } } }`;
-export const openPullsQuery = (gate: boolean) => `query($owner: String!, $name: String!, $base: String!, ${gate ? "$gate: String!, " : ""}$first: Int!, $after: String) {
+export const openPullsQuery = (gate: boolean, ciGate = false) => `query($owner: String!, $name: String!, $base: String!, ${gate ? "$gate: String!, " : ""}${gate && ciGate ? "$ciGate: String!, " : ""}$first: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequests(states: OPEN, baseRefName: $base, first: $first, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
@@ -66,8 +74,8 @@ export const openPullsQuery = (gate: boolean) => `query($owner: String!, $name: 
         number id isDraft baseRefName headRefName headRefOid mergeable updatedAt
         labels(first: 50) { nodes { name } }
         mergeQueueEntry { state }
-        timelineItems(last: 2, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } } }
-        ${gate ? GATE_RUNS : ""}
+        timelineItems(last: 10, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } } }
+        ${gate ? gateRunsFragment(ciGate) : ""}
       }
     }
   }
@@ -103,6 +111,12 @@ function gateRuns(n: OpenPullNode): OpenPull["gateRuns"] {
   return suites.nodes.flatMap((s) => s.checkRuns!.nodes.map((r) => ({ status: r.status.toLowerCase(), conclusion: r.conclusion?.toLowerCase() ?? null, completed_at: r.completedAt })));
 }
 
+function ciMergeGroupRuns(n: OpenPullNode): OpenPull["ciMergeGroupRuns"] {
+  const suites = n.commits?.nodes[0]?.commit.oid === n.headRefOid ? n.commits.nodes[0].commit.checkSuites : undefined;
+  if (!suites || suites.pageInfo.hasNextPage || suites.nodes.some((s) => !s.ciRuns || s.ciRuns.pageInfo.hasNextPage)) return undefined;
+  return suites.nodes.flatMap((s) => s.ciRuns!.nodes.map((r) => ({ status: r.status.toLowerCase(), conclusion: r.conclusion?.toLowerCase() ?? null })));
+}
+
 /** MergeQueueGithubPort over the shared GitHubClient. */
 export function githubPort(gh: GitHubClient, repo: string, warn: (msg: string, data?: Record<string, unknown>) => void = () => {}): MergeQueueGithubPort {
   const [owner, name] = repo.split("/");
@@ -112,8 +126,10 @@ export function githubPort(gh: GitHubClient, repo: string, warn: (msg: string, d
   return {
     listOpenPulls: async (q) => {
       type Page = { repository: { pullRequests: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: OpenPullNode[] } } | null };
-      const read = () => gh.graphql<Page>(openPullsQuery(withGate), {
-        owner, name, base: q.base, first: withGate ? Math.min(q.first, 50) : q.first, after: q.after ?? null, ...(withGate ? { gate: q.gateCheckName } : {}),
+      const ciGate = Boolean(q.ciMergeGroupCheck);
+      const read = () => gh.graphql<Page>(openPullsQuery(withGate, ciGate), {
+        owner, name, base: q.base, first: withGate ? Math.min(q.first, 50) : q.first, after: q.after ?? null,
+        ...(withGate ? { gate: q.gateCheckName, ...(ciGate ? { ciGate: q.ciMergeGroupCheck } : {}) } : {}),
       });
       const page = await read().catch((e: unknown) => {
         if (!withGate || !(e instanceof GitHubError) || e.status !== 200) throw e;
@@ -129,6 +145,7 @@ export function githubPort(gh: GitHubClient, repo: string, warn: (msg: string, d
           labels: (n.labels?.nodes ?? []).map((l) => ({ name: l.name })),
           mergeable: n.mergeable === "MERGEABLE" ? true : n.mergeable === "CONFLICTING" ? false : null,
           queued: !!n.mergeQueueEntry, removed: n.timelineItems.nodes.map((e) => ({ at: e.createdAt, reason: e.reason ?? null })), updated_at: n.updatedAt, gateRuns: gateRuns(n),
+          ...(ciGate && withGate ? { ciMergeGroupRuns: ciMergeGroupRuns(n) } : {}),
         })),
         next: pageInfo.hasNextPage && pageInfo.endCursor ? pageInfo.endCursor : undefined,
       };
@@ -159,7 +176,7 @@ export function githubPort(gh: GitHubClient, repo: string, warn: (msg: string, d
     getQueueHistory: async (id) => {
       const query = `query($id: ID!) { node(id: $id) { ... on PullRequest {
         mergeQueueEntry { state }
-        timelineItems(last: 2, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+        timelineItems(last: 10, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
           nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } }
         }
       } } }`;
@@ -225,6 +242,7 @@ export function prGateEvent(p: OpenPull, repo: string): NormalizedEvent {
 
 export interface MergeQueuePorts {
   invoker: FunctionInvoker;
+  store?: Pick<ObjectStore, "get" | "put">;
   tokens?: TokenSource;
   fetch?: FetchLike;
   sleep?: (ms: number) => Promise<void>;
@@ -240,6 +258,8 @@ export function makeMergeQueueHandler(env: Record<string, string | undefined>, p
   const hygiene = env.HYGIENE_FUNCTION_NAME;
   const requestGroupGate = hygiene ? (g: QueueGroup) => ports.invoker.invokeAsync(hygiene, groupGateEvent(g, config.baseRef, e.CONTENT_REPO)) : undefined;
   const requestPrGate = hygiene ? (p: OpenPull) => ports.invoker.invokeAsync(hygiene, prGateEvent(p, e.CONTENT_REPO)) : undefined;
+  const cursorBucket = env.SCAN_CURSOR_BUCKET || env.QUEUE_CI_BUCKET;
+  const cursorStore = cursorBucket ? (ports.store ?? new S3ObjectStore()) : undefined;
   let nextScanCursor: string | undefined;
   const scanCursor = {
     cycle: 0,
@@ -248,6 +268,30 @@ export function makeMergeQueueHandler(env: Record<string, string | undefined>, p
       if (nextScanCursor !== undefined && cursor === undefined) scanCursor.cycle++;
       nextScanCursor = cursor;
     },
+    ...(cursorBucket && cursorStore ? {
+      load: async (): Promise<ScanCursorState | undefined> => {
+        try {
+          const raw = await cursorStore.get(cursorBucket, SCAN_CURSOR_KEY);
+          if (!raw) return undefined;
+          const parsed = JSON.parse(raw.toString("utf8")) as { cursor?: unknown; cycle?: unknown };
+          const cursor = typeof parsed?.cursor === "string" && parsed.cursor.length > 0 ? parsed.cursor : undefined;
+          const cycle = typeof parsed?.cycle === "number" && Number.isSafeInteger(parsed.cycle) && parsed.cycle >= 0 ? parsed.cycle : 0;
+          nextScanCursor = cursor;
+          scanCursor.cycle = cycle;
+          return { ...(cursor !== undefined ? { cursor } : {}), cycle };
+        } catch (err) {
+          log.warn("merge-queue.scan-cursor-load-failed", { error: err instanceof Error ? err.message.slice(0, 200) : String(err) });
+          return undefined;
+        }
+      },
+      save: async (state: ScanCursorState): Promise<void> => {
+        try {
+          await cursorStore.put(cursorBucket, SCAN_CURSOR_KEY, JSON.stringify(state), { contentType: "application/json" });
+        } catch (err) {
+          log.warn("merge-queue.scan-cursor-save-failed", { error: err instanceof Error ? err.message.slice(0, 200) : String(err) });
+        }
+      },
+    } : {}),
   };
   let cachedPolicy: { at: number; globs: string[] } | undefined;
   const POLICY_CACHE_MS = 5 * 60_000;

@@ -77,15 +77,16 @@ describe("MCP transport and handshake", () => {
     expect(r.serverInfo.name).toBe("shrincs-review");
     expect(r.serverInfo.title).toMatch(/review context and bug reports/i);
     expect(Object.keys(r.capabilities).sort()).toEqual(["prompts", "resources", "tools"]);
-    expect(r.instructions).toMatch(/Only two tools write, both only with an agent bearer token: ask_question .* and report_bug/);
+    expect(r.instructions).toMatch(/Only four tools write, each only with an agent bearer token: ask_question .* report_bug .* open_pr .* and update_pr/);
     expect(init.headers.get("mcp-session-id")).toBeNull(); // stateless
     expect((await rpcRaw(env, "ping")).json.result).toEqual({});
     const tools = (await rpcRaw(env, "tools/list")).json.result as { tools: { name: string; description: string; inputSchema: { additionalProperties: boolean }; annotations: { readOnlyHint: boolean } }[] };
-    expect(tools.tools.map((t) => t.name)).toEqual([...EXPECTED_TOOLS, "draft_question", "ask_question", "question_queue", "report_bug"]);
+    expect(tools.tools.map((t) => t.name)).toEqual([...EXPECTED_TOOLS, "draft_question", "ask_question", "question_queue", "report_bug", "open_pr", "update_pr"]);
+    const writeTools = new Set(["report_bug", "ask_question", "open_pr", "update_pr"]);
     for (const t of tools.tools) {
       expect(t.description.length).toBeGreaterThan(40);
       expect(t.inputSchema.additionalProperties).toBe(false);
-      expect(t.annotations.readOnlyHint, t.name).toBe(t.name !== "report_bug" && t.name !== "ask_question");
+      expect(t.annotations.readOnlyHint, t.name).toBe(!writeTools.has(t.name));
     }
     expect(CALLS.map(([n]) => n).filter((n, i, a) => a.indexOf(n) === i).sort()).toEqual([...EXPECTED_TOOLS].sort());
   });
@@ -132,7 +133,7 @@ describe("MCP tools on the real repo", () => {
 
   it("status, baseline and the as-deployed lane", async () => {
     const s = (await call(env, "status")).data as { protocol: { version: string }; baseline: { current: string }; counts: Record<string, number> };
-    expect(s.protocol.version).toBe("0.3.4");
+    expect(s.protocol.version).toBe("0.3.5");
     expect(s.baseline.current).toBe("R1");
     expect(s.counts.finding).toBeGreaterThan(0);
     const b = (await call(env, "baseline", { lane: "as-deployed" })).data as { pins: { id: string; as_deployed: { spec_commit: string | null; commits_behind_canonical: number | null } }[]; spec_version_map: { chain: unknown[] } };

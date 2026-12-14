@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BudgetExhaustedError, RateLimitedError } from "../lib/github.ts";
 import { isPlatformPath } from "../../../checker/src/pr.ts";
 import { loadPolicy } from "../../../checker/src/policy.ts";
-import { CALLS_TO_ENQUEUE, CALLS_TO_UNKNOWN, GATE_BACKSTOP_ENTRIES, GATE_BACKSTOP_GRACE_MS, MERGEABLE_WAITS_MS, MergeQueue, QUEUE_RETRY_COOLDOWN_MS, SCAN_INTERVAL_MS, failedChecks, latestGreenAt, makeHandler, pendingChecks, removalHold, touchesPlatform } from "../merge-queue/handler.ts";
+import { CALLS_TO_ENQUEUE, CALLS_TO_UNKNOWN, GATE_BACKSTOP_ENTRIES, GATE_BACKSTOP_GRACE_MS, MAX_SCAN_PAGES, MERGEABLE_WAITS_MS, MergeQueue, PR_GATE_BACKSTOP_MAX, QUEUE_RETRY_COOLDOWN_MS, SCAN_INTERVAL_MS, failedChecks, latestGreenAt, makeHandler, pendingChecks, removalHold, touchesPlatform } from "../merge-queue/handler.ts";
 import { REQUIRED_ENV, configFromEnv, groupGateEvent } from "../merge-queue/main.ts";
 import type { CheckRun, MergeQueueDeps, PullDetail, QueueGroup } from "../merge-queue/ports.ts";
 
@@ -37,13 +37,16 @@ function setup(prs: FakePr[], over: Partial<MergeQueueDeps["config"]> = {}) {
   const deps: MergeQueueDeps = {
     config: { baseRef: "main", gateCheckName: "shrincs-gate", gateAppSlug: "shrincs-review-bot", maxEnqueuePerRun: 50, maxApiCalls: 200, pageSize: 2, ...over },
     github: {
-      listOpenPulls: async ({ first, after }) => {
+      listOpenPulls: async ({ first, after, ciMergeGroupCheck }) => {
         const from = Number(after ?? 0);
         calls.pages.push(from / first + 1);
         const pulls = prs.slice(from, from + first).map((p) => ({
           number: p.number, node_id: p.node_id, draft: p.draft, head: p.head, base: p.base, labels: p.labels, mergeable: p.mergeable, queued: !!p.queued, removed: removals(p),
           // As GitHub's listing gives them: every run of that name on the head commit, whichever App posted it.
-          gateRuns: listing.gate ? prs.flatMap((o) => o.checks).filter((c) => c.head_sha === p.head.sha).map((c) => ({ status: c.status, conclusion: c.conclusion, completed_at: c.completed_at })) : undefined,
+          gateRuns: listing.gate ? prs.flatMap((o) => o.checks).filter((c) => c.head_sha === p.head.sha && c.name === (over.gateCheckName ?? "shrincs-gate")).map((c) => ({ status: c.status, conclusion: c.conclusion, completed_at: c.completed_at })) : undefined,
+          ...(ciMergeGroupCheck && listing.gate ? {
+            ciMergeGroupRuns: prs.flatMap((o) => o.checks).filter((c) => c.head_sha === p.head.sha && c.name === ciMergeGroupCheck).map((c) => ({ status: c.status, conclusion: c.conclusion })),
+          } : {}),
         }));
         return { pulls, next: from + first < prs.length ? String(from + first) : undefined };
       },
@@ -345,13 +348,14 @@ describe("merge-queue", () => {
     expect(await mq.run()).toMatchObject({ enqueued: [2], skipped: { 1: "gate-missing" } });
   });
 
-  it("counts refused attempts toward the cap without fetching the next webhook target", async () => {
-    const { mq, deps } = setup([pr(1)], { maxEnqueuePerRun: 1 });
-    deps.github.enqueuePullRequest = async () => "unprocessable";
+  it("does not waste maxEnqueuePerRun on unprocessable attempts while still bounding total attempts via maxApiCalls", async () => {
+    const { mq, deps } = setup([pr(1), pr(2), pr(3)], { maxEnqueuePerRun: 1, pageSize: 10 });
+    const origEnqueue = deps.github.enqueuePullRequest.bind(deps.github);
+    deps.github.enqueuePullRequest = async (input) => (input.pullRequestId === "PR_1" ? "unprocessable" : origEnqueue(input));
     const get = vi.spyOn(deps.github, "getPull");
-    const r = await mq.run({ kind: "check_run.completed", check: { head_sha: sha(1), pull_requests: [1, 2] } });
-    expect(r).toMatchObject({ enqueued: [], truncated: true, skipped: { 1: "enqueue-unprocessable" } });
-    expect(get).not.toHaveBeenCalledWith(2);
+    const r = await mq.run({ source: "aws.events" });
+    expect(r).toMatchObject({ enqueued: [2], truncated: true, skipped: { 1: "enqueue-unprocessable" } });
+    expect(get).not.toHaveBeenCalledWith(3);
   });
 
   // Production, 2026-12-12: about 60 open PRs, most of them not eligible, `main` moving every few minutes. Each
@@ -659,7 +663,7 @@ describe("merge-queue", () => {
       };
       const r2 = await mq.run({ time: "2026-12-12T18:05:00Z" });
       expect(r2.pr_gate_requested?.length).toBeGreaterThan(0);
-      expect(r2.pr_gate_requested?.length).toBeLessThanOrEqual(30);
+      expect(r2.pr_gate_requested?.length).toBeLessThanOrEqual(PR_GATE_BACKSTOP_MAX);
       expect(r2.pr_gate_requested).not.toContain(18);
     } finally {
       clock.mockRestore();
@@ -667,24 +671,26 @@ describe("merge-queue", () => {
   });
 
   it("caps scan pagination at MAX_SCAN_PAGES, resumes from cursor, and degrades cleanly on secondary rate limit", async () => {
-    const prs = Array.from({ length: 12 }, (_, i) => pr(i + 1));
+    expect(MAX_SCAN_PAGES).toBe(20);
+    expect(PR_GATE_BACKSTOP_MAX).toBe(100);
+    const prs = Array.from({ length: MAX_SCAN_PAGES + 2 }, (_, i) => pr(i + 1));
     let cursor: string | undefined;
-    const { mq, deps } = setup(prs, { pageSize: 1 });
+    const { mq, deps } = setup(prs, { pageSize: 1, maxApiCalls: 500 });
     deps.scanCursor = { get: () => cursor, set: (c) => { cursor = c; } };
     const r1 = await mq.run({ time: "2026-12-12T18:00:00Z" });
     expect(r1.truncated).toBe(true);
-    expect(r1.enqueued).toHaveLength(10);
-    expect(cursor).toBe("10");
+    expect(r1.enqueued).toHaveLength(MAX_SCAN_PAGES);
+    expect(cursor).toBe(String(MAX_SCAN_PAGES));
 
-    // Second scan resumes from cursor "10", finishes remaining 2 PRs, and wraps cursor back to undefined.
+    // Second scan resumes from cursor, finishes remaining 2 PRs, and wraps cursor back to undefined.
     const r2 = await mq.run({ time: "2026-12-12T18:05:00Z" });
     expect(r2.truncated).toBe(false);
-    expect(r2.enqueued).toEqual([11, 12]);
+    expect(r2.enqueued).toEqual([MAX_SCAN_PAGES + 1, MAX_SCAN_PAGES + 2]);
     expect(cursor).toBeUndefined();
 
     // Secondary rate limit on page 2 processes page 1 instead of aborting the scan.
     let calls = 0;
-    const prs2 = [pr(21), pr(22)];
+    const prs2 = [pr(31), pr(32)];
     let cursor2: string | undefined;
     const s2 = setup(prs2, { pageSize: 1 });
     s2.deps.scanCursor = { get: () => cursor2, set: (c) => { cursor2 = c; } };
@@ -695,7 +701,7 @@ describe("merge-queue", () => {
     };
     const r3 = await s2.mq.run({ time: "2026-12-12T18:10:00Z" });
     expect(r3.truncated).toBe(true);
-    expect(r3.enqueued).toEqual([21]);
+    expect(r3.enqueued).toEqual([31]);
     expect(cursor2).toBe("1");
   });
 
@@ -911,6 +917,50 @@ describe("merge-queue", () => {
   });
 
   it("main parses configuration", async () => {
-    expect(configFromEnv(Object.fromEntries(REQUIRED_ENV.map((k) => [k, "x"])))).toMatchObject({ gateCheckName: "shrincs-gate", maxEnqueuePerRun: 50 });
+    const env = Object.fromEntries(REQUIRED_ENV.map((k) => [k, "x"]));
+    expect(configFromEnv(env)).toMatchObject({ gateCheckName: "shrincs-gate", maxEnqueuePerRun: 50, requireCiMergeGroup: false, maxQueueRemovals: 2 });
+    expect(configFromEnv({ ...env, REQUIRE_CI_MERGE_GROUP: "true", MAX_QUEUE_REMOVALS: "5" })).toMatchObject({
+      requireCiMergeGroup: true,
+      ciMergeGroupCheck: "ci-merge-group",
+      maxQueueRemovals: 5,
+    });
+  });
+
+  it("requireCiMergeGroup screens out fork action_required PRs lacking ci-merge-group before spending per-PR REST calls", async () => {
+    const forkMissingCi = pr(1); // only shrincs-gate, no ci-merge-group
+    const forkRunningCi = pr(2, {
+      checks: [...pr(2).checks, { id: 201, name: "ci-merge-group", head_sha: sha(2), status: "in_progress", conclusion: null, app: { slug: "github-actions" } }],
+    });
+    const readySkippedCi = pr(3, {
+      checks: [...pr(3).checks, { id: 301, name: "ci-merge-group", head_sha: sha(3), status: "completed", conclusion: "skipped", app: { slug: "github-actions" } }],
+    });
+    const { mq, deps, listing } = setup([forkMissingCi, forkRunningCi, readySkippedCi], { requireCiMergeGroup: true, pageSize: 10 });
+    const restChecks = vi.spyOn(deps.github, "listCheckRunsForRef");
+
+    // Scan with GraphQL check screening: PRs 1 & 2 are screened out at 0 REST check calls!
+    const r1 = await mq.run({ source: "aws.events", time: "2026-12-12T12:00:00Z" });
+    expect(r1.enqueued).toEqual([3]);
+    expect(r1.skipped).toEqual({ 1: "check-pending", 2: "check-pending" });
+    expect(restChecks).toHaveBeenCalledExactlyOnceWith(sha(3), {});
+
+    // Webhook / fallback without GraphQL checks: consider() also skips PRs 1 & 2 as check-pending before enqueueing.
+    readySkippedCi.queued = false;
+    listing.gate = false;
+    const r2 = await mq.run({ source: "aws.events", time: "2026-12-12T12:05:00Z" });
+    expect(r2.enqueued).toEqual([3]);
+    expect(r2.skipped).toEqual({ 1: "check-pending", 2: "check-pending" });
+  });
+
+  it("maxQueueRemovals = 5 protects innocent batch bystanders across up to 4 evictions before locking out on the 5th", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-12T18:00:00Z"));
+    try {
+      const passed = Date.parse("2026-12-12T12:00:00Z");
+      const evictions = ["12:15", "12:45", "13:15", "13:45"].map((t) => ({ at: `2026-12-12T${t}:00Z`, reason: "failed_checks" }));
+      expect(removalHold(evictions, passed, passed, 5)).toBeUndefined();
+      evictions.push({ at: "2026-12-12T14:15:00Z", reason: "failed_checks" });
+      expect(removalHold(evictions, passed, passed, 5)).toBe("queue-failed-checks");
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

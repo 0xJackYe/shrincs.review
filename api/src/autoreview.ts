@@ -74,6 +74,7 @@ interface JobRow {
   object: string;
   content_hash: string;
   state: string;
+  attempts: number;
   reserved_micros: number;
   actual_micros: number;
   day: string | null;
@@ -398,7 +399,7 @@ function claimReview(ctx: Ctx, j: JobRow, perItem: number, maxInFlight: number):
       failJob(ctx, j, error instanceof Error ? error.message : String(error), "auto-review-failed");
       return { kind: "skip" };
     }
-    const claim = run(ctx.db, "UPDATE auto_review_jobs SET state = 'dispatched', reserved_micros = ?, day = ?, month = ?, updated_at = ? WHERE id = ? AND state = 'queued'", perItem, at.slice(0, 10), at.slice(0, 7), at, j.id);
+    const claim = run(ctx.db, "UPDATE auto_review_jobs SET state = 'dispatched', attempts = attempts + 1, reserved_micros = ?, day = ?, month = ?, updated_at = ? WHERE id = ? AND state = 'queued'", perItem, at.slice(0, 10), at.slice(0, 7), at, j.id);
     return Number(claim.changes) === 1 ? { kind: "claimed", payload, at } : { kind: "skip" };
   });
 }
@@ -460,11 +461,22 @@ export const dispatchReviews = Effect.fn("AutoReview.dispatch")(function* (ctx: 
   const perItem = Math.round((rt.limits ?? AUTO_REVIEW_LIMITS).perItemUsd * M);
   const maxInFlight = Math.max(1, rt.maxInFlight ?? DEFAULT_MAX_IN_FLIGHT);
   const jobs = yield* Effect.try(() => {
+    const requeued = new Set<string>();
     for (const j of all<JobRow>(ctx.db, "SELECT * FROM auto_review_jobs WHERE state = 'dispatched' AND updated_at < ?", iso(new Date(now.getTime() - DISPATCH_TIMEOUT_MS)))) {
-      if (failJob(ctx, j, "no result before the dispatch timeout", "auto-review-timeout")) out.timed_out.push(j.id);
+      if ((j.attempts ?? 1) <= 1) {
+        if (retryTimedOutJob(ctx, j)) {
+          out.timed_out.push(j.id);
+          requeued.add(j.id);
+        }
+      } else if (failJob(ctx, j, "no result before the dispatch timeout", "auto-review-timeout")) {
+        out.timed_out.push(j.id);
+      }
     }
     const limit = Math.min(DISPATCH_PER_SWEEP, Math.max(0, maxInFlight - inFlightCount(ctx)));
-    return all<JobRow>(ctx.db, "SELECT * FROM auto_review_jobs WHERE state = 'queued' ORDER BY created_at, id LIMIT ?", limit);
+    if (limit <= 0) return [] as JobRow[];
+    return all<JobRow>(ctx.db, "SELECT * FROM auto_review_jobs WHERE state = 'queued' ORDER BY created_at, id LIMIT ?", limit + requeued.size)
+      .filter((j) => !requeued.has(j.id))
+      .slice(0, limit);
   });
   for (const j of jobs) {
     // Account for the current invoke, but leave the next reservation for restart.
@@ -495,8 +507,8 @@ export const dispatchReviews = Effect.fn("AutoReview.dispatch")(function* (ctx: 
     // result or the normal 20-minute expiry. Never overwrite a result received during invoke.
     if (kind !== "uncertain") {
       yield* Effect.try(() => tx(ctx.db, () => {
-        const released = run(ctx.db, `UPDATE auto_review_jobs SET state = 'queued', reserved_micros = 0, day = ?, month = ?, error = ?, updated_at = ?
-          WHERE id = ? AND state = 'dispatched' AND updated_at = ?`, j.day, j.month, message, at, j.id, at);
+        const released = run(ctx.db, `UPDATE auto_review_jobs SET state = 'queued', attempts = CASE WHEN ? = 'transient' AND attempts > 0 THEN attempts - 1 ELSE attempts END, reserved_micros = 0, day = ?, month = ?, error = ?, updated_at = ?
+          WHERE id = ? AND state = 'dispatched' AND updated_at = ?`, kind, j.day, j.month, message, at, j.id, at);
         if (Number(released.changes) && kind === "rejected") failJob(ctx, { ...j, updated_at: at }, `invoke rejected: ${message}`, "auto-review-failed", 0);
       }));
       if (kind === "rejected") continue;
@@ -510,6 +522,25 @@ export const dispatchReviews = Effect.fn("AutoReview.dispatch")(function* (ctx: 
 /** Promise boundary: operational failures reject; handled invoke outcomes follow the sweep policy. */
 export function dispatch(ctx: Ctx, shutdown?: AbortSignal) {
   return Effect.runPromise(dispatchReviews(ctx, shutdown));
+}
+
+function retryTimedOutJob(ctx: Ctx, j: JobRow): boolean {
+  const now = iso(ctx.now());
+  const booked = j.state === "dispatched" ? j.reserved_micros : 0;
+  const attempts = Math.max(1, j.attempts ?? 1);
+  const retried = tx(ctx.db, () => {
+    const updated = run(ctx.db, `UPDATE auto_review_jobs SET state = 'queued', attempts = ?, reserved_micros = 0, actual_micros = actual_micros + ?, error = ?, updated_at = ?
+      WHERE id = ? AND state = 'dispatched' AND updated_at = ?`, attempts, booked, "no result before the dispatch timeout", now, j.id, j.updated_at);
+    if (!Number(updated.changes)) return false;
+    appendAudit(ctx.db, {
+      at: now, actor: "system:auto-review", op: "auto-review.retry", object: j.object, prior_state: "dispatched", new_state: "queued",
+      reason: "dispatch-timeout", request_id: "auto-review", data: { job: j.id, attempt: attempts, booked_micros: booked },
+    });
+    return true;
+  });
+  if (!retried) return false;
+  log(ctx, `ALERT auto-review-timeout-retry ${JSON.stringify({ job: j.id, object: j.object, attempt: attempts })}`);
+  return true;
 }
 
 function failJob(ctx: Ctx, j: JobRow, error: string, marker: string, actualMicros?: number): boolean {

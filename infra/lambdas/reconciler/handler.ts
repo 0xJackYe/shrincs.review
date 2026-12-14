@@ -20,6 +20,9 @@ export const UNVERIFIED_LABEL = "hygiene:lease-unverified";
 export const MAX_ISSUE_PAGES = 10;
 /** Default cooldown before re-triggering hygiene for the same lease-unverified PR. */
 export const DEFAULT_RESYNC_COOLDOWN_MS = 30 * 60_000;
+/** Health-check attempts and delay before skipping a 15-minute resync pass. */
+export const HEALTHZ_ATTEMPTS = 3;
+export const HEALTHZ_RETRY_DELAY_MS = 2_000;
 /** GitHub statuses after which redelivering the same delivery again cannot succeed. */
 export const PERMANENT_REFUSAL = new Set([404, 410, 422]);
 
@@ -205,7 +208,15 @@ const reconcileRun = Effect.fnUntraced(function* (d: ReconcilerDeps) {
       res.truncated = true;
       return;
     }
-    res.api_reachable = yield* port(() => d.taskApiReachable().catch(() => false));
+    let reachable = false;
+    for (let attempt = 1; attempt <= HEALTHZ_ATTEMPTS; attempt++) {
+      reachable = yield* port(() => d.taskApiReachable().catch(() => false));
+      if (reachable) break;
+      if (attempt < HEALTHZ_ATTEMPTS) {
+        yield* d.sleep ? port(() => d.sleep!(HEALTHZ_RETRY_DELAY_MS)) : Effect.sleep(HEALTHZ_RETRY_DELAY_MS);
+      }
+    }
+    res.api_reachable = reachable;
     if (res.api_reachable) {
       const maxIssuePages = c.maxIssuePages ?? MAX_ISSUE_PAGES;
       const cooldownMs = c.resyncCooldownMs ?? DEFAULT_RESYNC_COOLDOWN_MS;

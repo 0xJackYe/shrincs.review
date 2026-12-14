@@ -75,9 +75,9 @@ with the reason stated in the PR.
      The ADR 0036 verifier requires the
      whole group workflow to succeed, including `infra`. If the picker only lists checks it has seen, open a
      test PR first so that hygiene posts `shrincs-gate` once, then come back.
-   - **Require merge queue:** merge method **Squash and merge**; build concurrency **15**; minimum group size
-     **1**; maximum group size **50**; wait time to meet minimum group size **15** minutes; **Require all queue
-     entries to pass required checks** on (`ALLGREEN`); status check timeout **60** minutes.
+   - **Require merge queue:** merge method **Squash and merge**; build concurrency **12**; minimum group size
+     **1**; maximum group size **15**; wait time to meet minimum group size **15** minutes; **Require all queue
+     entries to pass required checks** on (`ALLGREEN`); status check timeout **20** minutes.
 3. [ ] **Ruleset `B1-orchestrator-branches`** (branch): Active; bypass **team `maintainers` (always)** and **App
    `shrincs-review-orchestrator` (always)**; include `refs/heads/orchestrator/**`; **Restrict creations**,
    **Restrict updates**, **Restrict deletions**, **Block force pushes**.

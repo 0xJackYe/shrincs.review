@@ -16,8 +16,49 @@ import type { RecordCache } from "./record-cache.ts";
 import type { PinFrontMatter, PinRef, RecordFile, RepoContent, Tier } from "./model.ts";
 import { buildPinMap, checkBaselineCurrent, checkNodePinCitations, checkPinCitations } from "./pins.ts";
 import { GENERATED_TASK_ID_FLOOR } from "./ids.ts";
-import { loadPolicy, type Policy } from "./policy.ts";
+import { loadPolicy, validatePointsPolicy, type Policy } from "./policy.ts";
 import { nodeKindOf, validateRecord, type RecordKind } from "./schema.ts";
+
+/**
+ * Records created on or after this date (or declaring protocol_version >= 0.3.5) must carry `agent.guardrail_encountered`.
+ * Uses 2026-12-16 for tree-wide date fallback so UTC+8..+14 contributors' already-queued 0.3.4 PRs submitted on 2026-12-14 UTC
+ * with local `created: "2026-12-15"` do not fail merge groups, while `protocol_version >= 0.3.5` and `shrincs-gate` (`pr >= 24600`)
+ * enforce disclosure immediately on all new PRs.
+ */
+export const GUARDRAIL_DISCLOSURE_FROM = "2026-12-16";
+
+/** Parse MAJOR.MINOR.PATCH numerically and test whether `version >= min`. */
+export function isProtocolAtLeast(version: unknown, min: string): boolean {
+  if (typeof version !== "string") return false;
+  const parse = (s: string): [number, number, number] | null => {
+    const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(s.trim());
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  };
+  const a = parse(version);
+  const b = parse(min);
+  if (!a || !b) return false;
+  if (a[0] !== b[0]) return a[0] > b[0];
+  if (a[1] !== b[1]) return a[1] > b[1];
+  return a[2] >= b[2];
+}
+
+/**
+ * Whether a record's agent declaration must carry `guardrail_encountered` (true | false): required on every record
+ * created on or after `GUARDRAIL_DISCLOSURE_FROM` (`2026-12-15`) or declaring `protocol_version >= 0.3.5`.
+ */
+export function requiresGuardrailDisclosure(
+  agent: { protocol_version?: unknown } | null | undefined,
+  created: unknown,
+): boolean {
+  const futureDate = typeof created === "string" && /^\d{4}-\d{2}-\d{2}/.test(created) && created.slice(0, 10) >= GUARDRAIL_DISCLOSURE_FROM;
+  return futureDate || isProtocolAtLeast(agent?.protocol_version, "0.3.5");
+}
+
+/**
+ * Pre-cutoff 0.3.4 records already merged on `main` on 2026-12-14 UTC whose author's local-timezone clock wrote
+ * `created: "2026-12-15"` (7ebc5ea1 PR #22705 at 2026-12-14T13:14:13Z; 01a679e3 PR #22938 at 2026-12-14T14:02:34Z).
+ */
+const GUARDRAIL_DISCLOSURE_PRE_CUTOFF_MERGED: ReadonlySet<string> = new Set(["GRV-017986", "GRV-018238"]);
 
 /** Each loaded record with the schema kind it is validated against. */
 export function recordsWithKinds(repo: RepoContent): [RecordKind, RecordFile<unknown>][] {
@@ -95,11 +136,20 @@ function compactFrontMatter(kind: RecordKind, raw: unknown): Record<string, unkn
   if (kind === "implementation" && Array.isArray(d.pins) && d.pins.some((p) => p && typeof p === "object")) {
     out.pins = [{}];
   }
+  // Guardrail disclosure check in validateContent inspects created and agent.{protocol_version,guardrail_encountered}.
+  copy("created");
+  if (d.agent && typeof d.agent === "object" && !Array.isArray(d.agent)) {
+    const ag = d.agent as Record<string, unknown>;
+    const ca: Record<string, unknown> = {};
+    if (ag.operator_reviewed !== undefined) ca.operator_reviewed = ag.operator_reviewed;
+    if (ag.protocol_version !== undefined) ca.protocol_version = ag.protocol_version;
+    if (ag.guardrail_encountered !== undefined) ca.guardrail_encountered = ag.guardrail_encountered;
+    out.agent = ca;
+  }
   // follow-ups.ts inspects follow_ups on every non-withdrawal/non-person record (including disallowed kinds).
   if (d.follow_ups !== undefined) {
     out.follow_ups = d.follow_ups;
     copy("authors");
-    copy("created");
   }
   switch (kind) {
     case "task":
@@ -121,9 +171,6 @@ function compactFrontMatter(kind: RecordKind, raw: unknown): Record<string, unkn
       copy("created");
       copy("title");
       copy("claim");
-      if (d.agent && typeof d.agent === "object" && !Array.isArray(d.agent)) {
-        out.agent = { operator_reviewed: (d.agent as Record<string, unknown>).operator_reviewed };
-      }
       break;
     case "review":
       copy("subject");
@@ -150,7 +197,6 @@ function compactFrontMatter(kind: RecordKind, raw: unknown): Record<string, unkn
       break;
     case "lead":
       copy("state");
-      copy("created");
       copy("title");
       copy("hypothesis");
       copy("targets");
@@ -278,6 +324,18 @@ export function validateContent(repo: RepoContent, policy: Policy, opts: Validat
     issues.push(...lintContent(rec.body, rec.path, policy.contentLint));
     issues.push(...lintQuotes(rec.body, rec.path, pins, quotes));
   }
+  for (const [kind, rec] of allRecords) {
+    if (kind === "person" || kind === "withdrawal") continue;
+    const d = rec.data as { id?: unknown; created?: unknown; agent?: unknown } | undefined;
+    const ag = d?.agent && typeof d.agent === "object" && !Array.isArray(d.agent) ? (d.agent as Record<string, unknown>) : undefined;
+    if (!ag) continue;
+    if (typeof d?.id === "string" && GUARDRAIL_DISCLOSURE_PRE_CUTOFF_MERGED.has(d.id) && !isProtocolAtLeast(ag.protocol_version, "0.3.5")) {
+      continue;
+    }
+    if (requiresGuardrailDisclosure(ag, d?.created) && typeof ag.guardrail_encountered !== "boolean") {
+      issues.push(err(rec.path, "agent.guardrail_encountered.required", "agent.guardrail_encountered (true | false) is required from protocol 0.3.5 / 2026-12-15"));
+    }
+  }
   for (const t of repo.tasks) {
     const n = /^TASK-(\d+)$/.exec(String(t.data.id ?? ""));
     if (n && Number(n[1]) > GENERATED_TASK_ID_FLOOR) {
@@ -330,6 +388,7 @@ export function validateContent(repo: RepoContent, policy: Policy, opts: Validat
     issues.push(...checkPlainWritingAll(repo));
   }
   issues.push(...validateGovernance(repo.governance));
+  issues.push(...validatePointsPolicy(policy));
   issues.push(...validateThroughput(policy, repo.governance));
   issues.push(...checkBaselineCurrent(repo));
   const index = indexRepo(repo);

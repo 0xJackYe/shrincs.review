@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { NormalizedEvent } from "../webhook-ingest/core.ts";
-import { DEFAULT_RESYNC_COOLDOWN_MS, MAX_ISSUE_PAGES, ReconcilerRunError, failedDeliveries, parseCheckpoint, reconcile, reconcileOnce } from "../reconciler/handler.ts";
+import { DEFAULT_RESYNC_COOLDOWN_MS, HEALTHZ_ATTEMPTS, HEALTHZ_RETRY_DELAY_MS, MAX_ISSUE_PAGES, ReconcilerRunError, failedDeliveries, parseCheckpoint, reconcile, reconcileOnce } from "../reconciler/handler.ts";
 import { REQUIRED_ENV, configFromEnv } from "../reconciler/main.ts";
 import { RedeliveryRefusedError, type HookDelivery, type ReconcilerDeps } from "../reconciler/ports.ts";
 import { Clock } from "./dispatcher-fakes.ts";
@@ -28,6 +28,7 @@ function setup(deliveries: HookDelivery[], over: { reachable?: boolean; issues?:
     taskApiReachable: async () => over.reachable ?? false,
     invokeHygiene: async (ev) => void calls.hygiene.push(ev),
     now: clock.now,
+    sleep: async () => {},
     log: () => {},
   };
   return { deps, calls, clock, stored: () => stored };
@@ -316,7 +317,31 @@ describe("reconciler", () => {
     expect((await reconcile(deps)).resynced).toEqual([3, 1]);
   });
 
-  it("main parses configuration with default maxResyncPerRun of 25", async () => {
-    expect(configFromEnv(Object.fromEntries(REQUIRED_ENV.map((k) => [k, "x"])))).toMatchObject({ lookbackHours: 24, maxResyncPerRun: 25, checkpointKey: "reconciler/checkpoint.json" });
+  it("main parses configuration with raised throughput defaults (maxResyncPerRun 150, maxRedeliveriesPerRun 200)", async () => {
+    const env = Object.fromEntries(REQUIRED_ENV.map((k) => [k, "x"]));
+    expect(configFromEnv(env)).toMatchObject({
+      lookbackHours: 24,
+      maxRedeliveriesPerRun: 200,
+      maxResyncPerRun: 150,
+      checkpointKey: "reconciler/checkpoint.json",
+    });
+    expect(configFromEnv({ ...env, MAX_RESYNC_PER_RUN: "25", MAX_REDELIVERIES_PER_RUN: "50" })).toMatchObject({
+      maxRedeliveriesPerRun: 50,
+      maxResyncPerRun: 25,
+    });
+  });
+
+  it("retries taskApiReachable up to 3 times with 2 s sleeps before skipping resync", async () => {
+    const issues = [{ number: 11, pull_request: {} }];
+    const sleeps: number[] = [];
+    let checks = 0;
+    const { deps } = setup([], { issues });
+    deps.sleep = async (ms) => void sleeps.push(ms);
+    deps.taskApiReachable = async () => ++checks === 3;
+    const r = await reconcile(deps);
+    expect(checks).toBe(HEALTHZ_ATTEMPTS);
+    expect(sleeps).toEqual([HEALTHZ_RETRY_DELAY_MS, HEALTHZ_RETRY_DELAY_MS]);
+    expect(r.api_reachable).toBe(true);
+    expect(r.resynced).toEqual([11]);
   });
 });

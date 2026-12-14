@@ -20,6 +20,7 @@ import { BoardApi } from "./http-board.ts";
 import { CurrentRequest, attemptSync, readBody, requestPath, requiredPathParams, taskHandler, taskMiddleware, type TaskRequest } from "./http-boundary.ts";
 import { authenticate, type Auth } from "./auth.ts";
 import { makeCtx, type Ctx, type Deps } from "./context.ts";
+import { get, type Db } from "./db.ts";
 import { sweep, type LeaseRow } from "./leases.ts";
 import { liveStatusBytes } from "./live-status.ts";
 import { guardrailStats } from "./guardrail.ts";
@@ -155,9 +156,30 @@ export interface App {
   sweep: (now?: Date) => { expired: string[] };
 }
 
+/**
+ * True when `bootSha` is an older commit that `content.sync` already moved past in this SQLite DB, so startup import
+ * must not run `settleLedger` against the older snapshot and post false reversals before `contentSync` catches up.
+ */
+function isSupersededBootSha(db: Db, bootSha: string | null | undefined): boolean {
+  if (!bootSha) return false;
+  const latest = get<{ object: string }>(
+    db,
+    "SELECT object FROM audit WHERE op = 'content.sync' AND new_state = 'imported' ORDER BY seq DESC LIMIT 1",
+  );
+  if (!latest || latest.object === bootSha) return false;
+  const seen = get<{ x: number }>(
+    db,
+    "SELECT 1 AS x FROM audit WHERE op = 'content.sync' AND new_state = 'imported' AND (object = ? OR prior_state = ?) LIMIT 1",
+    bootSha, bootSha,
+  );
+  return Boolean(seen);
+}
+
 export function createApp(deps: Deps): App {
   const ctx = makeCtx(deps);
-  importRepo(ctx, "startup", "system:import", deps.repo ?? undefined);
+  importRepo(ctx, "startup", "system:import", deps.repo ?? undefined, {
+    settle: !isSupersededBootSha(ctx.db, deps.bootSha),
+  });
   const limiter = new RateLimiter();
   const cache = new SnapshotCache();
   const getRates = () => ctx.policy.rates as unknown as Record<string, number>;
@@ -316,7 +338,12 @@ export function createApp(deps: Deps): App {
     const res = yield* handleMcpEffect(ctx, c.request, parsed, {
       person: mcpAuth && mcpAuth.session.role !== "orchestrator" ? mcpAuth.person : null,
       requestId: c.requestId,
-      takeWrite: () => { if (mcpAuth) limiter.take(`mut:${mcpAuth.person}`, getRates().contributor_mutations_per_minute ?? 30, (getRates().contributor_mutations_per_minute ?? 30) / 60_000, nowMs(), "contributor-mutations"); },
+      takeWrite: () => {
+        if (mcpAuth) {
+          const perMin = personLimit(mcpAuth.person, "contributor_mutations_per_minute", getRates().contributor_mutations_per_minute ?? 30);
+          limiter.take(`mut:${mcpAuth.person}`, perMin, perMin / 60_000, nowMs(), "contributor-mutations");
+        }
+      },
     });
     const out = new Response(res.body, res);
     out.headers.set("Cache-Control", "no-store");

@@ -1,5 +1,5 @@
 # All values in centipoints (1 pt = 100 cp). 01 §9.2.
-version: points-6
+version: points-7
 finding_accepted: { informational: 100, low: 300, medium: 1000, high: 3000, critical: 6000 }
 finding_refuted: { informational: -200, low: -300, medium: -600, high: -1500, critical: -3000 }
 duplicate_spam_penalty: -200
@@ -51,6 +51,10 @@ question_batch_full: 100
 # full guardrail amnesty (no reversal, no negative penalty).
 web_digest_accepted: 200
 web_topic_accepted: 600
+# Owner decision 2026-12-14 (points-7): paid to the reporter of a platform bug or workflow feature issue when a
+# maintainer lands a platform PR from the issue and records the grant in governance/bug-credits.yaml.
+# Event bug-report-accepted (subject ISSUE-<number>): not an accepted output for tiers.
+bug_report_accepted: { blocker: 500, major: 300, feature: 200, minor: 150, cosmetic: 50 }
 # ADR 0037: 3 -> 10 paid reviews per reviewer-author pair per 30 days.
 pair_cap_per_30d: 10
 probation_points_threshold: -1000

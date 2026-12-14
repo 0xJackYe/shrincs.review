@@ -63,14 +63,14 @@ describe("issue and discussion forms (REQ-721, §7.3)", () => {
     expect(parse(readFileSync(join(GH, "ISSUE_TEMPLATE", "config.yml"), "utf8")).blank_issues_enabled).toBe(false);
   });
   it("has the appeal, conflict, exception and platform-bug forms with their §7.3 fields, using only manifest labels", () => {
-    const want: Record<string, string[]> = { "appeal.yml": ["decision", "grounds", "evidence"], "conflict.yml": ["person", "relationship", "source"], "bug.yml": ["component", "steps", "expected", "actual"], "eligibility-exception.yml": ["username", "what", "why"] };
+    const want: Record<string, string[]> = { "appeal.yml": ["decision", "grounds", "evidence"], "conflict.yml": ["person", "relationship", "source"], "bug.yml": ["component", "steps", "expected", "actual"], "feature.yml": ["component", "problem", "suggestion"], "eligibility-exception.yml": ["username", "what", "why"] };
     for (const [file, ids] of Object.entries(want)) {
       const form = parse(readFileSync(join(GH, "ISSUE_TEMPLATE", file), "utf8")) as { labels?: string[]; body: { id?: string }[] };
       const got = form.body.map((b) => b.id).filter(Boolean);
       for (const id of ids) expect(got, `${file}:${id}`).toContain(id);
       for (const l of form.labels ?? []) expect(known.has(l), `${file} label ${l}`).toBe(true);
     }
-    expect(readdirSync(join(GH, "ISSUE_TEMPLATE")).sort()).toEqual(["appeal.yml", "bug.yml", "config.yml", "conflict.yml", "eligibility-exception.yml"]);
+    expect(readdirSync(join(GH, "ISSUE_TEMPLATE")).sort()).toEqual(["appeal.yml", "bug.yml", "config.yml", "conflict.yml", "eligibility-exception.yml", "feature.yml"]);
   });
   it("config names the sign-in App and the exception form that exist here (ADR 0019)", () => {
     const project = JSON.parse(readFileSync(join(ROOT, "config", "project.json"), "utf8")) as { githubAppName: string; exceptionTemplate: string };
@@ -150,11 +150,11 @@ describe("Ruleset M and the merge queue agree with the checklist and the workflo
     for (const job of Object.keys(ci.jobs)) expect(readme, job).toContain(`\`${job}\``);
     expect(ci.jobs["ci-merge-group"]!.if).toContain("merge_group");
     // Merge queue numbers in the checklist match the variable defaults.
-    for (const [k, v] of [["max_entries_to_build", 15], ["max_entries_to_merge", 50], ["min_entries_to_merge_wait_minutes", 15], ["check_response_timeout_minutes", 60]] as const) {
+    for (const [k, v] of [["max_entries_to_build", 12], ["max_entries_to_merge", 15], ["min_entries_to_merge_wait_minutes", 15], ["check_response_timeout_minutes", 20]] as const) {
       expect(vars).toMatch(new RegExp(`${k}\\s+= ${v}\\b`));
     }
-    expect(readme).toMatch(/build concurrency \*\*15\*\*; minimum group size\s+\*\*1\*\*; maximum group size \*\*50\*\*; wait time to meet minimum group size \*\*15\*\* minutes/);
-    expect(readme).toMatch(/status check timeout \*\*60\*\* minutes/);
+    expect(readme).toMatch(/build concurrency \*\*12\*\*; minimum group size\s+\*\*1\*\*; maximum group size \*\*15\*\*; wait time to meet minimum group size \*\*15\*\* minutes/);
+    expect(readme).toMatch(/status check timeout \*\*20\*\* minutes/);
   });
 });
 

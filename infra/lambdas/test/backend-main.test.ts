@@ -11,7 +11,7 @@ import { FakeCompute, FakeInvoker, FakeKmsSigner, MemoryObjectStore, MemoryQueue
 import { makeDispatcherHandler } from "../dispatcher/main.ts";
 import { makeCollectorHandler } from "../result-collector/main.ts";
 import { makeReaperHandler } from "../reaper/main.ts";
-import { makeMergeQueueHandler } from "../merge-queue/main.ts";
+import { makeMergeQueueHandler, SCAN_CURSOR_KEY } from "../merge-queue/main.ts";
 import { makeReconcilerHandler } from "../reconciler/main.ts";
 import { brokerFromEnv } from "../broker/main.ts";
 import { RESYNC_LABEL, RESYNC_SCOPE } from "../broker/core.ts";
@@ -454,6 +454,45 @@ describe("merge-queue main", () => {
     const h = makeMergeQueueHandler({ ...base, BROKER_FUNCTION_NAME: "broker-merge", GITHUB_API_BASE: GH },
       { invoker: new FakeInvoker({ "broker-merge": brokerToken }), fetch: f, sleep: async () => {}, logger: silentLogger });
     expect(await h({ pr: { number: 1 } })).toMatchObject({ enqueued: [], skipped: { 1: "check-failed" } });
+  });
+
+  it("persists and resumes the scheduled scan cursor across cold-start Lambda instances via S3", async () => {
+    const store = new MemoryObjectStore();
+    await store.put("audit-bucket", SCAN_CURSOR_KEY, JSON.stringify({ cursor: "c-saved", cycle: 3 }));
+    const seenAfter: (string | null)[] = [];
+    const f = fakeFetch(
+      gh("GET", `/repos/${REPO}/contents/policy/paths.yaml`, () => new Response("platform: ['api/**']")),
+      gh("POST", "/graphql", (r) => {
+        const { query, variables } = JSON.parse(r.body);
+        if (query.includes("pullRequests(")) {
+          seenAfter.push(variables.after);
+          return jsonResponse({
+            data: {
+              repository: {
+                pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+              },
+            },
+          });
+        }
+        return jsonResponse({ data: {} });
+      }),
+    );
+    // Cold-start instance 1 loads { cursor: "c-saved", cycle: 3 } from S3, hits end of scan, increments cycle to 4, and saves.
+    const h1 = makeMergeQueueHandler(
+      { ...base, BROKER_FUNCTION_NAME: "broker-merge", GITHUB_API_BASE: GH, QUEUE_CI_BUCKET: "audit-bucket" },
+      { invoker: new FakeInvoker({ "broker-merge": brokerToken }), store, fetch: f, sleep: async () => {}, logger: silentLogger },
+    );
+    await h1({ source: "aws.events", time: "2026-12-12T12:00:00Z" });
+    expect(seenAfter).toEqual(["c-saved"]);
+    expect(JSON.parse((await store.get("audit-bucket", SCAN_CURSOR_KEY))!.toString("utf8"))).toEqual({ cycle: 4 });
+
+    // Cold-start instance 2 loads { cycle: 4 } (no cursor) and starts from page 1.
+    const h2 = makeMergeQueueHandler(
+      { ...base, BROKER_FUNCTION_NAME: "broker-merge", GITHUB_API_BASE: GH, QUEUE_CI_BUCKET: "audit-bucket" },
+      { invoker: new FakeInvoker({ "broker-merge": brokerToken }), store, fetch: f, sleep: async () => {}, logger: silentLogger },
+    );
+    await h2({ source: "aws.events", time: "2026-12-12T12:05:00Z" });
+    expect(seenAfter).toEqual(["c-saved", null]);
   });
 });
 

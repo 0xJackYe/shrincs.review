@@ -6,6 +6,7 @@
 // someone else's finding from that task is accepted (API settlement; not an accepted output for tiers).
 import { envelope, newBoundary, type Envelope } from "./envelope.ts";
 import { parseFrontMatter } from "./frontmatter.ts";
+import { activeException } from "./governance.ts";
 import { indexRepo } from "./graph.ts";
 import { err, type Issue } from "./issues.ts";
 import { lintContent } from "./lint-content.ts";
@@ -16,6 +17,7 @@ import type { Policy } from "./policy.ts";
 import type { RecordCache } from "./record-cache.ts";
 import type { RecordKind } from "./schema.ts";
 import { nodeKindOf } from "./schema.ts";
+import { resolveThroughput, throughputGrant } from "./throughput.ts";
 
 /** Record kinds that may carry `follow_ups:` (the deliverables of area-review, lead-research, refute-attempt, review, graph-curation). */
 export const FOLLOW_UP_KINDS: readonly RecordKind[] = [
@@ -587,7 +589,9 @@ export function validateFollowUps(repo: RepoContent, policy: Policy, repoIndex?:
   const p = followUpPolicy(policy);
   const all = carriers(repo, true);
   const index = (repoIndex ?? indexRepo(repo)).nodes;
-  const policyKey = cache ? JSON.stringify([p, policy.contentLint]) : "";
+  const policyKey = cache
+    ? JSON.stringify([p, policy.contentLint, policy.throughput ?? null, repo.governance?.throughput ?? null, repo.governance?.exceptions ?? null])
+    : "";
   const prev = cache ? FOLLOW_UP_MEMO.get(cache) : undefined;
   const tasksSame = !!prev && prev.policyKey === policyKey && sameRefs(repo.tasks, prev.tasks);
   if (tasksSame && prev.full) {
@@ -781,9 +785,15 @@ export function validateFollowUps(repo: RepoContent, policy: Policy, repoIndex?:
       } else {
         for (let j = 0; j <= i; j++) if (t - (times[j] ?? Number.NaN) < windowMs) n++;
       }
-      if (n > p.per_person_window && !flagged.has(d.source_path)) {
+      const now = new Date(t);
+      const grant = repo.governance ? throughputGrant(repo.governance, who, now) : null;
+      const tierKey = repo.governance ? (activeException(repo.governance, who, now)?.tier ?? "T1") : "T1";
+      const limit = grant?.active
+        ? (resolveThroughput(policy, tierKey, grant.grant.profile).follow_ups_per_window ?? p.per_person_window)
+        : p.per_person_window;
+      if (n > limit && !flagged.has(d.source_path)) {
         flagged.add(d.source_path);
-        out.push(err(d.source_path, "follow-up.rate-limit", `u${who} has more than ${p.per_person_window} follow-ups in ${p.window_days} days (${d.id} is number ${n})`));
+        out.push(err(d.source_path, "follow-up.rate-limit", `u${who} has more than ${limit} follow-ups in ${p.window_days} days (${d.id} is number ${n})`));
       }
     });
   }

@@ -133,6 +133,8 @@ module "web_host" {
   enable_prelaunch_brokers      = var.enable_prelaunch_brokers
   broker_webhost_function_name  = local.brokers["webhost"]
   broker_reporter_function_name = local.brokers["reporter"]
+  broker_pulls_function_name    = module.github_app_broker.broker_pulls_function_name
+  broker_pulls_arn              = module.github_app_broker.broker_pulls_arn
   enable_deployer_broker        = var.enable_deployer_broker
   broker_deployer_function_name = var.enable_prelaunch_brokers || var.enable_deployer_broker ? local.brokers["deployer"] : "none" # none: anonymous reads of the public repo
   lambda_dist_dir               = var.lambda_dist_dir
@@ -175,6 +177,7 @@ module "github_app_broker" {
     orchestrator = one(module.orchestrator[*].role_arn)
     webhost      = module.web_host.role_arn
     reporter     = module.web_host.role_arn
+    pulls        = module.web_host.role_arn
     deployer     = module.web_host.deployer_role_arn
   }
 }

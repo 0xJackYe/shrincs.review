@@ -179,8 +179,8 @@ export interface GhPull {
   mergeable?: boolean | null;
   /** The test merge commit (`refs/pull/<n>/merge`) while the PR is open; it can be of an older head or base. */
   merge_commit_sha?: string | null;
-  user: { id: number; login: string } | null;
-  head: { sha: string; ref: string; repo: { full_name: string } | null };
+  user: { id: number; login: string; type?: string } | null;
+  head: { sha: string; ref: string; repo: { full_name: string; owner?: { id: number; login: string } | null } | null };
   base: { sha: string; ref: string };
   labels?: { name: string }[];
   /** Present on a single-PR GET; the files listing stops at 3000 of them. */
@@ -710,6 +710,32 @@ export function parseHookDeliveries(text: string): GhHookDelivery[] {
   }) as unknown;
   if (!Array.isArray(v)) throw new Error("github: /app/hook/deliveries did not return an array");
   return v as GhHookDelivery[];
+}
+
+export interface EffectivePrAuthorInput {
+  targetRepo: string | null | undefined;
+  user: { id?: number | null; login?: string | null; type?: string | null } | null | undefined;
+  headRepoFullName?: string | null | undefined;
+  headRepoOwner?: { id?: number | null; login?: string | null } | null | undefined;
+}
+
+/**
+ * Attribute bot-opened fork PRs (created via `POST /api/v1/pulls` / `shrincs-review-broker-pulls`) to the fork's owner
+ * (`head.repo.owner`), while keeping same-repository bot PRs (e.g. `orchestrator`) attributed to the bot account itself.
+ */
+export function effectivePrAuthor(input: EffectivePrAuthorInput): { author_id: number; author_login: string } {
+  const userId = typeof input.user?.id === "number" && Number.isFinite(input.user.id) ? input.user.id : 0;
+  const userLogin = typeof input.user?.login === "string" ? input.user.login : "";
+  const headFull = typeof input.headRepoFullName === "string" ? input.headRepoFullName.trim() : "";
+  const target = typeof input.targetRepo === "string" ? input.targetRepo.trim() : "";
+  const isFork = headFull.length > 0 && target.length > 0 && headFull.toLowerCase() !== target.toLowerCase();
+  const isBot = input.user?.type === "Bot" || /\[bot\]$/i.test(userLogin);
+  const ownerId = input.headRepoOwner?.id;
+  const ownerLogin = typeof input.headRepoOwner?.login === "string" ? input.headRepoOwner.login.trim() : "";
+  if (isFork && isBot && typeof ownerId === "number" && Number.isSafeInteger(ownerId) && ownerId > 0 && ownerLogin.length > 0) {
+    return { author_id: ownerId, author_login: ownerLogin };
+  }
+  return { author_id: userId, author_login: userLogin };
 }
 
 function messageOf(text: string): string {

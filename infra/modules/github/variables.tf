@@ -53,10 +53,10 @@ variable "merge_queue" {
     check_response_timeout_minutes    = number
   })
   default = {
-    max_entries_to_build              = 15
-    max_entries_to_merge              = 50
+    max_entries_to_build              = 12
+    max_entries_to_merge              = 15
     min_entries_to_merge_wait_minutes = 15
-    check_response_timeout_minutes    = 60
+    check_response_timeout_minutes    = 20
   }
 }
 

@@ -95,6 +95,9 @@ function fetchCappedText(url: string): Promise<string | null> {
   );
 }
 
+export const TASK_API_TIMEOUT_MS = 25_000;
+export const TASK_API_RETRIES = 4;
+
 let cachedClients: { region: string; base: string; bedrock: BedrockRuntimeClient; secrets: CachedSecretStore; api: TaskApiClient } | undefined;
 
 function getClients(region: string, base: string, secretArn: string) {
@@ -103,6 +106,7 @@ function getClients(region: string, base: string, secretArn: string) {
     const secrets = new CachedSecretStore(new SecretsManagerClient({ region }));
     const api = new TaskApiClient({
       base, secret: () => secrets.getString(secretArn),
+      timeoutMs: TASK_API_TIMEOUT_MS, retries: TASK_API_RETRIES,
       onPostEventTimeout: ({ phase, retryCount, timeoutMs, elapsedMs }) => {
         console.warn(JSON.stringify({ msg: "auto_review.report_timeout", phase, retryCount, timeoutMs, elapsedMs }));
       },

@@ -36,6 +36,11 @@ export interface OpenPull extends PullSummary {
    * read all of them (more than it pages, or the token may not read checks through GraphQL).
    */
   gateRuns?: { status: string; conclusion: string | null; completed_at?: string | null }[];
+  /**
+   * Check runs named `ciMergeGroupCheck` on the head commit when `requireCiMergeGroup` is enabled. Undefined when the
+   * listing did not request or could not read them in full.
+   */
+  ciMergeGroupRuns?: { status: string; conclusion: string | null }[];
 }
 
 /** One removal from the merge queue: when, and GitHub's reason (`failed_checks`, `manual`, ...) when it gives one. */
@@ -69,7 +74,7 @@ export interface QueueGroup {
 
 export interface MergeQueueGithubPort {
   /** GraphQL `repository.pullRequests(states: OPEN, baseRefName:, orderBy: CREATED_AT ASC)`, one page per call. */
-  listOpenPulls(q: { base: string; gateCheckName: string; first: number; after?: string }): Promise<{ pulls: OpenPull[]; next?: string }>;
+  listOpenPulls(q: { base: string; gateCheckName: string; ciMergeGroupCheck?: string; first: number; after?: string }): Promise<{ pulls: OpenPull[]; next?: string }>;
   /** GET /repos/{owner}/{repo}/commits/{sha}/pulls; candidates only, not proof of the current head. */
   listOpenPullNumbers(sha: string): Promise<number[]>;
   /** GET /repos/{owner}/{repo}/pulls/{pull_number} */
@@ -100,6 +105,17 @@ export interface MergeQueueConfig {
   ignoredChecks?: string[];
   /** Also keep a PR out while another check on its head is still running (ADR 5034). Off by default. */
   waitForChecks?: boolean;
+  /** Require a completed `ciMergeGroupCheck` check run (e.g. skipped `ci-merge-group`) on the PR head before enqueueing. Off by default. */
+  requireCiMergeGroup?: boolean;
+  /** Name of the merge-group CI check run required on `main` (default `ci-merge-group`). */
+  ciMergeGroupCheck?: string;
+  /** Removals since the latest green check at or above which re-enqueue stops (`queue-failed-checks` / `queue-retry-limit`). Default 2. */
+  maxQueueRemovals?: number;
+}
+
+export interface ScanCursorState {
+  cursor?: string;
+  cycle: number;
 }
 
 export interface MergeQueueDeps {
@@ -117,6 +133,12 @@ export interface MergeQueueDeps {
   requestGroupGate?(group: QueueGroup): Promise<void>;
   /** Ask `hygiene` to evaluate an open PR whose initial gate run is missing. */
   requestPrGate?(pr: OpenPull): Promise<void>;
-  /** Warm-worker pagination cursor so bounded scheduled scans walk all open PRs across runs. */
-  scanCursor?: { get(): string | undefined; set(cursor: string | undefined): void; cycle?: number };
+  /** Warm-worker and optionally S3-persisted pagination cursor so bounded scheduled scans walk all open PRs across runs. */
+  scanCursor?: {
+    get(): string | undefined;
+    set(cursor: string | undefined): void;
+    cycle?: number;
+    load?(): Promise<ScanCursorState | undefined>;
+    save?(state: ScanCursorState): Promise<void>;
+  };
 }

@@ -485,7 +485,7 @@ describe("auto-review provider rejection and retry (session 23)", () => {
     expect(autoReviewDeliveryKey({ job_id: "ARJ-1" })).toBe("auto-review-ARJ-1");
   });
 
-  it("a job left dispatched past the timeout is failed, books its reservation as spent, and can be retried (issue 310)", async () => {
+  it("a job left dispatched past the timeout auto-retries once (queued), then fails on a second timeout and can still be retried (issue 310)", async () => {
     const s = setup();
     const [job] = await queueAndDispatch(s, "finding");
     expect(spend(s.env.ctx).day_micros).toBeGreaterThanOrEqual(2_000_000);
@@ -493,12 +493,20 @@ describe("auto-review provider rejection and retry (session 23)", () => {
     s.env.clock.advance(19 * 60_000);
     expect((await dispatch(s.env.ctx)).timed_out).not.toContain(job!.job_id);
     s.env.clock.advance(2 * 60_000);
-    expect((await dispatch(s.env.ctx)).timed_out).toContain(job!.job_id);
-    // The cost of an attempt that never reported is unknown, so its whole reservation is booked: spend does not move.
-    expect(jobRow(s.env, job!.job_id)).toMatchObject({ state: "auto-review-failed", actual_micros: 2_000_000, error: "no result before the dispatch timeout" });
+    const firstTimeout = await dispatch(s.env.ctx);
+    expect(firstTimeout.timed_out).toContain(job!.job_id);
+    // First dispatch-timeout (transient restart/freeze): booked reservation, reset to queued once instead of stranded.
+    expect(jobRow(s.env, job!.job_id)).toMatchObject({ state: "queued", actual_micros: 2_000_000, error: "no result before the dispatch timeout" });
     expect(spend(s.env.ctx).day_micros).toBe(before);
-    // A late result for the timed-out attempt is ignored, not applied.
+    // A late result for the timed-out attempt is ignored while queued.
     expect(applyResult(s.env.ctx, { job_id: job!.job_id, ok: false, error: "late", cost_micros: 1 }, "t")).toMatchObject({ ignored: true });
+    // Next dispatch picks up the auto-retried queued job automatically.
+    expect((await dispatch(s.env.ctx)).dispatched).toContain(job!.job_id);
+    // A second dispatch timeout marks it auto-review-failed rather than looping forever.
+    s.env.clock.advance(21 * 60_000);
+    expect((await dispatch(s.env.ctx)).timed_out).toContain(job!.job_id);
+    expect(jobRow(s.env, job!.job_id)).toMatchObject({ state: "auto-review-failed", actual_micros: 4_000_000, error: "no result before the dispatch timeout" });
+    expect(applyResult(s.env.ctx, { job_id: job!.job_id, ok: false, error: "late-2", cost_micros: 1 }, "t")).toMatchObject({ ignored: true });
     expect(retryFailed(s.env.ctx, { object: job!.object }, "operator:test", "r1").retried.map((r) => r.job)).toEqual([job!.job_id]);
     expect((await dispatch(s.env.ctx)).dispatched).toContain(job!.job_id);
   });

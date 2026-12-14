@@ -1,7 +1,7 @@
 import { Context, Effect, Layer, Schema } from "effect";
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint as Endpoint, HttpApiGroup } from "effect/http-api";
 import type { Auth } from "./auth.ts";
-import { BUG_COMPONENTS, BUG_FREQUENCIES, BUG_SEVERITIES, configuredFileBugEffect } from "./bugreport.ts";
+import { BUG_COMPONENTS, BUG_FREQUENCIES, BUG_KINDS, BUG_SEVERITIES, configuredFileBugEffect } from "./bugreport.ts";
 import type { Ctx } from "./context.ts";
 import { attemptSync, checkedOutput } from "./http-boundary.ts";
 import { addAddressed, addAnswer, addContext, proposeFocus, requestSecondLook, respond } from "./implementers.ts";
@@ -47,8 +47,9 @@ const queued = Schema.Struct({ request: Schema.String, state: Schema.Literal("qu
 const reportFields = { object: text, object_id: text, lease_id: text, note: text, reason: text };
 const reported = Schema.Struct({ report: Schema.String, triage_proposal: Schema.String, state: Schema.Literal("open") });
 const bug = Schema.Struct({
+  kind: Schema.optionalKey(Schema.Literals(BUG_KINDS)),
   title: Schema.String, component: Schema.Literals(BUG_COMPONENTS), severity: Schema.Literals(BUG_SEVERITIES),
-  steps: Schema.String, expected: Schema.String, actual: Schema.String, request_ids: list, lease_id: text,
+  steps: text, expected: text, actual: text, suggestion: text, request_ids: list, lease_id: text,
   task_id: text, urls: list, endpoint: text, http_status: text, error_body: text, agent_client: text,
   agent_model: text, environment: text, protocol_version_seen: text, frequency: Schema.optionalKey(Schema.Literals(BUG_FREQUENCIES)),
   workaround: text,

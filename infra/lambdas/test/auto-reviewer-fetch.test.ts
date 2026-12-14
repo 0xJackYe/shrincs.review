@@ -1,7 +1,7 @@
 import type { AutoReviewJob } from "@shrincs/checker";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AutoReviewerDeps } from "../auto-reviewer/handler.ts";
-import { handler } from "../auto-reviewer/main.ts";
+import { handler, TASK_API_RETRIES, TASK_API_TIMEOUT_MS } from "../auto-reviewer/main.ts";
 
 vi.mock("../auto-reviewer/handler.ts", () => ({
   handle: async (_job: AutoReviewJob, deps: AutoReviewerDeps) => ({ text: await deps.fetchText("https://example.invalid/file") }),
@@ -56,4 +56,9 @@ it("returns null for missing citations and fails other permanent errors immediat
   await expect(handler(job)).resolves.toEqual({ text: null });
   await expect(handler(job)).rejects.toMatchObject({ status: 403, message: "HTTP 403" });
   expect(fetchFile).toHaveBeenCalledTimes(2);
+});
+
+it("configures TaskApiClient with 25 s timeout and 4 retries", () => {
+  expect(TASK_API_TIMEOUT_MS).toBe(25_000);
+  expect(TASK_API_RETRIES).toBe(4);
 });

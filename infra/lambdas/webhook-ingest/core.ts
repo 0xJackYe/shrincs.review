@@ -4,6 +4,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import * as Effect from "effect/Effect";
 import { DELIVERY_ID_RE } from "../../../checker/src/internal-hmac.ts";
 import type { Logger } from "../lib/env.ts";
+import { effectivePrAuthor } from "../lib/github.ts";
 
 export const MAX_BODY_BYTES = 1024 * 1024; // reject bodies over 1 MiB before any other work
 export const BOT_SENDERS = new Set(["shrincs-review-bot[bot]", "shrincs-review-orchestrator[bot]"]);
@@ -133,15 +134,22 @@ export function normalize(eventName: string, delivery: string, p: Json): Normali
   };
   if (eventName === "pull_request" && p.pull_request) {
     const pr = p.pull_request;
+    const headRepo = str(pr.head?.repo?.full_name);
+    const { author_id, author_login } = effectivePrAuthor({
+      targetRepo: ev.repo,
+      user: { id: num(pr.user?.id), login: str(pr.user?.login), type: str(pr.user?.type) },
+      headRepoFullName: headRepo,
+      headRepoOwner: { id: num(pr.head?.repo?.owner?.id), login: str(pr.head?.repo?.owner?.login) },
+    });
     ev.pr = {
       number: num(pr.number) ?? 0,
       head_sha: str(pr.head?.sha) ?? "",
       base_ref: str(pr.base?.ref) ?? "",
       head_ref: str(pr.head?.ref) ?? "",
-      head_repo: str(pr.head?.repo?.full_name),
+      head_repo: headRepo,
       title: str(pr.title) ?? "",
-      author_id: num(pr.user?.id) ?? 0,
-      author_login: str(pr.user?.login) ?? "",
+      author_id,
+      author_login,
       state: str(pr.state) ?? "",
       merged: pr.merged === true,
       merge_commit_sha: str(pr.merge_commit_sha),

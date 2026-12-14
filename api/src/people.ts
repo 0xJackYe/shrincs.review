@@ -134,12 +134,22 @@ function reevaluateEntry(ctx: Ctx, p: PersonRow, entry: Record<string, unknown>,
   return meets === (entry.entry_bar_met === true) ? entry : { ...entry, account_age_days: age, entry_bar_met: meets };
 }
 
-/** Project-record inputs for T2/T3 (01 §2.3). */
-export function projectInputs(ctx: Ctx, id: number, now: Date): Record<string, number | boolean> {
-  const since30 = iso(new Date(now.getTime() - 30 * DAY));
-  const entries = all<{ seq: number; event: string; subject: string; centipoints: number; at: string; reverses: number | null }>(
-    ctx.db, "SELECT seq, event, subject, centipoints, at, reverses FROM ledger WHERE person = ? ORDER BY seq", id,
-  );
+export interface LedgerInputRow {
+  seq: number;
+  event: string;
+  subject: string;
+  centipoints: number;
+  at: string;
+  reverses: number | null;
+}
+
+export interface ReviewInputRow {
+  matched: number | null;
+  at: string;
+  violation: number;
+}
+
+function computeProjectInputs(entries: readonly LedgerInputRow[], reviews: readonly ReviewInputRow[], since30: string): Record<string, number | boolean> {
   const reversed = new Set(entries.filter((e) => e.reverses !== null).map((e) => e.reverses));
   const accepted = entries.filter((e) => ACCEPTED_EVENTS.has(e.event) && e.centipoints > 0 && !reversed.has(e.seq));
   const acceptedDays = new Set(accepted.map((e) => utcDay(e.at))).size;
@@ -152,7 +162,6 @@ export function projectInputs(ctx: Ctx, id: number, now: Date): Record<string, n
     return orig !== undefined && entries.some((e) => e.seq > r.seq && e.event === orig.event && e.subject === orig.subject && e.centipoints > 0 && !reversed.has(e.seq));
   };
   const recentReversal = entries.some((e) => e.event === REVERSAL_EVENT && e.at >= since30 && !restored(e));
-  const reviews = all<{ matched: number | null; at: string; violation: number }>(ctx.db, "SELECT matched, at, violation FROM review_history WHERE reviewer = ?", id);
   const decided = reviews.filter((r) => r.matched !== null);
   const matched = decided.filter((r) => r.matched === 1);
   const points = entries.reduce((s, e) => s + e.centipoints, 0);
@@ -170,6 +179,16 @@ export function projectInputs(ctx: Ctx, id: number, now: Date): Record<string, n
     findings_refuted: refuted,
     findings_accepted: findingsAccepted,
   };
+}
+
+/** Project-record inputs for T2/T3 (01 §2.3). */
+export function projectInputs(ctx: Ctx, id: number, now: Date): Record<string, number | boolean> {
+  const since30 = iso(new Date(now.getTime() - 30 * DAY));
+  const entries = all<LedgerInputRow>(
+    ctx.db, "SELECT seq, event, subject, centipoints, at, reverses FROM ledger WHERE person = ? ORDER BY seq", id,
+  );
+  const reviews = all<ReviewInputRow>(ctx.db, "SELECT matched, at, violation FROM review_history WHERE reviewer = ?", id);
+  return computeProjectInputs(entries, reviews, since30);
 }
 
 interface TierSpec { accepted_outputs?: number; distinct_days?: number; matched_reviews?: number; match_rate?: number }
@@ -197,6 +216,41 @@ export function tierException(ctx: Ctx, id: number): TierException | undefined {
 /** Entry-bar keys stored in tier_inputs by entryBar(), as written there. */
 const ENTRY_KEYS = new Set(["account_age_days", "contributions", "distinct_months", "window_days", "entry_bar_met"]);
 
+function applyTierRefresh(
+  ctx: Ctx,
+  p: PersonRow,
+  now: Date,
+  nowIso: string,
+  proj: Record<string, number | boolean>,
+  entryInputs: Record<string, number | string | boolean> | undefined,
+  requestId: string,
+  skipUnchangedWrite: boolean,
+): { prior: string; tier: Tier; inputs: Record<string, unknown> } {
+  const stored = parseJson<Record<string, unknown>>(p.tier_inputs, {});
+  const entry = entryInputs ?? reevaluateEntry(ctx, p, Object.fromEntries(Object.entries(stored).filter(([k]) => ENTRY_KEYS.has(k))), now);
+  const computed = computeTier(ctx, entry.entry_bar_met === true, proj);
+  const ex = tierException(ctx, p.id);
+  const tier = ex ? ex.tier : computed;
+  const exception = ex ? { tier: ex.tier, issue: ex.issue, expires: ex.expires, granted_by: ex.granted_by } : false;
+  const inputs = { ...entry, ...proj, computed_tier: computed, exception };
+  const nextInputs = JSON.stringify(inputs);
+  if (!skipUnchangedWrite || p.tier !== tier || p.tier_inputs !== nextInputs || p.tier_checked_at === null) {
+    run(ctx.db, "UPDATE people SET tier = ?, tier_inputs = ?, tier_checked_at = ?, updated_at = ? WHERE id = ?", tier, nextInputs, nowIso, nowIso, p.id);
+  }
+  const before = stored.exception && typeof stored.exception === "object" ? (stored.exception as { tier: string; issue: number; expires: string }) : null;
+  const key = (e: { tier: string; issue: number; expires: string } | null) => (e ? `${e.tier}|${e.issue}|${e.expires}` : "");
+  if (key(before) !== key(ex ?? null)) {
+    const op = !before ? "applied" : !ex ? "expired" : "changed";
+    appendAudit(ctx.db, {
+      at: nowIso, actor: "system:tiers", op: `person.tier-exception.${op}`, object: `u${p.id}`,
+      prior_state: before ? before.tier : null, new_state: ex ? ex.tier : computed,
+      reason: ex ? `exception issue #${ex.issue}, expires ${ex.expires}` : `exception issue #${before?.issue} expired ${before?.expires}; computed tier applies`,
+      request_id: requestId, data: { exception: ex ?? null, prior_exception: before, computed_tier: computed },
+    });
+  }
+  return { prior: p.tier, tier, inputs };
+}
+
 /**
  * Recompute and store the tier; returns [old, new]. The caller writes the person.tier audit entry; this function
  * writes the person.tier-exception entries (applied / expired / changed) itself, inside the caller's transaction.
@@ -204,27 +258,48 @@ const ENTRY_KEYS = new Set(["account_age_days", "contributions", "distinct_month
 export function refreshTier(ctx: Ctx, id: number, entryInputs?: Record<string, number | string | boolean>, requestId = "system"): { prior: string; tier: Tier; inputs: Record<string, unknown> } {
   const p = requirePerson(ctx, id);
   const now = ctx.now();
-  const stored = parseJson<Record<string, unknown>>(p.tier_inputs, {});
-  const entry = entryInputs ?? reevaluateEntry(ctx, p, Object.fromEntries(Object.entries(stored).filter(([k]) => ENTRY_KEYS.has(k))), now);
-  const proj = projectInputs(ctx, id, now);
-  const computed = computeTier(ctx, entry.entry_bar_met === true, proj);
-  const ex = tierException(ctx, id);
-  const tier = ex ? ex.tier : computed;
-  const exception = ex ? { tier: ex.tier, issue: ex.issue, expires: ex.expires, granted_by: ex.granted_by } : false;
-  const inputs = { ...entry, ...proj, computed_tier: computed, exception };
-  run(ctx.db, "UPDATE people SET tier = ?, tier_inputs = ?, tier_checked_at = ?, updated_at = ? WHERE id = ?", tier, JSON.stringify(inputs), iso(now), iso(now), id);
-  const before = stored.exception && typeof stored.exception === "object" ? (stored.exception as { tier: string; issue: number; expires: string }) : null;
-  const key = (e: { tier: string; issue: number; expires: string } | null) => (e ? `${e.tier}|${e.issue}|${e.expires}` : "");
-  if (key(before) !== key(ex ?? null)) {
-    const op = !before ? "applied" : !ex ? "expired" : "changed";
-    appendAudit(ctx.db, {
-      at: iso(now), actor: "system:tiers", op: `person.tier-exception.${op}`, object: `u${id}`,
-      prior_state: before ? before.tier : null, new_state: ex ? ex.tier : computed,
-      reason: ex ? `exception issue #${ex.issue}, expires ${ex.expires}` : `exception issue #${before?.issue} expired ${before?.expires}; computed tier applies`,
-      request_id: requestId, data: { exception: ex ?? null, prior_exception: before, computed_tier: computed },
-    });
+  return applyTierRefresh(ctx, p, now, iso(now), projectInputs(ctx, id, now), entryInputs, requestId, false);
+}
+
+const EMPTY_LEDGER: readonly LedgerInputRow[] = [];
+const EMPTY_REVIEWS: readonly ReviewInputRow[] = [];
+
+/**
+ * Re-check every person's tier after an import or designation change (ADR 0032), preloading people, ledger rows, and
+ * review history in 3 bulk queries and skipping redundant row rewrites when neither `tier` nor `tier_inputs` changed.
+ */
+export function refreshAllTiers(ctx: Ctx, requestId: string): number {
+  const people = all<PersonRow>(ctx.db, "SELECT * FROM people ORDER BY id");
+  if (people.length === 0) return 0;
+  const ledgerByPerson = new Map<number, LedgerInputRow[]>();
+  for (const e of all<LedgerInputRow & { person: number }>(
+    ctx.db, "SELECT person, seq, event, subject, centipoints, at, reverses FROM ledger ORDER BY person, seq",
+  )) {
+    const arr = ledgerByPerson.get(e.person);
+    if (arr) arr.push(e);
+    else ledgerByPerson.set(e.person, [e]);
   }
-  return { prior: p.tier, tier, inputs };
+  const reviewsByPerson = new Map<number, ReviewInputRow[]>();
+  for (const r of all<ReviewInputRow & { reviewer: number }>(
+    ctx.db, "SELECT reviewer, matched, at, violation FROM review_history",
+  )) {
+    const arr = reviewsByPerson.get(r.reviewer);
+    if (arr) arr.push(r);
+    else reviewsByPerson.set(r.reviewer, [r]);
+  }
+  const now = ctx.now();
+  const nowIso = iso(now);
+  const since30 = iso(new Date(now.getTime() - 30 * DAY));
+  let changed = 0;
+  for (const p of people) {
+    const proj = computeProjectInputs(ledgerByPerson.get(p.id) ?? EMPTY_LEDGER, reviewsByPerson.get(p.id) ?? EMPTY_REVIEWS, since30);
+    const t = applyTierRefresh(ctx, p, now, nowIso, proj, undefined, requestId, true);
+    if (t.prior !== t.tier) {
+      changed++;
+      appendAudit(ctx.db, { at: nowIso, actor: "system:tier", op: "person.tier", object: `u${p.id}`, prior_state: t.prior, new_state: t.tier, reason: "import", request_id: requestId, data: { inputs: t.inputs } });
+    }
+  }
+  return changed;
 }
 
 /**

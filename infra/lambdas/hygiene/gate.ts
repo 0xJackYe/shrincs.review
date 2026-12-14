@@ -95,6 +95,11 @@ export function waitsOnOthers(reasons: readonly string[]): boolean {
 /** Marks a PR that waits for its author to be back under the open-PR limit; it is checked again when one of the author's PRs closes. */
 export const OPEN_PR_LIMIT_LABEL = "hygiene:open-pr-limit";
 
+/** Automatic PR label applied when an agent honestly reports encountering a cyber guardrail. */
+export const GUARDRAIL_REPORTED_LABEL = "state:guardrail-reported";
+/** Future-PR threshold from which record PRs must explicitly disclose `agent.guardrail_encountered`. */
+export const GUARDRAIL_PR_NUMBER_MIN = 24600;
+
 /** Tiers whose approval counts towards the two peer approvals on tasks/, leads/ and baseline/ (REQ-755). */
 const APPROVER_TIERS: ReadonlySet<Tier> = new Set<Tier>(["T3"]);
 const LAUNCH_APPROVER_TIERS: ReadonlySet<Tier> = new Set<Tier>(["T2", "T3"]);
@@ -127,6 +132,51 @@ export function unreservedRecordIds(files: PrFile[], contents: Record<string, st
     if (!reserved.has(id)) out.push({ path: f.path, id });
   }
   return out;
+}
+
+function inspectGuardrails(
+  prNumber: number,
+  body: string,
+  kind: string | undefined,
+  files: PrFile[],
+  contents: Record<string, string>,
+): { reported: boolean; issues: Issue[] } {
+  const removed = new Set(files.filter((f) => f.status === "removed").map((f) => f.path));
+  const enforce = prNumber >= GUARDRAIL_PR_NUMBER_MIN && (kind === "finding" || kind === "deliverable" || kind === "review");
+  let reported = /^\s*(?:-\s*)?guardrail_encountered\s*:\s*(?:yes|true)\s*$/im.test(body);
+  const issues: Issue[] = [];
+  for (const [path, text] of Object.entries(contents)) {
+    if (!path.endsWith(".md") || removed.has(path)) continue;
+    let agent: unknown;
+    try {
+      agent = parseFrontMatter(text, path).data.agent;
+    } catch {
+      continue;
+    }
+    if (!agent || typeof agent !== "object" || Array.isArray(agent)) continue;
+    const a = agent as Record<string, unknown>;
+    if (a.guardrail_encountered === true) reported = true;
+    if (!enforce) continue;
+    if (typeof a.guardrail_encountered !== "boolean") {
+      issues.push({
+        path,
+        rule: "agent.guardrail_encountered.required",
+        message: "agent.guardrail_encountered must be true or false",
+        level: "error",
+      });
+    } else if (a.guardrail_encountered === true) {
+      const note = a.guardrail_note;
+      if (typeof note !== "string" || !note.trim() || note.trim().toLowerCase() === "none") {
+        issues.push({
+          path,
+          rule: "agent.guardrail_note.required",
+          message: "agent.guardrail_note must describe what fired and what it limited when guardrail_encountered is true",
+          level: "error",
+        });
+      }
+    }
+  }
+  return { reported, issues };
 }
 
 function reasonFor(rule: string): ReasonCode {
@@ -166,6 +216,17 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
   for (const e of errors) reasons.add(reasonFor(e.rule));
 
   const kind = r.branch?.kind;
+  const guardrails = inspectGuardrails(input.pr.number, input.pr.body, kind, input.files, input.contents);
+  for (const e of guardrails.issues) {
+    errors.push(e);
+    reasons.add(reasonFor(e.rule));
+  }
+  if (guardrails.reported) {
+    add.add(GUARDRAIL_REPORTED_LABEL);
+    notes.push("guardrail-reported");
+  } else {
+    remove.add(GUARDRAIL_REPORTED_LABEL);
+  }
   // An orchestrator proposal is trusted only from the orchestrator bot's own account on a branch of this repository.
   const orchestratorVerified = kind === "orchestrator" && input.sameRepository === true && Number.isSafeInteger(input.pr.author_id)
     && input.pr.author_id > 0 && String(input.pr.author_id) === input.orchestratorBotUserId;

@@ -38,8 +38,8 @@ describe("launch policy (ADR 0032)", () => {
     expect(t.tiers.T2).toMatchObject({ accepted_outputs: 1, distinct_days: 1, no_reversal_days: 7 });
     expect(t.recheck_per_day).toBe(10);
     const r = POLICY.rates as unknown as Record<string, unknown> & { follow_ups: Record<string, unknown>; implementer_focus: Record<string, unknown> };
-    expect(r.version).toBe("rates-11");
-    expect(r.follow_ups).toMatchObject({ per_pr: 3, per_person_window: 200, window_days: 7, auto_tasks_per_person_per_day: 25 });
+    expect(r.version).toBe("rates-12");
+    expect(r.follow_ups).toMatchObject({ per_pr: 3, per_person_window: 500, window_days: 7, auto_tasks_per_person_per_day: 25 });
     expect(r.implementer_focus).toMatchObject({ auto_tasks_per_person_per_day: 100000 }); // ADR 0041: no daily cap in practice
     expect(r).toMatchObject({ questions_per_day: 100, pushes_per_hour: 200 });
     // Not part of the decision: request rate limits, sign-in limits, body sizes and the runner job quota.
@@ -48,7 +48,7 @@ describe("launch policy (ADR 0032)", () => {
       signin_start_global_per_hour: 300, job_quota_per_day: 5, public_body_limit_bytes: 65536, internal_body_limit_bytes: 524288,
     });
     const p = POLICY.points as unknown as Record<string, unknown>;
-    expect(p).toMatchObject({ version: "points-6", graph_daily_cap: 5000, pair_cap_per_30d: 10, graph_node: 50, graph_link: 20, review_matched_object: 25, vectors_by_outcome: 500, adapter_by_outcome: 1000 });
+    expect(p).toMatchObject({ version: "points-7", graph_daily_cap: 5000, pair_cap_per_30d: 10, graph_node: 50, graph_link: 20, review_matched_object: 25, vectors_by_outcome: 500, adapter_by_outcome: 1000 });
     expect(POLICY.leases.version).toBe("leases-5");
     expect(POLICY.leases.notes_per_lease).toBe(40);
     expect(POLICY.leases.hoarding).toEqual({ cannot_assess_per_24h: 6, cooldown_hours: 2, expiries_per_7d: 10, non_submitted_releases_per_7d: 15, slot_penalty_days: 2, min_slots: 1, cooldown_release_reasons: ["cannot-assess", "time-exhausted", "other"] });

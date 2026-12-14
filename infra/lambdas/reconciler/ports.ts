@@ -72,6 +72,8 @@ export interface ReconcilerDeps {
   /** Invoke `hygiene` asynchronously with a synthetic event so it re-verifies the lease and re-posts intake. */
   invokeHygiene(ev: NormalizedEvent): Promise<void>;
   now(): Date;
+  /** Optional timer override for healthz retry backoff (defaults to real sleep). */
+  sleep?(ms: number): Promise<void>;
   /** Lambda time remaining in milliseconds; absent in local runs. */
   remainingMs?: () => number;
   log(msg: string, data?: Record<string, unknown>): void;

@@ -27,10 +27,10 @@ export class PullReadUnavailable extends Error {
 }
 
 export const PR_RECONCILE = {
-  /** Pull requests looked up per pass. With the five-minute timer: at most 240 GitHub reads an hour. */
-  batch: 20,
+  /** Pull requests looked up per pass. With the five-minute timer: at most 960 GitHub reads an hour. */
+  batch: 80,
   /** A row is left alone this long after its last event, so a webhook on its way is not raced. */
-  settleMs: 30 * MIN,
+  settleMs: 3 * MIN,
   /** A pull request GitHub reported as still open is not asked about again for this long. */
   recheckMs: 6 * HOUR,
   /** Seconds between passes. */

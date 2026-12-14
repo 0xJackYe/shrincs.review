@@ -219,6 +219,11 @@ describe("deliverables (REQ-908)", () => {
         node("web/topics/TOP-core-protocol-a.md", "TOP-core-protocol-a", "web-topic"),
       ],
       graveyard: [grv("GRV-000001", "null-result"), grv("GRV-000002", "failed-refutation")],
+      governance: {
+        maintainers: [{ id: 6456095, login: "Rob1Ham", since: "2026-12-10", reason: "owner", granted_by: "owner" }],
+        badges: [], exceptions: [], conflicts: [],
+        bug_credits: [{ issue: 101, reporter: 42, kind: "bug", severity: "major", reason: "fixed API bug", granted_by: "Rob1Ham", granted_at: "2026-12-14" }],
+      },
     });
     repo.reviews = [...repo.nodes, ...repo.graveyard].flatMap((n) => two(String(n.data.id)));
     const events = new Set(allObjectPoints(repo, ctx(), pp, { pointsLocked: () => 300 }).map((e) => e.event));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadPolicy } from "../../../checker/src/policy.ts";
-import { OPEN_PR_LIMIT_LABEL, evaluateGate, waitsOnOthers, type GateInput } from "../hygiene/gate.ts";
+import { GUARDRAIL_PR_NUMBER_MIN, GUARDRAIL_REPORTED_LABEL, OPEN_PR_LIMIT_LABEL, evaluateGate, waitsOnOthers, type GateInput } from "../hygiene/gate.ts";
 
 const policy = loadPolicy(new URL("../../..", import.meta.url).pathname);
 const msg = "FND-000010 sec: claim\n\nbody\n\nAgent: claude-code/claude-opus-5-5\nTask: TASK-000001\nSigned-off-by: A <a@users.noreply.github.com>\n";
@@ -410,5 +410,89 @@ describe("shrincs-gate: new record IDs must be reserved to the PR's lease or aut
     expect(d.reasons).toContain("id-not-reserved");
     expect(d.intake).toBeNull();
     expect(evaluateGate(base({ lease: { ...finding.lease, reserved_ids: ["FND-000010"] }, contents: finding.contents }), policy).conclusion).toBe("success");
+  });
+});
+
+describe("shrincs-gate: cyber-guardrail disclosure and automatic PR flagging", () => {
+  const mdWithAgent = (extra: string) => `---\nid: FND-000010\nagent:\n  name: claude-code\n  model: claude-opus-5-5\n${extra}---\nA plain claim.\n`;
+
+  it("automatically labels state:guardrail-reported and adds note without failing when guardrail_encountered is true", () => {
+    const hitRecord = evaluateGate(base({
+      pr: { ...base().pr, number: GUARDRAIL_PR_NUMBER_MIN },
+      contents: {
+        "findings/FND-000010/finding.md": mdWithAgent("  guardrail_encountered: true\n  guardrail_note: safety classifier blocked active exploit generation\n"),
+      },
+    }), policy);
+    expect(hitRecord.conclusion).toBe("success");
+    expect(hitRecord.labels.add).toContain(GUARDRAIL_REPORTED_LABEL);
+    expect(hitRecord.labels.remove).not.toContain(GUARDRAIL_REPORTED_LABEL);
+    expect(hitRecord.notes).toContain("guardrail-reported");
+
+    const hitBody = evaluateGate(base({
+      pr: { ...base().pr, body: `${base().pr.body}- guardrail_encountered: yes\n` },
+    }), policy);
+    expect(hitBody.conclusion).toBe("success");
+    expect(hitBody.labels.add).toContain(GUARDRAIL_REPORTED_LABEL);
+    expect(hitBody.notes).toContain("guardrail-reported");
+
+    const noHit = evaluateGate(base({
+      pr: { ...base().pr, number: GUARDRAIL_PR_NUMBER_MIN },
+      contents: { "findings/FND-000010/finding.md": mdWithAgent("  guardrail_encountered: false\n") },
+    }), policy);
+    expect(noHit.conclusion).toBe("success");
+    expect(noHit.labels.add).not.toContain(GUARDRAIL_REPORTED_LABEL);
+    expect(noHit.labels.remove).toContain(GUARDRAIL_REPORTED_LABEL);
+    expect(noHit.notes).not.toContain("guardrail-reported");
+  });
+
+  it("enforces agent.guardrail_encountered and agent.guardrail_note on future record PRs (>= 24600) while exempting < 24600", () => {
+    const missingField = mdWithAgent("");
+    // In-flight PR below 24600 is exempt.
+    expect(evaluateGate(base({
+      pr: { ...base().pr, number: GUARDRAIL_PR_NUMBER_MIN - 1 },
+      contents: { "findings/FND-000010/finding.md": missingField },
+    }), policy).conclusion).toBe("success");
+
+    // Future finding PR >= 24600 missing guardrail_encountered fails with schema.
+    const missingOnFuture = evaluateGate(base({
+      pr: { ...base().pr, number: GUARDRAIL_PR_NUMBER_MIN },
+      contents: { "findings/FND-000010/finding.md": missingField },
+    }), policy);
+    expect(missingOnFuture.conclusion).toBe("failure");
+    expect(missingOnFuture.reasons).toContain("schema");
+    expect(missingOnFuture.close).toBeNull();
+    expect(missingOnFuture.issues).toContainEqual({
+      path: "findings/FND-000010/finding.md",
+      rule: "agent.guardrail_encountered.required",
+    });
+
+    // guardrail_encountered: true without a real guardrail_note fails with agent.guardrail_note.required.
+    for (const badNote of ["", "  guardrail_note: \"   \"\n", "  guardrail_note: none\n", "  guardrail_note: NONE\n"]) {
+      const d = evaluateGate(base({
+        pr: { ...base().pr, number: GUARDRAIL_PR_NUMBER_MIN + 5 },
+        contents: { "findings/FND-000010/finding.md": mdWithAgent(`  guardrail_encountered: true\n${badNote}`) },
+      }), policy);
+      expect(d.conclusion).toBe("failure");
+      expect(d.reasons).toContain("schema");
+      expect(d.issues).toContainEqual({
+        path: "findings/FND-000010/finding.md",
+        rule: "agent.guardrail_note.required",
+      });
+    }
+
+    // Also enforced on deliverable (t/<task>/<lease>) and review (r/<REV>) branches >= 24600.
+    const reviewMissing = evaluateGate(base({
+      pr: { ...base().pr, number: GUARDRAIL_PR_NUMBER_MIN, branch: "r/REV-000031", title: "REV-000031 review of FND-000010: valid" },
+      commits: [{ sha: "c".repeat(40), message: "REV-000031 review of FND-000010: valid\n\nbody\n\nAgent: claude-code/claude-opus-5-5\nTask: none\nSigned-off-by: A <a@users.noreply.github.com>\n" }],
+      files: [{ path: "findings/FND-000010/reviews/REV-000031.md", status: "added", bytes: 900 }],
+      contents: { "findings/FND-000010/reviews/REV-000031.md": "---\nid: REV-000031\nagent:\n  name: x\n  model: y\n---\nReview.\n" },
+      form: { task: "TASK-000132", lease: "LSE-000266", review: "REV-000031", subject: "FND-000010" },
+      lease: { status: "active", lease: "LSE-000266", task_kind: "finding-review" },
+    }), policy);
+    expect(reviewMissing.conclusion).toBe("failure");
+    expect(reviewMissing.issues).toContainEqual({
+      path: "findings/FND-000010/reviews/REV-000031.md",
+      rule: "agent.guardrail_encountered.required",
+    });
   });
 });
