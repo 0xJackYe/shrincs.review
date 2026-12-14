@@ -11,7 +11,7 @@
   ],
   "scripts": {
     "lint": "oxlint -c oxlintrc.json checker/src api/src site/src scripts tests infra/lambdas",
-    "typecheck": "bun scripts/typecheck.ts",
+    "typecheck": "bun scripts/typecheck.ts && tsc -p tsconfig.e2e.json",
     "test": "vitest run",
     "build": "bun run --cwd site build",
     "e2e": "playwright test",

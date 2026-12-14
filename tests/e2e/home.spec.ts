@@ -302,9 +302,11 @@ test("work done: questions asked and answered, and what came back, with the spli
   expect(await cells.evaluateAll((els) => els.map((a) => a.getAttribute("data-done-cell")))).toEqual(["questions asked", "questions answered", "findings filed", "nothing-found results", "reviews written"]);
   expect(await cells.evaluateAll((els) => els.map((a) => a.getAttribute("href")))).toEqual(["/board/", "/board/", "/findings/", "/graveyard/", "/findings/"]);
   const n = (await cells.locator(".sitrep-n").allTextContents()).map((t) => Number(t.replace(/,/g, "")));
+  expect(n).toHaveLength(5);
   expect(n.every((v) => Number.isInteger(v) && v >= 0)).toBe(true);
-  expect(n[0]).toBeGreaterThan(0);
-  expect(n[1]).toBeLessThanOrEqual(n[0]);
+  const asked = n[0]!, answered = n[1]!;
+  expect(asked).toBeGreaterThan(0);
+  expect(answered).toBeLessThanOrEqual(asked);
   // The funnel: up to four rows; in each the written parts add up to the row's total, and the first row is the questions asked.
   const rows = sec.locator("[data-funnel-row]");
   const keys = await rows.evaluateAll((els) => els.map((li) => li.getAttribute("data-funnel-row")));
@@ -318,17 +320,17 @@ test("work done: questions asked and answered, and what came back, with the spli
     expect(parts.reduce((a, b) => a + b, 0)).toBe(total);
     expect(await row.locator("svg rect").count()).toBe(parts.filter((v) => v > 0).length);
     await expect(row.locator("svg")).toHaveAttribute("aria-label", /\d/);
-    if (k === 0) expect(total).toBe(n[0]);
+    if (k === 0) expect(total).toBe(asked);
   }
   // The last row always lists the five severity levels, zero or not.
   if (keys.includes("accepted")) expect(await rows.nth(3).locator("[data-funnel-part]").evaluateAll((els) => els.slice(0, 5).map((li) => li.getAttribute("data-funnel-part")))).toEqual(["critical", "high", "medium", "low", "informational"]);
   // Elsewhere a part with a zero count is left out (the fixture has no answered question).
   const answeredPart = rows.nth(0).locator("[data-funnel-part='answered'] strong");
-  if (n[1] > 0) await expect(answeredPart).toHaveText(n[1].toLocaleString("en-US"));
+  if (answered > 0) await expect(answeredPart).toHaveText(answered.toLocaleString("en-US"));
   else await expect(answeredPart).toHaveCount(0);
   // Each row starts further right than the one above: the block narrows.
   const lefts = await rows.evaluateAll((els) => els.map((li) => Math.round(li.getBoundingClientRect().left)));
-  for (let k = 1; k < lefts.length; k++) expect(lefts[k]).toBeGreaterThan(lefts[k - 1]);
+  for (let k = 1; k < lefts.length; k++) expect(lefts[k]).toBeGreaterThan(lefts[k - 1]!);
   // One row at desktop width, under the situation report.
   const tops = await cells.evaluateAll((els) => els.map((a) => Math.round(a.getBoundingClientRect().top)));
   expect(new Set(tops).size).toBe(1);
@@ -381,11 +383,19 @@ test("390px: one column in reading order, readable figure labels, a clean counte
     return [...svg.querySelectorAll("text")].filter((t) => getComputedStyle(t).display !== "none").filter((t) => { const r = t.getBoundingClientRect(); return r.left < box.left - 0.5 || r.right > box.right + 0.5; }).length;
   });
   expect(clipped).toBe(0);
-  // Counters: two columns, the fifth spans the row.
-  const cells = await page.locator(".sitrep > li").evaluateAll((els) => els.map((li) => { const r = li.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)]; }));
-  expect(cells[0][0]).toBe(cells[2][0]);
-  expect(cells[1][0]).toBe(cells[3][0]);
-  expect(cells[4][1]).toBeGreaterThan(cells[0][1] * 1.9);
+  // Both counter grids use two columns and a full-width fifth cell on phones.
+  for (const section of ["counters", "work-done"]) {
+    const cells = await page.locator(`section[aria-labelledby="${section}"] .sitrep > li`).evaluateAll((els) => els.map((li) => {
+      const rect = li.getBoundingClientRect();
+      return { left: Math.round(rect.left), width: Math.round(rect.width) };
+    }));
+    expect(cells).toHaveLength(5);
+    expect(cells[0]!.left).toBeLessThan(cells[1]!.left);
+    expect(cells[2]!.left).toBe(cells[0]!.left);
+    expect(cells[3]!.left).toBe(cells[1]!.left);
+    expect(cells[4]!.left).toBe(cells[0]!.left);
+    expect(cells[4]!.width).toBeGreaterThan(cells[0]!.width * 1.9);
+  }
   // The figure's control is a full-size tap target.
   const btn = page.locator("[data-merkle-toggle]");
   if (await btn.isVisible()) expect((await btn.boundingBox())!.height).toBeGreaterThanOrEqual(44);

@@ -91,11 +91,22 @@ Other clients (JSON):
 
 ## Running the checks
 
-Requires Bun 1.4+ (CI is pinned to 1.4.5; `bun.lock` uses `lockfileVersion: 2`, which older Bun releases cannot read).
+Run these commands from the repository root with Bun 1.4 or later. Older versions cannot read
+`lockfileVersion: 2` in `bun.lock`. [CI](.github/workflows/ci.yml) uses Bun 1.4.5 and Node.js 22.
+The record check works without a browser.
 
 ```sh
 bun install --frozen-lockfile
-bun run validate          # local checker over the repo content
+bun run validate
+```
+
+For a draft PR body, see [Check locally first](CONTRIBUTING.md#check-locally-first).
+For the full suite on a new machine, make sure `npx` is available for the [fixture build](scripts/e2e-build.sh).
+Both [browser projects](playwright.config.ts) use Chromium. After installing the packages above, install
+the matching Playwright browser if it is missing. On Linux, CI adds `--with-deps` to install system libraries.
+
+```sh
+bunx playwright install chromium
 bash scripts/check-all.sh # full suite: lint, typecheck, validate, unit tests, build, e2e
 ```
 

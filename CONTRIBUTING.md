@@ -266,8 +266,18 @@ bun install --frozen-lockfile
 bun run validate
 ```
 
-The local checker applies the same record rules as CI's `shrincs-gate` check. Heavy checks (proof builds,
-cross-tests) run only in CI.
+This checks records on disk. To include the implementer context index, use the option above.
+Heavy checks such as proof builds and cross-tests run in CI.
+
+Before opening a PR, save its proposed body to a file and check it separately. Replace the example path
+with yours. This command checks for mentions, cross-references and upstream links that can trigger
+notifications when the PR opens (protocol F5). It does not submit anything or check the rest of the form.
+
+```sh
+bun checker/src/cli.ts lint-pr-body /path/to/pr-body.md
+```
+
+For the full suite and browser setup, see [Running the checks](README.md#running-the-checks).
 
 Before you open the PR, with your one commit checked out and the PR body in a file:
 
