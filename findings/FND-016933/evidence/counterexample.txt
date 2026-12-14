@@ -1,0 +1,117 @@
+Counterexample and mutation transcript for FND-016933
+=====================================================
+
+Pin: SimsGautam/camus-shrincs-kit dd96cef5daa95d13ab43d02e9665b8ed5e986f7d
+     (PIN-R1-rel-camus, paths: {} so the whole tree at the commit is the reference)
+
+All runs used python:3-alpine under
+
+    docker run --rm --network none -v <dir>:/w -w /w python:3-alpine \
+        python3 ...
+
+No network was available to the container and no file in the pinned repository
+was modified. Two scratch copies of the pinned tree were used: `pin` and `mut`.
+
+1. The one-clause mutation
+--------------------------
+
+    diff pin/unpack_bundle.py mut/unpack_bundle.py
+    80c80
+    <         if slot not in slots or ext not in ('lean', 'sgp') or p.is_symlink() or not p.is_file():
+    ---
+    >         if ext not in ('lean', 'sgp') or p.is_symlink() or not p.is_file():
+
+Only the six tokens `slot not in slots or ` are deleted. No other line changes.
+
+2. The documented suite is green with and without the clause
+------------------------------------------------------------
+
+Command (README.md L160):
+
+    python3 -m unittest tools/shrincs/test_pack_bundle.py tools/shrincs/test_unpack_bundle.py
+
+Pinned tree:
+
+    rc=0
+    ----------------------------------------------------------------------
+    Ran 8 tests in 0.339s
+
+    OK
+
+Mutant tree (single clause deleted):
+
+    rc=0
+    ----------------------------------------------------------------------
+    Ran 8 tests in 0.324s
+
+    OK
+
+So deleting the payload-name allowlist changes no documented test result.
+The suite prints the packer's JSON summaries on stdout; the unittest summary
+above is stderr.
+
+3. The counterexample bundle
+----------------------------
+
+    bundle/assembly.json        -> b'{}'        (2 bytes)
+    bundle/seams/extra.lean     -> b'x'         (1 byte)
+
+unpack() reads assembly.json only to parse it (L73-74) and treats the `seams`
+key as optional (L100-104). `p.name` is `extra.lean`; `rpartition('.')` gives
+slot = `extra`, ext = `lean`; `extra` is not one of the five keys of
+pack.CAMPAIGNS['shrincs-native']['slots'].
+
+3a. Pinned unpacker
+
+    python3 pin/unpack_bundle.py --campaign shrincs-native --bundle bundle --out out-pin
+
+    unpack_bundle: unexpected seam payload extra.lean
+    rc=1
+
+The UnpackError arm at L123-127 prints the module's error and returns 1.
+
+3b. Mutant unpacker
+
+    python3 mut/unpack_bundle.py --campaign shrincs-native --bundle bundle --out out-mut
+
+    Traceback (most recent call last):
+      File "/w/mut/unpack_bundle.py", line 133, in <module>
+        raise SystemExit(main())
+                         ~~~~^^^
+      File "/w/mut/unpack_bundle.py", line 124, in main
+        digests = unpack(args.campaign, args.bundle, args.out)
+      File "/w/mut/unpack_bundle.py", line 84, in unpack
+        root = f'Candidate/{slots[slot]}.lean'
+                            ~~~~~^^^^^^
+    KeyError: 'extra'
+    rc=1
+
+KeyError is not in the exception tuple at L125
+(`UnpackError, OSError, json.JSONDecodeError, UnicodeDecodeError`), so the
+input escapes the documented error path as an uncaught traceback. The exit
+status stays 1, so the divergence is the exception type and the traceback,
+not the status.
+
+4. Why every documented input takes the accepting arm
+-----------------------------------------------------
+
+The four round-trip tests (test_unpack_bundle.py L50, L53, L56, L59) unpack the
+committed seeds
+
+    campaigns/shrincs-native/seeds/baseline-fast
+    campaigns/shrincs-native/seeds/baseline-full
+    campaigns/shrincs-hybrid/seeds/baseline-fast
+    campaigns/shrincs-hybrid/seeds/baseline-full
+
+whose seams/ hold only the slot names from pack.CAMPAIGNS L27-37:
+
+    native : codec.lean keygen.lean scheme.lean scheme.sgp sign.lean verify.lean
+    hybrid : codec.lean keygen.lean scheme.lean scheme.sgp sign_stateful.lean
+             sign_stateless.lean verify.lean
+
+The tamper test (L62-72) copies those same native payload names into a
+temporary bundle and rewrites sign.lean's bytes without renaming it. The
+truncated-archive test (L74-76) calls decode_sgp1 directly and never enters
+unpack(). The two packer tests do not import the unpacker.
+
+Evaluations of L80: 5 + 5 + 6 + 6 + 5 = 27, all with slot in slots.
