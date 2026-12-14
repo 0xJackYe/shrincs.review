@@ -573,6 +573,21 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
     }
   }
   const nodeReviews = repo.reviews;
+  // Reviews by subject, and the subjects that have an open review task, read once: the loops below visit every
+  // node and graveyard record, and almost all of them have neither.
+  const noReviews: typeof nodeReviews = [];
+  const reviewsBySubject = new Map<string, typeof nodeReviews>();
+  for (const r of nodeReviews) {
+    const list = reviewsBySubject.get(r.data.subject);
+    if (list) list.push(r);
+    else reviewsBySubject.set(r.data.subject, [r]);
+  }
+  const reviewsOf = (id: string) => reviewsBySubject.get(id) ?? noReviews;
+  const openReviewSubjects = new Set(all<{ subject: string }>(ctx.db,
+    `SELECT DISTINCT subject FROM tasks WHERE synthetic = 1 AND kind IN ${OBJECT_REVIEW_KINDS} AND base_state = 'open' AND subject IS NOT NULL`).map((t) => t.subject));
+  const closeReviewTasks = (id: string) => {
+    if (openReviewSubjects.has(id)) closeSubjectReviewTasks(ctx, id, requestId, actor);
+  };
   for (const r of nodeReviews) {
     const subj = repo.nodes.find((x) => x.data.id === r.data.subject) ?? repo.graveyard.find((x) => x.data.id === r.data.subject);
     recordReviewHistory(ctx, r.data.authors?.[0], subj?.data.authors ?? [], r.data.subject, r.data.created, "repo");
@@ -580,13 +595,13 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
   for (const node of repo.nodes) {
     const id = node.data.id;
     if (typeof id !== "string") continue;
-    const status = deriveNodeStatus(node, nodeReviews.filter((r) => r.data.subject === id), dctx, undefined, repo.decisions);
+    const status = deriveNodeStatus(node, reviewsOf(id), dctx, undefined, repo.decisions);
     markMatched(ctx, id, status === "accepted" ? "support" : status === "rejected" ? "refute" : null,
-      nodeReviews.filter((r) => r.data.subject === id && typeof r.data.authors?.[0] === "number").map((r) => ({ reviewer: r.data.authors?.[0] as number, verdict: r.data.verdict })));
+      reviewsOf(id).filter((r) => typeof r.data.authors?.[0] === "number").map((r) => ({ reviewer: r.data.authors?.[0] as number, verdict: r.data.verdict })));
     // Decided (accepted or rejected, by reviews or by the automatic designation, ADR 0035) or deprecated: no review
     // task is made, and one made while the node was a draft is closed, as for a decided finding above.
     if (status !== "draft") {
-      closeSubjectReviewTasks(ctx, id, requestId, actor);
+      closeReviewTasks(id);
       continue;
     }
     reopenSubjectReviewTasks(ctx, id, requestId, actor);
@@ -605,14 +620,14 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
     const required = g.data.kind === "null-result" && typeof nullResultRequired === "number"
       ? nullResultRequired
       : ((q.deliverables.object_reviews_required as number) ?? 2);
-    const reviews = nodeReviews.filter((r) => r.data.subject === g.data.id);
+    const reviews = reviewsOf(g.data.id);
     // Matched exactly as for a node (owner decision 2026-12-12, ADR 0032): the verdict agrees with the record's
     // derived status, so these reviews count for T3 and are paid `review_matched_object` (`matchedObjectReviews`).
     const status = deriveNodeStatus(g as RecordFile<CommonFrontMatter>, reviews, dctx, undefined, repo.decisions);
     markMatched(ctx, g.data.id, status === "accepted" ? "support" : status === "rejected" ? "refute" : null,
       reviews.filter((r) => typeof r.data.authors?.[0] === "number").map((r) => ({ reviewer: r.data.authors?.[0] as number, verdict: r.data.verdict })));
     if (required <= 0 || reviews.length >= required) {
-      closeSubjectReviewTasks(ctx, g.data.id, requestId, actor);
+      closeReviewTasks(g.data.id);
       continue;
     }
     reopenSubjectReviewTasks(ctx, g.data.id, requestId, actor);
@@ -1262,6 +1277,11 @@ function settleAnsweredTasks(ctx: Ctx, requestId: string, actor: string): void {
     const last = lastOp.get(t.id);
     const hasAns = answered.has(t.id);
     if (!hasAns && last !== "task.answered" && t.base_state === "open") continue;
+    // Settled and unchanged: answered, recorded as answered and already retired. Nothing below would write for it,
+    // and reading its answer again costs several queries per task. With thousands of answered questions this loop
+    // was the longest part of every import, and the import holds the event loop (2026-12-14: requests waited
+    // seconds on each content sync).
+    if (hasAns && last === "task.answered" && t.base_state === "done") continue;
     const ans = hasAns ? answerOf(ctx, t) : null;
     if (ans && last !== "task.answered") {
       appendAudit(ctx.db, { at: iso(ctx.now()), actor, op: "task.answered", object: t.id, new_state: "answered", request_id: requestId, data: { answers: ans.records, leases: ans.leases } });

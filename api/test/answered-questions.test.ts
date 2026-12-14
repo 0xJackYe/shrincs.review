@@ -487,6 +487,43 @@ describe("3b. a question with no linked answer that enough people released as al
   });
 });
 
+describe("an import does not read settled answers again", () => {
+  it("answered and retired questions cost no per-task queries on the next import, and still reopen when the answer leaves main", async () => {
+    const env = makeEnv();
+    emptyQueue(env);
+    const base = env.ctx.repo as RepoContent;
+    const ids = Array.from({ length: 25 }, (_, i) => `TASK-9806${String(i).padStart(2, "0")}`);
+    for (const id of ids) task(env, { id });
+    const answers = ids.map((id, i) => grv(980_600 + i, id));
+    onMain(env, base, answers);
+    for (const id of ids) expect(row(env, id).base_state).toBe("done");
+    const audits = () => allAudit(env.ctx.db).filter((e) => ids.includes(e.object)).length;
+    const settled = audits();
+    // The same content again: nothing to write, and no statement that reads one task's answer or history.
+    const statements: string[] = [];
+    const prepare = env.ctx.db.prepare.bind(env.ctx.db);
+    env.ctx.db.prepare = ((sql: string) => {
+      statements.push(sql);
+      return prepare(sql);
+    }) as typeof env.ctx.db.prepare;
+    try {
+      onMain(env, base, answers);
+    } finally {
+      env.ctx.db.prepare = prepare;
+    }
+    expect(statements.length).toBeGreaterThan(0);
+    expect(statements.filter((q) => /FROM audit WHERE object = \?/.test(q))).toEqual([]);
+    expect(statements.filter((q) => /FROM leases WHERE task = \?/.test(q))).toEqual([]);
+    expect(audits()).toBe(settled);
+    for (const id of ids) expect(row(env, id).base_state).toBe("done");
+    // One answer leaves main: that task alone is looked at again and reopened.
+    onMain(env, base, answers.slice(1));
+    expect(row(env, ids[0]!).base_state).toBe("open");
+    expect(stateAudit(env, ids[0]!).at(-1)).toMatchObject({ new_state: "open", reason: ANSWER_REVERTED });
+    for (const id of ids.slice(1)) expect(row(env, id).base_state).toBe("done");
+  });
+});
+
 describe("4. record IDs: the API reserves each once and tells the gate whose they are (issue 1166)", () => {
   it("two people reserving GRV IDs never get the same one, also past an unreserved ID merged on main", async () => {
     const env = makeEnv();
