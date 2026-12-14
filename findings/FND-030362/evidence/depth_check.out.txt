@@ -1,0 +1,29 @@
+python 3.15.2  default recursionlimit 1000  platform darwin
+issubclass(RecursionError, (ValueError, OSError, SubprocessError)) = False | MRO: RecursionError > RuntimeError > Exception > BaseException > object
+
+[local]  smallest crashing depth T(L) at recursion limit L
+  L=200: T=96   depth 95: rc=0 out='{"status": "reached-next-step"}' | depth 96: rc=1 out='' err='RecursionError: maximum recursion depth exceeded'
+  L=300: T=146   depth 145: rc=0 out='{"status": "reached-next-step"}' | depth 146: rc=1 out='' err='RecursionError: maximum recursion depth exceeded'
+  L=400: T=196   depth 195: rc=0 out='{"status": "reached-next-step"}' | depth 196: rc=1 out='' err='RecursionError: maximum recursion depth exceeded'
+  L=500: T=246   depth 245: rc=0 out='{"status": "reached-next-step"}' | depth 246: rc=1 out='' err='RecursionError: maximum recursion depth exceeded'
+  frames per directory level = 2.000; predicted T(1000) = 496.0
+  default limit, depth 495: rc=0 out='{"status": "reached-next-step"}' err='' rel_path_len=1019 
+  default limit, depth 496: rc=1 out='' err='RecursionError: maximum recursion depth exceeded' rel_path_len=1021 
+  default limit, depth 497: rc=1 out='' err='RecursionError: maximum recursion depth exceeded' rel_path_len=1023 
+  default limit, depth 498: rc=1 out='' err='RecursionError: maximum recursion depth exceeded' rel_path_len=1025 path too long for macOS
+
+[mkdir]  smallest crashing depth T(L) at recursion limit L
+  L=200: T=193   depth 192: rc=0 out='{"status": "reached-next-step"}' | depth 193: rc=1 out='' err='RecursionError: maximum recursion depth exceeded'
+  L=300: T=293   depth 292: rc=0 out='{"status": "reached-next-step"}' | depth 293: rc=1 out='' err='RecursionError: maximum recursion depth exceeded'
+  L=400: T=393   depth 392: rc=0 out='{"status": "reached-next-step"}' | depth 393: rc=1 out='' err='RecursionError: maximum recursion depth exceeded'
+  L=500: T=493   depth 492: rc=0 out='{"status": "reached-next-step"}' | depth 493: rc=1 out='' err='RecursionError: maximum recursion depth exceeded'
+  frames per directory level = 1.000; predicted T(1000) = 993.0
+  default limit, depth 992: rc=0 out='{"reason": "OSError: [Errno 63] File name too long: \'d/ShrincsGolfCand' err='' rel_path_len=2013 path too long for macOS
+  default limit, depth 993: rc=0 out='{"reason": "OSError: [Errno 63] File name too long: \'d/ShrincsGolfCand' err='' rel_path_len=2015 path too long for macOS
+  default limit, depth 994: rc=0 out='{"reason": "OSError: [Errno 63] File name too long: \'d/ShrincsGolfCand' err='' rel_path_len=2017 path too long for macOS
+  default limit, depth 995: rc=0 out='{"reason": "OSError: [Errno 63] File name too long: \'d/ShrincsGolfCand' err='' rel_path_len=2019 path too long for macOS
+
+[rglob control] check() walk at default limit
+  depth 100: rc=0 out='{"entries": 104, "status": "reached-next-step"}' err=''
+  depth 400: rc=0 out='{"entries": 404, "status": "reached-next-step"}' err=''
+  depth 480: rc=0 out='{"entries": 484, "status": "reached-next-step"}' err=''
