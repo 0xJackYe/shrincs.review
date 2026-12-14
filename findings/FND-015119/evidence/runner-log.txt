@@ -1,0 +1,42 @@
+# Excerpt of the measurement runs (podman, --network none). Columns: witness source | commit | case | build | runner line.
+# target-src = shrincs-simplicity-verifier at 9d3791a2331928d6596abf922c5125ffec58aeeb; prev-src = its parent d13165d.
+# simc = SimplicityHL 31783fede038f236813f48f88a69fdba2b22e725 with its locked simplicity-lang 0.7.0;
+# simc-fixed = the same plus the read-iterator change of rust-simplicity 9cd34467 (released in simplicity-lang 0.7.1).
+# cost = RedeemNode::bounds().cost of the pruned program, in milli weight units. exec_ms timings removed.
+# The q = 1 stateful rows use simc-fixed only. Every other row is listed for both builds and is identical.
+# Programs measured: examples/shrincs/shrincs_main.simf after mcpp -P -I . (as the repository scripts do).
+#   target-src: preprocessed sha256 d73fb1277312e2a2edfda9d967ba80e87200deb2c7443c0b34548026d2ded47a, CMR 9b8108a6b68fe079e24751c8354f94489621c730f4f4d0c904cc6708981aabe0
+#   prev-src:   preprocessed sha256 a08daac2e85b000a7c30cd167d0469b628c47b13305947225c37d073c6d1bd76, CMR 895bb077c88ea9a05b11c8e4388893c69916dd368fbe89e6edeabbbf5b601bc3
+# Witnesses: bundled-example = examples/shrincs/shrincs_main_stateful.wit (q = 1) and shrincs_main_stateless.wit;
+#   own-signer = gen_wit.py in this folder (own test key, not target code).
+bundled-example | target-src | stateful | simc-fixed | pruned program_bytes=2905 witness_bytes=1162 cost=18847005 extra_cells=514005 extra_frames=64
+bundled-example | target-src | stateful | simc-fixed | RUN_OK
+bundled-example | target-src | stateless | simc | pruned program_bytes=4101 witness_bytes=4393 cost=49091111 extra_cells=2070551 extra_frames=80
+bundled-example | target-src | stateless | simc | RUN_OK
+bundled-example | target-src | stateless | simc-fixed | pruned program_bytes=4101 witness_bytes=4393 cost=49091111 extra_cells=2070551 extra_frames=80
+bundled-example | target-src | stateless | simc-fixed | RUN_OK
+bundled-example | prev-src | stateful | simc-fixed | pruned program_bytes=2828 witness_bytes=1162 cost=33970647 extra_cells=609655 extra_frames=89
+bundled-example | prev-src | stateful | simc-fixed | RUN_OK
+bundled-example | prev-src | stateless | simc | pruned program_bytes=4142 witness_bytes=4393 cost=83456401 extra_cells=2179027 extra_frames=105
+bundled-example | prev-src | stateless | simc | RUN_OK
+bundled-example | prev-src | stateless | simc-fixed | pruned program_bytes=4142 witness_bytes=4393 cost=83456401 extra_cells=2179027 extra_frames=105
+bundled-example | prev-src | stateless | simc-fixed | RUN_OK
+own-signer | target-src | q=2 | simc | pruned program_bytes=2908 witness_bytes=1178 cost=18900825 extra_cells=518101 extra_frames=64 RUN_OK
+own-signer | target-src | q=2 | simc-fixed | pruned program_bytes=2908 witness_bytes=1178 cost=18900825 extra_cells=518101 extra_frames=64 RUN_OK
+own-signer | target-src | q=10 | simc | pruned program_bytes=2950 witness_bytes=1306 cost=19303947 extra_cells=550869 extra_frames=64 RUN_OK
+own-signer | target-src | q=10 | simc-fixed | pruned program_bytes=2950 witness_bytes=1306 cost=19303947 extra_cells=550869 extra_frames=64 RUN_OK
+own-signer | target-src | q=100 | simc | pruned program_bytes=3006 witness_bytes=2746 cost=23844013 extra_cells=922219 extra_frames=64 RUN_OK
+own-signer | target-src | q=100 | simc-fixed | pruned program_bytes=3006 witness_bytes=2746 cost=23844013 extra_cells=922219 extra_frames=64 RUN_OK
+own-signer | target-src | q=206 | simc | pruned program_bytes=3048 witness_bytes=4442 cost=29195013 extra_cells=1455366 extra_frames=64 RUN_OK
+own-signer | target-src | q=206 | simc-fixed | pruned program_bytes=3048 witness_bytes=4442 cost=29195013 extra_cells=1455366 extra_frames=64 RUN_OK
+own-signer | prev-src | q=2 | simc | pruned program_bytes=2831 witness_bytes=1178 cost=34043101 extra_cells=613751 extra_frames=89 RUN_OK
+own-signer | prev-src | q=2 | simc-fixed | pruned program_bytes=2831 witness_bytes=1178 cost=34043101 extra_cells=613751 extra_frames=89 RUN_OK
+own-signer | prev-src | q=10 | simc | pruned program_bytes=2873 witness_bytes=1306 cost=34576927 extra_cells=646519 extra_frames=89 RUN_OK
+own-signer | prev-src | q=10 | simc-fixed | pruned program_bytes=2873 witness_bytes=1306 cost=34576927 extra_cells=646519 extra_frames=89 RUN_OK
+own-signer | prev-src | q=100 | simc | pruned program_bytes=2929 witness_bytes=2746 cost=40587413 extra_cells=1058129 extra_frames=89 RUN_OK
+own-signer | prev-src | q=100 | simc-fixed | pruned program_bytes=2929 witness_bytes=2746 cost=40587413 extra_cells=1058129 extra_frames=89 RUN_OK
+own-signer | prev-src | q=206 | simc | pruned program_bytes=2970 witness_bytes=4442 cost=47670241 extra_cells=1609461 extra_frames=89 RUN_OK
+own-signer | prev-src | q=206 | simc-fixed | pruned program_bytes=2970 witness_bytes=4442 cost=47670241 extra_cells=1609461 extra_frames=89 RUN_OK
+# negative control (pin, own q = 2 witness with one signature nibble changed, simc-fixed):
+UNPRUNED_RUN_ERROR: Jet failed during execution
+PRUNE_ERROR(run failed): Jet failed during execution

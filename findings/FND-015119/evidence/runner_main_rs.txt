@@ -1,0 +1,58 @@
+// Measurement runner (own code, not target code). Built as src/main.rs of SimplicityHL 31783fede038f236813f48f88a69fdba2b22e725
+// (cargo build --release --offline --bin simc), run as: simc <mcpp-preprocessed shrincs_main.simf> <witness .wit>.
+// A --decode branch of the original file, not used for anything cited in this finding, is omitted here.
+
+// hunt-ab runner: compile a (preprocessed) SimplicityHL file, optionally satisfy with a .wit, run on the Bit Machine.
+use simplicityhl::simplicity::BitMachine;
+use simplicityhl::{dummy_env, Arguments, CompiledProgram, WitnessValues};
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let prog = std::fs::read_to_string(&a[1]).expect("read prog");
+    let t0 = std::time::Instant::now();
+    let compiled = match CompiledProgram::new(prog, Arguments::default(), false) {
+        Ok(c) => c,
+        Err(e) => { println!("COMPILE_ERROR: {}", e); std::process::exit(2); }
+    };
+    println!("compile_ok secs={:.1}", t0.elapsed().as_secs_f64());
+    let commit = compiled.commit();
+    println!("cmr={}", commit.cmr());
+    let wit_text = if a.len() > 2 { std::fs::read_to_string(&a[2]).expect("read wit") } else { "{}".to_string() };
+    let wv: WitnessValues = match serde_json::from_str(&wit_text) {
+        Ok(w) => w,
+        Err(e) => { println!("WITNESS_PARSE_ERROR: {}", e); std::process::exit(3); }
+    };
+    let sat = match compiled.satisfy(wv) {
+        Ok(s) => s,
+        Err(e) => { println!("SATISFY_ERROR: {}", e); std::process::exit(4); }
+    };
+    let (p, w) = sat.redeem().to_vec_with_witness();
+    let b = sat.redeem().bounds();
+    let hex = |v: &[u8]| v.iter().map(|x| format!("{:02x}", x)).collect::<String>();
+    if std::env::var("DUMP").is_ok() { println!("WIT_UNPRUNED {}", hex(&w)); }
+    println!("unpruned program_bytes={} witness_bytes={} cost={} extra_cells={} extra_frames={}", p.len(), w.len(), b.cost, b.extra_cells, b.extra_frames);
+    let env = dummy_env::dummy();
+    {
+        let mut mac = BitMachine::for_program(sat.redeem()).expect("bounds");
+        let t1 = std::time::Instant::now();
+        match mac.exec(sat.redeem(), &env) {
+            Ok(_) => println!("UNPRUNED_RUN_OK exec_ms={:.3}", t1.elapsed().as_secs_f64() * 1e3),
+            Err(e) => println!("UNPRUNED_RUN_ERROR: {}", e),
+        }
+    }
+    let pruned = match sat.redeem().prune(&env) {
+        Ok(x) => x,
+        Err(e) => { println!("PRUNE_ERROR(run failed): {}", e); std::process::exit(5); }
+    };
+    let (p, w) = pruned.to_vec_with_witness();
+    let b = pruned.bounds();
+    if std::env::var("DUMP").is_ok() { println!("WIT_PRUNED {}", hex(&w)); }
+    println!("pruned program_bytes={} witness_bytes={} cost={} extra_cells={} extra_frames={}", p.len(), w.len(), b.cost, b.extra_cells, b.extra_frames);
+    println!("pruned cost_debug={:?}", b.cost);
+    let mut mac = BitMachine::for_program(&pruned).expect("bounds");
+    let t1 = std::time::Instant::now();
+    match mac.exec(&pruned, &env) {
+        Ok(_) => println!("RUN_OK exec_ms={:.3}", t1.elapsed().as_secs_f64() * 1e3),
+        Err(e) => { println!("RUN_ERROR: {}", e); std::process::exit(6); }
+    }
+}

@@ -1,0 +1,18 @@
+report numbers read from the given performance_report.md; they match the values quoted above
+
+1. Same example programs, parent commit d13165d -> commit 9d3791a (cost bound, kWU)
+case          d13165d    9d3791a   change
+q=1            33.971     18.847   -44.5%
+stateless      83.456     49.091   -41.2%
+q=2            34.043     18.901   -44.5%
+q=10           34.577     19.304   -44.2%
+q=100          40.587     23.844   -41.3%
+q=206          47.670     29.195   -38.8%
+
+2. Report row vs what the program at 9d3791a needs
+case        report kWU  9d3791a kWU  min witness WU   share of tx min witness vB
+q=1             37.755       18.847           18798         49.8%          4700
+q=2             37.774       18.901           18851         49.9%          4713
+q=10            38.445       19.304           19254         50.1%          4814
+q=100           45.345       23.844           23795         52.5%          5949
+stateless       92.450       49.091           49042         53.0%         12261
