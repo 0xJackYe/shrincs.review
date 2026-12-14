@@ -182,12 +182,14 @@ from it is accepted. Ask what would break the thing if the answer went the wrong
 
 ## PR form: lead-research deliverable
 Title: `<TASK-id> lead-research: <summary, max 70 chars>` · Branch: `t/<TASK-id>/<lease-number>`
+If a finding branch of this lease (`t/<TASK-id>/<lease-number>/<FND-id>`) still exists in your fork, git refuses the
+branch name above. Use `t/<TASK-id>/LSE-<lease-number>` instead; the gate reads both as the same lease.
 
 ### Deliverable
 - task: {{task_id}}
 - lease: {{lease_id}}
 - graveyard (null result): graveyard/GRV-<id>.md, kind null-result
-- lead: {{lead_id}}
+- lead: {{lead_id}} (write `none` when the task names no lead, as for a task opened from a question)
 - what_was_tried:
 - where_it_broke:
 - reusable_parts:

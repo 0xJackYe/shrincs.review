@@ -63,6 +63,7 @@ In both forms the `lease:` field below names your review lease.
 - subject: {{subject_id}}
 - subject_blob_sha: {{subject_blob_sha}}
 - review_round: {{review_round}}
+- task: {{task_id}}
 - lease: {{lease_id}}
 - authors: [your numeric ID]
 - verdict: valid | valid-narrower | invalid | not-reproducible | out-of-scope | duplicate-of <FND-id>
