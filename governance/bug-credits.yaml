@@ -17,4 +17,13 @@
 # Validated by `bun run validate` (rules bug-credit.*): no duplicate (issue, reporter) pairs.
 # Settled on import by `objectPoints` as ledger event `bug-report-accepted`, subject `ISSUE-<issue>` (not an accepted
 # output for tiers: ACCEPTED_EVENTS is unchanged).
-bug_credits: []
+bug_credits:
+  - issue: 24522
+    reporter: 261454507
+    login: TrueNorthMedia
+    kind: feature
+    severity: feature
+    pr: 24469
+    reason: "Proposed sanctioned server-side fork PR opener and F10 unrelated-org scope clarification so fork-only fine-grained tokens can open PRs without broad GitHub PATs"
+    granted_by: Rob1Ham
+    granted_at: "2026-12-14"

@@ -49,7 +49,7 @@ const rules = (g: GovernanceRoster) => validateBugCredits(g).map((i) => i.rule);
 describe("platform bug and feature credits (governance/bug-credits.yaml, points-7)", () => {
   it("loads governance/bug-credits.yaml from the repo and defaults to [] when absent in synthetic checkouts", () => {
     const real = loadGovernance(ROOT);
-    expect(real.bug_credits).toEqual([]);
+    expect(Array.isArray(real.bug_credits)).toBe(true);
     expect(validateGovernance(real)).toEqual([]);
     expect(validatePointsPolicy(policy)).toEqual([]);
 
