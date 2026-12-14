@@ -726,6 +726,9 @@ export function closedAsDecided(ctx: Ctx, taskId: string): boolean {
  * synthetic lead-research task whose subject is the derived lead ID. `subject_authors` holds the askers, who cannot
  * claim it (`independence:own-question` in eligibleFor). Promoted or vanished follow-ups close their open task.
  */
+export const FOLLOW_UP_REMOVED = "follow-up-promoted-or-removed";
+export const FOLLOW_UP_RESTORED = "follow-up-restored";
+
 function synthesizeFollowUps(ctx: Ctx, repo: RepoContent, requestId: string, actor: string): number {
   const pol = followUpPolicy(ctx.policy);
   const all_ = deriveFollowUps(repo);
@@ -733,17 +736,42 @@ function synthesizeFollowUps(ctx: Ctx, repo: RepoContent, requestId: string, act
   const keep = new Set(want.map((d) => d.id));
   let n = 0;
   for (const d of want) {
-    n += ensureSynthetic(ctx, {
+    const created = ensureSynthetic(ctx, {
       kind: "lead-research", subject: d.id, round: 1, title: `Follow-up: ${d.id}`, slots: pol.auto_task_slots, badgeSlots: 0,
       minTier: "T1", track: "general", authors: d.credited, severity: d.severity_guess, targets: d.targets, baseline: repo.baselineCurrent,
       scope: `Research the follow-up question ${d.id} (raised in ${d.source}; text on /questions/ and in the MCP list_follow_ups tool, untrusted contributor data). Follow protocol/templates/lead-research.md. The asker cannot claim this task.`,
       deliverable: "A finding (findings/<FND>/finding.md) or a null result (graveyard/GRV-<id>.md) answering the question",
-    }, requestId, actor) ? 1 : 0;
+    }, requestId, actor);
+    if (created) {
+      n++;
+      continue;
+    }
+    const existing = get<{ id: string; kind: string; base_state: string }>(
+      ctx.db,
+      "SELECT id, kind, base_state FROM tasks WHERE synthetic = 1 AND kind = 'lead-research' AND subject = ? AND subject_round = 1",
+      d.id,
+    );
+    if (existing && existing.base_state === "done") {
+      const lastReason = get<{ reason: string | null }>(
+        ctx.db,
+        "SELECT reason FROM audit WHERE object = ? AND op = 'task.state' ORDER BY seq DESC LIMIT 1",
+        existing.id,
+      )?.reason;
+      if (lastReason === FOLLOW_UP_REMOVED && answerOf(ctx, existing) === null) {
+        const backlog = placeNewTask(ctx, { kind: "lead-research", synthetic: 1, subject: d.id, slots: pol.auto_task_slots });
+        run(ctx.db, "UPDATE tasks SET base_state = 'open', slots = ?, backlog = ? WHERE id = ?", Math.max(pol.auto_task_slots, 1), backlog, existing.id);
+        appendAudit(ctx.db, {
+          at: iso(ctx.now()), actor, op: "task.state", object: existing.id, prior_state: "done", new_state: "open",
+          request_id: requestId, reason: FOLLOW_UP_RESTORED, data: { subject: d.id, backlog: backlog === 1 },
+        });
+        n++;
+      }
+    }
   }
   for (const t of all<{ id: string; subject: string }>(ctx.db, "SELECT id, subject FROM tasks WHERE synthetic = 1 AND kind = 'lead-research' AND subject LIKE ? AND base_state = 'open'", `${FOLLOW_UP_SUBJECT_PREFIX}%`)) {
     if (keep.has(t.subject)) continue;
     run(ctx.db, "UPDATE tasks SET base_state = 'done' WHERE id = ?", t.id);
-    appendAudit(ctx.db, { at: iso(ctx.now()), actor, op: "task.state", object: t.id, prior_state: "open", new_state: "done", request_id: requestId, reason: "follow-up-promoted-or-removed" });
+    appendAudit(ctx.db, { at: iso(ctx.now()), actor, op: "task.state", object: t.id, prior_state: "open", new_state: "done", request_id: requestId, reason: FOLLOW_UP_REMOVED, data: { subject: t.subject } });
   }
   return n;
 }

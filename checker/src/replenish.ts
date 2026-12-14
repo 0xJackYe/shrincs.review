@@ -32,17 +32,21 @@ export interface ReplenishPolicy {
   close_after_declined: number;
   /** The pool is counted at most this often. */
   check_interval_seconds: number;
+  /** When true, areas closed after yielding >=1 accepted question remain eligible for later rounds, and starved pools recycle. */
+  recycle_productive_areas: boolean;
 }
 
 export const DEFAULT_REPLENISH_POLICY: ReplenishPolicy = {
   enabled: false, low_water: 300, target: 1000, questions_per_task: 50, max_open_sourcing_tasks: 20, per_person_concurrent: 1,
   per_person_tasks_per_day: 5, priority: 96, area_pool: 12, area_kinds: ["SPC", "COD"], min_area_lines: 20, close_after_declined: 2, check_interval_seconds: 60,
+  recycle_productive_areas: false,
 };
 
 export function replenishPolicy(policy: Policy): ReplenishPolicy {
   const raw = (policy.dispatch as Record<string, unknown>).replenish as Partial<ReplenishPolicy> | undefined;
   const out = { ...DEFAULT_REPLENISH_POLICY, ...(raw ?? {}) };
   out.enabled = raw?.enabled === true;
+  out.recycle_productive_areas = raw?.recycle_productive_areas === true;
   if (!Array.isArray(out.area_kinds) || !out.area_kinds.every((k) => typeof k === "string")) out.area_kinds = DEFAULT_REPLENISH_POLICY.area_kinds;
   return out;
 }

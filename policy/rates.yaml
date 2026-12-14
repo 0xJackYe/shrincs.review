@@ -1,4 +1,4 @@
-version: rates-12
+version: rates-13
 public_reads_per_minute: 120
 public_burst: 30
 contributor_mutations_per_minute: 30
@@ -32,7 +32,8 @@ internal_body_limit_bytes: 524288
 # directed questions are attacked by several people in parallel).
 # rates-10 (owner direction 2026-12-13): pause follow-up auto_task synthesis while draining existing open questions.
 # rates-12 (owner decision 2026-12-14): per_person_window 200 -> 500
-follow_ups: { per_pr: 3, per_person_window: 500, window_days: 7, similarity: 0.8, min_tokens: 3, auto_task: false, auto_tasks_per_person_per_day: 25, auto_task_slots: 3 }
+# rates-13 (owner direction 2026-12-14): re-enable follow-up auto_task synthesis now that the initial open pool drained.
+follow_ups: { per_pr: 3, per_person_window: 500, window_days: 7, similarity: 0.8, min_tokens: 3, auto_task: true, auto_tasks_per_person_per_day: 25, auto_task_slots: 3 }
 # Implementer focus areas and questions (ADR 0025 item 8; owner decision 2026-12-12). While auto_task is true, each
 # POST /api/v1/implementer/focus opens a synthetic lead-research task at once, with no maintainer or T3 promotion, at
 # most auto_tasks_per_person_per_day per implementer per UTC day (further ones stay priority proposed leads). The

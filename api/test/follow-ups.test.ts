@@ -1,7 +1,7 @@
 // ADR 0033: follow-up questions become tasks for others on import; the asker cannot claim them; asker credit.
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { autoTaskFollowUps, DEFAULT_FOLLOW_UP_POLICY, deriveFollowUps, followUpViews, isEnvelope, loadRepo, type DerivedLead, type Policy, type RepoContent } from "@shrincs/checker";
+import { autoTaskFollowUps, DEFAULT_FOLLOW_UP_POLICY, deriveFollowUps, followUpPolicy, followUpViews, isEnvelope, loadPolicy, loadRepo, type DerivedLead, type Policy, type RepoContent } from "@shrincs/checker";
 import { all, get, run } from "../src/db.ts";
 import { eligibleFor, peekFirstTask } from "../src/leases.ts";
 import { callTool } from "../src/mcp/tools.ts";
@@ -121,15 +121,19 @@ describe("follow-up auto tasks (ADR 0033)", () => {
     expect(get<{ base_state: string }>(env.ctx.db, "SELECT base_state FROM tasks WHERE id = ?", rows[0]!.id)?.base_state).toBe("done");
   });
 
-  it("repository policy (rates-10) pauses follow-up auto_task and closes existing synthetic follow-up tasks on import", () => {
+  it("pausing follow-up auto_task closes synthetic follow-up tasks, and re-enabling it (rates-13) reopens unanswered ones", () => {
+    expect(followUpPolicy(loadPolicy(REAL_ROOT)).auto_task).toBe(true);
     const env = makeEnv({ root: CONTENT, policy: autoTaskOn() });
     const repo = withFollowUp(loadRepo(CONTENT), "Can a restored signer reuse a stateful counter?");
     importRepo(env.ctx, "r1", "system:import", repo);
     const id = get<{ id: string }>(env.ctx.db, "SELECT id FROM tasks WHERE synthetic = 1 AND subject = 'LEAD-auto-FND-000004-1'")!.id;
     expect(taskRow(env.ctx, id)?.base_state).toBe("open");
-    env.ctx.policy = POLICY;
+    env.ctx.policy = POLICY; // shared test policy keeps auto_task false
     importRepo(env.ctx, "r2", "system:import", repo);
     expect(taskRow(env.ctx, id)?.base_state).toBe("done");
+    env.ctx.policy = autoTaskOn();
+    importRepo(env.ctx, "r3", "system:import", repo);
+    expect(taskRow(env.ctx, id)?.base_state).toBe("open");
   });
 
   it("credits the asker when someone else's accepted finding came from the follow-up task; not an accepted output", () => {

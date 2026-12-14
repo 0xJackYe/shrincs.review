@@ -209,9 +209,22 @@ function closeDeclined(ctx: Ctx, pol: ReplenishPolicy, open: TaskRow[], requestI
 }
 
 /** Parts whose last sourcing task ended with the holder saying there are no more questions: not chosen again. */
-function exhaustedAreas(ctx: Ctx): string[] {
+function exhaustedAreas(ctx: Ctx, pol: ReplenishPolicy): string[] {
+  if (!pol.recycle_productive_areas) {
+    return all<{ subject: string }>(ctx.db,
+      `SELECT DISTINCT t.subject FROM tasks t JOIN audit a ON a.object = t.id AND a.op = 'task.state' AND a.reason = ? WHERE ${SOURCING_T}`, SOURCING_EXHAUSTED)
+      .map((r) => r.subject.slice(0, -SOURCING_SUFFIX.length));
+  }
+  // With recycle_productive_areas enabled, only permanently exclude parts whose latest sourcing round yielded zero
+  // accepted questions (declined by close_after_declined independent holders). Productive areas stay eligible.
   return all<{ subject: string }>(ctx.db,
-    `SELECT DISTINCT t.subject FROM tasks t JOIN audit a ON a.object = t.id AND a.op = 'task.state' AND a.reason = ? WHERE ${SOURCING_T}`, SOURCING_EXHAUSTED)
+    `SELECT DISTINCT t.subject
+     FROM tasks t
+     JOIN audit a ON a.object = t.id AND a.op = 'task.state' AND a.reason = ?
+     WHERE ${SOURCING_T}
+       AND t.subject_round = (SELECT MAX(t2.subject_round) FROM tasks t2 WHERE t2.synthetic = 1 AND t2.kind = 'lead-research' AND t2.subject = t.subject)
+       AND COALESCE(CAST(json_extract(a.data, '$.questions') AS INTEGER), 0) = 0`,
+    SOURCING_EXHAUSTED)
     .map((r) => r.subject.slice(0, -SOURCING_SUFFIX.length));
 }
 
@@ -253,11 +266,16 @@ export function replenish(ctx: Ctx, requestId: string, opts: { force?: boolean }
     const need = sourcingTasksNeeded(pol, out.pool, open.length, capacity);
     if (need <= 0 || !ctx.repo) return;
     const ranked = rankedAreas(ctx);
-    const exclude = new Set<string>([...exhaustedAreas(ctx), ...open.map((t) => String(t.subject).slice(0, -SOURCING_SUFFIX.length))]);
+    const openAreas = new Set<string>(open.map((t) => String(t.subject).slice(0, -SOURCING_SUFFIX.length)));
+    const exclude = new Set<string>([...exhaustedAreas(ctx, pol), ...openAreas]);
     for (let i = 0; i < need; i++) {
-      const area = pickArea(ranked, exclude, pol.area_pool, ctx.random);
+      let area = pickArea(ranked, exclude, pol.area_pool, ctx.random);
+      if (!area && pol.recycle_productive_areas && out.pool < pol.low_water) {
+        area = pickArea(ranked, openAreas, pol.area_pool, ctx.random);
+      }
       if (!area) break; // every part has an open sourcing task or is exhausted
       exclude.add(area.id);
+      openAreas.add(area.id);
       const subject = `${area.id}${SOURCING_SUFFIX}`;
       const round = (get<{ m: number | null }>(ctx.db, "SELECT MAX(subject_round) AS m FROM tasks WHERE synthetic = 1 AND kind = 'lead-research' AND subject = ?", subject)?.m ?? 0) + 1;
       ensureSynthetic(ctx, sourcingSpec(ctx, pol, area, round), requestId, "system:replenish");

@@ -14,7 +14,7 @@ import { PublicLeaseRow, leaseFields } from "./leases.ts";
 import { decodeSqlRows, runSqlRead } from "./sqlite-reads.ts";
 import { readLedgerEntries } from "./ledger-reads.ts";
 import { publicPerson, type PersonRow } from "./people.ts";
-import { ANSWERED_RETIRED, ANSWER_REVERTED, ESCALATION_SUFFIX, ROUND_SUPERSEDED, readTaskSummaries, bumpCounter, closedEscalations, importRepo, repairTaskCounters, requireFinalAutoReview } from "./tasks.ts";
+import { ANSWERED_RETIRED, ANSWER_REVERTED, ESCALATION_SUFFIX, FOLLOW_UP_RESTORED, ROUND_SUPERSEDED, readTaskSummaries, bumpCounter, closedEscalations, importRepo, repairTaskCounters, requireFinalAutoReview } from "./tasks.ts";
 import { FOCUS_SUFFIX, QUESTION_OP, QUESTION_SUFFIX, restoreAskTask, restoreSecondLook, snapshotSection } from "./implementers.ts";
 import { QUEUE_OP, REVIEW_OP, questionViews } from "./questions.ts";
 import { SOURCING_CLOSE_REASONS, SOURCING_SUFFIX, restoreSourcingTask } from "./replenish.ts";
@@ -435,6 +435,13 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
             // must match too. When the import made no task for the old round, nothing is updated.
             run(db, "UPDATE tasks SET base_state = ? WHERE id = ? AND synthetic = 1 AND kind = 'finding-review' AND subject IN (?, ?) AND subject_round = ?",
               e.new_state, e.object, s("subject"), `${s("subject")}${ESCALATION_SUFFIX}`, Number(d.prior_round));
+            break;
+          }
+          if (e.reason === FOLLOW_UP_RESTORED) {
+            if (s("subject")) {
+              run(db, "UPDATE tasks SET base_state = 'open', backlog = ? WHERE synthetic = 1 AND kind = 'lead-research' AND subject = ?",
+                d.backlog === true ? 1 : 0, s("subject"));
+            }
             break;
           }
           if (e.reason !== ANSWERED_RETIRED && e.reason !== ANSWER_REVERTED && e.reason !== "misalignment-decided" && !SOURCING_CLOSE_REASONS.includes(e.reason ?? "")) continue;

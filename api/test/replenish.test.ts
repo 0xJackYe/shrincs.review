@@ -83,7 +83,11 @@ const ask = (env: TestEnv, token: string, body: Record<string, unknown>) => env.
 describe("the shipped policy", () => {
   it("turns the rule on; the shared test policy turns it off", () => {
     const shipped = loadPolicy(REAL_ROOT);
-    expect(replenishPolicy(shipped)).toMatchObject({ enabled: true, low_water: 500, target: 2000, questions_per_task: 100, max_open_sourcing_tasks: 20, per_person_concurrent: 1, per_person_tasks_per_day: 10 });
+    expect(replenishPolicy(shipped)).toMatchObject({
+      enabled: true, low_water: 500, target: 2000, questions_per_task: 25, max_open_sourcing_tasks: 20,
+      per_person_concurrent: 1, per_person_tasks_per_day: 10, area_kinds: ["SPC", "COD", "IMP", "CON"],
+      min_area_lines: 5, recycle_productive_areas: true,
+    });
     expect(shipped.points).toMatchObject({ version: "points-7", question_batch_full: 100 });
     expect(replenishPolicy(POLICY).enabled).toBe(false);
   });
@@ -411,6 +415,22 @@ describe("working a sourcing lease", () => {
     env.ctx.db.prepare(`UPDATE tasks SET base_state = 'retired' WHERE base_state = 'open' AND subject LIKE '%${SOURCING_SUFFIX}'`).run();
     expect(run(env).opened).toHaveLength(1); // SPC-b again (its task was not ended as exhausted); SPC-a never
     expect(sourcing(env, "base_state = 'open'").map(areaOf)).toEqual(["SPC-b"]);
+  });
+
+  it("recycle_productive_areas keeps parts that yielded >=1 question eligible for later rounds", async () => {
+    const env = makeEnv({ policy: policyOn({ questions_per_task: 4, max_open_sourcing_tasks: 1, area_pool: 1, recycle_productive_areas: true }) });
+    setup(env, ["a"]);
+    run(env);
+    const t = await contributor(env, A);
+    const lease = (await next(env, t)).lease.id as string;
+    expect((await ask(env, t, { ...Q(0), targets: ["SPC-a"], lease })).status).toBe(200);
+    expect((await env.req("POST", `/api/v1/leases/${lease}/sourcing-done`, { token: t, body: {} })).status).toBe(200);
+    env.clock.advance(5 * MIN);
+    // Close the single created question so the pool drops back below low_water (3) and needs another round on SPC-a.
+    env.ctx.db.prepare("UPDATE tasks SET base_state = 'done' WHERE subject LIKE 'ASK-%'").run();
+    const reopened = run(env);
+    expect(reopened.opened).toHaveLength(1);
+    expect(sourcing(env, "base_state = 'open'").map((r) => [areaOf(r), r.subject_round])).toEqual([["SPC-a", 2]]);
   });
 
   it("a task that two people release with nothing to ask is closed and its part is not chosen again", async () => {
