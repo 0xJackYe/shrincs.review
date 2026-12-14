@@ -1,0 +1,264 @@
+FND-015941 - static evidence: no documented hashsig test supplies a stateful Body shorter than 324 bytes
+Pinned tree: andrepatta/hashsig @ da711b11f03c4af0d610996f89848e9e15770b73 (PIN-R1-famC-hashsig, paths empty)
+Read-only inspection: no Go code was built, run or modified.
+
+1. Pin
+   $ git rev-parse HEAD
+   da711b11f03c4af0d610996f89848e9e15770b73
+
+2. The guard and the slice it protects
+   $ nl -ba go/shrincs/shrincs.go | sed -n '629,650p'
+   629	// verifyStateful parses (uxmss_sig || pk_stateless_sibling), derives q
+   630	// from the UXMSS auth-path length, and recomputes the candidate combined
+   631	// root to compare against `root`. `uxWOTSC` must match the WOTS+C the
+   632	// signer used at UXMSS leaves.
+   633	func verifyStateful(hp *hash.Params, root []byte, msg, body []byte, uxWOTSC wotsc.WOTSParams) bool {
+   634		wotsLen := uxWOTSC.SigSize() // 292 B at on-chain params; 1028 B at SHRINCS-L
+   635		// Minimum stateful body: WOTS+C sig + 1 auth node (q=0) + sibling.
+   636		if len(body) < wotsLen+2*shrincsN {
+   637			return false
+   638		}
+   639		uxsig := body[:len(body)-shrincsN]
+   640		sibling := body[len(body)-shrincsN:]
+   641	
+   642		// Derive q from |auth path|. Auth path length (bytes) = |uxsig| − |WOTS+C|.
+   643		authBytes := len(uxsig) - wotsLen
+   644		if authBytes <= 0 || authBytes%shrincsN != 0 {
+   645			return false
+   646		}
+   647		authLen := authBytes / shrincsN
+   648		// Our UXMSS layout has AuthPathLen(q) = q+1 for q < NumLeaves-2, and
+   649		// = NumLeaves-1 at the two top leaves. The paper's min-rule caps q
+   650		// well below NumLeaves-2, so `authLen = q + 1` holds unambiguously.
+
+3. Sizes
+   $ nl -ba go/shrincs/shrincs.go | sed -n '102,104p;132,132p;226,232p;389,394p'
+   102	// Sub-root / pk-seed size at NIST L1 (n = 16).
+   103	const shrincsN = 16
+   104	
+   132	const pubKeySize = 2 * shrincsN
+   226	func shrincsWOTSPlusC() wotsc.WOTSParams {
+   227		wp, err := wotsc.NewWOTSPlusCParams(16, 9, 16, 0, 135, 32)
+   228		if err != nil {
+   229			panic(fmt.Sprintf("shrincs: bad WOTS+C params: %v", err))
+   230		}
+   231		return wp
+   232	}
+   389	func splitPublicKey(pk []byte) (pkSeed, root []byte, ok bool) {
+   390		if len(pk) != pubKeySize {
+   391			return nil, nil, false
+   392		}
+   393		return pk[:shrincsN], pk[shrincsN:], true
+   394	}
+   $ nl -ba go/wotsc/wots.go | sed -n '114,125p'
+   114	// SigSize returns the WOTS signature size in bytes: ℓ chain tops plus
+   115	// the WOTS+C counter (0 for WOTS-TW).
+   116	func (p WOTSParams) SigSize() int {
+   117		return p.Ell*p.N + p.counterBytes()
+   118	}
+   119	
+   120	func (p WOTSParams) counterBytes() int {
+   121		if p.RBits == 0 {
+   122			return 0
+   123		}
+   124		return (p.RBits + 7) / 8
+   125	}
+   $ nl -ba go/xmss/unbalanced_xmss.go | sed -n '77,81p'
+    77	// SigSize returns the total signature size at leaf q: one WOTS+C
+    78	// signature plus AuthPathLen(q) sibling hashes of N bytes each.
+    79	func (xp UXMSSParams) SigSize(q int) int {
+    80		return xp.WOTS.SigSize() + xp.AuthPathLen(q)*xp.WOTS.N
+    81	}
+
+4. Dispatch and wire decode
+   $ nl -ba go/shrincs/shrincs.go | sed -n '606,627p;706,719p'
+   606	func verifyWithParams(pubKey []byte, msg []byte, sig *Sig, uxWOTSC wotsc.WOTSParams, sp sphincs.SPHINCSParams) bool {
+   607		if sig == nil {
+   608			return false
+   609		}
+   610		pkSeed, root, ok := splitPublicKey(pubKey)
+   611		if !ok {
+   612			return false
+   613		}
+   614		hp := &hash.Params{N: shrincsN, PKSeed: pkSeed}
+   615		body := sig.Body
+   616		statelessLen := sp.SigSize() + shrincsN
+   617		switch {
+   618		case len(body) == statelessLen:
+   619			return verifyStateless(hp, root, msg, body, sp)
+   620		case len(body) < statelessLen:
+   621			return verifyStateful(hp, root, msg, body, uxWOTSC)
+   622		default:
+   623			// Oversized body: the paper's min-rule forbids stateful sigs
+   624			// this large, and stateless is a fixed size — reject.
+   625			return false
+   626		}
+   627	}
+   706	// DeserializeSig parses SerializeSig output.
+   707	func DeserializeSig(b []byte) (*Sig, error) {
+   708		if len(b) < 12 {
+   709			return nil, errors.New("shrincs sig: too short")
+   710		}
+   711		counter := binary.BigEndian.Uint64(b[:8])
+   712		n := binary.BigEndian.Uint32(b[8:12])
+   713		if uint32(len(b)-12) < n {
+   714			return nil, errors.New("shrincs sig: truncated")
+   715		}
+   716		sig := make([]byte, n)
+   717		copy(sig, b[12:12+n])
+   718		return &Sig{Counter: counter, Body: sig}, nil
+   719	}
+
+5. Documented commands
+   $ nl -ba README.md | sed -n '223,231p'
+   223	## Development
+   224	
+   225	```sh
+   226	make build     # cd go && go build ./...
+   227	make test      # cd go && go test ./...
+   228	make vet       # cd go && go vet ./...
+   229	make lint      # cd go && golangci-lint run ./...
+   230	make tidy      # cd go && go mod tidy
+   231	```
+   $ nl -ba Makefile | sed -n '24,28p'
+    24	build:
+    25		cd $(GO_DIR) && $(GO) build ./...
+    26	
+    27	test:
+    28		cd $(GO_DIR) && $(GO) test ./...
+   $ nl -ba .github/workflows/go.yml | sed -n '43,53p'
+    43	      - name: go build
+    44	        run: go build ./...
+    45	
+    46	      - name: go vet
+    47	        run: go vet ./...
+    48	
+    49	      # `go test -race` is stronger than `make check` (which omits -race)
+    50	      # and exercises every committed KAT against the Go reference
+    51	      # implementation — the wire-format guardrail referenced by H1.
+    52	      - name: go test -race
+    53	        run: go test -race ./...
+
+6. Every verify entry helper in the suite signs first
+   $ grep -rn 'func verifyTest\|func verifyLiquid\|verifyWithParams(' go --include='*_test.go'
+go/shrimps/shrimps_test.go:77:func verifyTest(commitment [32]byte, msg []byte, sig *Sig) bool {
+go/shrimps/shrimps_test.go:78:	return verifyWithParams(commitment, msg, sig,
+go/shrincs/liquid_test.go:43:func verifyLiquid(pubKey []byte, msg []byte, sig *Sig) bool {
+go/shrincs/liquid_test.go:44:	return verifyWithParams(pubKey, msg, sig, liquidWOTSPlusC(), liquidFallbackSPHINCS())
+go/shrincs/shrincs_test.go:34:func verifyTest(pubKey []byte, msg []byte, sig *Sig) bool {
+go/shrincs/shrincs_test.go:35:	return verifyWithParams(pubKey, msg, sig, shrincsWOTSPlusC(), fallbackSPHINCS())
+go/shrincs/stateio_test.go:62:	if !verifyWithParams(k.PublicKey, []byte("m"), sig, shrincsWOTSPlusC(), fallbackSPHINCS()) {
+   $ nl -ba go/shrincs/shrincs_test.go | sed -n '30,57p'
+    30		return newStatefulKeyWithParams(context.Background(), seed, filestate.New(stateFile), shrincsWOTSPlusC(), fallbackSPHINCS())
+    31	}
+    32	
+    33	// verifyTest verifies a sig produced by a newTestStatefulKey key.
+    34	func verifyTest(pubKey []byte, msg []byte, sig *Sig) bool {
+    35		return verifyWithParams(pubKey, msg, sig, shrincsWOTSPlusC(), fallbackSPHINCS())
+    36	}
+    37	
+    38	func TestRoundTripStateful(t *testing.T) {
+    39		k, err := newTestStatefulKey(testSeed(0x42), tmpStateFile(t))
+    40		if err != nil {
+    41			t.Fatal(err)
+    42		}
+    43		if len(k.PublicKey) != pubKeySize {
+    44			t.Fatalf("PublicKey size: got %d want %d", len(k.PublicKey), pubKeySize)
+    45		}
+    46	
+    47		msg := []byte("hello shrincs")
+    48		sig, err := k.Sign(t.Context(), msg)
+    49		if err != nil {
+    50			t.Fatal(err)
+    51		}
+    52		if !sig.IsStateful() {
+    53			t.Fatal("expected stateful tag on fresh key")
+    54		}
+    55		if !verifyTest(k.PublicKey, msg, sig) {
+    56			t.Fatal("verify returned false for a fresh stateful signature")
+    57		}
+
+7. Negative tests change bytes, never lengths
+   $ grep -n 'bad.Body\|Body\[0\]\|len(bad)/2' go/shrincs/*_test.go
+go/shrincs/fallback_test.go:91:	bad[len(bad)/2] ^= 0x01
+go/shrincs/liquid_test.go:30:	bad.Body[0] ^= 0x01
+go/shrincs/shrincs_test.go:174:	bad.Body = bytes.Clone(sig.Body)
+go/shrincs/shrincs_test.go:176:	bad.Body[len(bad.Body)-1] ^= 0xff
+   $ nl -ba go/shrincs/fallback_test.go | sed -n '85,95p'
+    85		// Tamper the fallback sig and confirm verify rejects.
+    86		fallback := outcomes[len(outcomes)-1].sig
+    87		if fallback.IsStateful() {
+    88			t.Fatal("expected last outcome to be fallback")
+    89		}
+    90		bad := append([]byte{}, fallback.Body...)
+    91		bad[len(bad)/2] ^= 0x01
+    92		badSig := &Sig{Counter: fallback.Counter, Body: bad}
+    93		if verifyTest(pub, []byte("exhaust-test-0"), badSig) {
+    94			t.Fatal("verify accepted tampered fallback sig")
+    95		}
+
+8. KAT minimum body length is exactly the threshold
+   $ python3 - (test-vectors/shrincs.json)
+    shrincs_stateful_roundtrip_q0 counter 0 bodylen 324
+    shrincs_stateful_roundtrip_q1 counter 1 bodylen 340
+    shrincs_stateful_roundtrip_q232 counter 232 bodylen 4036
+    shrincs_dispatch_boundary_q0 q 0 stateful_body_len 324 stateless_body_len 4052
+    shrincs_dispatch_boundary_q231 q 231 stateful_body_len 4020 stateless_body_len 4052
+    shrincs_dispatch_boundary_q232 q 232 stateful_body_len 4036 stateless_body_len 4052
+    shrincs_dispatch_boundary_q233 q 233 stateful_body_len 4052 stateless_body_len 4052
+   $ nl -ba go/shrincs/vectors_test.go | sed -n '214,226p'
+   214				case "shrincs_dispatch_boundary":
+   215					var c shrincsDispatchBoundaryCase
+   216					mustUnmarshal(t, raw, &c)
+   217					k := sharedKATKey(t)
+   218					if got := k.StatefulBodyLen(c.Q); got != c.StatefulBodyLen {
+   219						t.Fatalf("StatefulBodyLen(%d): got %d want %d", c.Q, got, c.StatefulBodyLen)
+   220					}
+   221					if got := k.StatelessBodyLen(); got != c.StatelessBodyLen {
+   222						t.Fatalf("StatelessBodyLen: got %d want %d", got, c.StatelessBodyLen)
+   223					}
+   224					if got := c.StatefulBodyLen < c.StatelessBodyLen; got != c.ExpectedStatefulChosen {
+   225						t.Fatalf("dispatch bit for q=%d: got %v want %v", c.Q, got, c.ExpectedStatefulChosen)
+   226					}
+
+9. Mutation and counterexample
+   Mutation (one condition): go/shrincs/shrincs.go L636-638
+
+     if len(body) < wotsLen+2*shrincsN {
+         return false
+     }
+
+   Deleted. wotsLen is still used at L643, so the package still compiles.
+   For a Body of 16..323 bytes the mutant still returns false at L643-645
+   (authBytes = len(body)-16-292 < 0); only 0..15 bytes diverge.
+
+   Sizes at the pin:
+     on-chain shrincsWOTSPlusC(16,9,16,0,135,32): len1=18, Ell=18
+       WOTS.SigSize = 18*16 + ceil(32/8) = 292
+       threshold    = 292 + 2*16 = 324
+     q=0 UXMSS sig = 292 + 1*16 = 308; Body = 308 + 16 = 324
+     statelessLen  = 4036 + 16 = 4052
+
+   Direct call:
+     shrincs.Verify(make([]byte, 32), []byte("m"), &Sig{})
+       splitPublicKey: 32 == pubKeySize (2*shrincsN)          ok
+       len(body)=0 < 4052 -> verifyStateful                   L620-621
+       mutant reaches L639: body[:0-16]
+       panic: runtime error: slice bounds out of range [:-16]
+
+   Wire frame (12 bytes):
+     00 00 00 00 00 00 00 00  00 00 00 00
+     counter = 0              n = 0
+     DeserializeSig -> &Sig{Counter:0, Body: []byte{}}
+     Body of length 1 (13-byte frame, n=1) reads [:-15].
+
+   Pinned: L636-638 -> false; Verify returns false.
+   Mutant: runtime slice-bounds panic instead of a boolean.
+
+   Duplicate screen: findings, reviews, coverage notes and graveyard on main
+   for verifyStateful, wotsLen, hashsig, andrepatta/hashsig:
+     FND-005030  shrincs.go L633-675, 9-byte digest (no length condition)
+     FND-005153  DeserializeSig trailing bytes / unchecked Counter
+     FND-006027  Liquid params and Restore
+   Open-PR corpus (1,394 records): wotsLen only FND-006027; no record
+   mentions a minimum stateful body or body[:-16].
