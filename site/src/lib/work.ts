@@ -60,7 +60,17 @@ export function isOpenQuestion(data: Record<string, unknown>): boolean {
   return s === undefined || s === null || s === "" || s === "unanswered";
 }
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+// A shorter run or a run with text after it is content inside an open fence.
+function nextFence(open: string | null, line: string): string | null {
+  const match = /^ {0,3}(`{3,}|~{3,})(.*)/.exec(line);
+  if (!match) return open;
+  const marker = match[1]!;
+  const rest = match[2]!;
+  if (open !== null) return marker.startsWith(open) && /^[ \t]*$/.test(rest) ? null : open;
+  // A backtick fence cannot have backticks in its info string.
+  return marker[0] === "`" && rest.includes("`") ? null : marker;
+}
+
 const ATX = /^( {0,3})(#{1,6})(?=[ \t]|$)/;
 const plainHeading = (line: string) => line.replace(ATX, "").replace(/[ \t]+#+[ \t]*$/, "").replace(/[*_`]/g, "").trim().toLowerCase();
 
@@ -79,12 +89,7 @@ export function fitHeadings(md: string, top: number, title?: string): string {
   let min = 7;
   const headings: number[] = [];
   lines.forEach((l, i) => {
-    const f = FENCE.exec(l);
-    if (f) {
-      if (fence === null) fence = f[1]![0]!;
-      else if (f[1]![0] === fence) fence = null;
-      return;
-    }
+    fence = nextFence(fence, l);
     if (fence !== null) return;
     const h = ATX.exec(l);
     if (h) {

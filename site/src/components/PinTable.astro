@@ -1,21 +1,21 @@
 ---
-// Pinned locations of a record: which pinned source, which file, which lines or symbol, and the permalink at the
+// Pinned locations of a record: which pinned source, which file, which lines and symbol, and the permalink at the
 // pinned commit. The table scrolls inside its own box; hashes and paths are mono.
 import "../styles/pages-b.css";
 import Ref from "./Ref.astro";
-export interface PinRow { pin: string; path: string; blob?: string; lines?: string; symbol?: string; permalink?: string; via?: string }
+export interface PinRow { pin: string; path?: string; blob?: string; lines?: string; symbol?: string; permalink?: string; via?: string }
 interface Props { pins: PinRow[]; label?: string }
 const { pins, label = "Pinned locations" } = Astro.props;
 ---
 <div class="table-scroll" tabindex="0" role="region" aria-label={label}>
   <table data-pins>
-    <thead><tr><th scope="col">Pin</th><th scope="col">Path</th><th scope="col">Lines or symbol</th><th scope="col">Blob</th><th scope="col">Source</th></tr></thead>
+    <thead><tr><th scope="col">Pin</th><th scope="col">Path</th><th scope="col">Symbol and lines</th><th scope="col">Blob</th><th scope="col">Source</th></tr></thead>
     <tbody>
       {pins.map((p) => (
         <tr>
           <td><Ref id={p.pin} />{p.via && <span class="cell-note">via {p.via}</span>}</td>
-          <td class="mono">{p.path}</td>
-          <td class="mono">{p.symbol ?? p.lines ?? <span class="muted">none</span>}</td>
+          <td class="mono">{p.path ?? <span class="muted">none</span>}</td>
+          <td class="mono">{[p.symbol, p.lines].filter(Boolean).join(" · ") || <span class="muted">none</span>}</td>
           <td class="mono pin-blob">{p.blob ?? <span class="muted">none</span>}</td>
           <td>{p.permalink?.startsWith("https://") ? <a href={p.permalink} rel="ugc nofollow noopener">pinned source</a> : <span class="muted">none</span>}</td>
         </tr>

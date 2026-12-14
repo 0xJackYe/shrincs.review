@@ -109,6 +109,21 @@ describe("fitHeadings", () => {
     expect(fitHeadings("\n# Review `SHRINCS.md` section: Motivation\n\nBody.\n\n## Scope", 3, "Review SHRINCS.md section: Motivation")).toBe("\n\nBody.\n\n### Scope");
     expect(fitHeadings("# Another heading\n\nBody.", 3, "The title")).toBe("### Another heading\n\nBody.");
   });
+  it("preserves shorter fences and code comments in a longer example", () => {
+    const example = "````md\n```sh\n# a comment\n```\n````";
+    expect(fitHeadings(`${example}\n\n## Next`, 3)).toBe(`${example}\n\n### Next`);
+  });
+  it("requires a closing fence of the same kind with only trailing whitespace", () => {
+    const example = "  ~~~text\r\n~~~more\r\n# literal\r\n```\r\n# literal\r\n ~~~~ \t";
+    expect(fitHeadings(`${example}\r\n# Next`, 3)).toBe(`${example}\r\n### Next`);
+  });
+  it("ignores a backtick opener whose info string contains a backtick", () => {
+    expect(fitHeadings("```a`b\n\n# Title", 3)).toBe("```a`b\n\n### Title");
+  });
+  it("keeps a shorter closing run inside an unfinished fence", () => {
+    const example = "~~~~\n~~~\n# literal";
+    expect(fitHeadings(example, 3)).toBe(example);
+  });
   it("does not touch fenced code", () => {
     const md = "# A\n\n```sh\n# a comment\n## still a comment\n```\n\n~~~\n# also code\n~~~\n\n## B";
     expect(fitHeadings(md, 3)).toBe("### A\n\n```sh\n# a comment\n## still a comment\n```\n\n~~~\n# also code\n~~~\n\n#### B");

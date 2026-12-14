@@ -25,6 +25,7 @@ pins:
     path: impl/shrincs.py
     blob: 2f5dc84e68deebd63dfca5cc67be5ac59e134b45
     symbol: fixture_sign_symbol
-    permalink: https://github.com/SHRINCS/shrincs-bip/blob/5a6878a03bb9e7be713b310f3d7ca31d8a05ec14/impl/shrincs.py
+    lines: 20-32
+    permalink: https://github.com/SHRINCS/shrincs-bip/blob/5a6878a03bb9e7be713b310f3d7ca31d8a05ec14/impl/shrincs.py#L20-L32
 ---
 Fixture node body for COD-bip-impl-sign.

@@ -1,4 +1,4 @@
-// Maintainers' reading notes (site/reading-notes/, ADR 0038): every note has the fixed form, names a real finding,
+// Maintainers' reading notes (site/reading-notes/README.md): every note has the fixed form, names a real finding,
 // and keeps to the plain-writing rule in its first four sections.
 import { readdirSync } from "node:fs";
 import { join } from "node:path";

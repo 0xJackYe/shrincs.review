@@ -1,4 +1,4 @@
-// Maintainers' reading notes on findings (site/reading-notes/ under the content root, ADR 0038): a plain account of a finding for a
+// Maintainers' reading notes on findings (see site/reading-notes/README.md): a plain account of a finding for a
 // reader who knows SHRINCS and nothing about this project, shown above the finder's record. Not part of the record.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";

@@ -48,6 +48,30 @@ test.describe("about: one page", () => {
     for (const [, href] of OPERATIONS) expect((await page.request.get(href)).status()).toBe(200);
   });
 
+  test("both licence sections agree with the active pins and keep the R0 guidance separate", async ({ page }) => {
+    await page.goto("/baseline/");
+    const labels = new Map<string, string>();
+    for (const row of await page.locator("[data-baseline-table] tr[data-pin]").all()) {
+      labels.set(await row.locator("th a").innerText(), await row.locator("td").nth(2).innerText());
+    }
+    expect(labels.size).toBe(4);
+
+    for (const path of ["/about/", "/about/licenses/"]) {
+      await page.goto(path);
+      const active = page.locator("[data-license-matrix]");
+      await expect(active.locator("tbody tr")).toHaveCount(labels.size);
+      for (const [id, licence] of labels) {
+        const pin = active.locator(`tr[data-license-pin="${id}"]`);
+        await expect(pin.locator("th a")).toHaveAttribute("href", `/node/${id}/`);
+        await expect(pin.locator("td")).toHaveText(licence);
+      }
+      const history = page.locator("[data-r0-licenses]");
+      await expect(history.locator("table")).toBeHidden();
+      await history.locator("summary").click();
+      await expect(history.locator("table")).toContainText("bip-snapshot");
+    }
+  });
+
   test("the 'On this page' list is a plain list of in-page links, not tabs: at the side on desktop, folded on a phone", async ({ page }) => {
     await page.goto("/about/");
     await expect(page.locator("[role='tablist'], [role='tab'], .tabs, .tab-row, .tab-bar, .subnav, .sub-nav")).toHaveCount(0);

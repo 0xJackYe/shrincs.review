@@ -3,7 +3,7 @@
 // the licence of every pinned artifact. With `standalone` it is the whole of /about/licenses/: the title becomes the
 // page's h1 and every heading moves up one level.
 import "../../styles/pages-info.css";
-import { policy } from "../../lib/data.ts";
+import { activeBaselinePins, policy, repo } from "../../lib/data.ts";
 import { blobUrl } from "../../lib/config.ts";
 
 interface Props { standalone?: boolean }
@@ -12,7 +12,9 @@ const Title = standalone ? "h1" : "h2";
 const Sub = standalone ? "h2" : "h3";
 const Minor = standalone ? "h3" : "h4";
 
-// Baseline licence matrix (02 §3.2), restated as facts. The first column holds pin keys as the baseline records them.
+const pins = activeBaselinePins().map((p) => p.data).sort((a, b) => a.id.localeCompare(b.id));
+
+// Historical R0 attribution guidance (02 §3.2). A key's recorded licence may change between baselines.
 const matrix: [string, string, string, string][] = [
   ["bip, bip-impl, bip-snapshot", "CC0-1.0 OR MIT, stated in the document", "No (link-and-pin only)", "Courtesy line, template A"],
   ["bip-vectors, upstream tests and tooling, docs/state.md", "No statement", "No; generated outputs never committed", "Template A"],
@@ -54,14 +56,32 @@ const matrix: [string, string, string, string][] = [
     </ul>
   </div>
 
-  <Sub id="licence-matrix">Licence of each pinned artifact</Sub>
-  <p class="note">Not legal advice. The first column holds the pin keys of the <a href="/baseline/">pinned versions</a>.</p>
-  <div class="table-scroll" tabindex="0" role="region" aria-label="Licence of each pinned artifact">
-    <table data-license-matrix>
-      <thead><tr><th scope="col">Artifacts</th><th scope="col">Licence</th><th scope="col">Vendoring</th><th scope="col">Attribution</th></tr></thead>
-      <tbody>{matrix.map(([a, l, v, t]) => <tr><th scope="row" class="pi-wide">{a}</th><td>{l}</td><td>{v}</td><td>{t}</td></tr>)}</tbody>
-    </table>
-  </div>
+  <Sub id="licence-matrix">Recorded licences for {repo.baselineCurrent}</Sub>
+  <p class="note">These labels come from the <a href="/baseline/">active baseline</a>. Open a pin for its source
+    and attribution notes. This table is not legal advice.</p>
+  {pins.length === 0 ? <p class="empty">No pins in this baseline yet.</p> : (
+    <div class="table-scroll" tabindex="0" role="region" aria-labelledby="licence-matrix">
+      <table data-license-matrix>
+        <thead><tr><th scope="col">Pin</th><th scope="col">Recorded licence</th></tr></thead>
+        <tbody>{pins.map((pin) => (
+          <tr data-license-pin={pin.id}>
+            <th scope="row"><a class="mono" href={`/node/${pin.id}/`}>{pin.id}</a></th>
+            <td>{pin.license}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+    </div>
+  )}
+  <details class="fold fold-box" data-r0-licenses>
+    <summary>R0 attribution table and proof toolchains</summary>
+    <p class="note">This historical table describes R0. For changes since then, see <a href={blobUrl("baseline/THIRD_PARTY.md")}>the attribution record</a>.</p>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="R0 attribution table">
+      <table>
+        <thead><tr><th scope="col">Artifacts</th><th scope="col">Licence</th><th scope="col">Vendoring</th><th scope="col">Attribution</th></tr></thead>
+        <tbody>{matrix.map(([a, l, v, t]) => <tr><th scope="row" class="pi-wide">{a}</th><td>{l}</td><td>{v}</td><td>{t}</td></tr>)}</tbody>
+      </table>
+    </div>
+  </details>
 
   <Minor id="attribution-templates">Attribution templates</Minor>
   <div class="prose">

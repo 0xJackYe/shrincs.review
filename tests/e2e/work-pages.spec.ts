@@ -260,6 +260,24 @@ test("question, lead and node pages state type, state and credit in the header f
   await expect(page.locator("dl[data-record-fields] dd a[href='/leads/LEAD-000001/']")).toHaveCount(0);
 });
 
+test("pinned references retain symbols and line ranges together or separately", async ({ page }) => {
+  for (const [id, location] of [
+    ["COD-bip-impl-sign", "fixture_sign_symbol · 20-32"],
+    ["IMP-bip-impl", "fixture_sign_symbol"],
+    ["SPC-state-management", "2874-2900"],
+  ] as const) {
+    await page.goto(`/node/${id}/`);
+    const row = page.locator("table[data-pins] tbody tr");
+    await expect(row).toHaveCount(1);
+    await expect(row.locator("td").nth(2)).toHaveText(location);
+  }
+
+  await page.goto("/node/TASK-000002/");
+  const pinOnly = page.locator("table[data-pins] tbody tr").filter({ hasText: "PIN-R0-bip-impl" });
+  await expect(pinOnly.locator("td").nth(1)).toHaveText("none");
+  await expect(pinOnly.locator("td").nth(2)).toHaveText("none");
+});
+
 test("the facts of a record are labelled rows: dates as time elements, empty lists in words", async ({ page }) => {
   await page.goto("/node/TASK-000001/");
   const facts = page.locator("dl[data-facts]");
