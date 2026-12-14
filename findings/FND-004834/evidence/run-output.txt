@@ -1,0 +1,19 @@
+shrincsnet/rust-miniscript-dev at 5365f5e14b8cd98ed564e226441faf93ed03565c, `cargo test --offline --release` (Cargo.lock
+regenerated offline from the local registry), container with no network. Each change is one hunk of mutations.diff,
+applied alone.
+
+as pinned, every test of the crate (144 tests):
+  unmodified                                                       passed=144 failed=0
+  ShrincsPk::from_slice: `!=` 48 relaxed to `<` (mux.rs line 91)   passed=144 failed=0
+  MrLeaf::parse_script: keys without a threshold read as pk_mr (mr.rs line 693)   passed=144 failed=0
+  MrLeaf::parse_script: opcodes after OP_NUMEQUAL allowed (mr.rs line 707)        passed=144 failed=0
+  MrLeaf::multi: limit of 999 keys removed (mr.rs line 528)        passed=144 failed=0
+
+with tests/p2mr_parse.rs added, that file alone (4 tests):
+  unmodified                                    passed=4 failed=0
+  ShrincsPk length relaxed      failed: a_shrincs_key_of_49_bytes_is_not_a_key
+                                (panics at src/descriptor/mux.rs:94: copy_from_slice: source slice length (49) does not
+                                match destination slice length (48))
+  no threshold accepted         failed: two_keys_without_a_threshold_are_not_a_leaf   (parse_script returns Some)
+  trailing opcodes allowed      failed: opcodes_after_the_threshold_are_not_a_leaf    (parse_script returns Some)
+  key limit removed             failed: multi_mr_refuses_more_than_999_keys           (multi returns Ok for 1000 keys)

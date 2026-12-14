@@ -1,0 +1,43 @@
+# ShrincsPk::from_slice: length check removed
+--- a/src/descriptor/mux.rs
++++ b/src/descriptor/mux.rs
+@@ -89,5 +89,5 @@
+     pub fn from_slice(bytes: &[u8]) -> Option<Self> {
+         let mut out = [0u8; SHRINCS_PUBLIC_KEY_SIZE];
+-        if bytes.len() != SHRINCS_PUBLIC_KEY_SIZE {
++        if bytes.len() < SHRINCS_PUBLIC_KEY_SIZE {
+             return None;
+         }
+
+# mr parse_script: multi-key script without threshold accepted
+--- a/src/descriptor/mr.rs
++++ b/src/descriptor/mr.rs
+@@ -691,5 +691,5 @@
+             if instructions.as_script().is_empty() {
+                 // `<KEY> OP_CHECKSIG` only: a pk_mr leaf.
+-                return if keys.len() == 1 {
++                return if keys.len() >= 1 {
+                     Some(Self::single(keys.remove(0)))
+                 } else {
+
+# mr parse_script: trailing ops after NUMEQUAL allowed
+--- a/src/descriptor/mr.rs
++++ b/src/descriptor/mr.rs
+@@ -705,5 +705,5 @@
+         mut instructions: script::Instructions<'_>,
+     ) -> Option<Self> {
+-        if instructions.next()?.ok()?.opcode()? != OP_NUMEQUAL || instructions.next().is_some() {
++        if instructions.next()?.ok()?.opcode()? != OP_NUMEQUAL {
+             return None;
+         }
+
+# multi_mr: key count limit removed
+--- a/src/descriptor/mr.rs
++++ b/src/descriptor/mr.rs
+@@ -526,5 +526,5 @@
+     /// same leaf version.
+     pub fn multi(k: usize, keys: Vec<MrKey>) -> Result<Self, Error> {
+-        if k == 0 || k > keys.len() || keys.len() > MR_MAX_KEYS {
++        if k == 0 || k > keys.len() {
+             return Err(Error::Unexpected(format!(
+                 "invalid multi_mr threshold {} of {}",
