@@ -75,15 +75,23 @@ export async function liveQueueHead(gh: GitHubClient, group: QueueGroup): Promis
   return oid.test(pr.headRefOid) && pr.headRefOid !== group.sha ? pr.headRefOid : undefined;
 }
 
-/** Guard PR check writes: a partial queue listing cannot establish that a SHA is safe. */
+/** Most pages of queue refs read before giving up: 50 pages of 100 covers a queue of 5,000 groups. */
+const QUEUE_REF_PAGES_MAX = 50;
+
+/**
+ * Guard PR check writes: a partial queue listing cannot establish that a SHA is safe, so every page is read.
+ * A queue of 100 or more groups used to throw here on the first page, which failed every PR evaluation.
+ */
 export async function isQueueTip(gh: GitHubClient, sha: string): Promise<boolean> {
   const path = `/repos/${gh.repo}/git/matching-refs/heads/gh-readonly-queue/main/`;
-  const { data, headers } = await gh.request<{ object: { sha: string } }[]>("GET", path, { query: { per_page: 100 } });
-  if (!Array.isArray(data)) throw new Error("Invalid merge queue ref listing");
-  for (const ref of data) {
-    if (!oid.test(ref.object.sha)) throw new Error("Invalid merge queue ref SHA");
-    if (ref.object.sha === sha) return true;
+  for (let page = 1; page <= QUEUE_REF_PAGES_MAX; page++) {
+    const { data, headers } = await gh.request<{ object: { sha: string } }[]>("GET", path, { query: { per_page: 100, page } });
+    if (!Array.isArray(data)) throw new Error("Invalid merge queue ref listing");
+    for (const ref of data) {
+      if (!oid.test(ref.object.sha)) throw new Error("Invalid merge queue ref SHA");
+      if (ref.object.sha === sha) return true;
+    }
+    if (!/rel="next"/.test(headers.get("link") ?? "") && data.length < 100) return false;
   }
-  if (headers.has("link") || data.length >= 100) throw new Error("Incomplete merge queue ref listing");
-  return false;
+  throw new Error("Incomplete merge queue ref listing");
 }
