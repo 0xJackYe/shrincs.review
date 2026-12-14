@@ -79,11 +79,12 @@ describe("API host: private, no public ingress, reached only through a CloudFron
     for (const r of resources(code(web), "aws_vpc_security_group_egress_rule")) expect(r.body, r.name).not.toMatch(/0\.0\.0\.0\/0/);
   });
 
-  it("instance: t4g.xlarge, standard credits, 64 GiB encrypted gp3, IMDSv2 hop 1, no public IP", () => {
+  it("instance: m8g.2xlarge, standard credits on burstable types only, 64 GiB encrypted gp3, IMDSv2 hop 1, no public IP", () => {
     const i = block(web, "aws_instance", "api");
-    expect(variableDefault("modules/web-host/variables.tf", "instance_type")).toBe('"t4g.xlarge"');
+    expect(variableDefault("modules/web-host/variables.tf", "instance_type")).toBe('"m8g.2xlarge"');
     expect(variableDefault("modules/web-host/variables.tf", "root_volume_gib")).toBe("64");
-    expect(i).toMatch(/cpu_credits\s*=\s*"standard"/);
+    // A t* type must still get `standard` credits (T-06: never the account's `unlimited` default).
+    expect(i).toMatch(/dynamic\s+"credit_specification"[\s\S]*?startswith\(var\.instance_type,\s*"t"\)[\s\S]*?cpu_credits\s*=\s*"standard"/);
     expect(i).toMatch(/volume_type\s*=\s*"gp3"/);
     expect(i).toMatch(/encrypted\s*=\s*true/);
     expect(i).toMatch(/associate_public_ip_address\s*=\s*false/);

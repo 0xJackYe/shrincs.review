@@ -1072,8 +1072,13 @@ resource "aws_instance" "api" {
   iam_instance_profile        = aws_iam_instance_profile.api.name
   # No key pair: admin access is SSM Session Manager only (03 §2.3 A).
 
-  credit_specification {
-    cpu_credits = "standard" # override the account's t4g `unlimited` default (03 §1.4, T-06)
+  # CPU credits exist only on burstable (t*) types: keep `standard` there to override the account's t4g `unlimited`
+  # default (03 §1.4, T-06); other types have no credit setting.
+  dynamic "credit_specification" {
+    for_each = startswith(var.instance_type, "t") ? [1] : []
+    content {
+      cpu_credits = "standard"
+    }
   }
 
   metadata_options {

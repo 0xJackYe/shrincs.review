@@ -61,9 +61,9 @@ variable "ami_id" {
 }
 
 variable "instance_type" {
-  description = "API host type (03 §2.3 A, REQ-1321). t4g.xlarge (16 GiB) since 2026-12-13: on t4g.medium (4 GiB) the API process was killed for memory 30 times in one morning."
+  description = "API host type (03 §2.3 A, REQ-1321). m8g.2xlarge (Graviton 4, 32 GiB) since 2026-12-14: on t4g.xlarge (16 GiB) the API was killed for memory twice that night (peak 11.9 GiB) and its one busy core was the limit; Graviton 4 is faster per core. t4g.xlarge since 2026-12-13 (t4g.medium, 4 GiB: 30 memory kills in one morning)."
   type        = string
-  default     = "t4g.xlarge"
+  default     = "m8g.2xlarge"
 }
 
 variable "root_volume_gib" {
