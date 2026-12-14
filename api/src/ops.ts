@@ -466,6 +466,11 @@ export function handleEvent(ctx: Ctx, ev: Record<string, unknown>, requestId: st
       const lease = typeof ev.lease === "string" ? ev.lease : null;
       const failing = ev.checks === "failing";
       return tx(ctx.db, () => {
+        // A merged pull request stays merged: a gate run that started before the merge can post its event after
+        // `pr.merged`, and that late event must not put the pull request back on the author's attention list, take
+        // the task back to awaiting-outcome or reset its intake page (issues 16785, 17658, 20850). GitHub cannot
+        // reopen a merged pull request, so nothing is lost by ignoring the event.
+        if (get<{ state: string }>(ctx.db, "SELECT state FROM prs WHERE pr = ?", pr)?.state === "merged") return { pr, recorded: false, state: "merged" };
         run(ctx.db, `INSERT INTO prs (pr, author, state, failing_since, lease, updated_at) VALUES (?,?, 'open', ?, ?, ?)
           ON CONFLICT(pr) DO UPDATE SET state = 'open', lease = excluded.lease, updated_at = excluded.updated_at,
           failing_since = CASE WHEN ? = 1 THEN COALESCE(prs.failing_since, excluded.updated_at) ELSE NULL END`, pr, author, failing ? now : null, lease, now, failing ? 1 : 0);
@@ -524,7 +529,8 @@ export function handleEvent(ctx: Ctx, ev: Record<string, unknown>, requestId: st
     }
     case "pr.checks": {
       const pr = num(ev.pr, "pr");
-      run(ctx.db, "UPDATE prs SET failing_since = CASE WHEN ? = 'failure' THEN COALESCE(failing_since, ?) ELSE NULL END, updated_at = ? WHERE pr = ?", String(ev.conclusion), now, now, pr);
+      // Only an open pull request can be failing (protocol 5.2: the remedies are fix or close).
+      run(ctx.db, "UPDATE prs SET failing_since = CASE WHEN state = 'open' AND ? = 'failure' THEN COALESCE(failing_since, ?) ELSE NULL END, updated_at = CASE WHEN state = 'open' THEN ? ELSE updated_at END WHERE pr = ?", String(ev.conclusion), now, now, pr);
       return { pr };
     }
     case "lease.link": {

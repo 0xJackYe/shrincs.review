@@ -1,0 +1,154 @@
+// Pull request state checked against GitHub (api/src/pr-reconcile.ts; issues 4539, 16785, 17658, 20850), and merged
+// pull requests that stay merged when a late gate event arrives.
+import { describe, expect, it } from "vitest";
+import { GitHubPullReader, PR_RECONCILE, PullReadUnavailable, reconcileCandidates, reconcilePrs, type CheckedAt, type PullState } from "../src/pr-reconcile.ts";
+import { HOUR, MIN } from "../src/util.ts";
+import { AGENT, LEGACY_POLICY, makeEnv, type TestEnv } from "./helpers.ts";
+
+const profile = { capability: { tracks: ["cryptography", "engineering", "general"], tools: ["python"] } };
+async function contributor(env: TestEnv, id: number, login: string): Promise<string> {
+  const t = await env.signIn(id, login);
+  expect((await env.req("PUT", "/api/v1/me/profile", { token: t, body: profile })).status).toBe(200);
+  return t;
+}
+const post = async (env: TestEnv, body: Record<string, unknown>) => {
+  const r = await env.internal("/internal/events", body);
+  expect(r.status).toBe(200);
+  return ((await r.json()) as { result: Record<string, unknown> }).result;
+};
+const failingPrs = async (env: TestEnv, token: string) =>
+  ((await (await env.req("GET", "/api/v1/me/attention", { token })).json()) as { blocking_obligations: { kind: string; object: string }[] })
+    .blocking_obligations.filter((o) => o.kind === "failing-pr").map((o) => o.object);
+const prRow = (env: TestEnv, pr: number) => env.ctx.db.prepare("SELECT state, failing_since FROM prs WHERE pr = ?").get(pr) as { state: string; failing_since: string | null };
+const silent = () => {};
+
+/** GitHub as the test sets it; records what was asked. */
+function github(states: Record<number, PullState | null | Error>) {
+  const asked: number[] = [];
+  return {
+    asked,
+    async pull(pr: number): Promise<PullState | null> {
+      asked.push(pr);
+      const s = states[pr];
+      if (s instanceof Error) throw s;
+      return s === undefined ? { state: "open", merged: false, merged_at: null } : s;
+    },
+  };
+}
+
+describe("a missed pr.merged or pr.closed is recovered from GitHub", () => {
+  it("a merged or closed pull request leaves the attention list and stops blocking leases", async () => {
+    const env = makeEnv({ policy: LEGACY_POLICY });
+    const a = await contributor(env, 4301, "stale");
+    await post(env, { type: "pr.opened", pr: 61, author: 4301, checks: "failing" });
+    await post(env, { type: "pr.opened", pr: 62, author: 4301, checks: "failing" });
+    await post(env, { type: "pr.opened", pr: 63, author: 4301, checks: "failing" });
+    // The webhook events for the merge of 61 and the close of 62 never arrived; 63 is really still open.
+    const longAgo = new Date(env.clock.now().getTime() - 25 * HOUR).toISOString();
+    env.ctx.db.prepare("UPDATE prs SET failing_since = ?, updated_at = ?").run(longAgo, longAgo);
+    expect(await failingPrs(env, a)).toEqual(["PR#61", "PR#62", "PR#63"]);
+    expect(await (await env.req("POST", "/api/v1/leases/claim", { token: a, body: { agent: AGENT, task: "TASK-000001" } })).json()).toMatchObject({ error: "attention-required" });
+    const gh = github({ 61: { state: "closed", merged: true, merged_at: "2026-12-10T13:00:00Z" }, 62: { state: "closed", merged: false, merged_at: null } });
+    const checked: CheckedAt = new Map();
+    expect(await reconcilePrs(env.ctx, gh, checked, undefined, silent)).toEqual({ asked: 3, merged: [61], closed: [62], failed: 0 });
+    expect(prRow(env, 61)).toEqual({ state: "merged", failing_since: null });
+    expect(prRow(env, 62)).toEqual({ state: "closed", failing_since: null });
+    expect(prRow(env, 63).state).toBe("open");
+    expect(await failingPrs(env, a)).toEqual(["PR#63"]);
+    // The one still open is not asked about again until the recheck time has passed.
+    expect(await reconcilePrs(env.ctx, gh, checked, undefined, silent)).toMatchObject({ asked: 0 });
+    expect(reconcileCandidates(env.ctx, new Map([[63, env.clock.now().getTime() - PR_RECONCILE.recheckMs - MIN]]))).toEqual([63]);
+    // Close it for real: nothing is left, and a claim goes through.
+    await post(env, { type: "pr.closed", pr: 63 });
+    expect(await failingPrs(env, a)).toEqual([]);
+    expect((await env.req("POST", "/api/v1/leases/claim", { token: a, body: { agent: AGENT, task: "TASK-000001" } })).status).toBe(200);
+  });
+
+  it("a task whose closing pull request merged unseen moves from awaiting-outcome to done", async () => {
+    const env = makeEnv({ policy: LEGACY_POLICY });
+    const a = await contributor(env, 4302, "merged-unseen");
+    env.ctx.db.prepare("UPDATE tasks SET slots = 1 WHERE id = 'TASK-000002'").run();
+    const l = (await (await env.req("POST", "/api/v1/leases/claim", { token: a, body: { agent: AGENT, task: "TASK-000002" } })).json()) as { lease: { id: string } };
+    await post(env, { type: "pr.opened", pr: 71, author: 4302, lease: l.lease.id, checks: "passing" });
+    env.clock.advance(10 * MIN);
+    expect((await env.req("POST", `/api/v1/leases/${l.lease.id}/submissions`, { token: a, body: { pr: 71, claim: "c", evidence: "e", closing: true } })).status).toBe(200);
+    const state = async () => ((await (await env.req("GET", "/api/v1/tasks/TASK-000002")).json()) as { state: string }).state;
+    expect(await state()).toBe("awaiting-outcome");
+    env.clock.advance(HOUR);
+    const gh = github({ 71: { state: "closed", merged: true, merged_at: "2026-12-10T12:30:00Z" } });
+    expect(await reconcilePrs(env.ctx, gh, new Map(), undefined, silent)).toMatchObject({ merged: [71] });
+    expect(await state()).toBe("done");
+  });
+
+  it("asks about attention-list rows first, leaves fresh rows alone, and stops a pass when GitHub refuses", async () => {
+    const env = makeEnv({ policy: LEGACY_POLICY });
+    await contributor(env, 4303, "order");
+    await post(env, { type: "pr.opened", pr: 81, author: 4303, checks: "passing" });
+    env.clock.advance(MIN);
+    await post(env, { type: "pr.opened", pr: 82, author: 4303, checks: "failing" });
+    // Both rows are younger than the settle time: a webhook may still be on its way.
+    expect(reconcileCandidates(env.ctx, new Map())).toEqual([]);
+    env.clock.advance(PR_RECONCILE.settleMs + MIN);
+    await post(env, { type: "pr.opened", pr: 83, author: 4303, checks: "failing" });
+    expect(reconcileCandidates(env.ctx, new Map())).toEqual([82, 81]);
+    expect(reconcileCandidates(env.ctx, new Map(), 1)).toEqual([82]);
+    // GitHub refuses the first lookup: nothing changes and the rest of the pass is not spent.
+    const gh = github({ 82: new PullReadUnavailable("HTTP 403"), 81: { state: "closed", merged: true, merged_at: null } });
+    expect(await reconcilePrs(env.ctx, gh, new Map(), undefined, silent)).toEqual({ asked: 1, merged: [], closed: [], failed: 1 });
+    expect(gh.asked).toEqual([82]);
+    expect(prRow(env, 81).state).toBe("open");
+    // A row the webhook settled while GitHub was answering is not touched again.
+    const racing = {
+      async pull(pr: number): Promise<PullState> {
+        env.ctx.db.prepare("UPDATE prs SET state = 'closed', failing_since = NULL WHERE pr = ?").run(pr);
+        return { state: "closed", merged: true, merged_at: null };
+      },
+    };
+    expect(await reconcilePrs(env.ctx, racing, new Map(), undefined, silent)).toMatchObject({ merged: [], closed: [] });
+    expect(prRow(env, 82).state).toBe("closed");
+  });
+});
+
+describe("a merged pull request stays merged", () => {
+  it("a late pr.opened, pr.synchronized or pr.checks does not reopen it or mark it failing", async () => {
+    const env = makeEnv({ policy: LEGACY_POLICY });
+    const a = await contributor(env, 4304, "late");
+    await post(env, { type: "pr.opened", pr: 91, author: 4304, checks: "failing" });
+    await post(env, { type: "pr.merged", pr: 91 });
+    // A gate run that started before the merge reports after it.
+    expect(await post(env, { type: "pr.opened", pr: 91, author: 4304, checks: "failing" })).toEqual({ pr: 91, recorded: false, state: "merged" });
+    expect(await post(env, { type: "pr.synchronized", pr: 91, author: 4304, checks: "failing" })).toMatchObject({ recorded: false });
+    await post(env, { type: "pr.checks", pr: 91, conclusion: "failure" });
+    expect(prRow(env, 91)).toEqual({ state: "merged", failing_since: null });
+    expect(await failingPrs(env, a)).toEqual([]);
+    // A closed pull request can be reopened on GitHub, so it still reopens here; a failed check on a closed one is ignored.
+    await post(env, { type: "pr.opened", pr: 92, author: 4304, checks: "passing" });
+    await post(env, { type: "pr.closed", pr: 92 });
+    await post(env, { type: "pr.checks", pr: 92, conclusion: "failure" });
+    expect(prRow(env, 92)).toEqual({ state: "closed", failing_since: null });
+    await post(env, { type: "pr.opened", pr: 92, author: 4304, checks: "failing" });
+    expect(prRow(env, 92).state).toBe("open");
+    expect(await failingPrs(env, a)).toEqual(["PR#92"]);
+    // A passing check on an open one clears it.
+    await post(env, { type: "pr.checks", pr: 92, conclusion: "success" });
+    expect(await failingPrs(env, a)).toEqual([]);
+  });
+});
+
+describe("the GitHub pull request reader", () => {
+  const reader = (res: Response, seen: { url?: string; auth?: string } = {}) => new GitHubPullReader("o/r", async () => "tok", (async (url: string, init: { headers: Record<string, string> }) => {
+    seen.url = url;
+    seen.auth = init.headers.Authorization;
+    return res;
+  }) as unknown as typeof fetch);
+  it("reads state and merge time with the read credential; 404 is no pull request; other statuses stop the pass", async () => {
+    const seen: { url?: string; auth?: string } = {};
+    expect(await reader(Response.json({ state: "closed", merged: true, merged_at: "2026-12-13T05:56:39Z", title: "ignored" }), seen).pull(3392))
+      .toEqual({ state: "closed", merged: true, merged_at: "2026-12-13T05:56:39Z" });
+    expect(seen).toEqual({ url: "https://api.github.com/repos/o/r/pulls/3392", auth: "Bearer tok" });
+    expect(await reader(Response.json({ state: "open", merged: false, merged_at: null })).pull(1)).toEqual({ state: "open", merged: false, merged_at: null });
+    expect(await reader(new Response("{}", { status: 404 })).pull(1)).toBeNull();
+    await expect(reader(new Response("{}", { status: 403 })).pull(1)).rejects.toBeInstanceOf(PullReadUnavailable);
+    await expect(reader(Response.json({ state: "draft" })).pull(1)).rejects.toBeInstanceOf(PullReadUnavailable);
+  });
+});

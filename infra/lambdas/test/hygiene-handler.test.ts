@@ -621,6 +621,41 @@ describe("hygiene passes the reserved IDs to the gate (issue 1166)", () => {
   });
 });
 
+describe("what the Task API hears about a PR's checks (issues 4539, 16785, 17658)", () => {
+  const review = (): NormalizedEvent => ({
+    kind: "pull_request_review.submitted", delivery: "d-rev", repo: "example/repo", sender: { id: 77, login: "rev" },
+    review: { pr: 5, state: "approved", user_id: 77, commit_id: "b".repeat(40) },
+  });
+
+  it("posts nothing when the PR read for this run is no longer open", async () => {
+    for (const state of ["closed", "merged"]) {
+      const { deps, calls } = fake({ pr: { state } });
+      await handleHygiene(ev("pull_request.synchronize"), deps);
+      expect(calls.events).toEqual([]);
+    }
+    const open = fake({ pr: { state: "open" } });
+    await handleHygiene(ev("pull_request.synchronize"), open.deps);
+    expect(open.calls.events).toEqual([expect.objectContaining({ type: "pr.synchronized", pr: 5 })]);
+  });
+
+  it("a gate that passes on a review or a label reports the pass; one that does not pass reports nothing", async () => {
+    const passing = fake();
+    expect((await handleHygiene(review(), passing.deps)).evaluated).toEqual([5]);
+    expect(passing.calls.checks).toEqual([expect.objectContaining({ conclusion: "success" })]);
+    expect(passing.calls.events).toEqual([{ type: "pr.checks", pr: 5, conclusion: "success" }]);
+    const labeled = fake();
+    await handleHygiene(ev("pull_request.labeled"), labeled.deps);
+    expect(labeled.calls.events).toEqual([{ type: "pr.checks", pr: 5, conclusion: "success" }]);
+    const failing = fake({ api: { verifyLease: async () => ({ valid: false, reason: "expired" }) } });
+    await handleHygiene(review(), failing.deps);
+    expect(failing.calls.checks).toEqual([expect.objectContaining({ conclusion: "failure" })]);
+    expect(failing.calls.events).toEqual([]);
+    // The Task API being away never fails the run.
+    const away = fake({ api: { postEvent: async () => { throw new Error("Task API unavailable"); } } });
+    expect((await handleHygiene(review(), away.deps)).evaluated).toEqual([5]);
+  });
+});
+
 describe("security hardening: fork orchestrator/* rejection & unknown-person T0 fail-closed", () => {
   const summaryOf = (calls: { checks: unknown[] }) => (calls.checks[0] as { output: { summary: string } }).output.summary;
   it("fails a fork PR on an orchestrator/* branch even with 2xT3 approvals, on an allowed path and on a decision path", async () => {

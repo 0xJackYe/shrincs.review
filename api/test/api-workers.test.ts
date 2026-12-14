@@ -482,3 +482,30 @@ it.effect("aborts pre-write I/O at the HTTP deadline and joins the actual handle
     expect(stop).toHaveBeenCalledExactlyOnceWith();
     expect(yield* TestConsole.logLines).toEqual(["ALERT api-shutdown-failed: http drain timed out"]);
   }));
+
+it.effect("checks pull request state one pass at a time, an interval after the last pass ended, and aborts it on close", () =>
+  Effect.gen(function* () {
+    let finish!: () => void;
+    let signal: AbortSignal | undefined;
+    const reconcilePrs = vi.fn((shutdown: AbortSignal) => {
+      signal = shutdown;
+      return new Promise<void>((resolve) => { finish = resolve; });
+    });
+    yield* Effect.scoped(Effect.gen(function* () {
+      yield* startApiWorkers({ fetch, listen, sweep: vi.fn(), reconcilePrs, reconcileIntervalSeconds: 300 });
+      yield* TestClock.adjust("299 seconds");
+      expect(reconcilePrs).not.toHaveBeenCalled();
+      yield* TestClock.adjust("1 second");
+      expect(reconcilePrs).toHaveBeenCalledOnce();
+      // The first pass is still running: no second one starts beside it.
+      yield* TestClock.adjust("20 minutes");
+      expect(reconcilePrs).toHaveBeenCalledOnce();
+      finish();
+      yield* TestClock.adjust("299 seconds");
+      expect(reconcilePrs).toHaveBeenCalledOnce();
+      yield* TestClock.adjust("2 seconds");
+      expect(reconcilePrs).toHaveBeenCalledTimes(2);
+      expect(signal?.aborted).toBe(false);
+    }));
+    expect(signal?.aborted).toBe(true);
+  }));

@@ -26,12 +26,15 @@ interface ApiWorkers {
   contentSync?: Pick<ContentSync, "trigger" | "stop" | "drain"> & Partial<Pick<ContentSync, "close">>;
   contentIntervalSeconds?: number;
   exportData?: () => void;
+  /** Check recorded-open pull requests against GitHub (pr-reconcile.ts). Resolves when the pass is over. */
+  reconcilePrs?: (shutdown: AbortSignal) => Promise<unknown>;
+  reconcileIntervalSeconds?: number;
 }
 
 const HTTP_DRAIN = "8 seconds";
 const WORKER_DRAIN = "5 seconds";
 
-type WorkerStage = "sweep" | "dispatch" | "resettle" | "content-sync" | "export";
+type WorkerStage = "sweep" | "dispatch" | "resettle" | "content-sync" | "export" | "pr-reconcile";
 
 // The host matches the start of the line. Never inspect or stringify a thrown value.
 function monitor(stage: WorkerStage, task: Effect.Effect<unknown, Cause.UnknownError>, operation?: "trigger" | "drain" | "close") {
@@ -158,5 +161,13 @@ export const startApiWorkers = Effect.fn("startApiWorkers")(function* (jobs: Api
   if (exportData) {
     const snapshot = monitor("export", Effect.try(exportData));
     yield* Effect.forkScoped(Effect.schedule(snapshot, Schedule.fixed("15 minutes")));
+  }
+  const { reconcilePrs } = jobs;
+  if (reconcilePrs) {
+    // One pass at a time: the first starts an interval after start, the next an interval after the last one ended.
+    const seconds = jobs.reconcileIntervalSeconds;
+    const interval = seconds !== undefined && Number.isFinite(seconds) ? Math.max(30, seconds) : 300;
+    const pass = monitor("pr-reconcile", Effect.tryPromise(() => reconcilePrs(shutdown.signal)));
+    yield* Effect.forkScoped(Effect.schedule(pass, Schedule.spaced(interval * 1000)));
   }
 });

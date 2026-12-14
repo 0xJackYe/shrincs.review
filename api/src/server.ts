@@ -8,6 +8,7 @@ import { ContentSync, GitHubContentFetcher } from "./contentsync.ts";
 import { type Db, openDb } from "./db.ts";
 import { HttpGitHubClient } from "./github.ts";
 import { BrokerIssueFiler, brokerReadToken, lambdaInvoker } from "./issuefiler.ts";
+import { GitHubPullReader, PR_RECONCILE, reconcilePrs, type CheckedAt } from "./pr-reconcile.ts";
 import { exportData } from "./snapshot.ts";
 import { systemClock } from "./util.ts";
 
@@ -94,6 +95,8 @@ export const serveApi = Effect.gen(function* () {
     minGapMs: sync.minGapMs,
   }, sync.boot) : undefined;
   if (contentSync) ctx.contentSync = contentSync;
+  const pullReader = readCredential ? new GitHubPullReader(config.contentRepo, readCredential) : undefined;
+  const pullsChecked: CheckedAt = new Map();
   let boundPort = port;
   yield* startApiWorkers({
     fetch: async (r) => new URL(r.url).pathname === "/healthz" && (r.method === "GET" || r.method === "HEAD") ? healthz(db) : app.fetch(r),
@@ -115,6 +118,9 @@ export const serveApi = Effect.gen(function* () {
     contentSync,
     contentIntervalSeconds: sync?.intervalSeconds,
     exportData: exportDir ? () => exportData(ctx, exportDir) : undefined,
+    // Needs a GitHub read credential: anonymous reads are too few to spend here.
+    reconcilePrs: pullReader ? (shutdown) => reconcilePrs(ctx, pullReader, pullsChecked, shutdown) : undefined,
+    reconcileIntervalSeconds: PR_RECONCILE.intervalSeconds,
   });
   yield* Console.log(`task api listening on ${hostname}:${boundPort}`);
   yield* logShutdown;

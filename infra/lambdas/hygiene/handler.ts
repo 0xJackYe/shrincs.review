@@ -385,12 +385,22 @@ const handlePrGate = Effect.fnUntraced(function* (deps: HygieneDeps, number: num
     res.closed.push(pr.number);
   }
   // Record the PR with the Task API (REQ-1211 intake only once submission-gate passed; never for closed PRs).
-  if (!close && /^pull_request\.(?:opened|reopened|synchronize|edited)$/.test(kind)) {
+  // `pr` was read from GitHub for this run: when it is no longer open (the webhook waited, and the PR was closed or
+  // merged meanwhile), nothing is posted, so a late run cannot put it back on the author's attention list as
+  // failing (issues 4539, 16785).
+  const live = pr.state === undefined || pr.state === "open";
+  if (!close && live && /^pull_request\.(?:opened|reopened|synchronize|edited)$/.test(kind)) {
     const ev = yield* intakeEvent(deps, pr, decision);
     if (kind === "pull_request.synchronize") ev.type = "pr.synchronized";
     // The reconciler sweeper retries from GitHub state (REQ-741); never fail the check for this.
     const posted = yield* Effect.isSuccess(port(() => deps.api.postEvent(ev)));
     if (posted && ev.submission_gate === "passed") res.intake.push(decision.intake!.finding_id);
+  } else if (!close && live && kind !== RECHECK_KIND && decision.conclusion === "success") {
+    // Any other run of the gate on an open PR (a review, a label, ready for review) that passes tells the Task API
+    // so. Without this a PR that failed once and passed later, after an approval, stayed
+    // `failing-pr` until its next push and blocked its author's leases (issue 17658). Best effort, like the above.
+    // The open-PR recheck is left out: it runs many PRs against a deadline.
+    yield* Effect.isSuccess(port(() => deps.api.postEvent({ type: "pr.checks", pr: pr.number, conclusion: "success" })));
   }
   if (Result.isFailure(tip)) return yield* Effect.fail(tip.failure);
   if (Result.isFailure(reconciliation)) return yield* Effect.fail(reconciliation.failure);
