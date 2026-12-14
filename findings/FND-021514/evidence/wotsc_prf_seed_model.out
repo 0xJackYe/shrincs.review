@@ -1,0 +1,35 @@
+selftest: exact count equals brute force on 30 random 4-chain instances
+
+128s profiles (p128s_q18/q20, keccak and sha2): 32 chains, w=16, target sum 240
+  P[uniform digits hit the target sum] = 1/65.7
+  k=2 signatures by one one-time key (k prf_seed values): log2(expected hash tries per forgery) over keypairs: min  27.1  5%  32.1  median  38.7  95%  46.6  (1500 samples)
+       log2(mean over keypairs of expected tries)  47.5   log2(1 / mean success probability)  34.0
+       cheapest of 12 keypairs: median  32.3  5%  28.4  95%  35.2
+  k=3 signatures by one one-time key (k prf_seed values): log2(expected hash tries per forgery) over keypairs: min  15.8  5%  20.0  median  24.5  95%  29.8  (1500 samples)
+       log2(mean over keypairs of expected tries)  28.2   log2(1 / mean success probability)  21.8
+  k=4 signatures by one one-time key (k prf_seed values): log2(expected hash tries per forgery) over keypairs: min  12.4  5%  15.0  median  18.5  95%  22.4  (1500 samples)
+       log2(mean over keypairs of expected tries)  20.5   log2(1 / mean success probability)  17.0
+
+256s profiles (p256s, keccak and sha2): 64 chains, w=16, target sum 480
+  P[uniform digits hit the target sum] = 1/92.7
+  k=2 signatures by one one-time key (k prf_seed values): log2(expected hash tries per forgery) over keypairs: min  53.1  5%  62.7  median  72.3  95%  83.3  (1500 samples)
+       log2(mean over keypairs of expected tries)  87.6   log2(1 / mean success probability)  61.9
+       cheapest of 12 keypairs: median  63.1  5%  57.0  95%  67.6
+  k=3 signatures by one one-time key (k prf_seed values): log2(expected hash tries per forgery) over keypairs: min  28.7  5%  37.2  median  43.7  95%  50.8  (1500 samples)
+       log2(mean over keypairs of expected tries)  49.8   log2(1 / mean success probability)  38.2
+  k=4 signatures by one one-time key (k prf_seed values): log2(expected hash tries per forgery) over keypairs: min  22.5  5%  26.5  median  31.7  95%  37.0  (1500 samples)
+       log2(mean over keypairs of expected tries)  35.4   log2(1 / mean success probability)  28.7
+
+One-time keys used under both prf seeds (a signatures with one seed, b with the other)
+  256s top layer, 2^8 keys, every signature uses one
+    a=    1 b=    1: expected shared keys    0.004  P[>=1] Poisson 0.004, exact 0.004 (simulated 0.004)
+    a=   16 b=   16: expected shared keys    0.943  P[>=1] Poisson 0.611, exact 0.633 (simulated 0.631)
+    a=   64 b=   64: expected shared keys   12.569  P[>=1] Poisson 1.000, exact 1.000 (simulated 1.000)
+  128s single layer, 2^18 keys
+    a=  256 b=  256: expected shared keys    0.250  P[>=1] Poisson 0.221, exact nan (simulated 0.212)
+    a=  512 b=  512: expected shared keys    0.998  P[>=1] Poisson 0.631, exact nan (simulated 0.626)
+    a= 4096 b= 4096: expected shared keys   63.009  P[>=1] Poisson 1.000, exact nan (simulated 1.000)
+
+Per forged message after the one-time key at index j is forged (own subtree grafted below it):
+  128s: leaf j has 18 bits, omitted-tree zero has 24 bits -> about 2^42 digest tries
+  256s: top 8 bits of tree_index select j, omitted-tree zero has 14 bits -> about 2^22 digest tries

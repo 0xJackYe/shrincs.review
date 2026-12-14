@@ -1,0 +1,16 @@
+Git blob ids of the cited files of QuipNetwork/hashsigs-rs at 2aee878ffbe50e43779f0f5b1e2a0af7388a8eee,
+from 'git rev-parse HEAD:<path>' on a read-only checkout of that commit. They are listed here because
+the project's validator rejects blob fields for this repository's entries (its baseline record lists no paths).
+
+c575245943a8012048a35768f3ecf99dc9a83d05  src/sphincs_plus_c/hypertree.rs
+9b5b16b0f0e2c9840d6e909741edf53a84defda4  src/wots_c/mod.rs
+0c31cc9943fe0b7e73d9a347b07277c1b966ed29  src/sphincs_plus_c/key.rs
+72551741b9ed52de9df191b23e8d8f8ae195eeed  src/sphincs_plus_c/mod.rs
+54cf24d26ef7b5051ec160ce87922179fa469926  src/shrincs/key.rs
+0d9ea0365432b956cb7be9996473f34b34f50305  src/bindings.rs
+c8811aabab824c28f91f6846498296efd7c9fbf9  src/shrincs/signer.rs
+e13e53f21f5685c06c572dd99d83cb5db239c55d  src/sphincs_plus_c/fors_c.rs
+262787a3dcde7fba8d2bdecbaf45354f43643790  src/profiles/p256s.rs
+254f43fcdb9a46e345af33ec6021884118866bde  src/profiles/p128s_q18.rs
+41cc3a6fae7df1ddcc45f48f9e923623e046d137  ts/src/api.ts
+4ade336de3d4e929ee25a3f41b5fa5c5b386edbf  src/shrincs/uxmss.rs
