@@ -1,0 +1,17 @@
+pGerhart/SHRINCS-MPC at 431a01456b2376fb9bb0082ba7da2b19af1822e0, crate `shrincs`, `cargo test --offline --release`,
+container with no network. Each change is one hunk of mutations.diff, applied alone.
+
+as pinned (7 tests):
+  unmodified                                          passed=7 failed=0
+  stateful length check `!=` relaxed to `<`           passed=7 failed=0
+  stateless length check `!=` relaxed to `<`          passed=7 failed=0
+
+with tests/trailing.rs added (9 tests):
+  unmodified                                          passed=9 failed=0
+  stateful length check `!=` relaxed to `<`           failed: stateful_signature_with_trailing_bytes_is_rejected
+  stateless length check `!=` relaxed to `<`          failed: stateless_signature_with_trailing_bytes_is_rejected
+
+For comparison, changes the pinned tests do catch (test `rejects_each_way` fails):
+  leaf index range check removed
+  context length converted with `as u8` instead of rejected, stateful and stateless
+  constant-sum check removed from verification (test `grinding_failure_is_reported` fails)
