@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 // Day-1 seed task pack (REQ-1215, OQ-19). Deterministic: same inputs, same files, same IDs.
-// Usage: bun scripts/seed/generate-tasks.ts [repoRoot]
-// Writes tasks/TASK-000001.md ... and removes stale *seed-pack* files beyond the generated range (other tasks are kept).
-import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { mayWrite } from "./guard.ts";
-import { join, resolve } from "node:path";
+// Usage: bun scripts/seed/generate-tasks.ts [repoRoot [--force]]
+// Writes the frozen seed pack. Apply the same guard to stale seed files beyond the generated range.
+import { mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
+import { mayWrite, seedTarget, writeSeedFile } from "./guard.ts";
+import { join } from "node:path";
 import { AGENT, AUTHORS, allNodes } from "./generate-graph.ts";
 import { CONCEPTS, IMPLEMENTATIONS, SPC_SECTIONS } from "./graph-data.ts";
 import { pin, R0_DATE } from "./pins.ts";
@@ -264,13 +264,25 @@ export function taskFiles(): { id: string; text: string; slots: number }[] {
   });
 }
 
+/** Match the generator's exact top-level marker only in the opening front matter. */
+export function isSeedTask(text: string): boolean {
+  const lines = text.split(/\r?\n/);
+  const end = lines.indexOf("---", 1);
+  return lines[0] === "---" && end > 1 && lines.slice(1, end).includes('source: "seed-pack"');
+}
+
 if (import.meta.main) {
-  const root = resolve(process.argv[2] ?? ".");
+  const { root, force } = seedTarget(process.argv.slice(2));
   const dir = join(root, "tasks");
   mkdirSync(dir, { recursive: true });
   const files = taskFiles();
   const ids = new Set(files.map((f) => `${f.id}.md`));
-  if (existsSync(dir)) for (const name of readdirSync(dir)) if (/^TASK-\d+\.md$/.test(name) && !ids.has(name) && /^source: "seed-pack"$/m.test(readFileSync(join(dir, name), "utf8"))) unlinkSync(join(dir, name));
-  for (const f of files) if (mayWrite(root, join(dir, `${f.id}.md`))) writeFileSync(join(dir, `${f.id}.md`), f.text);
-  console.log(`wrote ${files.length} tasks, ${files.reduce((a, f) => a + f.slots, 0)} slots`);
+  for (const name of readdirSync(dir)) {
+    if (!/^TASK-\d+\.md$/.test(name) || ids.has(name)) continue;
+    const file = join(dir, name);
+    if (isSeedTask(readFileSync(file, "utf8")) && mayWrite(root, file, force)) unlinkSync(file);
+  }
+  let written = 0;
+  for (const f of files) if (writeSeedFile(root, join(dir, `${f.id}.md`), f.text, force)) written++;
+  console.log(`wrote ${written} of ${files.length} tasks (${files.reduce((a, f) => a + f.slots, 0)} slots in the seed)`);
 }

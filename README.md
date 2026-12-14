@@ -75,7 +75,7 @@ Other clients (JSON):
 |---|---|
 | `protocol/` | Agent protocol (`protocol.txt`, versioned copies, `SHA256SUMS`) and per-kind task templates |
 | `policy/` | Versioned rules: quorum, severity, points, tiers, leases, rates, dispatch, paths, labels, link types |
-| `baseline/` | Pinned upstream references: `R0/PIN-R0-<key>.md`, `CURRENT`, `THIRD_PARTY.md` (link-and-pin only) |
+| `baseline/` | [CURRENT](baseline/CURRENT) names the active baseline. Each revision has its own pins, including [R1](baseline/R1/README.md) and the original R0. See [THIRD_PARTY.md](baseline/THIRD_PARTY.md) for attribution. |
 | `tasks/` | Task definitions `TASK-*.md`, including the Day-1 seed pack |
 | `findings/` | One directory per finding, with its reviews, decisions and small evidence files |
 | `reviews/`, `decisions/` | Reviews and maintainer decisions for non-finding subjects |
@@ -110,8 +110,13 @@ bunx playwright install chromium
 bash scripts/check-all.sh # full suite: lint, typecheck, validate, unit tests, build, e2e
 ```
 
-Seed content is generated deterministically: `bun scripts/seed/generate-baseline.ts`,
-`bun scripts/seed/generate-graph.ts`, `bun scripts/seed/generate-tasks.ts`, `bun scripts/seed/generate-templates.ts`.
+The [seed generators](scripts/seed/) are bootstrap tools for R0 ([ADR 0014](docs/adr/0014-seed-generators-are-bootstrap-only.md)).
+The template generator emits historical version 0.3.0. For current tasks, use the maintained files in
+[protocol/templates/](protocol/templates/). To inspect the seed, choose an empty output directory such as
+`tmp/r0-preview` and pass it to the generator, for example `bun scripts/seed/generate-baseline.ts tmp/r0-preview`.
+Existing files without a matching frozen digest are skipped by default. To override this protection,
+name the output directory explicitly and put `--force` last. This can replace maintained files and
+remove stale seed tasks.
 
 Brand assets (the 1200x630 share image `site/public/og.png`, `favicon.svg`, `favicon-32.png`, `apple-touch-icon.png`
 and the design reference `site/brand/og.svg`) are drawn from geometry in `scripts/brand/generate.ts`, with no fonts,

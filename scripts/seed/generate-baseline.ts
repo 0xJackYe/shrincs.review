@@ -1,13 +1,11 @@
 #!/usr/bin/env bun
 // Generates baseline/R0/PIN-R0-<key>.md, baseline/CURRENT and baseline/THIRD_PARTY.md from scripts/seed/pins.ts.
-// Deterministic: same input, same bytes. Usage: bun scripts/seed/generate-baseline.ts [repoRoot]
-import { mkdirSync, writeFileSync } from "node:fs";
-import { mayWrite } from "./guard.ts";
-import { join, resolve } from "node:path";
+// Deterministic: same input, same bytes. Usage: bun scripts/seed/generate-baseline.ts [repoRoot [--force]]
+import { mkdirSync } from "node:fs";
+import { seedTarget, writeSeedFile } from "./guard.ts";
+import { join } from "node:path";
 import { PINS, R0_DATE, type PinData } from "./pins.ts";
 import { record } from "./yaml.ts";
-
-const root = resolve(process.argv[2] ?? ".");
 
 function permalinks(p: PinData): string[] {
   const out = [`- Repository at the pinned commit: https://github.com/${p.repo}/tree/${p.commit}`];
@@ -170,10 +168,12 @@ npm packages used by the platform code keep their own licences inside \`node_mod
 }
 
 if (import.meta.main) {
+  const { root, force } = seedTarget(process.argv.slice(2));
   const dir = join(root, "baseline", "R0");
   mkdirSync(dir, { recursive: true });
-  for (const p of PINS) if (mayWrite(root, join(dir, `PIN-R0-${p.key}.md`))) writeFileSync(join(dir, `PIN-R0-${p.key}.md`), pinFile(p));
-  writeFileSync(join(root, "baseline", "CURRENT"), "R0\n");
-  writeFileSync(join(root, "baseline", "THIRD_PARTY.md"), thirdParty());
-  console.log(`wrote ${PINS.length} pins`);
+  let written = 0;
+  for (const p of PINS) if (writeSeedFile(root, join(dir, `PIN-R0-${p.key}.md`), pinFile(p), force)) written++;
+  writeSeedFile(root, join(root, "baseline", "CURRENT"), "R0\n", force);
+  writeSeedFile(root, join(root, "baseline", "THIRD_PARTY.md"), thirdParty(), force);
+  console.log(`wrote ${written} of ${PINS.length} pins`);
 }

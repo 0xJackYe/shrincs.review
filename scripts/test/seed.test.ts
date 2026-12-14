@@ -1,5 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { isAdapterRecord } from "../../checker/src/loader.ts";
@@ -8,7 +10,8 @@ import { minisignKeyId, minisignVerify, minisignVerifyKeyring, parseKeyring, pro
 import { TASK_KINDS, type CommonFrontMatter, type PinFrontMatter, type RecordFile, type TaskFrontMatter } from "../../checker/src/model.ts";
 import { pinFile } from "../seed/generate-baseline.ts";
 import { allNodes } from "../seed/generate-graph.ts";
-import { taskFiles } from "../seed/generate-tasks.ts";
+import { isSeedTask, taskFiles } from "../seed/generate-tasks.ts";
+import { seedTarget } from "../seed/guard.ts";
 import { PINS } from "../seed/pins.ts";
 import { record } from "../seed/yaml.ts";
 
@@ -81,6 +84,70 @@ const pinById = new Map(repo.pins.map((p) => [p.data.id, p.data]));
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const SEED = new Map(readFileSync(join(root, "scripts/seed/SEED-R0.sha256"), "utf8").trim().split("\n").map((l) => [l.slice(66), l.slice(0, 64)] as const));
 const seedMatches = (path: string, text: string) => expect(sha(text), `${path}: generator output differs from the frozen R0 seed`).toBe(SEED.get(path));
+
+describe("bootstrap generators (ADR 0014)", () => {
+  it("accepts an optional output directory and only a final, explicit overwrite", () => {
+    expect(seedTarget([])).toEqual({ root: resolve("."), force: false });
+    expect(seedTarget(["test output"])).toEqual({ root: resolve("test output"), force: false });
+    expect(seedTarget([".", "--force"])).toEqual({ root: resolve("."), force: true });
+    for (const args of [["--force"], ["--force", "."], [".", "--force", "extra"], [".", "--typo"], [""]]) {
+      expect(() => seedTarget(args)).toThrow("Expected [repoRoot [--force]]");
+    }
+  });
+
+  it("limits stale task markers to the opening front matter", () => {
+    const marker = 'source: "seed-pack"';
+    expect(isSeedTask(`---\r\n${marker}\r\n---\r\n`)).toBe(true);
+    expect(isSeedTask(marker)).toBe(false);
+    expect(isSeedTask(`---\n${marker}\n`)).toBe(false);
+    expect(isSeedTask(`---\nexample: |\n  ${marker}\n---\n`)).toBe(false);
+    expect(isSeedTask(`---\n---\n${marker}\n---\n`)).toBe(false);
+  });
+
+  it("creates a fresh seed and preserves later edits and unlisted files on rerun", () => {
+    const dest = mkdtempSync(join(tmpdir(), "shrincs-seed-"));
+    const generate = (part: string, ...args: string[]) =>
+      execFileSync("bun", [join(root, "scripts/seed", `generate-${part}.ts`), dest, ...args], { stdio: "pipe" });
+    const parts = ["baseline", "graph", "tasks", "templates"];
+    const read = (path: string) => readFileSync(join(dest, path), "utf8");
+    try {
+      for (const part of parts) generate(part);
+      for (const [path, digest] of SEED) expect(sha(read(path)), path).toBe(digest);
+      expect(read("baseline/CURRENT")).toBe("R0\n");
+      expect(read("baseline/THIRD_PARTY.md")).toBeTruthy();
+      for (const kind of TASK_KINDS) expect(read(`protocol/templates/${kind}.md`)).toBeTruthy();
+
+      const originalTemplate = read("protocol/templates/area-review.md");
+      const originalAttributions = read("baseline/THIRD_PARTY.md");
+      const edited = {
+        "baseline/CURRENT": "R1\n",
+        "baseline/THIRD_PARTY.md": "Additional attributions\n",
+        "baseline/R0/PIN-R0-bip.md": "Curated pin\n",
+        "graph/spec/SPC-shrincs-md.md": "Curated node\n",
+        "protocol/templates/area-review.md": "Updated template\n",
+        "tasks/TASK-000001.md": "Re-pinned task\n",
+        "tasks/TASK-999998.md": '---\nsource: "maintainer"\n---\nExample\nsource: "seed-pack"\n',
+        "tasks/TASK-999999.md": '---\nsource: "seed-pack"\n---\nExtra task\n',
+      };
+      for (const [path, text] of Object.entries(edited)) writeFileSync(join(dest, path), text);
+      expect(() => generate("baseline", "--force", "extra")).toThrow();
+      for (const part of parts) generate(part);
+      for (const [path, text] of Object.entries(edited)) expect(read(path), path).toBe(text);
+
+      generate("baseline", "--force");
+      expect(read("baseline/CURRENT")).toBe("R0\n");
+      expect(read("baseline/THIRD_PARTY.md")).toBe(originalAttributions);
+      expect(read("protocol/templates/area-review.md")).toBe(edited["protocol/templates/area-review.md"]);
+      for (const part of ["graph", "templates", "tasks"]) generate(part, "--force");
+      for (const [path, digest] of SEED) expect(sha(read(path)), path).toBe(digest);
+      expect(read("protocol/templates/area-review.md")).toBe(originalTemplate);
+      expect(existsSync(join(dest, "tasks/TASK-999999.md"))).toBe(false);
+      expect(read("tasks/TASK-999998.md")).toBe(edited["tasks/TASK-999998.md"]);
+    } finally {
+      rmSync(dest, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("baseline R0", () => {
   it("has one pin per docs/02 key with full hex commits", () => {

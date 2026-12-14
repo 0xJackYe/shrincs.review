@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 // Generates the knowledge-graph seed nodes under graph/ (SPC-, CON-, IMP-). Deterministic.
-// Usage: bun scripts/seed/generate-graph.ts [repoRoot]
-import { mkdirSync, writeFileSync } from "node:fs";
-import { mayWrite } from "./guard.ts";
-import { join, resolve } from "node:path";
+// Usage: bun scripts/seed/generate-graph.ts [repoRoot [--force]]
+import { mkdirSync } from "node:fs";
+import { seedTarget, writeSeedFile } from "./guard.ts";
+import { join } from "node:path";
 import { CONCEPTS, IMPLEMENTATIONS, PRIOR_ART, SPC_SECTIONS } from "./graph-data.ts";
 import { BIP_COMMIT, blobUrl, CSM_COMMIT, pin, R0_DATE, SHRINCS_MD_BLOB } from "./pins.ts";
 import { record, type Val } from "./yaml.ts";
@@ -163,12 +163,13 @@ export function allNodes(): Node[] {
 }
 
 if (import.meta.main) {
-  const root = resolve(process.argv[2] ?? ".");
+  const { root, force } = seedTarget(process.argv.slice(2));
   const nodes = allNodes();
+  let written = 0;
   for (const n of nodes) {
     mkdirSync(join(root, n.dir), { recursive: true });
     const file = join(root, n.dir, `${n.id}.md`);
-    if (mayWrite(root, file)) writeFileSync(file, record(n.front, n.body));
+    if (writeSeedFile(root, file, record(n.front, n.body), force)) written++;
   }
-  console.log(`wrote ${nodes.length} graph nodes`);
+  console.log(`wrote ${written} of ${nodes.length} graph nodes`);
 }

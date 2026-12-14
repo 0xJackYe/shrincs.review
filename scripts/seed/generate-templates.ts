@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
-// Generates protocol/templates/<kind>.md for the 17 task kinds (01 §3.1.2, REQ-574). Deterministic.
+// Bootstraps the historical 0.3.0 templates. Use the maintained protocol/templates/<kind>.md for current tasks.
 // Templates are the only place that tells an agent what to do for a kind. {{slots}} are filled by the task API,
 // always inside an untrusted envelope (REQ-572), and never change the instructions around them.
-// Usage: bun scripts/seed/generate-templates.ts [repoRoot]
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+// Usage: bun scripts/seed/generate-templates.ts [repoRoot [--force]]
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { seedTarget, writeSeedFile } from "./guard.ts";
 
 const COMMON_SLOTS = ["{{task_id}}", "{{lease_id}}", "{{title}}", "{{scope}}", "{{targets}}", "{{baseline}}", "{{pins}}", "{{deliverable}}", "{{prior_notes}}", "{{graph_context}}"];
 
@@ -283,9 +284,10 @@ ${t.form}
 export const TEMPLATE_KINDS = TEMPLATES.map((t) => t.kind);
 
 if (import.meta.main) {
-  const root = resolve(process.argv[2] ?? ".");
+  const { root, force } = seedTarget(process.argv.slice(2));
   const dir = join(root, "protocol", "templates");
   mkdirSync(dir, { recursive: true });
-  for (const t of TEMPLATES) writeFileSync(join(dir, `${t.kind}.md`), render(t));
-  console.log(`wrote ${TEMPLATES.length} templates`);
+  let written = 0;
+  for (const t of TEMPLATES) if (writeSeedFile(root, join(dir, `${t.kind}.md`), render(t), force)) written++;
+  console.log(`wrote ${written} of ${TEMPLATES.length} templates`);
 }
