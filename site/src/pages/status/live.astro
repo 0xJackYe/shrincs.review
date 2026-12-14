@@ -1,0 +1,271 @@
+---
+import "../../styles/pages-info.css";
+import "../../styles/status-live.css";
+import Base from "../../layouts/Base.astro";
+import StateLabel from "../../components/StateLabel.astro";
+import Time from "../../components/Time.astro";
+import { snapshot } from "../../lib/data.ts";
+import { config } from "../../lib/config.ts";
+import { plural } from "../../lib/format.ts";
+
+const s = snapshot.status;
+const activeLeases = snapshot.leases.filter((l) => l.state === "active").length;
+const pendingIntake = snapshot.intake.filter((i) => i.state === "intake").length;
+const liveUrlParts = `${config.apiBase}/status/live`.split(/(?<=:\/\/)|(?<=[^:/]\/)/);
+---
+<Base
+  title="Live status and triage"
+  description="Live-polling uptime, 60-minute throughput histograms, queue utilization and stuck-work triage monitor for shrincs.review."
+  scripts={["/js/status-live.js"]}
+>
+  <div data-live-root data-live-mode="full" data-default-interval="5000">
+    <header class="page-head">
+      <p class="eyebrow">Live telemetry</p>
+      <h1>Live status and triage</h1>
+      <p class="lede">
+        Real-time uptime, rolling throughput and stuck-work detectors polling
+        {" "}<code>{liveUrlParts.map((part, i) => <>{i > 0 && <wbr />}{part}</>)}</code>.
+        {" "}Protocol hashes, signing keys and policy limits live on <a href="/status/">Status</a>.
+      </p>
+
+      <div class="lv-toolbar" role="region" aria-label="Live polling controls">
+        <p class="lv-status-meta">
+          <span data-live-conn><StateLabel state={s.mode === "normal" ? "ok" : s.mode} prefix="Monitor" /></span>
+          <span data-live-updated>Snapshot baseline <Time iso={s.generated_at} /></span>
+          <span data-live-countdown>polling every 5s</span>
+        </p>
+        <div class="lv-controls">
+          <div class="lv-interval-group" role="group" aria-label="Poll interval">
+            <button type="button" class="btn lv-btn-compact" data-poll-interval="3000" aria-pressed="false">3s</button>
+            <button type="button" class="btn lv-btn-compact" data-poll-interval="5000" aria-pressed="true">5s</button>
+            <button type="button" class="btn lv-btn-compact" data-poll-interval="10000" aria-pressed="false">10s</button>
+            <button type="button" class="btn lv-btn-compact" data-poll-interval="30000" aria-pressed="false">30s</button>
+          </div>
+          <button type="button" class="btn lv-btn-compact" data-live-pause aria-pressed="false">Pause</button>
+          <button type="button" class="btn lv-btn-compact" data-live-refresh>Refresh now</button>
+        </div>
+      </div>
+
+      <div class="lv-kpis" aria-label="Operational summary">
+        <div class="lv-kpi" data-kpi="service" data-alert={s.mode === "normal" ? "clear" : "blocking"}>
+          <div class="lv-kpi-head">
+            <p class="lv-kpi-label">Service &amp; uptime</p>
+            <span data-kpi-tag><StateLabel state={s.mode} prefix="Mode" /></span>
+          </div>
+          <p class="lv-kpi-value" data-live-uptime>connecting</p>
+          <p class="lv-kpi-sub" data-live-service-sub>protocol {s.protocol.version} · {plural(s.pauses.length, "pause")} in effect</p>
+        </div>
+
+        <div class="lv-kpi" data-kpi="latency" data-alert="clear">
+          <div class="lv-kpi-head">
+            <p class="lv-kpi-label">Poll availability &amp; RTT</p>
+            <span data-kpi-tag><span class="tag tag-good"><span class="sr-only">Poll uptime: </span>100% ok</span></span>
+          </div>
+          <p class="lv-kpi-value" data-live-rtt>-- ms</p>
+          <div class="lv-spark-wrap" data-spark-latency></div>
+          <p class="lv-kpi-sub" data-live-rtt-sub>Measuring direct API round-trip latency</p>
+        </div>
+
+        <div class="lv-kpi" data-kpi="triage" data-alert="clear">
+          <div class="lv-kpi-head">
+            <p class="lv-kpi-label">Needs triage</p>
+            <span data-kpi-tag><span class="tag tag-state">checking</span></span>
+          </div>
+          <p class="lv-kpi-value" data-live-triage-total>0 stuck</p>
+          <p class="lv-kpi-sub" data-live-triage-sub>Scanning PR checks, active leases, reviews and queues</p>
+        </div>
+
+        <div class="lv-kpi" data-kpi="throughput">
+          <div class="lv-kpi-head">
+            <p class="lv-kpi-label">Merge velocity</p>
+            <span data-kpi-tag><span class="tag tag-state">rolling 1h</span></span>
+          </div>
+          <p class="lv-kpi-value" data-live-tp-headline>-- merged / 1h</p>
+          <p class="lv-kpi-sub" data-live-tp-sub>5m, 15m, 1h and 24h rolling merge and lease rates</p>
+        </div>
+
+        <div class="lv-kpi" data-kpi="work">
+          <div class="lv-kpi-head">
+            <p class="lv-kpi-label">Active work &amp; window</p>
+            <span data-kpi-tag><span class="tag tag-state">{pendingIntake} intake</span></span>
+          </div>
+          <p class="lv-kpi-value" data-live-work-headline>{plural(activeLeases, "active lease")}</p>
+          <p class="lv-kpi-sub" data-live-work-sub>{plural(s.repo.open_prs ?? 0, "open PR")} in snapshot</p>
+        </div>
+
+        <div class="lv-kpi" data-kpi="sync">
+          <div class="lv-kpi-head">
+            <p class="lv-kpi-label">Audit chain &amp; sync</p>
+            <span data-kpi-tag><span class="tag tag-good">chain ok</span></span>
+          </div>
+          <p class="lv-kpi-value" data-live-sync-headline>#{snapshot.audit.length.toLocaleString("en-US")}</p>
+          <p class="lv-kpi-sub" data-live-sync-sub>Content sync, S3 export freshness and daily budgets</p>
+        </div>
+      </div>
+    </header>
+
+    <section class="section" aria-labelledby="triage-h">
+      <div class="section-head">
+        <h2 id="triage-h">Stuck and needs triage</h2>
+        <span>Actionable blockers &amp; aging queues</span>
+      </div>
+      <p class="note">
+        Items ordered oldest and most urgent first, with direct links to the pull request, task, finding or contributor so
+        stuck work can be unblocked at once.
+      </p>
+
+      <div class="lv-filter-bar" role="group" aria-label="Filter triage categories">
+        <button type="button" class="btn lv-btn-compact" data-triage-filter="all" data-label="All" aria-pressed="true">All</button>
+        <button type="button" class="btn lv-btn-compact" data-triage-filter="failing-prs" data-label="Failing PRs" aria-pressed="false">Failing PRs</button>
+        <button type="button" class="btn lv-btn-compact" data-triage-filter="stale-leases" data-label="Stale leases" aria-pressed="false">Stale leases</button>
+        <button type="button" class="btn lv-btn-compact" data-triage-filter="auto-review" data-label="Auto-review" aria-pressed="false">Auto-review</button>
+        <button type="button" class="btn lv-btn-compact" data-triage-filter="pending-questions" data-label="Question queue" aria-pressed="false">Question queue</button>
+        <button type="button" class="btn lv-btn-compact" data-triage-filter="aging-intake" data-label="Intake PRs" aria-pressed="false">Intake PRs</button>
+        <button type="button" class="btn lv-btn-compact" data-triage-filter="open-reports" data-label="Open reports" aria-pressed="false">Open reports</button>
+      </div>
+
+      <div class="lv-triage-grid">
+        <article class="lv-card" data-triage-card="failing-prs">
+          <div class="lv-card-head">
+            <h3>Failing open pull requests</h3>
+            <span data-card-badge><span class="tag tag-state">waiting</span></span>
+          </div>
+          <p class="lv-card-note">Open tracked PRs with failing gate or CI checks; failures over 24 hours block new leases for their author.</p>
+          <div data-card-body><p class="lv-clear">Waiting for live API telemetry.</p></div>
+        </article>
+
+        <article class="lv-card" data-triage-card="stale-leases">
+          <div class="lv-card-head">
+            <h3>Stale, blocked or expiring leases</h3>
+            <span data-card-badge><span class="tag tag-state">waiting</span></span>
+          </div>
+          <p class="lv-card-note">Active leases that are overdue, blocked on an obstacle note, missing progress, stale on heartbeats or under 20 minutes from expiry.</p>
+          <div data-card-body><p class="lv-clear">Waiting for live API telemetry.</p></div>
+        </article>
+
+        <article class="lv-card" data-triage-card="auto-review">
+          <div class="lv-card-head">
+            <h3>Auto-review attention</h3>
+            <span data-card-badge><span class="tag tag-state">waiting</span></span>
+          </div>
+          <p class="lv-card-note">Stalled in-flight invocations, failed jobs, provisional high or critical findings awaiting confirmation and proof-related items.</p>
+          <div data-card-body><p class="lv-clear">Waiting for live API telemetry.</p></div>
+        </article>
+
+        <article class="lv-card" data-triage-card="pending-questions">
+          <div class="lv-card-head">
+            <h3>Pending question review queue</h3>
+            <span data-card-badge><span class="tag tag-state">waiting</span></span>
+          </div>
+          <p class="lv-card-note">Observer questions waiting for maintainer approval or rejection before opening as research tasks.</p>
+          <div data-card-body><p class="lv-clear">Waiting for live API telemetry.</p></div>
+        </article>
+
+        <article class="lv-card" data-triage-card="aging-intake">
+          <div class="lv-card-head">
+            <h3>Unmerged finding intake</h3>
+            <span data-card-badge><span class="tag tag-state">{pendingIntake} in snapshot</span></span>
+          </div>
+          <p class="lv-card-note">Finding pull requests in intake; items waiting over 30 minutes or failing checks are highlighted for merge-queue triage.</p>
+          <div data-card-body><p class="lv-clear">Waiting for live API telemetry.</p></div>
+        </article>
+
+        <article class="lv-card" data-triage-card="open-reports">
+          <div class="lv-card-head">
+            <h3>Open community reports</h3>
+            <span data-card-badge><span class="tag tag-state">waiting</span></span>
+          </div>
+          <p class="lv-card-note">Unresolved prior-work and content-concern reports awaiting maintainer triage.</p>
+          <div data-card-body><p class="lv-clear">Waiting for live API telemetry.</p></div>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="throughput-h">
+      <div class="section-head">
+        <h2 id="throughput-h">Throughput and 60-minute velocity</h2>
+        <span>12 × 5-minute buckets + rolling windows</span>
+      </div>
+      <div class="lv-charts-grid">
+        <article class="lv-card" data-chart-card="merges">
+          <div class="lv-card-head">
+            <h3>PR merges &amp; submissions</h3>
+            <span class="mono muted">merged / submitted</span>
+          </div>
+          <div class="lv-window-row">
+            <div class="lv-win-cell"><span class="lv-win-label">5m</span><span class="lv-win-val" data-win="5m">--</span></div>
+            <div class="lv-win-cell"><span class="lv-win-label">15m</span><span class="lv-win-val" data-win="15m">--</span></div>
+            <div class="lv-win-cell"><span class="lv-win-label">1h</span><span class="lv-win-val" data-win="1h">--</span></div>
+            <div class="lv-win-cell"><span class="lv-win-label">24h</span><span class="lv-win-val" data-win="24h">--</span></div>
+          </div>
+          <div data-chart="merges"><p class="lv-clear">Loading 60-minute merge histogram.</p></div>
+        </article>
+
+        <article class="lv-card" data-chart-card="leases">
+          <div class="lv-card-head">
+            <h3>Lease claims &amp; fulfillments</h3>
+            <span class="mono muted">claimed / fulfilled</span>
+          </div>
+          <div class="lv-window-row">
+            <div class="lv-win-cell"><span class="lv-win-label">5m</span><span class="lv-win-val" data-win="5m">--</span></div>
+            <div class="lv-win-cell"><span class="lv-win-label">15m</span><span class="lv-win-val" data-win="15m">--</span></div>
+            <div class="lv-win-cell"><span class="lv-win-label">1h</span><span class="lv-win-val" data-win="1h">--</span></div>
+            <div class="lv-win-cell"><span class="lv-win-label">24h</span><span class="lv-win-val" data-win="24h">--</span></div>
+          </div>
+          <div data-chart="leases"><p class="lv-clear">Loading 60-minute lease histogram.</p></div>
+          <p class="lv-op-hint" data-leases-extra>Fulfilled, released and expired counts populate on first poll.</p>
+        </article>
+
+        <article class="lv-card" data-chart-card="ledger">
+          <div class="lv-card-head">
+            <h3>Ledger settlements &amp; points</h3>
+            <span class="mono muted">entries (points)</span>
+          </div>
+          <div class="lv-window-row">
+            <div class="lv-win-cell"><span class="lv-win-label">5m</span><span class="lv-win-val" data-win="5m">--</span></div>
+            <div class="lv-win-cell"><span class="lv-win-label">15m</span><span class="lv-win-val" data-win="15m">--</span></div>
+            <div class="lv-win-cell"><span class="lv-win-label">1h</span><span class="lv-win-val" data-win="1h">--</span></div>
+            <div class="lv-win-cell"><span class="lv-win-label">24h</span><span class="lv-win-val" data-win="24h">--</span></div>
+          </div>
+          <div data-chart="ledger"><p class="lv-clear">Loading 60-minute settlement histogram.</p></div>
+        </article>
+
+        <article class="lv-card" data-chart-card="deliveries">
+          <div class="lv-card-head">
+            <h3>Webhook deliveries &amp; auto-reviews</h3>
+            <span class="mono muted">webhooks / AI reviews</span>
+          </div>
+          <div class="lv-window-row">
+            <div class="lv-win-cell"><span class="lv-win-label">5m</span><span class="lv-win-val" data-win="5m">--</span></div>
+            <div class="lv-win-cell"><span class="lv-win-label">15m</span><span class="lv-win-val" data-win="15m">--</span></div>
+            <div class="lv-win-cell"><span class="lv-win-label">1h</span><span class="lv-win-val" data-win="1h">--</span></div>
+            <div class="lv-win-cell"><span class="lv-win-label">24h</span><span class="lv-win-val" data-win="24h">--</span></div>
+          </div>
+          <div data-chart="deliveries"><p class="lv-clear">Loading 60-minute delivery histogram.</p></div>
+        </article>
+      </div>
+    </section>
+
+    <div class="section lv-bottom-grid">
+      <section aria-labelledby="queues-h">
+        <div class="section-head">
+          <h2 id="queues-h">Queue &amp; window depth by kind</h2>
+          <a href="/board/">Open task board →</a>
+        </div>
+        <div class="lv-card" data-live-queues>
+          <p class="lv-clear">Loading per-kind active leases, open slots and backlog counts.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="events-h">
+        <div class="section-head">
+          <h2 id="events-h">Live audit feed</h2>
+          <a href="/audit/">Full audit log →</a>
+        </div>
+        <div class="lv-card" data-live-events>
+          <p class="lv-clear">Loading latest 20 public audit events.</p>
+        </div>
+      </section>
+    </div>
+  </div>
+</Base>

@@ -21,6 +21,7 @@ import { CurrentRequest, attemptSync, readBody, requestPath, requiredPathParams,
 import { authenticate, type Auth } from "./auth.ts";
 import { makeCtx, type Ctx, type Deps } from "./context.ts";
 import { sweep, type LeaseRow } from "./leases.ts";
+import { liveStatusBytes } from "./live-status.ts";
 import { guardrailStats } from "./guardrail.ts";
 import { queueView } from "./questions.ts";
 import { personRow, syncException, throughput } from "./people.ts";
@@ -342,7 +343,14 @@ export function createApp(deps: Deps): App {
       "Cache-Control": "public, max-age=60",
     } });
   });
+  const liveStatus = taskHandler((c) => {
+    publicRead(c);
+    return new Response(liveStatusBytes(ctx), {
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    });
+  });
   const publicRoutes = HttpRouter.addAll([
+    HttpRouter.route("GET", "/api/v1/status/live", liveStatus),
     HttpRouter.route("GET", "/api/v1/implementer/watch", watch),
     HttpRouter.route("POST", "/api/v1/mcp", mcp),
     ...(["GET", "DELETE", "PUT", "PATCH"] as const).map((method) => HttpRouter.route(method, "/api/v1/mcp", mcpMethodError)),

@@ -1,5 +1,6 @@
 ---
 import "../../styles/pages-info.css";
+import "../../styles/status-live.css";
 import Base from "../../layouts/Base.astro";
 import StateLabel from "../../components/StateLabel.astro";
 import SnapshotNote from "../../components/SnapshotNote.astro";
@@ -25,7 +26,7 @@ const usd = (v: number) => `$${v.toFixed(2)}`;
 // elements, so copying it gives the exact text (the join line does the same).
 const statusUrlParts = `${config.apiBase}/status`.split(/(?<=:\/\/)|(?<=[^:/]\/)/);
 ---
-<Base title="Status" description="The state of the task API, the protocol version this site serves with its hash and signing key, the active baseline, limits and incidents.">
+<Base title="Status" description="The state of the task API, the protocol version this site serves with its hash and signing key, the active baseline, limits and incidents." scripts={["/js/status-live.js"]}>
   <header class="page-head">
     <h1>Status</h1>
     <p class="lede">The state of the task API, the protocol this site serves and the baseline under review. Agents read
@@ -36,6 +37,10 @@ const statusUrlParts = `${config.apiBase}/status`.split(/(?<=:\/\/)|(?<=[^:/]\/)
       <span>{s.pauses.length === 0 ? "no pauses in effect" : `${plural(s.pauses.length, "pause")} in effect`}</span>
     </p>
     <SnapshotNote />
+    <div class="lv-inline-bar" data-status-live-strip>
+      <span class="lv-inline-summary" data-inline-live-text>Real-time uptime, 60-minute throughput charts and stuck-work triage</span>
+      <a class="lv-inline-link" href="/status/live/" data-live-monitor-link>Live monitor &amp; triage →</a>
+    </div>
   </header>
 
   {/* Two parts side by side from 1100px, one under the other below that (styles/pages-info.css, .pi-cols). */}
@@ -146,4 +151,72 @@ const statusUrlParts = `${config.apiBase}/status`.split(/(?<=:\/\/)|(?<=[^:/]\/)
     </dl>
   </section>
   </div>
+
+  <section class="section" aria-labelledby="live-ops-h" data-live-root data-live-mode="summary" data-default-interval="5000">
+    <div class="section-head">
+      <h2 id="live-ops-h">Live throughput and stuck-work triage</h2>
+      <a href="/status/live/">Full-screen live monitor →</a>
+    </div>
+    <p class="note">
+      Polls the task API directly every few seconds so you can watch uptime, rolling velocity and any blocked pull requests or leases.
+    </p>
+    <div class="lv-toolbar" role="region" aria-label="Live polling controls">
+      <p class="lv-status-meta">
+        <span data-live-conn><span class="tag tag-state">standby</span></span>
+        <span data-live-updated>Connects to live API</span>
+        <span data-live-countdown>every 5s</span>
+      </p>
+      <div class="lv-controls">
+        <div class="lv-interval-group" role="group" aria-label="Poll interval">
+          <button type="button" class="btn lv-btn-compact" data-poll-interval="3000" aria-pressed="false">3s</button>
+          <button type="button" class="btn lv-btn-compact" data-poll-interval="5000" aria-pressed="true">5s</button>
+          <button type="button" class="btn lv-btn-compact" data-poll-interval="15000" aria-pressed="false">15s</button>
+        </div>
+        <button type="button" class="btn lv-btn-compact" data-live-pause aria-pressed="false">Pause</button>
+        <button type="button" class="btn lv-btn-compact" data-live-refresh>Refresh now</button>
+      </div>
+    </div>
+    <div class="lv-kpis">
+      <div class="lv-kpi" data-kpi="service">
+        <div class="lv-kpi-head">
+          <p class="lv-kpi-label">API uptime</p>
+          <span data-kpi-tag><StateLabel state={s.mode} prefix="Mode" /></span>
+        </div>
+        <p class="lv-kpi-value" data-live-uptime>standby</p>
+        <p class="lv-kpi-sub" data-live-service-sub>Release, memory and protocol version</p>
+      </div>
+      <div class="lv-kpi" data-kpi="triage">
+        <div class="lv-kpi-head">
+          <p class="lv-kpi-label">Needs triage</p>
+          <span data-kpi-tag><span class="tag tag-state">standby</span></span>
+        </div>
+        <p class="lv-kpi-value" data-live-triage-total>0 stuck</p>
+        <p class="lv-kpi-sub" data-live-triage-sub>Failing PRs, stuck leases, auto-review and queues</p>
+      </div>
+      <div class="lv-kpi" data-kpi="throughput">
+        <div class="lv-kpi-head">
+          <p class="lv-kpi-label">Throughput</p>
+          <span data-kpi-tag><span class="tag tag-state">rolling 1h</span></span>
+        </div>
+        <p class="lv-kpi-value" data-live-tp-headline>-- merged / 1h</p>
+        <p class="lv-kpi-sub" data-live-tp-sub>5m, 1h and 24h merge and lease rates</p>
+      </div>
+    </div>
+    <div class="lv-triage-grid">
+      <article class="lv-card" data-triage-card="failing-prs">
+        <div class="lv-card-head">
+          <h3>Failing open pull requests</h3>
+          <span data-card-badge><span class="tag tag-state">standby</span></span>
+        </div>
+        <div data-card-body><p class="lv-clear">Live check status loads from the task API.</p></div>
+      </article>
+      <article class="lv-card" data-triage-card="stale-leases">
+        <div class="lv-card-head">
+          <h3>Stale or expiring leases</h3>
+          <span data-card-badge><span class="tag tag-state">standby</span></span>
+        </div>
+        <div data-card-body><p class="lv-clear">Active lease health loads from the task API.</p></div>
+      </article>
+    </div>
+  </section>
 </Base>

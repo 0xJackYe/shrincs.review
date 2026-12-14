@@ -71,6 +71,8 @@ export interface Ctx extends Deps {
   governance: GovernanceRoster;
   /** Last imported checkout of main (work packets embed subject files from it). */
   repo: RepoContent | null;
+  /** Process/app startup instant from the injected clock, used for uptime reporting. */
+  startedAt: Date;
   random: () => number;
   now(): Date;
   /** Content sync from main (ADR 0031), set by server.ts on the API host; absent in tests and dev. */
@@ -84,6 +86,7 @@ export function makeCtx(deps: Deps): Ctx {
     policy,
     governance: loadGovernance(deps.repoRoot),
     repo: null,
+    startedAt: deps.clock.now(),
     random: deps.random ?? Math.random,
     now: () => deps.clock.now(),
   };
