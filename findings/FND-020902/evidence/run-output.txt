@@ -1,0 +1,144 @@
+# Reproduction: shrincsnet/rust-miniscript-dev at 5365f5e14b8cd98ed564e226441faf93ed03565c
+# PIN-R1-net-miniscript (blob src/descriptor/mr.rs 0c4f5d64599007ab1430218d594e7534c4b8be5a)
+
+## The only change between pin/ and mut/: delete '&& args.len() == 2' at src/descriptor/mr.rs L817
+--- pin/src/descriptor/mr.rs	2026-12-12 21:31:28.272553379 -0800
++++ mut/src/descriptor/mr.rs	2026-12-13 20:14:49.427115415 -0800
+@@ -814,7 +814,7 @@
+             expression::Tree { name, args } if !name.is_empty() && args.is_empty() => {
+                 Ok(MrTree::leaf(MrLeaf::from_str(name)?))
+             }
+-            expression::Tree { name, args } if name.is_empty() && args.len() == 2 => {
++            expression::Tree { name, args } if name.is_empty() => {
+                 Ok(MrTree::combine(Self::from_tree(&args[0])?, Self::from_tree(&args[1])?))
+             }
+             _ => Err(Error::Unexpected(
+
+## Documented test command: cargo test with default features
+## justfile L35: cargo test --quiet --all-targets
+## justfile L38-39: cargo test --quiet --doc
+## CI .github/workflows/rust.yml L43-44: ./maintainer-tools/ci/run_task.sh stable
+## Container: docker run --rm --network none -v tree:/w -v registry:/cargo -w /w/<tree> -e CARGO_HOME=/cargo -e CARGO_NET_OFFLINE=true rust:1.100.0-slim cargo test --quiet
+
+### pin: cargo test --quiet (default features), exit status 0
+running 137 tests
+test result: ok. 137 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 9 tests
+test result: ok. 7 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.60s
+
+### mut: cargo test --quiet (default features), exit status 0
+running 137 tests
+test result: ok. 137 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 9 tests
+test result: ok. 7 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.58s
+
+## The same command with --all-targets --all-features, exit status 0 in both
+### pin
+test result: ok. 151 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.18s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+### mut
+test result: ok. 151 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.66s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+## Probe: a separate tests/probe_mr.rs added to a further copy of each tree
+## (so the suite runs above are on trees whose only difference is the mutation)
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::str::FromStr;
+
+use miniscript::{Descriptor, DescriptorPublicKey};
+
+fn shrincs(tag: u8) -> String { format!("{:02x}", tag).repeat(48) }
+
+fn show(name: &str, s: &str) {
+    println!("=== {name}");
+    println!("input: {s}");
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        Descriptor::<DescriptorPublicKey>::from_str(s)
+    }));
+    match r {
+        Ok(Ok(d)) => {
+            println!("OUTCOME: Ok");
+            if let Descriptor::Mr(mr) = &d {
+                println!("leaves: {}", mr.leaves().len());
+                println!("merkle_root: {}", mr.merkle_root());
+                println!("display: {d}");
+            }
+        }
+        Ok(Err(e)) => println!("OUTCOME: Err({e})"),
+        Err(_) => println!("OUTCOME: PANIC"),
+    }
+    println!();
+}
+
+#[test]
+fn probe() {
+    let one = format!("mr({{pk_mr(shrincs({}))}})", shrincs(1));
+    let two = format!(
+        "mr({{pk_mr(shrincs({})),pk_mr(shrincs({}))}})",
+        shrincs(1), shrincs(2)
+    );
+    let three = format!(
+        "mr({{pk_mr(shrincs({})),pk_mr(shrincs({})),pk_mr(shrincs({}))}})",
+        shrincs(1), shrincs(2), shrincs(3)
+    );
+    show("two-child (valid)", &two);
+    show("one-child", &one);
+    show("three-child", &three);
+}
+
+### probe-pin output
+running 1 test
+=== two-child (valid)
+input: mr({pk_mr(shrincs(010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101)),pk_mr(shrincs(020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202))})
+OUTCOME: Ok
+leaves: 2
+merkle_root: e414a7d80bd265aaf42704aa12753a21cb210d8ed20251fc12793c61590309e1
+display: mr({pk_mr(shrincs(010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101)),pk_mr(shrincs(020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202))})#pv3a2fkn
+
+=== one-child
+input: mr({pk_mr(shrincs(010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101))})
+OUTCOME: Err(unexpected «unknown format for the script tree while parsing a P2MR descriptor»)
+
+=== three-child
+input: mr({pk_mr(shrincs(010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101)),pk_mr(shrincs(020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202)),pk_mr(shrincs(030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303))})
+OUTCOME: Err(unexpected «unknown format for the script tree while parsing a P2MR descriptor»)
+
+test probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+### probe-mut output
+running 1 test
+=== two-child (valid)
+input: mr({pk_mr(shrincs(010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101)),pk_mr(shrincs(020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202))})
+OUTCOME: Ok
+leaves: 2
+merkle_root: e414a7d80bd265aaf42704aa12753a21cb210d8ed20251fc12793c61590309e1
+display: mr({pk_mr(shrincs(010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101)),pk_mr(shrincs(020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202))})#pv3a2fkn
+
+=== one-child
+input: mr({pk_mr(shrincs(010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101))})
+
+thread 'probe' (893) panicked at src/descriptor/mr.rs:818:85:
+index out of bounds: the len is 1 but the index is 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+OUTCOME: PANIC
+
+=== three-child
+input: mr({pk_mr(shrincs(010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101)),pk_mr(shrincs(020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202)),pk_mr(shrincs(030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303))})
+OUTCOME: Ok
+leaves: 2
+merkle_root: e414a7d80bd265aaf42704aa12753a21cb210d8ed20251fc12793c61590309e1
+display: mr({pk_mr(shrincs(010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101)),pk_mr(shrincs(020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202))})#pv3a2fkn
+
+test probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
