@@ -1,0 +1,12 @@
+One change to gsr/verifiers.py of bitcoin-gsr/shrincs-gsr at 83ec6cc, in stage3 (line 164):
+the cap on the depth used for the leaf index, "64 MIN", becomes "63 MIN". The index width
+computed from it is unchanged (8 bytes at depth 64), but the range check that follows then
+requires leaf index < 2^63 at depth 64 instead of < 2^64.
+
+Found by a sweep of 124 one-token changes (check removals, comparison flips, numeric
+constants +-1) over stateful_macros, wots_c_pk, stage1, stage2 and stage3; 121 were caught by
+test_verifiers.py. Not claimed:
+ - STEP_x5 with 6 steps (line 84): STEP does nothing once the chain index reaches 15, so an
+   extra step is a no-op.
+ - "1 8 SUBSTR" to "1 9 SUBSTR" (line 175): it reads from the 9-byte ADRS prefix, so it probably
+   yields the same 8 bytes; not analysed further and not claimed.
