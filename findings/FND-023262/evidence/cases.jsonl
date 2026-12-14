@@ -1,0 +1,8 @@
+{"variant":"B","count":0,"mlen":33,"q":null,"siglen":2568,"result":"Pass","in_reduced":true}
+{"variant":"B","count":1,"mlen":33,"q":1,"siglen":324,"result":"Pass","in_reduced":true}
+{"variant":"B","count":13,"mlen":33,"q":141,"siglen":2564,"result":"Pass","in_reduced":false}
+{"variant":"B","count":14,"mlen":33,"q":142,"siglen":2564,"result":"Pass","in_reduced":false}
+{"variant":"L","count":0,"mlen":33,"q":null,"siglen":4104,"result":"Pass","in_reduced":true}
+{"variant":"L","count":1,"mlen":33,"q":1,"siglen":1092,"result":"Pass","in_reduced":true}
+{"variant":"L","count":13,"mlen":33,"q":189,"siglen":4100,"result":"Pass","in_reduced":false}
+{"variant":"L","count":14,"mlen":33,"q":190,"siglen":4100,"result":"Pass","in_reduced":false}
