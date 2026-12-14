@@ -1,12 +1,19 @@
-version: tiers-5
-# Entry bar (owner decision 2026-12-12, ADR 0019): only the age of the GitHub account gates task access.
-# min_contributions and min_distinct_months are 0 (0 or absent = not in force). The public contribution counts over
-# window_days are still collected and shown as tier inputs, but they do not gate entry.
+version: tiers-6
+# Entry bar. tiers-6 (owner decision 2026-12-14): no requirement is in force, so any GitHub account can take tasks
+# (account_age_days 90 -> 0; 0 or absent = not in force). The account age and the public contribution counts over
+# window_days are still collected and shown as tier inputs.
 entry_bar:
-  account_age_days: 90
+  account_age_days: 0
   min_contributions: 0
   min_distinct_months: 0
   window_days: [60, 365]
+# New accounts (owner decision 2026-12-14). A T1 person whose GitHub account is younger than under_days may take
+# lease_total leases in all (every lease counts, whatever became of it). The limit ends when the person reaches T2
+# (an accepted output), when the account reaches under_days, or when a maintainer extends it: an entry in
+# governance/exceptions.yaml or governance/throughput.yaml. 0 or absent = not in force.
+new_account:
+  under_days: 90
+  lease_total: 20
 probation:
   points_below: -1000
   refuted_findings_min: 3

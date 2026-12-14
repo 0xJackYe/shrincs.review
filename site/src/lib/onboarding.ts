@@ -1,13 +1,15 @@
 // Onboarding facts shown beside the join line and on /join (ADR 0019). Numbers come from policy/tiers.yaml at build time.
 import { policy } from "./data.ts";
 import { EXCEPTION_ISSUE_URL, GITHUB_APP } from "./config.ts";
-import { entryBarText, type EntryBar } from "./entry-bar.ts";
+import { entryBarText, newAccountText, type EntryBar, type NewAccountRule } from "./entry-bar.ts";
 
 export const entryBar = (policy.tiers as unknown as { entry_bar: EntryBar }).entry_bar;
 export const recheckPerDay = (policy.tiers as unknown as { recheck_per_day?: number }).recheck_per_day ?? 1;
 
 /** One plain-English sentence stating the entry bar in force. */
 export const entryBarSentence = (): string => entryBarText(entryBar);
+/** The new-account allowance in force, as one sentence ("" when none). */
+export const newAccountSentence = (): string => newAccountText((policy.tiers as unknown as { new_account?: NewAccountRule }).new_account);
 
 interface TierRule { accepted_outputs?: number; matched_reviews?: number; distinct_days?: number; match_rate?: number; no_reversal_days?: number }
 const days = (n: number) => (n === 1 ? "1 UTC day" : `${n} UTC days`);

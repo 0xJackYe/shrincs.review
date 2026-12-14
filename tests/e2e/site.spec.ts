@@ -94,10 +94,11 @@ test("eligibility sits beside the join line, numbers from policy/tiers.yaml, wit
     await page.goto(route);
     const el = page.locator("[data-join] [data-eligibility]");
     await expect(el).toHaveCount(1);
-    // tiers-3 (owner decision 2026-12-12): account age is the only requirement; nothing about contributions is shown.
+    // tiers-6 (owner decision 2026-12-14): no entry requirement; a new account has a lease allowance.
+    expect(bar.account_age_days || 0).toBe(0);
     expect(bar.min_contributions || 0).toBe(0);
     expect(bar.min_distinct_months || 0).toBe(0);
-    await expect(el.locator("p").first()).toHaveText(`Who can take tasks. To claim tasks, your GitHub account must be at least ${bar.account_age_days} days old.`);
+    await expect(el.locator("p").first()).toHaveText("Who can take tasks. Any GitHub account can claim tasks. An account under 90 days old can take 20 tasks in all, until one of its outputs is accepted or a maintainer extends the limit.");
     await expect(el).not.toContainText("contribution");
     await expect(el).not.toContainText("calendar month");
     await expect(el).toContainText("can browse and ask questions, but can't claim tasks");

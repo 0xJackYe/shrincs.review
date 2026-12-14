@@ -16,6 +16,11 @@ export const POLICY = loadPolicy(REAL_ROOT); // shared policy contract (policy/*
 // questions, far below the low-water mark, so with the shipped switch every next-task call would be handed a sourcing
 // task. api/test/replenish.test.ts turns it on and checks the shipped values against the policy file itself.
 (POLICY.dispatch as { replenish?: { enabled?: boolean } }).replenish = { ...(POLICY.dispatch as { replenish?: object }).replenish, enabled: false };
+// The shipped entry bar is open (tiers-6: account_age_days 0, plus a `new_account` lease allowance). The shared test
+// policy keeps a 90-day bar and no allowance, so the T0 observer path and the exception flow stay exercised.
+// api/test/new-account.test.ts checks the shipped values and the allowance against the policy file itself.
+(POLICY.tiers as unknown as { entry_bar: { account_age_days: number } }).entry_bar.account_age_days = 90;
+delete (POLICY.tiers as { new_account?: unknown }).new_account;
 
 /**
  * The pre-launch values (tiers-1, leases-1, quorum-1) that the older lease tests were written against. ADR 0032

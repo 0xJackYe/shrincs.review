@@ -2,12 +2,15 @@
 import { describe, expect, it } from "vitest";
 import { loadPolicy } from "@shrincs/checker";
 import { resolve } from "node:path";
-import { entryBarText, type EntryBar } from "../src/lib/entry-bar.ts";
+import { entryBarText, newAccountText, type EntryBar, type NewAccountRule } from "../src/lib/entry-bar.ts";
 
 describe("entry-bar sentence", () => {
-  it("the policy in force (tiers-3) is account age only", () => {
-    const bar = loadPolicy(resolve(import.meta.dirname, "..", "..")).tiers.entry_bar as EntryBar;
-    expect(entryBarText(bar)).toBe("To claim tasks, your GitHub account must be at least 90 days old.");
+  it("the policy in force (tiers-6) has no entry requirement and a new-account allowance", () => {
+    const tiers = loadPolicy(resolve(import.meta.dirname, "..", "..")).tiers as unknown as { entry_bar: EntryBar; new_account?: NewAccountRule };
+    expect(entryBarText(tiers.entry_bar)).toBe("Any GitHub account can claim tasks.");
+    expect(newAccountText(tiers.new_account)).toBe("An account under 90 days old can take 20 tasks in all, until one of its outputs is accepted or a maintainer extends the limit.");
+    expect(newAccountText(undefined)).toBe("");
+    expect(newAccountText({ under_days: 0, lease_total: 20 })).toBe("");
   });
 
   it("leaves out requirements that are 0 or absent, never printing a zero", () => {
