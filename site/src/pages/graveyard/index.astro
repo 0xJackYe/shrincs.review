@@ -2,6 +2,7 @@
 // The full graveyard: a drill-down of /findings/ (the layout adds the back link). Every entry keeps its own anchor
 // (#GRV-…), which finding pages and the Findings page link to.
 import "../../styles/pages-b.css";
+import "../../styles/atlas.css";
 import { GRAVEYARD_KINDS, GRAVEYARD_REASONS } from "@shrincs/checker";
 import Base from "../../layouts/Base.astro";
 import Person from "../../components/Person.astro";
@@ -17,6 +18,8 @@ import { facetCounts, newest } from "../../lib/work.ts";
 const entries = newest(graveyard, (g) => g.at, (g) => g.id, graveyard.length);
 const byKind = facetCounts(GRAVEYARD_KINDS, entries, (e, k) => e.kind === k);
 const byReason = facetCounts(GRAVEYARD_REASONS, entries, (e, r) => e.reason_code === r);
+const submittedCount = entries.filter((e) => !e.derived).length;
+const derivedCount = entries.length - submittedCount;
 // Per-target counts: releases without a submission (from leases) and refuted findings (from derived state).
 const targetsOfTask = (task: string) => repo.tasks.find((t) => t.data.id === task)?.data.targets ?? (task.startsWith("FND-") ? [task] : []);
 const perTarget = new Map<string, { releases: number; refutations: number }>();
@@ -30,6 +33,7 @@ for (const f of findings) if (f.state === "refuted") for (const t of f.targets) 
 const hasGrvPage = (id: string) => repo.graveyard.some((g) => g.data.id === id);
 ---
 <Base title="Graveyard" description="What did not work in the open SHRINCS security review, kept on the record: refuted and withdrawn findings, null results and failed refutations."
+  scripts={["/js/multi-filter.js"]}
   feed={{ href: "/activity/graveyard.xml", title: "Graveyard activity" }}>
   <header class="page-head">
     <h1>Graveyard</h1>
@@ -47,21 +51,133 @@ const hasGrvPage = (id: string) => repo.graveyard.some((g) => g.data.id === id);
   <section aria-labelledby="all-h">
     <h2 id="all-h" class="sr-only">All entries</h2>
     {entries.length === 0 ? <p class="empty">The graveyard is empty.</p> : (
-      <ol class="entry-list" data-graveyard-entries>
-        {entries.map((e) => (
-          <li class="entry" id={e.id} data-entry={e.id}>
-            <p class="entry-meta">
-              <WrapId id={e.id} href={hasGrvPage(e.id) ? `/node/${e.id}/` : null} />
-              <span><strong>{e.kind}</strong>, reason <code>{e.reason_code}</code></span>
-              <span>{e.derived ? "derived" : "submitted"}</span>
-              <Time iso={e.at} />
-            </p>
-            <p class="entry-subject">About <Ref id={e.subject} withTitle /></p>
-            {e.summary && <p class="entry-summary">{e.summary}</p>}
-            {e.authors.length > 0 && <p class="entry-credit">Credited: {e.authors.map((a, i) => <>{i > 0 && ", "}<Person id={a} /></>)}</p>}
-          </li>
-        ))}
-      </ol>
+      <>
+        <form class="mf-panel" data-multi-filter="graveyard-region" data-mf-noun="entry" data-mf-noun-plural="entries">
+          {byKind.length > 0 && (
+            <div class="mf-row">
+              <span class="mf-group-label">Kind</span>
+              <div class="mf-pills" role="group" aria-label="Filter by graveyard kind (select one or more)">
+                {byKind.map((c) => (
+                  <button
+                    type="button"
+                    class="mf-pill"
+                    aria-pressed="false"
+                    data-mf-group="kind"
+                    data-mf-value={c.value}
+                    data-mf-label={c.value}
+                  >
+                    <span>{c.value}</span>
+                    <span class="mf-pill-count">{c.n}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {byReason.length > 0 && (
+            <div class="mf-row">
+              <span class="mf-group-label">Reason code</span>
+              <div class="mf-pills" role="group" aria-label="Filter by reason code (select one or more)">
+                {byReason.map((c) => (
+                  <button
+                    type="button"
+                    class="mf-pill"
+                    aria-pressed="false"
+                    data-mf-group="reason"
+                    data-mf-value={c.value}
+                    data-mf-label={c.value}
+                  >
+                    <span>{c.value}</span>
+                    <span class="mf-pill-count">{c.n}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div class="mf-row">
+            <span class="mf-group-label">Source</span>
+            <div class="mf-pills" role="group" aria-label="Filter by entry source (select one or more)">
+              {submittedCount > 0 && (
+                <button
+                  type="button"
+                  class="mf-pill"
+                  aria-pressed="false"
+                  data-mf-group="origin"
+                  data-mf-value="submitted"
+                  data-mf-label="submitted"
+                >
+                  <span>submitted (GRV-*)</span>
+                  <span class="mf-pill-count">{submittedCount}</span>
+                </button>
+              )}
+              {derivedCount > 0 && (
+                <button
+                  type="button"
+                  class="mf-pill"
+                  aria-pressed="false"
+                  data-mf-group="origin"
+                  data-mf-value="derived"
+                  data-mf-label="derived"
+                >
+                  <span>derived</span>
+                  <span class="mf-pill-count">{derivedCount}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div class="mf-toolbar">
+            <label class="mf-search-wrap">
+              <span class="sr-only">Search graveyard entries</span>
+              <input
+                type="search"
+                class="mf-search"
+                data-mf-search
+                placeholder="Search ID (GRV-*), subject (TASK-*, FND-*), summary, or author…"
+              />
+            </label>
+            <output class="mf-count" data-mf-count aria-live="polite">
+              All {plural(entries.length, "entry", "entries")} shown
+            </output>
+            <button type="button" class="btn mf-clear" data-mf-clear hidden>
+              Clear all filters
+            </button>
+          </div>
+
+          <div class="mf-active" data-mf-active hidden>
+            <span class="mf-group-label">Active filters</span>
+            <div class="mf-active-list" data-mf-active-list></div>
+          </div>
+        </form>
+
+        <div id="graveyard-region">
+          <p class="empty" data-mf-empty hidden>No graveyard entries match all selected filters.</p>
+          <ol class="entry-list" data-graveyard-entries>
+            {entries.map((e) => (
+              <li
+                class="entry"
+                id={e.id}
+                data-entry={e.id}
+                data-mf-item
+                data-kind={e.kind}
+                data-reason={e.reason_code}
+                data-origin={e.derived ? "derived" : "submitted"}
+              >
+                <p class="entry-meta">
+                  <WrapId id={e.id} href={hasGrvPage(e.id) ? `/node/${e.id}/` : null} />
+                  <span><strong>{e.kind}</strong>, reason <code>{e.reason_code}</code></span>
+                  <span>{e.derived ? "derived" : "submitted"}</span>
+                  <Time iso={e.at} />
+                </p>
+                <p class="entry-subject">About <Ref id={e.subject} withTitle /></p>
+                {e.summary && <p class="entry-summary">{e.summary}</p>}
+                {e.authors.length > 0 && <p class="entry-credit">Credited: {e.authors.map((a, i) => <>{i > 0 && ", "}<Person id={a} /></>)}</p>}
+              </li>
+            ))}
+          </ol>
+        </div>
+      </>
     )}
   </section>
 

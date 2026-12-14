@@ -19,8 +19,10 @@ const facetKeys = Object.keys(FACETS) as FacetKey[];
 // first: it separates findings about SHRINCS itself from findings about the things built around it.
 const FIRST: FacetKey[] = ["about", "state", "claimed"];
 const MORE = facetKeys.filter((k) => !FIRST.includes(k));
+const PILL_FACETS: FacetKey[] = ["about", "state", "claimed", "verified", "type"];
 const MONO: FacetKey[] = ["target"];
 const counts = (k: FacetKey) => facetCounts(FACETS[k].values(), findings, FACETS[k].match, active?.facet === k ? active.value : undefined);
+const localCounts = (k: FacetKey) => facetCounts(FACETS[k].values(), rows, FACETS[k].match);
 const isActive = (k: FacetKey, v: string) => active?.facet === k && active.value === v;
 ---
 <div class="filters" role="group" aria-label="Filter findings" data-filters>
@@ -59,19 +61,84 @@ const isActive = (k: FacetKey, v: string) => active?.facet === k && active.value
       ))}
     </dl>
     <form id="findings-filter" class="filter-form" data-filter-for="findings-table" hidden>
-      <p class="filter-form-note">Or combine filters on this page:</p>
-      {facetKeys.map((k) => (
-        <label>
-          <span>{FACETS[k].label}</span>
-          <select name={k}>
-            <option value="">any</option>
-            {FACETS[k].values().map((v) => <option value={v}>{facetValueLabel(k, v)}</option>)}
-          </select>
+      <p class="filter-form-note">
+        Combine multiple filters on this page (select several values in the same facet for OR, combine across facets and search for AND):
+      </p>
+
+      <div class="mf-findings-pills">
+        {PILL_FACETS.map((k) => {
+          const items = localCounts(k);
+          return items.length > 0 && (
+            <div class="mf-row">
+              <span class="mf-group-label">{FACETS[k].label}</span>
+              <div class="mf-pills" role="group" aria-label={`Multi-select ${FACETS[k].label}`}>
+                {items.map((c) => (
+                  <button
+                    type="button"
+                    class="mf-pill"
+                    aria-pressed="false"
+                    data-multi-facet={k}
+                    data-multi-val={c.value}
+                  >
+                    <span>{facetValueLabel(k, c.value)}</span>
+                    <span class="mf-pill-count">{c.n}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div class="mf-select-grid">
+        {facetKeys.map((k) => (
+          <div class="mf-select-cell">
+            <label>
+              <span>{FACETS[k].label}</span>
+              <select name={k}>
+                <option value="">any</option>
+                {FACETS[k].values().map((v) => <option value={v}>{facetValueLabel(k, v)}</option>)}
+              </select>
+            </label>
+            <button
+              type="button"
+              class="mf-stack-btn"
+              data-add-select={k}
+              title={`Add selected ${FACETS[k].label.toLowerCase()} value to multi-filter`}
+            >
+              + Stack
+            </button>
+          </div>
+        ))}
+      </div>
+
+      <div class="mf-toolbar">
+        <label class="mf-search-wrap">
+          <span class="sr-only">Search findings</span>
+          <input
+            type="search"
+            class="mf-search"
+            data-filter-search
+            placeholder="Search ID, title, target, or plain-words summary…"
+          />
         </label>
-      ))}
-      <output name="count" aria-live="polite"></output>
+        <output name="count" aria-live="polite"></output>
+        <button type="button" class="btn mf-clear" data-filter-clear hidden>
+          Clear filters
+        </button>
+      </div>
+
+      <div class="mf-active" data-filter-active hidden>
+        <span class="mf-group-label">Active filters</span>
+        <div class="mf-active-list" data-filter-active-list></div>
+      </div>
     </form>
   </details>
+  <div class="mf-open-row">
+    <button type="button" class="mf-open-btn" data-open-multi-filter hidden>
+      Combine multiple filters +
+    </button>
+  </div>
 </div>
 
 <p class="list-count" data-findings-count>

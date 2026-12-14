@@ -37,10 +37,36 @@ const lineageHighlights = topic.finding_ids
   .slice(0, 8)
   .map((fid) => lineageTree(knowledgeAtlas, fid, 2))
   .filter((t): t is NonNullable<typeof t> => !!t && (t.ancestors.length > 0 || t.descendants.length > 0));
+
+const totalTopicRecords =
+  breakRows.length + holdRows.length + upgradedRows.length + followUpRows.length + openTaskRows.length;
+
+const sectionOptions = [
+  { value: "breaks", label: "What Breaks", count: breakRows.length },
+  { value: "holds", label: "What Holds", count: holdRows.length },
+  { value: "upgraded", label: "Upgraded from Graveyard", count: upgradedRows.length },
+  { value: "frontier", label: "Open Frontier", count: followUpRows.length + openTaskRows.length },
+].filter((s) => s.count > 0);
+
+const recordStates = new Map<string, number>();
+const breakSeverities = new Map<string, number>();
+const bumpMap = (m: Map<string, number>, k: string | null | undefined) => {
+  if (!k) return;
+  m.set(k, (m.get(k) ?? 0) + 1);
+};
+for (const { fact, row } of breakRows) {
+  bumpMap(recordStates, fact.state);
+  bumpMap(breakSeverities, row?.verified ?? row?.claimed ?? fact.severity ?? "unrated");
+}
+for (const g of holdRows) bumpMap(recordStates, g.state);
+for (const g of upgradedRows) bumpMap(recordStates, "amnesty-upgraded");
+for (const _f of followUpRows) bumpMap(recordStates, "follow-up");
+for (const t of openTaskRows) bumpMap(recordStates, t.state);
 ---
 <Base
   title={`${topic.title} — ${stratum.short_title} Atlas`}
   description={`Synthesized breaks, tested null-result invariants, open frontier, and investigation lineage for ${topic.title} in ${stratum.title}.`}
+  scripts={["/js/multi-filter.js"]}
 >
   <header class="page-head">
     <p class="atlas-card-kicker">
@@ -100,121 +126,246 @@ const lineageHighlights = topic.finding_ids
     </section>
   )}
 
-  <section class="section" id="breaks" aria-labelledby="breaks-h" data-section="what-breaks">
-    <div class="section-head">
-      <h2 id="breaks-h">What Breaks ({plural(topic.finding_ids.length, "finding")})</h2>
-      <p>{topic.counts.breaks_accepted} accepted · {topic.counts.breaks_in_review} under review</p>
-    </div>
-    {breakRows.length === 0 ? (
-      <p class="empty">No findings filed on this topic yet.</p>
-    ) : (
-      <div class="table-scroll" tabindex="0" role="region" aria-label="Findings on this topic">
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Finding</th>
-              <th scope="col" class="col-title">Claimed defect</th>
-              <th scope="col">State</th>
-              <th scope="col">Severity</th>
-            </tr>
-          </thead>
-          <tbody>
-            {breakRows.map(({ fact, row }) => (
-              <tr>
-                <td><WrapId id={fact.id} href={recordHref(fact.id)} /></td>
-                <td>
-                  <UntrustedText inline text={fact.title} objectId={fact.id} authorId={fact.authors[0] ?? null} />
-                </td>
-                <td><StateLabel state={fact.state} /></td>
-                <td>
-                  {row ? (
-                    <Severity claimed={row.claimed} verified={row.verified} compact />
-                  ) : (
-                    <span class="tag">{fact.severity ?? "unrated"}</span>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    )}
-  </section>
+  {totalTopicRecords > 1 && (
+    <section class="section" aria-label="Filter topic records">
+      <form class="mf-panel" data-multi-filter="topic-records-region" data-mf-noun="record" data-mf-noun-plural="records">
+        {sectionOptions.length > 1 && (
+          <div class="mf-row">
+            <span class="mf-group-label">Record section</span>
+            <div class="mf-pills" role="group" aria-label="Filter by topic section (select one or more)">
+              {sectionOptions.map((sec) => (
+                <button
+                  type="button"
+                  class="mf-pill"
+                  aria-pressed="false"
+                  data-mf-group="section"
+                  data-mf-value={sec.value}
+                  data-mf-label={sec.label}
+                >
+                  <span>{sec.label}</span>
+                  <span class="mf-pill-count">{sec.count}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
-  <section class="section" id="holds" aria-labelledby="holds-h" data-section="what-holds">
-    <div class="section-head">
-      <h2 id="holds-h">What Holds — Tested Null-Result Invariants ({plural(topic.hold_ids.length, "record")})</h2>
-      <p>{topic.hold_ids.length > holdRows.length ? `showing ${holdRows.length} of ${topic.hold_ids.length}` : plural(holdRows.length, "active hold")}</p>
-    </div>
-    <p class="note">
-      Questions investigated where the target property held under the checked assumptions. Records remain subject to independent
-      verification; any record later upgraded to a finding moves out of this table automatically under full guardrail amnesty.
-    </p>
-    {holdRows.length === 0 ? (
-      <p class="empty">No null-result invariants recorded on this topic yet.</p>
-    ) : (
-      <ul class="rowlist" data-rows="holds">
-        {holdRows.map((g) => (
-          <li>
-            <span class="row-id"><WrapId id={g.id} href={recordHref(g.id)} /></span>
-            <span class="row-title">
-              <UntrustedText inline text={g.title} objectId={g.id} authorId={g.authors[0] ?? null} />
-            </span>
-            <span class="row-meta"><StateLabel state={g.state} /></span>
-          </li>
-        ))}
-      </ul>
-    )}
-  </section>
+        {recordStates.size > 1 && (
+          <div class="mf-row">
+            <span class="mf-group-label">State</span>
+            <div class="mf-pills" role="group" aria-label="Filter by record state (select one or more)">
+              {[...recordStates.entries()].map(([st, count]) => (
+                <button
+                  type="button"
+                  class="mf-pill"
+                  aria-pressed="false"
+                  data-mf-group="state"
+                  data-mf-value={st}
+                  data-mf-label={st}
+                >
+                  <span>{st}</span>
+                  <span class="mf-pill-count">{count}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
-  {upgradedRows.length > 0 && (
-    <section class="section" id="upgraded" aria-labelledby="upgraded-h" data-section="amnesty-upgraded">
-      <div class="section-head">
-        <h2 id="upgraded-h">Upgraded from Graveyard ({plural(upgradedRows.length, "record")})</h2>
-        <p>Superseded under full guardrail amnesty</p>
-      </div>
-      <ul class="rowlist">
-        {upgradedRows.map((g) => (
-          <li>
-            <span class="row-id"><WrapId id={g.id} href={recordHref(g.id)} /></span>
-            <span class="row-title">
-              <UntrustedText inline text={g.title} objectId={g.id} authorId={g.authors[0] ?? null} />
-            </span>
-            <span class="row-meta">
-              upgraded to {g.amnesty_promoted_to ? <Ref id={g.amnesty_promoted_to} /> : "finding"}
-            </span>
-          </li>
-        ))}
-      </ul>
+        {breakSeverities.size > 0 && (
+          <div class="mf-row">
+            <span class="mf-group-label">Break severity</span>
+            <div class="mf-pills" role="group" aria-label="Filter by break severity (select one or more)">
+              {[...breakSeverities.entries()].map(([sev, count]) => (
+                <button
+                  type="button"
+                  class="mf-pill"
+                  aria-pressed="false"
+                  data-mf-group="severity"
+                  data-mf-value={sev}
+                  data-mf-label={sev}
+                >
+                  <span>{sev}</span>
+                  <span class="mf-pill-count">{count}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div class="mf-toolbar">
+          <label class="mf-search-wrap">
+            <span class="sr-only">Search records in this topic</span>
+            <input
+              type="search"
+              class="mf-search"
+              data-mf-search
+              placeholder="Filter records by ID (FND-*, GRV-*, LEAD-*, TASK-*) or title…"
+            />
+          </label>
+          <output class="mf-count" data-mf-count aria-live="polite">
+            All {plural(totalTopicRecords, "record")} shown
+          </output>
+          <button type="button" class="btn mf-clear" data-mf-clear hidden>
+            Clear all filters
+          </button>
+        </div>
+
+        <div class="mf-active" data-mf-active hidden>
+          <span class="mf-group-label">Active filters</span>
+          <div class="mf-active-list" data-mf-active-list></div>
+        </div>
+      </form>
     </section>
   )}
 
-  <section class="section" id="frontier" aria-labelledby="frontier-h" data-section="open-frontier">
-    <div class="section-head">
-      <h2 id="frontier-h">Open &amp; Follow-Up Frontier</h2>
-      <p>{plural(topic.open_task_ids.length, "open task")} · {plural(topic.follow_up_ids.length, "follow-up")}</p>
-    </div>
-    {openTaskRows.length === 0 && followUpRows.length === 0 ? (
-      <p class="empty">No open tasks or follow-up questions on this topic right now.</p>
-    ) : (
-      <ul class="rowlist" data-rows="frontier">
-        {followUpRows.map((f) => (
-          <li>
-            <span class="row-id"><WrapId id={f.id} href={`/leads/${f.id}/`} /></span>
-            <span class="row-title"><UntrustedText inline text={f.title} objectId={f.id} authorId={f.authors[0] ?? null} /></span>
-            <span class="row-meta">follow-up</span>
-          </li>
-        ))}
-        {openTaskRows.map((t) => (
-          <li>
-            <span class="row-id"><WrapId id={t.id} href={recordHref(t.id)} /></span>
-            <span class="row-title"><UntrustedText inline text={t.title} objectId={t.id} authorId={t.authors[0] ?? null} /></span>
-            <span class="row-meta"><StateLabel state={t.state} /></span>
-          </li>
-        ))}
-      </ul>
+  <div id="topic-records-region">
+    <p class="empty" data-mf-empty hidden>No records in this topic match all selected filters.</p>
+
+    <section class="section" id="breaks" aria-labelledby="breaks-h" data-section="what-breaks" data-mf-section>
+      <div class="section-head">
+        <h2 id="breaks-h">What Breaks ({plural(topic.finding_ids.length, "finding")})</h2>
+        <p>{topic.counts.breaks_accepted} accepted · {topic.counts.breaks_in_review} under review</p>
+      </div>
+      {breakRows.length === 0 ? (
+        <p class="empty">No findings filed on this topic yet.</p>
+      ) : (
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Findings on this topic">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Finding</th>
+                <th scope="col" class="col-title">Claimed defect</th>
+                <th scope="col">State</th>
+                <th scope="col">Severity</th>
+              </tr>
+            </thead>
+            <tbody>
+              {breakRows.map(({ fact, row }) => {
+                const sevTokens = [row?.verified, row?.claimed, fact.severity ?? "unrated"].filter(Boolean).join(" ");
+                return (
+                  <tr
+                    data-mf-item
+                    data-section="breaks"
+                    data-state={fact.state}
+                    data-severity={sevTokens}
+                    data-search={`${fact.id} ${fact.title} ${fact.state} ${sevTokens}`}
+                  >
+                    <td><WrapId id={fact.id} href={recordHref(fact.id)} /></td>
+                    <td>
+                      <UntrustedText inline text={fact.title} objectId={fact.id} authorId={fact.authors[0] ?? null} />
+                    </td>
+                    <td><StateLabel state={fact.state} /></td>
+                    <td>
+                      {row ? (
+                        <Severity claimed={row.claimed} verified={row.verified} compact />
+                      ) : (
+                        <span class="tag">{fact.severity ?? "unrated"}</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+
+    <section class="section" id="holds" aria-labelledby="holds-h" data-section="what-holds" data-mf-section>
+      <div class="section-head">
+        <h2 id="holds-h">What Holds — Tested Null-Result Invariants ({plural(topic.hold_ids.length, "record")})</h2>
+        <p>{topic.hold_ids.length > holdRows.length ? `showing ${holdRows.length} of ${topic.hold_ids.length}` : plural(holdRows.length, "active hold")}</p>
+      </div>
+      <p class="note">
+        Questions investigated where the target property held under the checked assumptions. Records remain subject to independent
+        verification; any record later upgraded to a finding moves out of this table automatically under full guardrail amnesty.
+      </p>
+      {holdRows.length === 0 ? (
+        <p class="empty">No null-result invariants recorded on this topic yet.</p>
+      ) : (
+        <ul class="rowlist" data-rows="holds">
+          {holdRows.map((g) => (
+            <li
+              data-mf-item
+              data-section="holds"
+              data-state={g.state}
+              data-search={`${g.id} ${g.title} ${g.state}`}
+            >
+              <span class="row-id"><WrapId id={g.id} href={recordHref(g.id)} /></span>
+              <span class="row-title">
+                <UntrustedText inline text={g.title} objectId={g.id} authorId={g.authors[0] ?? null} />
+              </span>
+              <span class="row-meta"><StateLabel state={g.state} /></span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+
+    {upgradedRows.length > 0 && (
+      <section class="section" id="upgraded" aria-labelledby="upgraded-h" data-section="amnesty-upgraded" data-mf-section>
+        <div class="section-head">
+          <h2 id="upgraded-h">Upgraded from Graveyard ({plural(upgradedRows.length, "record")})</h2>
+          <p>Superseded under full guardrail amnesty</p>
+        </div>
+        <ul class="rowlist">
+          {upgradedRows.map((g) => (
+            <li
+              data-mf-item
+              data-section="upgraded"
+              data-state="amnesty-upgraded"
+              data-search={`${g.id} ${g.title} ${g.amnesty_promoted_to ?? ""}`}
+            >
+              <span class="row-id"><WrapId id={g.id} href={recordHref(g.id)} /></span>
+              <span class="row-title">
+                <UntrustedText inline text={g.title} objectId={g.id} authorId={g.authors[0] ?? null} />
+              </span>
+              <span class="row-meta">
+                upgraded to {g.amnesty_promoted_to ? <Ref id={g.amnesty_promoted_to} /> : "finding"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
     )}
-  </section>
+
+    <section class="section" id="frontier" aria-labelledby="frontier-h" data-section="open-frontier" data-mf-section>
+      <div class="section-head">
+        <h2 id="frontier-h">Open &amp; Follow-Up Frontier</h2>
+        <p>{plural(topic.open_task_ids.length, "open task")} · {plural(topic.follow_up_ids.length, "follow-up")}</p>
+      </div>
+      {openTaskRows.length === 0 && followUpRows.length === 0 ? (
+        <p class="empty">No open tasks or follow-up questions on this topic right now.</p>
+      ) : (
+        <ul class="rowlist" data-rows="frontier">
+          {followUpRows.map((f) => (
+            <li
+              data-mf-item
+              data-section="frontier"
+              data-state="follow-up"
+              data-search={`${f.id} ${f.title} follow-up`}
+            >
+              <span class="row-id"><WrapId id={f.id} href={`/leads/${f.id}/`} /></span>
+              <span class="row-title"><UntrustedText inline text={f.title} objectId={f.id} authorId={f.authors[0] ?? null} /></span>
+              <span class="row-meta">follow-up</span>
+            </li>
+          ))}
+          {openTaskRows.map((t) => (
+            <li
+              data-mf-item
+              data-section="frontier"
+              data-state={t.state}
+              data-search={`${t.id} ${t.title} ${t.state}`}
+            >
+              <span class="row-id"><WrapId id={t.id} href={recordHref(t.id)} /></span>
+              <span class="row-title"><UntrustedText inline text={t.title} objectId={t.id} authorId={t.authors[0] ?? null} /></span>
+              <span class="row-meta"><StateLabel state={t.state} /></span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  </div>
 
   {lineageHighlights.length > 0 && (
     <section class="section" id="lineage" aria-labelledby="lineage-h" data-section="lineage">
