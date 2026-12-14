@@ -685,7 +685,10 @@ function noteAgent(id: number, a: { tool?: string; model?: string } | null | und
 }
 for (const n of nodeIndex.values()) for (const a of n.authors) noteAgent(a, n.agent);
 for (const e of snapshot.ledger) noteAgent(e.person, e.agent);
-for (const l of snapshot.leases) noteAgent(l.holder, l.agent_declared);
+// Only active leases add a claim-time declaration. Records and ledger entries retain credit for completed work.
+for (const l of snapshot.leases) {
+  if (l.state === "active") noteAgent(l.holder, l.agent_declared);
+}
 export function agentsOf(id: number): string[] {
   return [...(declaredAgents.get(id) ?? [])].sort();
 }

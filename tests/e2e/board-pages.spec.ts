@@ -465,6 +465,15 @@ test.describe("people", () => {
     await expect(rows.filter({ has: page.locator("a[href='/people/impl-fixture/']") })).toContainText("Implementer");
   });
 
+  test("profile declarations use active leases without reviving closed metadata", async ({ page }) => {
+    await page.goto("/people/carol-fixture/");
+    const facts = page.locator("dl[data-person-facts]");
+    await expect(facts).not.toContainText("fixture-model-closed");
+    await expect(facts).toContainText("fixture-model-b");
+    await page.goto("/people/bob-fixture/");
+    await expect(facts).toContainText("fixture-model-active");
+  });
+
   test("a person's page: facts as definition rows, then leases, findings, reviews, other work and the ledger as tables", async ({ page }) => {
     await page.goto("/people/dave-fixture/");
     await expect(page.locator("h1")).toHaveText("dave-fixture");
