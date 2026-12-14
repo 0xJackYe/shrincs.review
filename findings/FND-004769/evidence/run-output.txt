@@ -1,0 +1,20 @@
+shrincsnet/rust-miniscript-dev at 5365f5e14b8cd98ed564e226441faf93ed03565c, `cargo test --offline --release` (Cargo.lock
+regenerated offline from the local registry), container with no network. Each change is one hunk of mutations.diff,
+applied alone to src/psbt/finalizer.rs.
+
+as pinned, every test of the crate (144 tests):
+  unmodified                                                       passed=144 failed=0
+  construct_mr_witness keeps the largest witness (line 401)        passed=144 failed=0
+  mr_spend_commitment_check skips the commitment (lines 423-426)   passed=144 failed=0
+  mr_spend_commitment_check allows 1 item (line 420)               passed=144 failed=0
+  mr_spend_commitment_check does not drop the annex (line 417)     passed=144 failed=0
+
+with tests/p2mr_finalizer.rs added, that file alone (4 tests):
+  unmodified                                       passed=4 failed=0
+  keeps the largest witness       failed: the_finalizer_uses_the_cheapest_signed_leaf
+  skips the commitment            failed: the_interpreter_check_refuses_a_control_block_that_does_not_commit
+                                  (interpreter_check returns Ok)
+  allows 1 item                   failed: the_interpreter_check_refuses_a_witness_of_one_item
+                                  (panics at src/psbt/finalizer.rs:423: index out of bounds: the len is 1 but the index is
+                                  18446744073709551615)
+  does not drop the annex         failed: the_interpreter_check_accepts_a_committed_spend_with_an_annex (returns Err)

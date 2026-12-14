@@ -1,0 +1,44 @@
+# finalizer: picks the largest witness, not the smallest
+--- a/src/psbt/finalizer.rs
++++ b/src/psbt/finalizer.rs
+@@ -399,5 +399,5 @@
+         if min_wit
+             .as_ref()
+-            .map_or(true, |min| witness_size(&wit) < witness_size(min))
++            .map_or(true, |min| witness_size(&wit) > witness_size(min))
+         {
+             min_wit = Some(wit);
+
+# spend check: commitment not verified
+--- a/src/psbt/finalizer.rs
++++ b/src/psbt/finalizer.rs
+@@ -423,6 +423,5 @@
+     let script = Script::from_bytes(items[items.len() - 2]);
+     Some(
+-        crate::descriptor::mr::verify_p2mr_commitment(spk, script, items[items.len() - 1])
+-            .is_some(),
++        { let _ = crate::descriptor::mr::verify_p2mr_commitment(spk, script, items[items.len() - 1]); true },
+     )
+ }
+
+# spend check: witness of fewer than 2 items not refused
+--- a/src/psbt/finalizer.rs
++++ b/src/psbt/finalizer.rs
+@@ -418,5 +418,5 @@
+         items.pop();
+     }
+-    if items.len() < 2 {
++    if items.is_empty() {
+         return Some(false);
+     }
+
+# spend check: annex not dropped
+--- a/src/psbt/finalizer.rs
++++ b/src/psbt/finalizer.rs
+@@ -415,5 +415,5 @@
+     let mut items: Vec<&[u8]> = witness.iter().collect();
+     // Drop the annex, if any.
+-    if items.len() >= 3 && items.last()?.first() == Some(&bitcoin::taproot::TAPROOT_ANNEX_PREFIX) {
++    if false {
+         items.pop();
+     }
