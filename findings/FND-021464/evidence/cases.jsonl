@@ -1,0 +1,9 @@
+{"sf_structure":"0001","initial":"Next(0)","reserved":["0","1",null,null],"after":["Next(1)","Exhausted","Exhausted","Exhausted"]}
+{"sf_structure":"0101","initial":"Next(0)","reserved":["0","1",null,null],"after":["Next(1)","Exhausted","Exhausted","Exhausted"]}
+{"sf_structure":"0002","initial":"Next(0)","reserved":["0","1","2",null,null],"after":["Next(1)","Next(2)","Exhausted","Exhausted","Exhausted"]}
+{"sf_structure":"0102","initial":"Next(0)","reserved":["0","1","2","3",null,null],"after":["Next(1)","Next(2)","Next(3)","Exhausted","Exhausted","Exhausted"]}
+{"sf_structure":"0003","initial":"Next(0)","reserved":["0","1","2","3",null,null],"after":["Next(1)","Next(2)","Next(3)","Exhausted","Exhausted","Exhausted"]}
+{"sf_structure":"0103","initial":"Next(0)","reserved":["0","1","2","3","4","5","6","7",null,null],"after":["Next(1)","Next(2)","Next(3)","Next(4)","Next(5)","Next(6)","Next(7)","Exhausted","Exhausted","Exhausted"]}
+{"sf_structure":"00ff","initial":"Next(254)","reserved":["254","255",null,null],"after":["Next(255)","Exhausted","Exhausted","Exhausted"]}
+{"sf_structure":"013f","initial":"Next(9223372036854775806)","reserved":["9223372036854775806","9223372036854775807",null,null],"after":["Next(9223372036854775807)","Exhausted","Exhausted","Exhausted"]}
+{"sf_structure":"0140","initial":"Next(18446744073709551614)","reserved":["18446744073709551614","18446744073709551615",null,null],"after":["Next(18446744073709551615)","Exhausted","Exhausted","Exhausted"]}
