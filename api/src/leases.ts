@@ -958,6 +958,8 @@ export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
         finding_type: f.finding_type,
         authors: f.authors,
         title: envelope(String(f.title ?? ""), f.id, author, boundary),
+        // The reviewer's plain-writing check reads the title, the summary and the opening sections (issue 13840).
+        summary: envelope(String(f.summary ?? ""), f.id, author, boundary),
         claim: envelope(String(f.claim ?? ""), f.id, author, boundary),
         body: envelope(bundle.finding.body, f.id, author, boundary),
         evidence: bundle.evidence.map((p) => ({ path: p, content: envelope(readCapped(ctx.repoRoot, p), `${f.id}:${p}`, author, boundary) })),
@@ -966,7 +968,7 @@ export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
       const node = [...ctx.repo.nodes, ...ctx.repo.graveyard].find((n) => n.data.id === sid);
       if (node) {
         const author = node.data.authors?.[0] ?? null;
-        subject.object = { id: sid, path: node.path, authors: node.data.authors, title: envelope(String(node.data.title ?? ""), sid, author, boundary), body: envelope(node.body, sid, author, boundary) };
+        subject.object = { id: sid, path: node.path, authors: node.data.authors, title: envelope(String(node.data.title ?? ""), sid, author, boundary), summary: envelope(String(node.data.summary ?? ""), sid, author, boundary), body: envelope(node.body, sid, author, boundary) };
       }
     }
   }

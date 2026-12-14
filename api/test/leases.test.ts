@@ -88,6 +88,13 @@ describe("leasing", () => {
     expect(ok.reserved_ids[0]).toMatch(/^REV-/);
     expect(isEnvelope(ok.subject.finding.claim)).toBe(true);
     expect(isEnvelope(ok.subject.finding.body)).toBe(true);
+    // The summary is in the packet, enveloped like the title, with its own wording (issue 13840).
+    const { title, summary, claim } = ok.subject.finding;
+    expect(isEnvelope(summary)).toBe(true);
+    expect(summary).toMatchObject({ boundary: title.boundary, object_id: "FND-000001", author_id: 9001 });
+    expect(summary.content).toContain("Fixture merged finding.");
+    expect(summary.content).not.toContain("Counter rollback");
+    expect(summary.content).not.toBe(claim.content);
     expect(ok.subject.finding.evidence[0].content.content).toContain("sign twice");
     expect(rawUserStrings(ok)).toEqual([]);
     const boundaries = new Set<string>();
