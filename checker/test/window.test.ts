@@ -9,9 +9,12 @@ const c = (id: string, priority: number, area: string, since = "2026-12-01T00:00
 describe("windowPolicy", () => {
   const policy = loadPolicy(ROOT);
 
-  it("reads the shipped block (dispatch-7)", () => {
-    expect(policy.dispatch.version).toBe("dispatch-10");
-    expect(windowPolicy(policy)).toEqual({ enabled: true, size: 500, refill_below: 300, kinds: ["lead-research"], check_interval_seconds: 15 });
+  it("reads the shipped block (dispatch-11)", () => {
+    expect(policy.dispatch.version).toBe("dispatch-11");
+    expect(windowPolicy(policy)).toEqual({
+      enabled: true, size: 500, refill_below: 300, kinds: ["lead-research"], check_interval_seconds: 15,
+      stratum_weights: { "core-protocol": 25, "core-consensus": 25, "core-node": 30, "auxiliary-apps": 20 },
+    });
   });
 
   it("is off without the block, and never windows a review kind", () => {

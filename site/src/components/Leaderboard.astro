@@ -4,10 +4,10 @@
 // whole component: pages add their own headings, notes and links, so there is no board or window switcher here.
 import "../styles/pages-board.css";
 import Person from "./Person.astro";
-import { REVIEWER_MIN, TRACKS, formatPoints, leaderboard, reviewerBoard, type TrackKey, type WindowKey } from "../lib/data.ts";
+import { REVIEWER_MIN, TRACKS, formatPoints, leaderboard, personTelemetry, reviewerBoard, type MissionBoardKey, type TrackKey, type WindowKey } from "../lib/data.ts";
 
 interface Props {
-  board: TrackKey | "overall" | "reviewers";
+  board: TrackKey | MissionBoardKey | "overall" | "reviewers";
   window: WindowKey;
   /** Show the first `limit` ranks only. */
   limit?: number;
@@ -15,10 +15,17 @@ interface Props {
   compact?: boolean;
   /** Accessible name of the table's scroll box. */
   label: string;
+  /** Include the /join/ link in empty-board notices (true on standalone pages, false on /leaderboards/ where the top button is the single /join/ link). */
+  showJoinOnEmpty?: boolean;
 }
-const { board, window, limit, compact = false, label } = Astro.props;
+const { board, window, limit, compact = false, label, showJoinOnEmpty = true } = Astro.props;
 const cut = <T,>(list: T[]) => (limit === undefined ? list : list.slice(0, limit));
-const when = { all: "yet", "30d": "in the last 30 days", "7d": "in the last 7 days" }[window];
+const when = {
+  all: "yet",
+  "30d": "in the last 30 days",
+  "7d": "in the last 7 days",
+  "24h": "in the last 24 hours",
+}[window];
 
 const rows = board === "reviewers" ? [] : cut(leaderboard(board, window));
 const rrows = board === "reviewers" ? cut(reviewerBoard(window)) : [];
@@ -34,7 +41,7 @@ const splitCells = (id: number, total: number) => [...tracks.map((t) => t.points
 ---
 {board === "reviewers" ? (
   rrows.length === 0
-    ? <p class="empty" data-leaderboard-empty>Nobody has {REVIEWER_MIN} decided reviews {when}. A review counts here once its finding is decided: <a href="/join/">how to join</a>.</p>
+    ? <p class="empty" data-leaderboard-empty>Nobody has {REVIEWER_MIN} decided reviews {when}.{showJoinOnEmpty && <> A review counts here once its finding is decided: <a href="/join/">how to join</a>.</>}</p>
     : (
       <div class="table-scroll" tabindex="0" role="region" aria-label={label}>
         <table class="bd-table lb-table" data-leaderboard={`${board}/${window}`}>
@@ -53,7 +60,7 @@ const splitCells = (id: number, total: number) => [...tracks.map((t) => t.points
     )
 ) : (
   rows.length === 0
-    ? <p class="empty" data-leaderboard-empty>{window === "all" ? "Nobody is ranked yet." : `No points were posted ${when}.`} Points post after a verified outcome: <a href="/join/">how to join</a>.</p>
+    ? <p class="empty" data-leaderboard-empty>{window === "all" ? "Nobody is ranked yet." : `No points were posted ${when}.`}{showJoinOnEmpty && <> Points post after a verified outcome: <a href="/join/">how to join</a>.</>}</p>
     : (
       <div class="table-scroll" tabindex="0" role="region" aria-label={label}>
         <table class:list={["bd-table lb-table", split && "lb-main"]} data-leaderboard={`${board}/${window}`}>
@@ -63,21 +70,38 @@ const splitCells = (id: number, total: number) => [...tracks.map((t) => t.points
               <th scope="col">Person</th>
               <th scope="col" class="num">Points</th>
               {!compact && <th scope="col" class="num">Entries</th>}
+              {split && <th scope="col" class="lb-col-meta">Joined</th>}
+              {split && <th scope="col" class="lb-col-num">Velocity</th>}
               {tracks.map((t) => <th scope="col" class="num">{t.label}</th>)}
               {showOther && <th scope="col" class="num">Other</th>}
               {!compact && <th scope="col">Declared agents</th>}
             </tr>
           </thead>
-          <tbody>{rows.map((r, i) => (
-            <tr data-lb-row={r.id}>
-              <td class="lb-rank">{i + 1}</td>
-              <td class="lb-person"><Person id={r.id} /></td>
-              <td class="num lb-points" data-lb-points>{formatPoints(r.centipoints)}</td>
-              {!compact && <td class="num">{r.entries}</td>}
-              {splitCells(r.id, r.centipoints).map((cp) => <td class:list={["num", cp === 0 && "bd-zero"]}>{cp === 0 ? "0" : formatPoints(cp)}</td>)}
-              {!compact && <td>{r.agents.length === 0 ? <span class="muted">None declared</span> : <ul class="lb-agents">{r.agents.map((a) => <li>{a}</li>)}</ul>}</td>}
-            </tr>
-          ))}</tbody>
+          <tbody>{rows.map((r, i) => {
+            const t = split ? personTelemetry(r.id) : null;
+            return (
+              <tr data-lb-row={r.id}>
+                <td class="lb-rank">{i + 1}</td>
+                <td class="lb-person"><Person id={r.id} /></td>
+                <td class="num lb-points" data-lb-points>{formatPoints(r.centipoints)}</td>
+                {!compact && <td class="num">{r.entries}</td>}
+                {split && t && (
+                  <td class="lb-joined" data-lb-joined>
+                    {t.joinedDate ? `${t.joinedDate} · ${t.activeSpanLabel}` : "—"}
+                  </td>
+                )}
+                {split && t && (
+                  <td class="lb-velocity" data-lb-velocity>
+                    {t.velocityQualified && t.velocityCpPerDay !== null
+                      ? `${formatPoints(t.velocityCpPerDay)}/d`
+                      : <span class="muted">warming up</span>}
+                  </td>
+                )}
+                {splitCells(r.id, r.centipoints).map((cp) => <td class:list={["num", cp === 0 && "bd-zero"]}>{cp === 0 ? "0" : formatPoints(cp)}</td>)}
+                {!compact && <td>{r.agents.length === 0 ? <span class="muted">None declared</span> : <ul class="lb-agents">{r.agents.map((a) => <li>{a}</li>)}</ul>}</td>}
+              </tr>
+            );
+          })}</tbody>
         </table>
       </div>
     )

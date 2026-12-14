@@ -15,8 +15,10 @@ import {
   type DecisionFrontMatter,
   type GraveyardFrontMatter,
   type Link,
+  type MissionTier,
   type NodeStatus,
   type PinRef,
+  type PointsPolicy,
   type RecordFile,
   type RepoContent,
   type ReviewFrontMatter,
@@ -128,28 +130,44 @@ export const SUBLAYERS_BY_STRATUM: Record<Stratum, readonly SublayerDef[]> = {
   ],
   "core-node": [
     {
-      id: "node-mempool-policy",
+      id: "node-p2p-propagation",
       stratum: "core-node",
       order: 1,
-      title: "Mempool Acceptance, Standardness & Eviction",
-      short_title: "Mempool & Policy",
-      summary: "MemPoolAccept script checks, IsWitnessStandard, output dust/standardness classification, and Tripwire mempool cleanup.",
+      title: "P2P Relay, Block Propagation & Compact Blocks",
+      short_title: "P2P & Propagation",
+      summary: "Bitcoin Core witness/transaction relay, compact-block reconstruction, package/orphan relay, and block propagation under 548–5,778 byte SHRINCS witnesses.",
     },
     {
-      id: "node-rpc-runtime",
+      id: "node-resource-monitoring",
       stratum: "core-node",
       order: 2,
-      title: "RPC Endpoints, Wallet & Node Plumbing",
-      short_title: "RPC & Node Plumbing",
-      summary: "getdeploymentinfo, getp2mrtripwireinfo, getblockchaininfo, chainstate RPCs, address types, and non-consensus node runtime.",
+      title: "Network Resource Monitoring, Sigcache & DoS Bounds",
+      short_title: "Resource & DoS Bounds",
+      summary: "CPU/RAM/bandwidth resource usage telemetry, signature/witness caches, mempool footprint, and worst-case invalid-witness exhaustion resilience.",
+    },
+    {
+      id: "node-reference-wallet",
+      stratum: "core-node",
+      order: 3,
+      title: "Bitcoin Core Reference Wallet Resilience",
+      short_title: "Core Reference Wallet",
+      summary: "Bitcoin Core src/wallet, descriptor/PSBT signing plumbing, crash/backup/reorg stateful FXMSS counter safety, RBF retries, and address types.",
+    },
+    {
+      id: "node-mempool-policy",
+      stratum: "core-node",
+      order: 4,
+      title: "Mempool Acceptance, Standardness, Eviction & RPC",
+      short_title: "Mempool, Policy & RPC",
+      summary: "MemPoolAccept script checks, IsWitnessStandard, output dust/standardness classification, Tripwire mempool cleanup, and node RPC endpoints.",
     },
     {
       id: "node-tests-vectors",
       stratum: "core-node",
-      order: 3,
+      order: 5,
       title: "Node Unit/Functional Harnesses & Vectors",
       short_title: "Node Tests & Harnesses",
-      summary: "bitcoin-dev C++ boost tests, regtest functional Python suites, and node-level script/hybrid vector harnesses.",
+      summary: "bitcoin-dev C++ boost tests, regtest functional Python suites, fuzz harnesses, and node-level script/hybrid vector checks.",
     },
   ],
   "auxiliary-apps": [
@@ -157,9 +175,9 @@ export const SUBLAYERS_BY_STRATUM: Record<Stratum, readonly SublayerDef[]> = {
       id: "aux-wallets-descriptors",
       stratum: "auxiliary-apps",
       order: 1,
-      title: "Companion Wallets & Descriptor Libraries",
-      short_title: "Wallets & Miniscript",
-      summary: "Deployed SHRINCSNET bdk-dev wallet, stateful counter storage, PSBT workflows, and rust-miniscript-dev mr() descriptors.",
+      title: "Core Deployed Wallets & Descriptor Libraries",
+      short_title: "Core Libs: BDK & Miniscript",
+      summary: "Deployed SHRINCSNET bdk-dev wallet (crates/shrincs signer & state store), PSBT workflows, and rust-miniscript-dev mr()/mux descriptors.",
     },
     {
       id: "aux-alt-verifiers",
@@ -276,8 +294,10 @@ export function classifySublayer(
     return "consensus-validation";
   }
   if (stratum === "core-node") {
-    if (/(\/test\/|src\/test|-tests|-vectors|qa\/|bench\/)/.test(tokens)) return "node-tests-vectors";
-    if (/(src\/rpc|-rpc-|src\/wallet|addresstype|src\/node|contrib\/)/.test(tokens)) return "node-rpc-runtime";
+    if (/(\/test\/|src\/test|-tests|-vectors|qa\/|bench\/|fuzz\/)/.test(tokens)) return "node-tests-vectors";
+    if (/(net_processing|src\/net|src\/p2p|blockencodings|-p2p-|-propagation|-relay|-compact|orphan)/.test(tokens)) return "node-p2p-propagation";
+    if (/(sigcache|-sigcache|-resource|resource-usage|bandwidth|-dos-)/.test(tokens)) return "node-resource-monitoring";
+    if (/(src\/wallet|script\/sign|script\/descriptor|addresstype|-wallet|-psbt|-descriptor)/.test(tokens)) return "node-reference-wallet";
     return "node-mempool-policy";
   }
   // auxiliary-apps
@@ -287,7 +307,7 @@ export function classifySublayer(
   return "aux-third-party-libs";
 }
 
-function classifyCuratedNode(n: RecordFile<CommonFrontMatter>, sp: StrataPolicy): Stratum {
+export function classifyCuratedNode(n: RecordFile<CommonFrontMatter>, sp: StrataPolicy): Stratum {
   const id = String(n.data.id ?? "");
   const pins = (n.data.pins ?? []) as PinRef[];
   if (id in sp.overrides.concept_strata) return sp.overrides.concept_strata[id]!;
@@ -411,6 +431,208 @@ export function resolveLocusStratum(
     return { primary: s, referenced: [s], locus_reason: "inherited-task" };
   }
   return { primary: "core-protocol", referenced: ["core-protocol"], locus_reason: "default" };
+}
+
+/** Classify a bare target ID (`SPC-*`, `COD-*`, `CON-*`, `IMP-*`, `PIN-*`) without a loaded repo. */
+export function classifyTargetIdStratum(targetId: string, sp: StrataPolicy = DEFAULT_STRATA_POLICY): Stratum {
+  if (!targetId) return "core-protocol";
+  if (targetId in sp.overrides.concept_strata) return sp.overrides.concept_strata[targetId]!;
+  if (targetId.startsWith("PIN-")) {
+    return classifyPinKey(targetId.replace(/^PIN-R\d+-/, ""), "", sp);
+  }
+  if (targetId.startsWith("IMP-")) {
+    return classifyPinKey(targetId.replace(/^IMP-/, ""), "", sp);
+  }
+  if (targetId.startsWith("COD-")) {
+    if (targetId.startsWith("COD-bip-") || targetId.startsWith("COD-libshrincs")) return "core-protocol";
+    if (targetId.startsWith("COD-net-node-")) {
+      return sp.overrides.net_node_non_consensus_cod_patterns.some((pat) => targetId.includes(pat))
+        ? "core-node"
+        : "core-consensus";
+    }
+    return "auxiliary-apps";
+  }
+  if (targetId.startsWith("SPC-net-node-")) {
+    if (/(-standardness|-signet)/.test(targetId)) return "core-node";
+    return "core-consensus";
+  }
+  if (targetId.startsWith("SPC-checksigmux") || targetId === "CON-checksigmux" || targetId === "CON-p2mr-tripwire") {
+    return "core-consensus";
+  }
+  if (targetId.startsWith("SPC-net-explorer") || targetId.startsWith("SPC-famb-")) {
+    return "auxiliary-apps";
+  }
+  return "core-protocol";
+}
+
+export interface LocusIndex {
+  nodeMeta: Map<string, { stratum: Stratum; isConcrete: boolean; isMultiRoleRepo?: boolean; pinKeys: string[] }>;
+  inheritedStratum: Map<string, Stratum>;
+  taskTargets: Map<string, string[]>;
+  taskIdSet: Set<string>;
+}
+
+const FAST_TASK_REF_RE = /\b(TASK-\d{6,})\b/;
+
+/** Fast (<3 ms), zero-SHA locus index for points settlement, replenishment, and leaderboard attribution. */
+export function buildLocusIndex(repo?: RepoContent | null, sp: StrataPolicy = DEFAULT_STRATA_POLICY): LocusIndex {
+  const nodeMeta = new Map<string, { stratum: Stratum; isConcrete: boolean; isMultiRoleRepo?: boolean; pinKeys: string[] }>();
+  const inheritedStratum = new Map<string, Stratum>();
+  const taskTargets = new Map<string, string[]>();
+  const taskIdSet = new Set<string>();
+  if (!repo) return { nodeMeta, inheritedStratum, taskTargets, taskIdSet };
+
+  for (const p of repo.pins) {
+    const s = classifyPinKey(p.data.key, "", sp);
+    nodeMeta.set(p.data.id, { stratum: s, isConcrete: s !== "core-protocol", isMultiRoleRepo: p.data.key === "net-node", pinKeys: [p.data.key] });
+    inheritedStratum.set(p.data.id, s);
+  }
+  for (const n of repo.nodes) {
+    const id = String(n.data.id ?? "");
+    if (!id || id.startsWith("DIG-") || id.startsWith("TOP-") || id.startsWith("QST-")) continue;
+    const s = classifyCuratedNode(n, sp);
+    const pins = ((n.data.pins ?? []) as PinRef[]).map((p) => String(p.pin ?? "").replace(/^PIN-R\d+-/, "")).filter(Boolean);
+    if (id.startsWith("IMP-") && pins.length === 0) pins.push(id.slice(4));
+    const isConcrete = id.startsWith("COD-") || id.startsWith("IMP-") || id.startsWith("ADP-");
+    nodeMeta.set(id, { stratum: s, isConcrete, isMultiRoleRepo: id === "IMP-net-node", pinKeys: pins });
+    inheritedStratum.set(id, s);
+  }
+  for (const l of repo.leads) {
+    const id = String(l.data.id ?? "");
+    const attr = resolveLocusStratum({ targets: l.data.targets, pins: l.data.pins, links: l.data.links }, nodeMeta, inheritedStratum, sp);
+    inheritedStratum.set(id, attr.primary);
+    if (Array.isArray(l.data.targets) && l.data.targets.length > 0) taskTargets.set(id, l.data.targets);
+  }
+  for (const t of repo.tasks) {
+    const d = t.data;
+    taskIdSet.add(d.id);
+    const attr = resolveLocusStratum({ targets: d.targets, pins: d.pins, links: d.links, subject: d.parent }, nodeMeta, inheritedStratum, sp);
+    inheritedStratum.set(d.id, attr.primary);
+    if (Array.isArray(d.targets) && d.targets.length > 0) taskTargets.set(d.id, d.targets);
+  }
+  return { nodeMeta, inheritedStratum, taskTargets, taskIdSet };
+}
+
+export interface MissionClassification {
+  stratum: Stratum;
+  sublayer: string;
+  missionTier: MissionTier;
+  anchorTarget: string;
+}
+
+/**
+ * Resolve `(stratum, sublayer, missionTier, anchorTarget)` for any finding, curated node, deliverable, or graveyard record.
+ * Works both with a loaded `LocusIndex` and standalone (falling back to target/pin prefix rules).
+ */
+export function classifyRecordMission(
+  opts: {
+    id?: string;
+    targets?: readonly string[];
+    pins?: readonly PinRef[];
+    links?: readonly Link[];
+    findingType?: string;
+    subject?: string;
+    title?: string;
+    summary?: string;
+    explicitStratum?: Stratum;
+  },
+  index?: LocusIndex,
+  sp: StrataPolicy = DEFAULT_STRATA_POLICY,
+  pp?: Partial<PointsPolicy>,
+): MissionClassification {
+  const coreLibKeys = new Set(pp?.core_library_pins ?? sp.core_library_pin_keys ?? ["net-wallet", "net-miniscript"]);
+  const invOnlyKeys = new Set(pp?.inventory_only_pins ?? sp.inventory_only_pin_keys ?? ["net-explorer"]);
+
+  let effectiveSubject = opts.subject;
+  if (!effectiveSubject || (!effectiveSubject.startsWith("TASK-") && index)) {
+    for (const l of opts.links ?? []) {
+      if (l.target.startsWith("TASK-") && (l.type === "about" || l.type === "derived-from" || l.type === "answers")) {
+        effectiveSubject = l.target;
+        break;
+      }
+    }
+    if ((!effectiveSubject || !index?.inheritedStratum.has(effectiveSubject)) && index) {
+      const m = FAST_TASK_REF_RE.exec(opts.summary ?? "") ?? FAST_TASK_REF_RE.exec(opts.title ?? "");
+      if (m && index.taskIdSet.has(m[1]!)) effectiveSubject = m[1]!;
+    }
+  }
+
+  let effectiveTargets = [...(opts.targets ?? [])];
+  if (effectiveTargets.length === 0 && effectiveSubject && index?.taskTargets.has(effectiveSubject)) {
+    effectiveTargets = [...(index.taskTargets.get(effectiveSubject) ?? [])];
+  }
+
+  let stratum: Stratum;
+  if (opts.id && index?.nodeMeta.has(opts.id)) {
+    stratum = index.nodeMeta.get(opts.id)!.stratum;
+  } else if (index && index.nodeMeta.size > 0) {
+    stratum = resolveLocusStratum(
+      {
+        targets: effectiveTargets,
+        pins: opts.pins,
+        links: opts.links,
+        findingType: opts.findingType,
+        subject: effectiveSubject,
+        explicitStratum: opts.explicitStratum,
+      },
+      index.nodeMeta,
+      index.inheritedStratum,
+      sp,
+    ).primary;
+  } else if (opts.explicitStratum && (STRATA as readonly string[]).includes(opts.explicitStratum)) {
+    stratum = opts.explicitStratum;
+  } else if ((opts.pins ?? []).length > 0 && opts.findingType !== "ambiguity") {
+    const pinStrata = (opts.pins ?? [])
+      .map((p) => classifyPinKey(String(p.pin ?? "").replace(/^PIN-R\d+-/, ""), p.path ?? "", sp, p.symbol ?? ""));
+    const nonCore = pinStrata.filter((s) => s !== "core-protocol");
+    stratum = nonCore.length > 0
+      ? [...nonCore].sort((a, b) => CONCRETE_LOCUS_PRIORITY[a] - CONCRETE_LOCUS_PRIORITY[b])[0]!
+      : "core-protocol";
+  } else {
+    const refs = [...effectiveTargets, ...(opts.links ?? []).map((l) => l.target), ...(opts.id ? [opts.id] : [])];
+    const refStrata = refs.map((r) => classifyTargetIdStratum(r, sp));
+    const nonCore = refStrata.filter((s) => s !== "core-protocol");
+    stratum = nonCore.length > 0
+      ? [...nonCore].sort((a, b) => CONCRETE_LOCUS_PRIORITY[a] - CONCRETE_LOCUS_PRIORITY[b])[0]!
+      : "core-protocol";
+  }
+
+  const sublayer = classifySublayer(stratum, { id: opts.id, targets: effectiveTargets, pins: opts.pins });
+
+  // Collect concrete pin keys referenced by targets, links, pins, or record ID to distinguish core-libraries vs inventory-only inside auxiliary-apps.
+  const pinKeys = new Set<string>();
+  for (const p of opts.pins ?? []) {
+    const k = String(p.pin ?? "").replace(/^PIN-R\d+-/, "");
+    if (k) pinKeys.add(k);
+  }
+  const allRefs = [...effectiveTargets, ...(opts.links ?? []).map((l) => l.target), ...(opts.id ? [opts.id] : [])];
+  for (const r of allRefs) {
+    const meta = index?.nodeMeta.get(r);
+    if (meta) for (const k of meta.pinKeys) pinKeys.add(k);
+    if (r.startsWith("PIN-")) pinKeys.add(r.replace(/^PIN-R\d+-/, ""));
+    else if (r.startsWith("IMP-")) pinKeys.add(r.slice(4));
+    else if (r.startsWith("COD-net-wallet-")) pinKeys.add("net-wallet");
+    else if (r.startsWith("COD-net-miniscript-")) pinKeys.add("net-miniscript");
+    else if (r.startsWith("COD-net-explorer-") || r.startsWith("SPC-net-explorer")) pinKeys.add("net-explorer");
+  }
+
+  let missionTier: MissionTier = stratum;
+  if (stratum === "auxiliary-apps") {
+    const hasCoreLib = [...pinKeys].some((k) => coreLibKeys.has(k));
+    const hasInvOnly = [...pinKeys].some((k) => invOnlyKeys.has(k));
+    const hasOtherAux = [...pinKeys].some((k) => !coreLibKeys.has(k) && !invOnlyKeys.has(k) && classifyPinKey(k, "", sp) === "auxiliary-apps");
+    if (hasCoreLib) missionTier = "core-libraries";
+    else if (hasInvOnly && !hasOtherAux) missionTier = "inventory-only";
+    else missionTier = "auxiliary-apps";
+  }
+
+  const anchorCandidates = [
+    ...effectiveTargets,
+    ...(opts.links ?? []).map((l) => l.target),
+  ].filter((t) => /^(SPC|COD|CON|IMP|PIN)-/.test(t));
+  const anchorTarget = anchorCandidates[0] ?? effectiveSubject ?? opts.id ?? "unanchored";
+
+  return { stratum, sublayer, missionTier, anchorTarget };
 }
 
 // ---------------------------------------------------------------- 2. Merkle Freshness & Citation Validation

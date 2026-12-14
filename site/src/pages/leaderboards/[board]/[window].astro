@@ -5,14 +5,31 @@ import "../../../styles/pages-board.css";
 import type { GetStaticPaths } from "astro";
 import Base from "../../../layouts/Base.astro";
 import Leaderboard from "../../../components/Leaderboard.astro";
+import RisingBoard from "../../../components/RisingBoard.astro";
 import BoardFreshness from "../../../components/board/BoardFreshness.astro";
-import { REVIEWER_MIN, TRACKS, WINDOWS, type TrackKey, type WindowKey } from "../../../lib/data.ts";
+import {
+  MISSION_BOARDS, REVIEWER_MIN, TRACKS, VELOCITY_MIN_HOURS, VELOCITY_MIN_ITEMS, WINDOWS, missionBoardMultiplier,
+  type MissionBoardKey, type TrackKey, type WindowKey,
+} from "../../../lib/data.ts";
 
 export const getStaticPaths = (() =>
-  ["overall", ...Object.keys(TRACKS), "reviewers"].flatMap((board) => Object.keys(WINDOWS).map((window) => ({ params: { board, window } })))) satisfies GetStaticPaths;
-const board = Astro.params.board as TrackKey | "overall" | "reviewers";
+  ["overall", "rising", "velocity", ...Object.keys(TRACKS), ...Object.keys(MISSION_BOARDS), "reviewers"].flatMap((board) =>
+    Object.keys(WINDOWS).map((window) => ({ params: { board, window } })))) satisfies GetStaticPaths;
+const board = Astro.params.board as TrackKey | MissionBoardKey | "overall" | "rising" | "velocity" | "reviewers";
 const window = Astro.params.window as WindowKey;
-const label = board === "overall" ? "Overall ranking" : board === "reviewers" ? "Reviewer match rate" : TRACKS[board].label;
+const isMission = board in MISSION_BOARDS;
+const mission = isMission ? MISSION_BOARDS[board as MissionBoardKey] : null;
+const label = board === "overall"
+  ? "Overall ranking"
+  : board === "rising"
+    ? "Rising climbers"
+    : board === "velocity"
+      ? "Points velocity"
+      : board === "reviewers"
+        ? "Reviewer match rate"
+        : mission
+          ? mission.label
+          : TRACKS[board as TrackKey].label;
 const span = WINDOWS[window].label.toLowerCase();
 const href = (w: string) => (board === "overall" && w === "all" ? "/leaderboards/" : `/leaderboards/${board}/${w}/`);
 const others = (Object.keys(WINDOWS) as WindowKey[]).filter((w) => w !== window);
@@ -23,13 +40,23 @@ const others = (Object.keys(WINDOWS) as WindowKey[]).filter((w) => w !== window)
     {board === "reviewers" ? (
       <p class="lede">Ranks reviewers by how often their counted reviews matched the final outcome of a decided finding. Only people with at least
         {REVIEWER_MIN} decided reviews in the window are listed, so accuracy is visible apart from volume. Tier T0 accounts are never ranked.</p>
+    ) : board === "rising" ? (
+      <p class="lede">Ranks tier T1+ contributors with a positive net point gain {window === "all" ? "overall" : `in the ${span}`}, paired with points-per-day velocity since first credited contribution, confirmed-finding rate, and a Findings / Reviews / Nulls split so real security review stands apart from null farming.</p>
+    ) : board === "velocity" ? (
+      <p class="lede">Ranks tier T1+ contributors by points earned per day since their first positive credited contribution, requiring at least {VELOCITY_MIN_HOURS} hours elapsed or {VELOCITY_MIN_ITEMS} credited items so one lucky hour cannot top the board while multi-hour sprints stand apart from multi-day grinds.</p>
+    ) : mission ? (
+      <p class="lede">{mission.priority} ({missionBoardMultiplier(board as MissionBoardKey).toFixed(2)}x mission weight) · {mission.summary}
+        Points are the sum of ledger entries (1 point = 100 centipoints) attributed to this mission perimeter after acceptance or decision,
+        with negative entries and reversals included. Only tier T1 and above are ranked.</p>
     ) : (
       <p class="lede">Points are the sum of ledger entries (1 point = 100 centipoints) posted after acceptance or decision{board !== "overall" && ` for the ${label.toLowerCase()} track`},
         with negative entries and reversals included. Only tier T1 and above are ranked; others still get named credit on each item.</p>
     )}
   </div>
   <BoardFreshness />
-  <Leaderboard board={board} window={window} label={`${label}, ${span}`} />
+  {board === "rising" || board === "velocity"
+    ? <RisingBoard mode={board} window={window} showJoinOnEmpty label={`${label}, ${span}`} />
+    : <Leaderboard board={board} window={window} label={`${label}, ${span}`} />}
   <p class="note" data-lb-windows>Other time windows of this board: {others.map((w, i) => <>{i > 0 && " · "}<a href={href(w)}>{WINDOWS[w].label}</a></>)}.
     Every board is on the <a href="/leaderboards/">Leaderboard</a> page.</p>
 </Base>

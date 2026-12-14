@@ -5,7 +5,15 @@ import type { CommonFrontMatter, GraveyardFrontMatter, RecordFile, ReviewFrontMa
 import { OBJECT_POINT_EVENTS, OBJECT_REVIEW_MATCHED_EVENT, matchedObjectReviews, objectPoints, type PointsPolicy } from "../src/points.ts";
 import { common, conRec, ctx, emptyRepo, policy, rec, reviewRec } from "./fixtures.ts";
 
-const pp = policy.points as unknown as PointsPolicy;
+const realPp = policy.points as unknown as PointsPolicy;
+// Mechanism fixture isolates base review_matched_object (25 cp); points-8 refute bounties are tested in points-overhaul.test.ts.
+const pp: PointsPolicy = {
+  ...realPp,
+  mission_multipliers: undefined,
+  review_matched_object_refute: undefined,
+  review_matched_deliverable_refute: undefined,
+  null_result_target_decay: undefined,
+};
 const CP = 25;
 const reviewsOnly = (xs: { person: number; event: string; subject: string; centipoints: number }[]) =>
   xs.filter((x) => x.event === OBJECT_REVIEW_MATCHED_EVENT).map((x) => [x.person, x.subject, x.centipoints]);
@@ -21,8 +29,9 @@ const grv = (id: string, kind: string, extra: Record<string, unknown> = {}) =>
 const valid = (at: string): Designation => ({ object: "", verdict: "valid", severity: null, duplicate_of: null, effect: "decides", confirmed: false, at });
 
 describe("matched object reviews (review_matched_object)", () => {
-  it("the policy pays 0.25 point and the event is settled with the other object events", () => {
-    expect(pp.review_matched_object).toBe(CP);
+  it("the policy pays 0.25 point on routine accepted objects and 1.50 points base when refuting a rejected object", () => {
+    expect(realPp.review_matched_object).toBe(CP);
+    expect(realPp.review_matched_object_refute).toBe(150);
     expect(OBJECT_POINT_EVENTS).toContain(OBJECT_REVIEW_MATCHED_EVENT);
   });
   it("pays each reviewer whose verdict agrees with an accepted object, and nothing while it is undecided", () => {

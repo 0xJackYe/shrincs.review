@@ -13,8 +13,8 @@ const TASK_STATES = ["proposed", "open", "full", "awaiting-outcome", "done", "st
 const FILLED = ["open", "full", "paused", "retired"];
 const EMPTY = ["proposed", "awaiting-outcome", "done", "stale-baseline"];
 /** One route per page family in these two sections. */
-const FAMILIES = ["/board/", "/board/state/open/", "/board/kind/area-review/", "/activity/", "/activity/findings/", "/leaderboards/", "/leaderboards/reviews/30d/",
-  "/leaderboards/reviewers/all/", "/people/", "/people/dave-fixture/", "/people/alice-fixture/"];
+const FAMILIES = ["/board/", "/board/state/open/", "/board/kind/area-review/", "/activity/", "/activity/findings/", "/leaderboards/", "/leaderboards/rising/7d/",
+  "/leaderboards/velocity/all/", "/leaderboards/reviews/30d/", "/leaderboards/reviewers/all/", "/people/", "/people/dave-fixture/", "/people/alice-fixture/"];
 
 const headers = (page: Page, table: string) => page.locator(`${table} thead th`).allTextContents();
 
@@ -265,13 +265,15 @@ test.describe("leaderboard", () => {
     // First section of the page.
     expect(await page.evaluate(() => document.querySelector("main section") === document.querySelector("section[data-ranking]"))).toBe(true);
     const table = "section[data-ranking] table[data-leaderboard='overall/all']";
-    expect((await headers(page, table)).slice(0, 4)).toEqual(["Rank", "Person", "Points", "Entries"]);
+    expect((await headers(page, table)).slice(0, 6)).toEqual(["Rank", "Person", "Points", "Entries", "Joined", "Velocity"]);
     expect(await headers(page, table)).toEqual(expect.arrayContaining(["Findings", "Reviews", "Proofs", "Cross-testing", "Knowledge", "Questions", "Declared agents"]));
     const rows = page.locator(`${table} tbody tr[data-lb-row]`);
     const n = await rows.count();
     expect(n).toBeGreaterThanOrEqual(3);
     expect(await rows.locator("td.lb-rank").allTextContents()).toEqual(Array.from({ length: n }, (_, i) => String(i + 1)));
     await expect(rows.locator("a[data-person]")).toHaveCount(n);
+    for (const txt of await rows.locator("[data-lb-joined]").allTextContents()) expect(txt.trim()).toMatch(/^\d{4}-\d{2}-\d{2} · (\d+h|\d+\.\dd|<1h)$/);
+    for (const txt of await rows.locator("[data-lb-velocity]").allTextContents()) expect(txt.trim()).toMatch(/^(−?\d+\.\d{2}\/d|warming up)$/);
     const points = (await rows.locator("[data-lb-points]").allTextContents()).map((t) => { expect(t).toMatch(/^−?\d+\.\d{2}$/); return Number(t.replace("−", "-")); });
     expect([...points].sort((a, b) => b - a)).toEqual(points);
     // The track columns split each person's points: they add up to the total.
@@ -280,6 +282,57 @@ test.describe("leaderboard", () => {
     expect(Number.isInteger(entries) && entries! >= 1).toBe(true);
     expect(Math.round(tracks.reduce((s, v) => s + v, 0) * 100)).toBe(Math.round(total! * 100));
     await expect(ranking.locator(".table-scroll")).toHaveAttribute("tabindex", "0");
+  });
+
+  test("/leaderboards/ opens with the cost-basis methodology visual and dynamic soft-fork calibration notice", async ({ page }) => {
+    await page.goto("/leaderboards/");
+    const visual = page.locator("[data-cost-basis]");
+    await expect(visual).toHaveCount(1);
+    await expect(visual.locator("h2")).toHaveText("Cost-basis methodology");
+    for (const stage of ["base", "mission", "accuracy"]) {
+      await expect(visual.locator(`[data-cb-stage='${stage}'] svg`)).toHaveCount(1);
+    }
+    await expect(visual).toContainText("1.50x");
+    await expect(visual).toContainText("1.35x");
+    await expect(visual).toContainText("1.10x");
+    await expect(visual).toContainText("0.75x");
+    await expect(visual).toContainText("0.35x");
+    await expect(visual).toContainText("up to 1.80x");
+    const note = visual.locator("[data-cost-basis-note]");
+    await expect(note).toContainText("change from time to time");
+    await expect(note).toContainText("reconcile-adjust");
+    await expect(note).toContainText("soft-fork upgrade to add SHRINCS as a signature type into Bitcoin");
+  });
+
+  test("/leaderboards/ shows 24h and 7d rising climbers with velocity, confirmed-finding rate and findings/reviews/nulls split", async ({ page }) => {
+    await page.goto("/leaderboards/");
+    const rising = page.locator("section[data-rising]");
+    await expect(rising.locator("h2")).toHaveText("Rising climbers");
+    await expect(rising.locator("[data-rising-window='24h']")).toHaveCount(1);
+    await expect(rising.locator("[data-rising-window='7d']")).toHaveCount(1);
+    const table7d = "section[data-rising] table[data-leaderboard='rising/7d']";
+    expect(await headers(page, table7d)).toEqual([
+      "Rank", "Climb", "Person", "Gain", "Joined · span", "Velocity", "Confirmed findings", "Findings / Reviews / Nulls",
+    ]);
+    const grace = page.locator(`${table7d} tr[data-lb-row='9000007']`);
+    await expect(grace.locator("[data-lb-climb]")).toHaveText("New");
+    await expect(grace.locator("[data-lb-points]")).toHaveText("+4.00");
+    await expect(grace.locator("[data-lb-joined]")).toHaveText("2026-12-08 · 2.0d");
+    await expect(grace.locator("[data-lb-velocity]")).toHaveText("2.00/d");
+    await expect(grace.locator("[data-lb-confirmed]")).toHaveText("2/2 (100%)");
+    await expect(grace.locator("[data-lb-split] svg.lb-split-bar")).toHaveCount(1);
+    await expect(grace.locator("[data-lb-split]")).toContainText("F 4.00 · R 0 · N 0");
+
+    for (const url of ["/leaderboards/rising/24h/", "/leaderboards/rising/7d/", "/leaderboards/velocity/all/"]) {
+      const res = await page.request.get(url);
+      expect(res.status(), url).toBe(200);
+    }
+    await page.goto("/leaderboards/velocity/all/");
+    await expect(page.locator("h1")).toHaveText("Points velocity, all time");
+    // Grace ripped 4.00 points in 2.0d (2.00/d), outranking Dave's 7.00 points over 35.0d (0.20/d).
+    const velRows = page.locator("table[data-leaderboard='velocity/all'] tbody tr[data-lb-row]");
+    await expect(velRows.first()).toHaveAttribute("data-lb-row", "9000007");
+    await expect(velRows.first().locator("[data-lb-velocity]")).toHaveText("2.00/d");
   });
 
   test("credit for asking a question and its reversal belong to Questions, even with a finding ID", async ({ page }) => {
@@ -311,11 +364,20 @@ test.describe("leaderboard", () => {
       expect(await section.locator("tbody tr").count()).toBeLessThanOrEqual(5);
       await expect(section.locator(`a[href='/leaderboards/overall/${w}/']`)).toHaveCount(1);
     }
-    const tracks = page.locator("section[data-tracks]");
-    for (const board of ["findings", "reviews", "proofs", "crosstest", "knowledge", "questions", "reviewers"]) {
+    const missions = page.locator("section[data-mission-boards]");
+    for (const board of ["core-protocol", "core-consensus", "core-node", "core-libraries", "auxiliary-apps"]) {
       const res = await page.request.get(`/leaderboards/${board}/all/`);
       expect(res.status()).toBe(200);
-      await expect(tracks.locator(`tr[data-track='${board}'] a[href='/leaderboards/${board}/all/']`)).toHaveCount(1);
+      await expect(missions.locator(`tr[data-mission-board='${board}'] a[href='/leaderboards/${board}/all/']`)).toHaveCount(1);
+    }
+    const tracks = page.locator("section[data-tracks]");
+    for (const [board, win] of [
+      ["findings", "all"], ["reviews", "all"], ["proofs", "all"], ["crosstest", "all"],
+      ["knowledge", "all"], ["questions", "all"], ["velocity", "all"], ["rising", "7d"], ["reviewers", "all"],
+    ] as const) {
+      const res = await page.request.get(`/leaderboards/${board}/${win}/`);
+      expect(res.status()).toBe(200);
+      await expect(tracks.locator(`tr[data-track='${board}'] a[href='/leaderboards/${board}/${win}/']`)).toHaveCount(1);
     }
     await expect(page.locator("main nav, main select, main [role='tablist'], main [role='tab'], main [aria-current]")).toHaveCount(0);
     // Blunt: no medals, trophies, stars or other pictographs anywhere in the page.
@@ -400,18 +462,22 @@ test.describe("leaderboard", () => {
     await expect(join.locator("p")).toHaveCount(1);
     await expect(join.locator("p")).toHaveText("Not on the board yet? Take a task: you are listed from your first lease, and points post after a verified outcome.");
     await expect(join.locator("a[href='/join/']")).toHaveText("How to join →");
-    // Order: the rules, the join line, the ranking, the contributors.
+    // Order: the rules, the join line, the cost-basis visual, the ranking, the rising climbers, the contributors.
     expect(await page.evaluate(() => {
       const after = (a: string, b: string) => !!(document.querySelector(a)!.compareDocumentPosition(document.querySelector(b)!) & Node.DOCUMENT_POSITION_FOLLOWING);
-      return after("[data-lb-rules]", "[data-lb-join]") && after("[data-lb-join]", "[data-ranking]") && after("[data-ranking]", "[data-contributors]");
+      return after("[data-lb-rules]", "[data-lb-join]")
+        && after("[data-lb-join]", "[data-cost-basis]")
+        && after("[data-cost-basis]", "[data-ranking]")
+        && after("[data-ranking]", "[data-rising]")
+        && after("[data-rising]", "[data-contributors]");
     })).toBe(true);
-    // The invitation is on the first screen, on a desktop and on a phone, and the ranking starts on it too.
+    // The invitation is on the first screen, on a desktop and on a phone, and the cost-basis visual starts on it too.
     for (const [width, height] of [[1440, 900], [1366, 768], [390, 844]] as const) {
       await page.setViewportSize({ width, height });
       await page.goto("/leaderboards/");
       const box = (await join.boundingBox())!;
       expect(box.y + box.height, `${width}x${height}`).toBeLessThanOrEqual(height);
-      expect((await page.locator("section[data-ranking] tbody tr").first().boundingBox())!.y, `${width}x${height}`).toBeLessThan(height);
+      expect((await page.locator("[data-cost-basis]").boundingBox())!.y, `${width}x${height}`).toBeLessThan(height);
       expect((await join.locator("a[href='/join/']").boundingBox())!.height, `${width}x${height}`).toBeGreaterThanOrEqual(44);
     }
     await page.setViewportSize({ width: 1280, height: 720 });

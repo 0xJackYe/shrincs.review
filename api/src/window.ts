@@ -301,7 +301,7 @@ export function refillWindow(ctx: Ctx, requestId: string, opts: { force?: boolea
             ORDER BY t.priority DESC, t.available_at, t.id LIMIT ${trimLimit}`;
         }),
       );
-      const kept = pickPromotions(pool.map(candidate), pol.size);
+      const kept = pickPromotions(pool.map(candidate), pol.size, new Map(), { stratumWeights: pol.stratum_weights, strataPolicy: ctx.policy.strata });
       // Tasks kept active solely because of a gate-linked PR (`prs.lease`, which is not audited) are recorded in
       // `protected` so `replayWindow` reproduces the exact same active set on rebuild (REQ-614).
       const prProtected = runSqlRead(
@@ -351,7 +351,7 @@ export function refillWindow(ctx: Ctx, requestId: string, opts: { force?: boolea
       seen.add(r.id, r.title);
       eligible.push(r);
     }
-    out.promoted = pickPromotions(eligible.map(candidate), need, loadOf(areas));
+    out.promoted = pickPromotions(eligible.map(candidate), need, loadOf(areas), { stratumWeights: pol.stratum_weights, strataPolicy: ctx.policy.strata });
     if (!out.promoted.length) return;
     promote(db, out.promoted);
     appendAudit(db, { at, actor: "system:window", op: WINDOW_PROMOTE, object: WINDOW_OBJECT, new_state: String(out.promoted.length), request_id: requestId, reason: "on-offer-below-refill-mark",

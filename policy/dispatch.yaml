@@ -1,5 +1,5 @@
 # Next-task ordering (REQ-543). Applied in order; ties broken at random among the top candidates (REQ-592).
-version: dispatch-10
+version: dispatch-11
 order:
   - high-critical-review-slots
   - finding-review-slots
@@ -89,6 +89,13 @@ replenish:
   close_after_declined: 2
   check_interval_seconds: 60
   recycle_productive_areas: true
+  # Mission-aligned supply quotas across the 4 strata (50% Spec & Consensus, 30% Core Node P2P/Propagation/Resource/Wallet,
+  # 20% Core Libraries & Ecosystem) so high-pin-count auxiliary crates never starve Core Bitcoin upgrade work.
+  stratum_weights:
+    core-protocol: 25
+    core-consensus: 25
+    core-node: 30
+    auxiliary-apps: 20
 # The active task window (ADR 0041, owner direction 2026-12-13, dispatch-7). Only a bounded number of question tasks is
 # on offer at a time; the rest wait in a backlog that issuing work never reads, so the cost of a next-task call no
 # longer grows with the number of waiting tasks. An open task of a kinds kind is either active (issued as before) or in
@@ -110,3 +117,8 @@ active_window:
   refill_below: 300
   kinds: [lead-research]
   check_interval_seconds: 15
+  stratum_weights:
+    core-protocol: 25
+    core-consensus: 25
+    core-node: 30
+    auxiliary-apps: 20

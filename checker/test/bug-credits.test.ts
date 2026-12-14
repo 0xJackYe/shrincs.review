@@ -115,11 +115,11 @@ describe("platform bug and feature credits (governance/bug-credits.yaml, points-
     const repo = emptyRepo({ governance: roster(credits) });
     const drafts = objectPoints(repo, ctx(), pp);
     expect(drafts).toEqual([
-      { person: 10, centipoints: 500, event: "bug-report-accepted", subject: "ISSUE-101", policy_version: "points-7" },
-      { person: 10, centipoints: 200, event: "bug-report-accepted", subject: "ISSUE-205", policy_version: "points-7" },
-      { person: 30, centipoints: 300, event: "bug-report-accepted", subject: "ISSUE-300", policy_version: "points-7" },
-      { person: 40, centipoints: 150, event: "bug-report-accepted", subject: "ISSUE-400", policy_version: "points-7" },
-      { person: 20, centipoints: 50, event: "bug-report-accepted", subject: "ISSUE-502", policy_version: "points-7" },
+      { person: 10, centipoints: 500, event: "bug-report-accepted", subject: "ISSUE-101", policy_version: "points-8" },
+      { person: 10, centipoints: 200, event: "bug-report-accepted", subject: "ISSUE-205", policy_version: "points-8" },
+      { person: 30, centipoints: 300, event: "bug-report-accepted", subject: "ISSUE-300", policy_version: "points-8" },
+      { person: 40, centipoints: 150, event: "bug-report-accepted", subject: "ISSUE-400", policy_version: "points-8" },
+      { person: 20, centipoints: 50, event: "bug-report-accepted", subject: "ISSUE-502", policy_version: "points-8" },
     ]);
 
     // Order-independent
@@ -139,9 +139,9 @@ describe("platform bug and feature credits (governance/bug-credits.yaml, points-
     );
     const delta = reconcileLedger(drafts, updated, pp.version);
     expect(delta).toEqual([
-      { person: 20, centipoints: -50, event: "reversal", subject: "ISSUE-502", policy_version: "points-7", note: "reversal-of:bug-report-accepted" },
-      { person: 40, centipoints: -150, event: "reconcile-adjust", subject: "ISSUE-400", policy_version: "points-7", note: "reversal-of:bug-report-accepted" },
-      { person: 40, centipoints: 300, event: "bug-report-accepted", subject: "ISSUE-400", policy_version: "points-7" },
+      { person: 20, centipoints: -50, event: "reversal", subject: "ISSUE-502", policy_version: "points-8", note: "reversal-of:bug-report-accepted" },
+      { person: 40, centipoints: -150, event: "reconcile-adjust", subject: "ISSUE-400", policy_version: "points-8", note: "reversal-of:bug-report-accepted" },
+      { person: 40, centipoints: 300, event: "bug-report-accepted", subject: "ISSUE-400", policy_version: "points-8" },
     ]);
   });
 });

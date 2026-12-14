@@ -1,0 +1,184 @@
+---
+// Visual cost-basis methodology diagram at the top of /leaderboards/.
+// Reads live parameters from policy/points.yaml at build time so every bar and number matches active settlement.
+// Pure SVG geometry + CSS token classes (no inline style attributes, no uppercase transforms, all text >= 13px).
+import { formatPoints, missionBoardMultiplier, policy } from "../lib/data.ts";
+import { blobUrl } from "../lib/config.ts";
+import type { PointsPolicy, Severity } from "@shrincs/checker";
+
+const pts = policy.points as PointsPolicy;
+const accept = pts.finding_accepted;
+const refute = pts.finding_refuted;
+const reviewMatch = pts.review_matched_accept;
+const reviewMismatch = pts.review_mismatched_accept ?? { informational: -50, low: -100, medium: -250, high: -600, critical: -1000 };
+const refuteBase = pts.base_refute_rate;
+const overturn = pts.fact_check_overturn_bonus ?? { informational: 50, low: 100, medium: 250, high: 600, critical: 1000 };
+
+const severities: { key: Severity; short: string }[] = [
+  { key: "critical", short: "Critical" },
+  { key: "high", short: "High" },
+  { key: "medium", short: "Medium" },
+  { key: "low", short: "Low" },
+  { key: "informational", short: "Info" },
+];
+const maxAccept = Math.max(1, ...severities.map((s) => accept[s.key] ?? 0));
+const maxRefute = Math.max(1, ...severities.map((s) => Math.abs(refute[s.key] ?? 0)));
+
+// Stage 1 diverging bar geometry (viewBox 380 x 154): center zero line at x = 166.
+const S1_ZERO = 166;
+const S1_LEFT_MAX = 56;
+const S1_RIGHT_MAX = 136;
+const stage1Rows = severities.map((s, idx) => {
+  const pos = accept[s.key] ?? 0;
+  const neg = Math.abs(refute[s.key] ?? 0);
+  // Square-root scale keeps low/medium visible alongside 100-pt critical while preserving monotonic rank; exact numbers sit beside every bar.
+  const posW = pos > 0 ? Math.max(4, Math.round(Math.sqrt(pos / maxAccept) * S1_RIGHT_MAX)) : 0;
+  const negW = neg > 0 ? Math.max(4, Math.round(Math.sqrt(neg / maxRefute) * S1_LEFT_MAX)) : 0;
+  return { ...s, y: 24 + idx * 25, pos, neg: -(neg), posW, negW };
+});
+
+// Stage 2 horizontal multiplier bars (viewBox 380 x 182): bar origin x = 152, 1.00x = 76px, 1.80x = 137px.
+const S2_X0 = 152;
+const S2_UNIT = 76; // pixels per 1.00x
+const invMult = typeof pts.mission_multipliers?.["inventory-only"] === "number" ? pts.mission_multipliers["inventory-only"]! : 0.35;
+const hazardMult = typeof pts.upgrade_hazard_bonus?.multiplier === "number" ? pts.upgrade_hazard_bonus.multiplier : 1.2;
+const topMult = missionBoardMultiplier("core-protocol");
+const peakMult = Number((topMult * hazardMult).toFixed(2));
+
+const stage2Rows = [
+  { label: "Spec & proofs", mult: missionBoardMultiplier("core-protocol"), tone: "accent" },
+  { label: "Core consensus", mult: missionBoardMultiplier("core-consensus"), tone: "accent" },
+  { label: "Core node & wallet", mult: missionBoardMultiplier("core-node"), tone: "good" },
+  { label: "Core libraries", mult: missionBoardMultiplier("core-libraries"), tone: "good" },
+  { label: "External ecosystem", mult: missionBoardMultiplier("auxiliary-apps"), tone: "muted" },
+  { label: "Inventory-only pins", mult: invMult, tone: "spent" },
+].map((r, idx) => ({
+  ...r,
+  y: 22 + idx * 22,
+  w: Math.max(6, Math.round(r.mult * S2_UNIT)),
+}));
+const s2Ref1x = S2_X0 + S2_UNIT;
+const s2PeakW = Math.round(peakMult * S2_UNIT);
+
+// Stage 3 null-result saturation decay + fact-checking incentives (viewBox 380 x 162).
+const decay = pts.null_result_target_decay ?? [
+  { max_prior: 3, centipoints: pts.null_result_accepted ?? 40 },
+  { max_prior: 8, centipoints: 25 },
+  { max_prior: null, centipoints: 10 },
+];
+const maxDecayCp = Math.max(1, ...decay.map((d) => d.centipoints));
+const decaySteps = decay.map((d, idx) => {
+  const prevMax = idx === 0 ? 0 : (decay[idx - 1]!.max_prior ?? 0) + 1;
+  const rangeLabel = d.max_prior === null ? `${prevMax}+ prior` : `${prevMax}–${d.max_prior} prior`;
+  const barH = Math.max(6, Math.round((d.centipoints / maxDecayCp) * 34));
+  return { rangeLabel, cp: d.centipoints, barH, x: 16 + idx * 116 };
+});
+
+const nullCap = pts.null_result_daily_cap ?? 600;
+const adapterPts = formatPoints(pts.adapter_by_outcome ?? 2500);
+const vectorPts = formatPoints(pts.vectors_by_outcome ?? 1500);
+const topicPts = formatPoints(pts.web_topic_accepted ?? 900);
+const haircut = typeof pts.overclaim_haircut === "number" ? `${pts.overclaim_haircut.toFixed(2)}x` : "0.75x";
+const objRefuteMin = formatPoints(pts.review_matched_object_refute ?? 150);
+const objRefuteMax = formatPoints(pts.review_matched_deliverable_refute ?? 300);
+const objRejectMin = formatPoints(Math.abs(pts.object_rejected_penalty?.graph ?? -150));
+const objRejectMax = formatPoints(Math.abs(pts.object_rejected_penalty?.deliverable ?? -400));
+const breadthMin = formatPoints(pts.breadth_bonus?.two_strata ?? 300);
+const breadthMax = formatPoints(pts.breadth_bonus?.deep_four_strata ?? 1500);
+---
+<figure class="lb-cost-basis" data-cost-basis aria-labelledby="cb-heading">
+  <div class="cb-head">
+    <div class="cb-head-main">
+      <h2 id="cb-heading">Cost-basis methodology</h2>
+      <p class="cb-sub"> How verified work is priced on the ledger ({pts.version})</p>
+    </div>
+    <p class="cb-formula mono" data-cost-basis-formula>
+      Award = Base outcome × Mission perimeter × Blocker boost − Saturation &amp; accuracy haircuts
+    </p>
+  </div>
+
+  <div class="cb-grid">
+    {/* Stage 1: Asymmetric base outcome & engineering cost */}
+    <div class="cb-stage" data-cb-stage="base">
+      <h3>1. Base outcome &amp; downside risk</h3>
+      <p class="cb-desc">Points price verified engineering effort and security impact. Unverified claims score 0; disproven claims pay an un-discounted penalty at the claimed severity.</p>
+      <svg class="cb-svg" viewBox="0 0 380 154" role="img" aria-label="Base finding payouts versus refutation penalties across severities">
+        <text x={S1_ZERO - 8} y="13" class="cb-svg-txt cb-svg-muted cb-end">Refuted (−)</text>
+        <text x={S1_ZERO + 8} y="13" class="cb-svg-txt cb-svg-muted">Accepted (+)</text>
+        <line x1={S1_ZERO} y1="18" x2={S1_ZERO} y2="146" class="cb-axis" />
+        {stage1Rows.map((r) => (
+          <g>
+            <text x="2" y={r.y + 12} class="cb-svg-txt">{r.short}</text>
+            <rect x={S1_ZERO - r.negW} y={r.y + 2} width={r.negW} height="13" class="cb-bar-bad" />
+            <text x={S1_ZERO - r.negW - 5} y={r.y + 13} class="cb-svg-mono cb-svg-bad cb-end">{formatPoints(r.neg)}</text>
+            <rect x={S1_ZERO} y={r.y + 2} width={r.posW} height="13" class="cb-bar-good" />
+            <text x={S1_ZERO + r.posW + 5} y={r.y + 13} class="cb-svg-mono cb-svg-good">+{formatPoints(r.pos)}</text>
+          </g>
+        ))}
+      </svg>
+      <ul class="cb-facts">
+        <li><span class="cb-k">Deliverables:</span> <span class="mono">Adapter +{adapterPts} · Vectors +{vectorPts} · Synthesis +{topicPts}</span></li>
+        <li><span class="cb-k">Matching review:</span> <span class="mono">+{formatPoints(reviewMatch.informational)} to +{formatPoints(reviewMatch.critical)}</span> (overclaim 2+ tiers: <span class="mono">{haircut}</span>)</li>
+      </ul>
+    </div>
+
+    {/* Stage 2: Bitcoin soft-fork critical-path multipliers */}
+    <div class="cb-stage" data-cb-stage="mission">
+      <h3>2. Bitcoin soft-fork critical path</h3>
+      <p class="cb-desc">Positive awards scale by proximity to SHRINCS consensus activation, Bitcoin Core P2P relay, resource bounds, and reference wallet safety. Penalties stay 1.00x everywhere.</p>
+      <svg class="cb-svg" viewBox="0 0 380 182" role="img" aria-label="Mission perimeter multipliers from 0.35x inventory-only up to 1.50x consensus and 1.80x soft-fork blockers">
+        <text x={s2Ref1x} y="13" class="cb-svg-mono cb-svg-muted cb-mid">1.00x base</text>
+        <line x1={s2Ref1x} y1="17" x2={s2Ref1x} y2="176" class="cb-axis-dash" />
+        {stage2Rows.map((r) => (
+          <g>
+            <text x="2" y={r.y + 12} class="cb-svg-txt">{r.label}</text>
+            <rect x={S2_X0} y={r.y + 2} width={r.w} height="13" class={`cb-bar-${r.tone}`} />
+            <text x="378" y={r.y + 13} class="cb-svg-mono cb-end">{r.mult.toFixed(2)}x</text>
+          </g>
+        ))}
+        <g>
+          <text x="2" y="166" class="cb-svg-txt cb-svg-accent">Upgrade blocker (med+)</text>
+          <rect x={S2_X0} y="156" width={s2PeakW} height="13" class="cb-bar-blocker" />
+          <text x="378" y="167" class="cb-svg-mono cb-svg-accent cb-end">up to {peakMult.toFixed(2)}x</text>
+        </g>
+      </svg>
+      <ul class="cb-facts">
+        <li><span class="cb-k">Priority 1–2 focus:</span> Consensus &amp; spec (<span class="mono">1.50x</span>), Core P2P/resource/wallet (<span class="mono">1.35x</span>)</li>
+        <li><span class="cb-k">Ecosystem coverage:</span> Core libraries (<span class="mono">1.10x</span>) &amp; external crates (<span class="mono">0.75x</span>) stay well funded</li>
+      </ul>
+    </div>
+
+    {/* Stage 3: Fact-checking accuracy, anti-farming decay & breadth */}
+    <div class="cb-stage" data-cb-stage="accuracy">
+      <h3>3. Fact-checking, decay &amp; breadth</h3>
+      <p class="cb-desc">Fact-checkers earn boosted bounties when disproving bad claims while wrong approvals lose points. Repeated null results decay as targets saturate.</p>
+      <svg class="cb-svg" viewBox="0 0 380 154" role="img" aria-label="Null-result saturation step decay and fact-checking versus breadth incentives">
+        <text x="2" y="13" class="cb-svg-txt cb-svg-muted">Null-result target decay (cap {formatPoints(nullCap)}/day)</text>
+        {decaySteps.map((d) => (
+          <g>
+            <rect x={d.x} y={56 - d.barH} width="40" height={d.barH} class="cb-bar-spent" />
+            <text x={d.x + 46} y="38" class="cb-svg-mono">+{formatPoints(d.cp)}</text>
+            <text x={d.x + 46} y="53" class="cb-svg-txt cb-svg-muted">{d.rangeLabel}</text>
+          </g>
+        ))}
+        <line x1="2" y1="68" x2="378" y2="68" class="cb-sep" />
+        <text x="2" y="85" class="cb-svg-txt">Refute false finding</text>
+        <text x="378" y="85" class="cb-svg-mono cb-svg-good cb-end">+{formatPoints(refuteBase.informational)}..+{formatPoints(refuteBase.critical)} (+{formatPoints(overturn.critical)} overturn)</text>
+        <text x="2" y="106" class="cb-svg-txt">Disprove bad object</text>
+        <text x="378" y="106" class="cb-svg-mono cb-svg-good cb-end">+{objRefuteMin}..+{objRefuteMax} (author −{objRejectMin}..−{objRejectMax})</text>
+        <text x="2" y="127" class="cb-svg-txt">Wrong / rubber-stamp review</text>
+        <text x="378" y="127" class="cb-svg-mono cb-svg-bad cb-end">{formatPoints(reviewMismatch.informational)}..{formatPoints(reviewMismatch.critical)}</text>
+        <text x="2" y="148" class="cb-svg-txt">Cross-stratum breadth</text>
+        <text x="378" y="148" class="cb-svg-mono cb-svg-accent cb-end">+{breadthMin}..+{breadthMax} / milestone</text>
+      </svg>
+      <ul class="cb-facts">
+        <li><span class="cb-k">Zero-sum guard:</span> Contested overturn bonuses never exceed penalties collected</li>
+        <li><span class="cb-k">Breadth across board:</span> Cumulative milestones up to <span class="mono">+45.00</span> across all 4 strata</li>
+      </ul>
+    </div>
+  </div>
+
+  <figcaption id="cb-caption" class="cb-note" data-cost-basis-note>
+    <strong>Dynamic calibration notice:</strong> This cost-basis schedule will change from time to time as coverage matures — reconciled across settled items via non-penalizing <code class="mono">reconcile-adjust</code> ledger entries — to best incentivize the outcome of the swarm: enabling a successful soft-fork upgrade to add SHRINCS as a signature type into Bitcoin. Live policy: <a href={blobUrl("policy/points.yaml")}><span class="mono">policy/points.yaml</span></a>.
+  </figcaption>
+</figure>

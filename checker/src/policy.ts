@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { err, type Issue } from "./issues.ts";
-import { BUG_CREDIT_SEVERITIES, type BugCreditSeverity, type PointsPolicy, type Severity, type Stratum } from "./model.ts";
+import { BUG_CREDIT_SEVERITIES, MISSION_TIERS, SEVERITIES, type BugCreditSeverity, type PointsPolicy, type Severity, type Stratum } from "./model.ts";
 
 export interface StratumRule {
   order: number;
@@ -16,6 +16,8 @@ export interface StratumRule {
 export interface StrataPolicy {
   version: string;
   strata: Record<Stratum, StratumRule>;
+  core_library_pin_keys?: string[];
+  inventory_only_pin_keys?: string[];
   overrides: {
     concept_strata: Record<string, Stratum>;
     net_node_non_consensus_cod_patterns: string[];
@@ -56,17 +58,17 @@ export const DEFAULT_STRATA_POLICY: StrataPolicy = {
     "core-node": {
       order: 3,
       perimeter: "core",
-      title: "Core Node Implementation",
-      short_title: "Core Node Impl",
-      summary: "Non-consensus Bitcoin Core (bitcoin-dev) node implementation: mempool acceptance, witness and relay standardness policy, Tripwire mempool eviction, RPC endpoints, node address/wallet plumbing, and unit/functional test harnesses.",
+      title: "Core Node: P2P, Block Propagation, Resource Monitoring & Wallet",
+      short_title: "Core Node & Wallet",
+      summary: "Bitcoin Core (bitcoin-dev) non-consensus upgrade critical path: P2P witness/transaction relay, compact-block reconstruction and block propagation, CPU/memory/bandwidth/sigcache resource monitoring and DoS bounds, resilient Bitcoin Core reference wallet implementation, mempool policy, and RPC/test harnesses.",
       pin_keys: [],
     },
     "auxiliary-apps": {
       order: 4,
       perimeter: "auxiliary",
-      title: "Auxiliary Applications & Ecosystem",
-      short_title: "Auxiliary Apps",
-      summary: "Companion wallets, descriptor libraries, alternative script verifiers, independent cryptographic crates, explorers, benchmarks, and contest kits outside the Core specification and Core node perimeter.",
+      title: "Core Libraries & External Ecosystem",
+      short_title: "Libraries & Ecosystem",
+      summary: "Core deployed wallet/descriptor libraries (bdk-dev, rust-miniscript-dev) alongside alternative script verifiers, independent cryptographic crates, explorers, benchmarks, and research kits outside the Bitcoin Core node perimeter.",
       pin_keys: [
         "net-wallet", "net-miniscript", "net-explorer", "impl-gsr", "famB-simplicity",
         "impl-appliedpqc", "impl-yuvadm", "impl-flockroot", "impl-mpc",
@@ -75,12 +77,19 @@ export const DEFAULT_STRATA_POLICY: StrataPolicy = {
       ],
     },
   },
+  core_library_pin_keys: ["net-wallet", "net-miniscript"],
+  inventory_only_pin_keys: ["net-explorer"],
   overrides: {
     concept_strata: { "CON-p2mr": "core-consensus" },
-    net_node_non_consensus_cod_patterns: ["-rpc-", "-mempool-", "-policy", "-eviction", "-tests", "-vectors"],
+    net_node_non_consensus_cod_patterns: [
+      "-p2p-", "-propagation", "-relay", "-compact", "-resource", "-sigcache",
+      "-wallet", "-psbt", "-descriptor", "-rpc-", "-mempool-", "-policy", "-eviction", "-tests", "-vectors",
+    ],
     net_node_non_consensus_path_prefixes: [
-      "src/rpc/", "src/wallet/", "src/policy/", "src/txmempool", "src/node/", "src/net", "src/p2p",
-      "src/init", "src/index/", "src/rest", "src/torcontrol", "src/zmq/", "src/addresstype",
+      "src/net_processing", "src/net", "src/p2p", "src/blockencodings", "src/script/sigcache",
+      "src/wallet/", "src/script/sign", "src/script/descriptor", "src/addresstype",
+      "src/rpc/", "src/policy/", "src/txmempool", "src/node/",
+      "src/init", "src/index/", "src/rest", "src/torcontrol", "src/zmq/",
       "contrib/", "src/test/", "test/", "qa/", "bench/",
     ],
     net_node_consensus_path_prefixes: [
@@ -227,24 +236,154 @@ export function pointsPolicy(policy: Policy): PointsPolicy {
   return { ...raw, bug_report_accepted: clean };
 }
 
-/** Validate `policy/points.yaml` fields added in points-7 (`bug_report_accepted`). */
+/** Validate `policy/points.yaml` fields added in points-7 and points-8. */
 export function validatePointsPolicy(policy: Policy): Issue[] {
   const out: Issue[] = [];
   const pPath = "policy/points.yaml";
   const raw = policy.points as Record<string, unknown> | undefined;
-  if (!raw || raw.bug_report_accepted === undefined) return out;
-  const rates = raw.bug_report_accepted;
-  if (rates === null || typeof rates !== "object" || Array.isArray(rates)) {
-    out.push(err(pPath, "bug-credit.policy-shape", "bug_report_accepted: must be a mapping of severity to centipoints"));
-    return out;
-  }
-  for (const [k, v] of Object.entries(rates as Record<string, unknown>)) {
-    if (!(BUG_CREDIT_SEVERITIES as readonly string[]).includes(k)) {
-      out.push(err(pPath, "bug-credit.policy-shape", `bug_report_accepted.${k}: unknown severity (allowed: ${BUG_CREDIT_SEVERITIES.join(", ")})`));
-      continue;
+  if (!raw) return out;
+  if (raw.bug_report_accepted !== undefined) {
+    const rates = raw.bug_report_accepted;
+    if (rates === null || typeof rates !== "object" || Array.isArray(rates)) {
+      out.push(err(pPath, "bug-credit.policy-shape", "bug_report_accepted: must be a mapping of severity to centipoints"));
+    } else {
+      for (const [k, v] of Object.entries(rates as Record<string, unknown>)) {
+        if (!(BUG_CREDIT_SEVERITIES as readonly string[]).includes(k)) {
+          out.push(err(pPath, "bug-credit.policy-shape", `bug_report_accepted.${k}: unknown severity (allowed: ${BUG_CREDIT_SEVERITIES.join(", ")})`));
+          continue;
+        }
+        if (typeof v !== "number" || !Number.isInteger(v) || v < 0) {
+          out.push(err(pPath, "bug-credit.policy-shape", `bug_report_accepted.${k}: must be a non-negative integer`));
+        }
+      }
     }
-    if (typeof v !== "number" || !Number.isInteger(v) || v < 0) {
-      out.push(err(pPath, "bug-credit.policy-shape", `bug_report_accepted.${k}: must be a non-negative integer`));
+  }
+  if (raw.mission_multipliers !== undefined) {
+    const mm = raw.mission_multipliers;
+    if (mm === null || typeof mm !== "object" || Array.isArray(mm)) {
+      out.push(err(pPath, "points.mission-multipliers", "mission_multipliers: must be a mapping of mission tier to positive multiplier"));
+    } else {
+      for (const [k, v] of Object.entries(mm as Record<string, unknown>)) {
+        if (!(MISSION_TIERS as readonly string[]).includes(k)) {
+          out.push(err(pPath, "points.mission-multipliers", `mission_multipliers.${k}: unknown mission tier (allowed: ${MISSION_TIERS.join(", ")})`));
+        } else if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || v > 10) {
+          out.push(err(pPath, "points.mission-multipliers", `mission_multipliers.${k}: must be a finite number in (0, 10]`));
+        }
+      }
+    }
+  }
+  if (raw.upgrade_hazard_bonus !== undefined) {
+    const uh = raw.upgrade_hazard_bonus as Record<string, unknown> | null;
+    if (!uh || typeof uh !== "object" || Array.isArray(uh)) {
+      out.push(err(pPath, "points.upgrade-hazard", "upgrade_hazard_bonus: must be an object with multiplier"));
+    } else {
+      if (typeof uh.multiplier !== "number" || !Number.isFinite(uh.multiplier) || uh.multiplier < 1 || uh.multiplier > 5) {
+        out.push(err(pPath, "points.upgrade-hazard", "upgrade_hazard_bonus.multiplier: must be a finite number in [1, 5]"));
+      }
+      if (uh.min_severity !== undefined && !(SEVERITIES as readonly string[]).includes(String(uh.min_severity))) {
+        out.push(err(pPath, "points.upgrade-hazard", `upgrade_hazard_bonus.min_severity: must be one of ${SEVERITIES.join(", ")}`));
+      }
+    }
+  }
+  for (const capKey of [
+    "null_result_daily_cap",
+    "failed_refutation_daily_cap",
+    "review_matched_deliverable",
+    "review_matched_object_refute",
+    "review_matched_deliverable_refute",
+    "review_calibration_bonus",
+  ] as const) {
+    const v = raw[capKey];
+    if (v !== undefined && (typeof v !== "number" || !Number.isInteger(v) || v < 0)) {
+      out.push(err(pPath, "points.policy-shape", `${capKey}: must be a non-negative integer`));
+    }
+  }
+  if (raw.review_mismatched_object !== undefined) {
+    const v = raw.review_mismatched_object;
+    if (typeof v !== "number" || !Number.isInteger(v) || v > 0) {
+      out.push(err(pPath, "points.policy-shape", "review_mismatched_object: must be a non-positive integer"));
+    }
+  }
+  if (raw.overclaim_haircut !== undefined) {
+    const v = raw.overclaim_haircut;
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || v > 1) {
+      out.push(err(pPath, "points.policy-shape", "overclaim_haircut: must be a finite number in (0, 1]"));
+    }
+  }
+  for (const mapKey of ["review_mismatched_accept", "review_mismatched_refute"] as const) {
+    const m = raw[mapKey];
+    if (m === undefined) continue;
+    if (!m || typeof m !== "object" || Array.isArray(m)) {
+      out.push(err(pPath, "points.policy-shape", `${mapKey}: must be a severity mapping of non-positive integers`));
+    } else {
+      for (const s of SEVERITIES) {
+        const v = (m as Record<string, unknown>)[s];
+        if (typeof v !== "number" || !Number.isInteger(v) || v > 0) {
+          out.push(err(pPath, "points.policy-shape", `${mapKey}.${s}: must be a non-positive integer`));
+        }
+      }
+    }
+  }
+  if (raw.fact_check_overturn_bonus !== undefined) {
+    const m = raw.fact_check_overturn_bonus;
+    if (!m || typeof m !== "object" || Array.isArray(m)) {
+      out.push(err(pPath, "points.policy-shape", "fact_check_overturn_bonus: must be a severity mapping of non-negative integers"));
+    } else {
+      for (const s of SEVERITIES) {
+        const v = (m as Record<string, unknown>)[s];
+        if (typeof v !== "number" || !Number.isInteger(v) || v < 0) {
+          out.push(err(pPath, "points.policy-shape", `fact_check_overturn_bonus.${s}: must be a non-negative integer`));
+        }
+      }
+    }
+  }
+  if (raw.object_rejected_penalty !== undefined) {
+    const m = raw.object_rejected_penalty;
+    if (!m || typeof m !== "object" || Array.isArray(m)) {
+      out.push(err(pPath, "points.policy-shape", "object_rejected_penalty: must be a mapping of object category to non-positive integer"));
+    } else {
+      const allowed = new Set(["graveyard", "graph", "deliverable"]);
+      for (const [k, v] of Object.entries(m as Record<string, unknown>)) {
+        if (!allowed.has(k)) out.push(err(pPath, "points.policy-shape", `object_rejected_penalty.${k}: unknown key`));
+        else if (typeof v !== "number" || !Number.isInteger(v) || v > 0) {
+          out.push(err(pPath, "points.policy-shape", `object_rejected_penalty.${k}: must be a non-positive integer`));
+        }
+      }
+    }
+  }
+  if (raw.null_result_target_decay !== undefined) {
+    const tiers = raw.null_result_target_decay;
+    if (!Array.isArray(tiers) || tiers.length === 0) {
+      out.push(err(pPath, "points.null-result-decay", "null_result_target_decay: must be a non-empty list of { max_prior, centipoints }"));
+    } else {
+      for (let i = 0; i < tiers.length; i++) {
+        const t = tiers[i] as Record<string, unknown> | null;
+        if (!t || typeof t !== "object") {
+          out.push(err(pPath, "points.null-result-decay", `null_result_target_decay[${i}]: must be an object`));
+          continue;
+        }
+        if (t.max_prior !== null && (typeof t.max_prior !== "number" || !Number.isInteger(t.max_prior) || t.max_prior < 1)) {
+          out.push(err(pPath, "points.null-result-decay", `null_result_target_decay[${i}].max_prior: must be a positive integer or null`));
+        }
+        if (typeof t.centipoints !== "number" || !Number.isInteger(t.centipoints) || t.centipoints < 0) {
+          out.push(err(pPath, "points.null-result-decay", `null_result_target_decay[${i}].centipoints: must be a non-negative integer`));
+        }
+      }
+    }
+  }
+  if (raw.breadth_bonus !== undefined) {
+    const bb = raw.breadth_bonus;
+    if (!bb || typeof bb !== "object" || Array.isArray(bb)) {
+      out.push(err(pPath, "points.breadth-bonus", "breadth_bonus: must be a mapping of milestone keys to non-negative integers"));
+    } else {
+      const allowed = new Set(["two_strata", "three_strata", "four_strata", "deep_min_per_stratum", "deep_three_strata", "deep_four_strata"]);
+      for (const [k, v] of Object.entries(bb as Record<string, unknown>)) {
+        if (!allowed.has(k)) {
+          out.push(err(pPath, "points.breadth-bonus", `breadth_bonus.${k}: unknown key`));
+        } else if (typeof v !== "number" || !Number.isInteger(v) || v < 0) {
+          out.push(err(pPath, "points.breadth-bonus", `breadth_bonus.${k}: must be a non-negative integer`));
+        }
+      }
     }
   }
   return out;

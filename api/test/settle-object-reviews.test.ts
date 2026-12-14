@@ -46,10 +46,10 @@ describe("settlement of matched object reviews", () => {
     importRepo(env.ctx, "r1", "system:import", withObjects([node], [one]));
     expect(reviewRows(env.ctx)).toEqual([]); // one supporting review: still a draft
     const decided = withObjects([node], [one, review("CON-a", R2), review("CON-a", R3, "2026-12-05", "invalid")]);
-    // The author's graph points and the two matching reviewers; the refuting reviewer earns nothing.
-    expect(importRepo(env.ctx, "r2", "system:import", decided).ledger_posted).toBe(3);
+    // The author's graph points, the two matching reviewers (+25 each), and the mismatched opposing reviewer (-50).
+    expect(importRepo(env.ctx, "r2", "system:import", decided).ledger_posted).toBe(4);
     expect(reviewRows(env.ctx)).toEqual([[R1, "CON-a", CP], [R2, "CON-a", CP]]);
-    expect(netOf(env.ctx, R3)).toBe(0);
+    expect(netOf(env.ctx, R3)).toBe(-50);
     expect(importRepo(env.ctx, "r3", "system:import", decided).ledger_posted).toBe(0);
     expect((POLICY.points as unknown as PointsPolicy).review_matched_object).toBe(CP);
   });

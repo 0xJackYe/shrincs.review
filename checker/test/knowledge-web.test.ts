@@ -185,7 +185,7 @@ describe("Graveyard upgrade guardrail amnesty & Merkle staleness", () => {
     const derivedBefore = deriveAll(repoBefore, ctx);
     expect(derivedBefore.nodes["GRV-000001"]).toBe("accepted");
     const ledgerBefore = objectPoints(repoBefore, ctx, pp);
-    expect(ledgerBefore.find((e) => e.subject === "GRV-000001" && e.person === 42)?.centipoints).toBe(100);
+    expect(ledgerBefore.find((e) => e.subject === "GRV-000001" && e.person === 42)?.centipoints).toBe(60);
 
     // Build an authored TOP-* node referencing FND-000010 and GRV-000001
     const atlasBefore = buildKnowledgeAtlas(repoBefore, { policy, ctx, computeAllShas: true });
@@ -223,9 +223,10 @@ describe("Graveyard upgrade guardrail amnesty & Merkle staleness", () => {
     // Derived status becomes deprecated so it drops out of active "What Holds"
     expect(derivedAfter.nodes["GRV-000001"]).toBe("deprecated");
 
-    // AMNESTY: reconcileLedger produces ZERO clawbacks or reversals against author 42!
+    // AMNESTY: reconcileLedger produces ZERO clawbacks, reversals or object-rejected penalties against author 42!
     const ledgerAfter = objectPoints(repoAfter, defaultContext(policy, repoAfter), pp);
-    expect(ledgerAfter.find((e) => e.subject === "GRV-000001" && e.person === 42)?.centipoints).toBe(100);
+    expect(ledgerAfter.find((e) => e.subject === "GRV-000001" && e.person === 42)?.centipoints).toBe(60);
+    expect(ledgerAfter.some((e) => e.event === "object-rejected")).toBe(false);
     expect(reconcileLedger(ledgerBefore, ledgerAfter, pp.version)).toEqual([]);
 
     // MERKLE DIRTYING: TOP-core-protocol-fxmss is automatically flagged stale & needs_refresh without breaking main CI with hard errors!

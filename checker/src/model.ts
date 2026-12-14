@@ -393,6 +393,42 @@ export interface BugCreditEntry {
   granted_at: string;
 }
 
+export const MISSION_TIERS = [
+  "core-protocol",
+  "core-consensus",
+  "core-node",
+  "core-libraries",
+  "auxiliary-apps",
+  "inventory-only",
+] as const;
+export type MissionTier = (typeof MISSION_TIERS)[number];
+
+export interface NullResultDecayTier {
+  /** Exclusive upper bound on prior accepted null results on the same anchor target; null = unbounded tail. */
+  max_prior: number | null;
+  centipoints: number;
+}
+
+export interface UpgradeHazardBonusPolicy {
+  multiplier: number;
+  min_severity?: Severity;
+}
+
+export interface BreadthBonusPolicy {
+  two_strata?: number;
+  three_strata?: number;
+  four_strata?: number;
+  deep_min_per_stratum?: number;
+  deep_three_strata?: number;
+  deep_four_strata?: number;
+}
+
+export interface ObjectRejectedPenaltyPolicy {
+  graveyard?: number;
+  graph?: number;
+  deliverable?: number;
+}
+
 export interface PointsPolicy {
   version: string;
   finding_accepted: Record<Severity, number>;
@@ -402,11 +438,46 @@ export interface PointsPolicy {
   corroboration_window_hours: number;
   review_matched_accept: Record<Severity, number>;
   review_matched_duplicate: number;
+  /** Penalty on counted reviewers who voted "valid" on a finding that is ultimately refuted (points-8). Optional. */
+  review_mismatched_accept?: Record<Severity, number>;
+  /** Penalty on counted reviewers who voted "invalid" on a finding that is ultimately accepted (points-8). Optional. */
+  review_mismatched_refute?: Record<Severity, number>;
+  /** Extra bounty added to refutation pool per overturned false "valid" review on a refuted finding (points-8). Optional. */
+  fact_check_overturn_bonus?: Record<Severity, number>;
+  /** Finder multiplier in (0, 1] when claimed_severity is >=2 tiers above verified_severity (points-8). Optional. */
+  overclaim_haircut?: number;
+  /** Bonus centipoints to supporting reviewers who accurately narrowed/calibrated an overclaimed finding (points-8). Optional. */
+  review_calibration_bonus?: number;
   /** Per matched review of a curated node or deliverable (owner decision 2026-12-12). Absent or 0 = not paid. */
   review_matched_object?: number;
+  /** Higher per-review credit for reviewing high-effort deliverables (TVS/ADP/EXP/DIG/TOP). Optional. */
+  review_matched_deliverable?: number;
+  /** Fact-checker bounty for a refuting review matching a rejected graph node or GRV- record (points-8). Optional. */
+  review_matched_object_refute?: number;
+  /** Fact-checker bounty for a refuting review matching a rejected deliverable/synthesis (points-8). Optional. */
+  review_matched_deliverable_refute?: number;
+  /** Penalty on an object reviewer whose verdict opposed the decided outcome of a non-amnesty object (points-8). Optional. */
+  review_mismatched_object?: number;
+  /** Author penalty when a curated node, deliverable, or non-amnesty GRV- claim is decided rejected (points-8). Optional. */
+  object_rejected_penalty?: ObjectRejectedPenaltyPolicy;
+  /** Per completed graveyard mission cross-check (graveyard-mission.ts). Optional. */
+  graveyard_mission_check?: number;
+  /** Bonus paid on promoted graveyard misalignment (graveyard-mission.ts). Optional. */
+  misalignment_promoted?: number;
   base_refute_rate: Record<Severity, number>;
+  /** Bounded mission-tier priority multipliers (points-8). Absent = 1.0x everywhere. */
+  mission_multipliers?: Partial<Record<MissionTier, number>>;
+  /** Ecosystem pin keys elevated to the `core-libraries` mission tier (default: net-wallet, net-miniscript). */
+  core_library_pins?: string[];
+  /** Non-review inventory pin keys assigned to the `inventory-only` mission tier (default: net-explorer). */
+  inventory_only_pins?: string[];
+  /** Bonus multiplier on accepted medium+ findings addressing Bitcoin SHRINCS upgrade blockers (points-8). */
+  upgrade_hazard_bonus?: UpgradeHazardBonusPolicy;
   failed_refutation_accepted: number;
+  failed_refutation_daily_cap?: number;
   null_result_accepted: number;
+  null_result_daily_cap?: number;
+  null_result_target_decay?: NullResultDecayTier[];
   /** ADR 0043 (points-6): lease released with reason `guardrail`. */
   guardrail_release?: number;
   deliverable_range: [number, number];
@@ -432,6 +503,8 @@ export interface PointsPolicy {
   /** Knowledge Web Map digest card and Reduce topic synthesis payouts. */
   web_digest_accepted?: number;
   web_topic_accepted?: number;
+  /** Cross-stratum breadth milestone payouts (points-8). Optional: absent = off. */
+  breadth_bonus?: BreadthBonusPolicy;
   /** Owner decision 2026-12-14 (points-7): credit to reporter of a platform bug or feature issue fixed by a maintainer PR. */
   bug_report_accepted?: Partial<Record<BugCreditSeverity, number>>;
   pair_cap_per_30d: number;

@@ -1,0 +1,158 @@
+---
+// Rising climbers (24h / 7d / 30d / all) and Points velocity leaderboard tables.
+// Pairs momentum and points/day velocity with confirmed-finding rate and a Findings / Reviews / Nulls split
+// so real engineering work stands apart from null-result farming, and multi-hour sprints stand apart from multi-day grinds.
+import "../styles/pages-board.css";
+import Person from "./Person.astro";
+import {
+  VELOCITY_MIN_HOURS, VELOCITY_MIN_ITEMS, formatPoints, risingBoard, velocityBoard,
+  type RisingRow, type WindowKey,
+} from "../lib/data.ts";
+
+interface Props {
+  mode: "rising" | "velocity";
+  window: WindowKey;
+  limit?: number;
+  label: string;
+  /** Only standalone drill-down pages link to /join/ in empty states; /leaderboards/ keeps a single /join/ button at top. */
+  showJoinOnEmpty?: boolean;
+}
+
+const { mode, window, limit, label, showJoinOnEmpty = false } = Astro.props;
+const when = {
+  all: "yet",
+  "30d": "in the last 30 days",
+  "7d": "in the last 7 days",
+  "24h": "in the last 24 hours",
+}[window];
+
+const full = mode === "rising" ? risingBoard(window) : velocityBoard(window);
+const rows = limit === undefined ? full : full.slice(0, limit);
+
+const BAR_W = 144;
+function splitSegments(r: RisingRow) {
+  const posF = Math.max(0, r.split.findingsCp);
+  const posR = Math.max(0, r.split.reviewsCp);
+  const posO = Math.max(0, r.split.otherCp);
+  const posN = Math.max(0, r.split.nullsCp);
+  const sum = posF + posR + posO + posN;
+  if (sum <= 0) return [];
+  const raw = [
+    { key: "findings", cp: posF, label: `Findings +${formatPoints(posF)}` },
+    { key: "reviews", cp: posR, label: `Reviews & fact-checks +${formatPoints(posR)}` },
+    { key: "other", cp: posO, label: `Proofs, vectors, knowledge & breadth +${formatPoints(posO)}` },
+    { key: "nulls", cp: posN, label: `Null results +${formatPoints(posN)}` },
+  ].filter((s) => s.cp > 0);
+  let cursor = 0;
+  return raw.map((s, idx) => {
+    const w = idx === raw.length - 1 ? Math.max(1, BAR_W - cursor) : Math.max(1, Math.round((s.cp / sum) * BAR_W));
+    const seg = { ...s, x: cursor, w: Math.min(w, BAR_W - cursor) };
+    cursor += seg.w;
+    return seg;
+  }).filter((s) => s.w > 0);
+}
+
+const fmtShort = (cp: number) => (cp === 0 ? "0" : formatPoints(cp));
+const fmtClimb = (c: number | null) => {
+  if (c === null) return "New";
+  if (c > 0) return `+${c}`;
+  if (c === 0) return "=";
+  return `−${Math.abs(c)}`;
+};
+const fmtConfirmed = (r: RisingRow) => {
+  const cf = r.confirmedFindings;
+  if (cf.decided > 0) {
+    const pct = Math.round((cf.rate ?? 0) * 100);
+    return `${cf.accepted}/${cf.decided} (${pct}%)`;
+  }
+  if (cf.inReview > 0) return `0 decided (${cf.inReview} open)`;
+  return "0 filed";
+};
+---
+{rows.length === 0 ? (
+  <p class="empty" data-leaderboard-empty data-rising-empty={`${mode}/${window}`}>
+    {mode === "velocity"
+      ? `Nobody has qualified for points velocity ${when} (minimum ${VELOCITY_MIN_HOURS} hours since first credit or ${VELOCITY_MIN_ITEMS} credited items).`
+      : `No positive point gains were posted ${when}.`}
+    {showJoinOnEmpty && <> Points post after a verified outcome: <a href="/join/">how to join</a>.</>}
+  </p>
+) : (
+  <div class="table-scroll" tabindex="0" role="region" aria-label={label}>
+    <table class="bd-table lb-table lb-rising-table" data-leaderboard={`${mode}/${window}`}>
+      <thead>
+        <tr>
+          <th scope="col">Rank</th>
+          {mode === "rising" && <th scope="col">Climb</th>}
+          <th scope="col">Person</th>
+          {mode === "rising" ? (
+            <>
+              <th scope="col" class="num">Gain</th>
+              <th scope="col">Joined · span</th>
+              <th scope="col" class="num">Velocity</th>
+            </>
+          ) : (
+            <>
+              <th scope="col" class="num">Velocity</th>
+              <th scope="col">Joined · span</th>
+              <th scope="col" class="num">{window === "all" ? "Points" : "Gain"}</th>
+              <th scope="col" class="num">Credited items</th>
+            </>
+          )}
+          <th scope="col" class="num">Confirmed findings</th>
+          <th scope="col">Findings / Reviews / Nulls</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r, i) => {
+          const segs = splitSegments(r);
+          return (
+            <tr data-lb-row={r.id}>
+              <td class="lb-rank">{i + 1}</td>
+              {mode === "rising" && (
+                <td class:list={["lb-climb mono", r.rankClimb === null ? "lb-climb--new" : r.rankClimb > 0 && "lb-climb--up"]} data-lb-climb>
+                  {fmtClimb(r.rankClimb)}
+                </td>
+              )}
+              <td class="lb-person"><Person id={r.id} /></td>
+              {mode === "rising" ? (
+                <>
+                  <td class="num lb-points" data-lb-points>+{formatPoints(r.gainCp)}</td>
+                  <td class="lb-joined" data-lb-joined>{r.joinedDate ?? "—"} · {r.activeSpanLabel}</td>
+                  <td class="num" data-lb-velocity>
+                    {r.velocityQualified && r.velocityCpPerDay !== null
+                      ? `${formatPoints(r.velocityCpPerDay)}/d`
+                      : <span class="muted">warming up</span>}
+                  </td>
+                </>
+              ) : (
+                <>
+                  <td class="num lb-points" data-lb-points data-lb-velocity>{formatPoints(r.velocityCpPerDay ?? 0)}/d</td>
+                  <td class="lb-joined" data-lb-joined>{r.joinedDate ?? "—"} · {r.activeSpanLabel}</td>
+                  <td class="num">{formatPoints(window === "all" ? r.totalCp : r.gainCp)}</td>
+                  <td class="num">{r.creditedItems}</td>
+                </>
+              )}
+              <td class:list={["num", r.confirmedFindings.decided === 0 && "bd-zero"]} data-lb-confirmed>
+                {fmtConfirmed(r)}
+              </td>
+              <td class="lb-split-cell" data-lb-split>
+                {segs.length > 0 && (
+                  <svg class="lb-split-bar" viewBox={`0 0 ${BAR_W} 8`} role="img" aria-label={`Work split for person ${r.id}`}>
+                    {segs.map((s) => (
+                      <rect class={`lb-seg lb-seg--${s.key}`} x={s.x} y="0" width={s.w} height="8">
+                        <title>{s.label}</title>
+                      </rect>
+                    ))}
+                  </svg>
+                )}
+                <span class="lb-split-nums mono">
+                  F {fmtShort(r.split.findingsCp)} · R {fmtShort(r.split.reviewsCp)} · N {fmtShort(r.split.nullsCp)}{r.split.otherCp !== 0 ? ` · D ${fmtShort(r.split.otherCp)}` : ""}
+                </span>
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  </div>
+)}

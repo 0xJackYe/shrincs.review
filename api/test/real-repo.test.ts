@@ -53,7 +53,7 @@ describe("task API on the real repo", () => {
     const signed = existsSync(curSig) && minisignVerifyKeyring(curBytes, readFileSync(curSig, "utf8"), minisignKeys, protocolDate(curBytes.toString("utf8"))).ok;
     expect(cur.minisign_signature !== null).toBe(signed);
     expect(status.protocol.minisign_signed).toBe(signed);
-    expect(status.protocol.last_signed_version).toBe(signed ? cur.version : "0.3.4");
+    expect(status.protocol.last_signed_version).toBe(signed ? cur.version : "0.3.5");
     // Without a key nothing can be verified, so nothing is claimed.
     const nokey = protocolEnv();
     expect(((await (await nokey.req("GET", "/api/v1/protocol/0.2.0")).json()) as { minisign_signature: string | null }).minisign_signature).toBeNull();

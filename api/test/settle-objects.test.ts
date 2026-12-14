@@ -15,9 +15,34 @@ import { rebuildFromAudit } from "../src/snapshot.ts";
 import { importRepo } from "../src/tasks.ts";
 import { AGENT, POLICY as REAL_POLICY, REAL_ROOT, makeEnv as makeRealEnv } from "./helpers.ts";
 
-// These tests are about graph nodes and deliverables. Matched object reviews (review_matched_object, settled by the
-// same function) are switched off here and tested in settle-object-reviews.test.ts.
-const POLICY = { ...REAL_POLICY, points: { ...REAL_POLICY.points, review_matched_object: 0 } } as typeof REAL_POLICY;
+// These tests verify the graph-node and deliverable settlement mechanics against classic flat reference amounts
+// (50/20 graph, 1000 cap, 100 null-result, 200 failed-refutation, 500/1000 vectors/adapter). Matched object reviews
+// are tested in settle-object-reviews.test.ts, and points-8 multipliers/penalties in settle.test.ts.
+const POLICY = {
+  ...REAL_POLICY,
+  points: {
+    ...REAL_POLICY.points,
+    review_matched_object: 0,
+    review_matched_deliverable: 0,
+    review_matched_object_refute: 0,
+    review_matched_deliverable_refute: 0,
+    review_mismatched_object: 0,
+    object_rejected_penalty: undefined,
+    mission_multipliers: undefined,
+    breadth_bonus: undefined,
+    null_result_target_decay: undefined,
+    null_result_daily_cap: undefined,
+    failed_refutation_daily_cap: undefined,
+    graph_node: 50,
+    graph_link: 20,
+    null_result_accepted: 100,
+    failed_refutation_accepted: 200,
+    deliverable_range: [300, 4000],
+    vectors_by_outcome: 500,
+    adapter_by_outcome: 1000,
+    explainer_module: 800,
+  },
+} as typeof REAL_POLICY;
 const makeEnv = (o: Parameters<typeof makeRealEnv>[0] = {}) => makeRealEnv({ policy: POLICY, ...o });
 
 const CONTENT = resolve(REAL_ROOT, "tests", "fixtures", "content");

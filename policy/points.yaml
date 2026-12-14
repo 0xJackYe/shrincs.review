@@ -1,60 +1,115 @@
 # All values in centipoints (1 pt = 100 cp). 01 §9.2.
-version: points-7
-finding_accepted: { informational: 100, low: 300, medium: 1000, high: 3000, critical: 6000 }
-finding_refuted: { informational: -200, low: -300, medium: -600, high: -1500, critical: -3000 }
+# points-8 (2026-12-14): mission-aligned overhaul steering swarm effort toward Bitcoin SHRINCS upgrade readiness
+# (1. Spec & Consensus, 2. Core Node P2P, Block Propagation, Resource Monitoring & Reference Wallet, 3. Core Libraries & Ecosystem)
+# while preserving broad distribution via frontier null-result decay, daily caps, public-good boosts, cross-stratum breadth
+# milestones, and strong fact-checking bounties + wrong-work / rubber-stamp review penalties for ledger accuracy.
+version: points-8
+
+# Base finding & review schedules (1.0x reference before mission-tier multipliers on positive awards).
+finding_accepted: { informational: 50, low: 300, medium: 1600, high: 5000, critical: 10000 }
+finding_refuted: { informational: -200, low: -400, medium: -1000, high: -3000, critical: -6000 }
 duplicate_spam_penalty: -200
 duplicate_free_count_30d: 2
 corroboration_window_hours: 24
-review_matched_accept: { informational: 100, low: 100, medium: 200, high: 400, critical: 400 }
+review_matched_accept: { informational: 75, low: 125, medium: 300, high: 600, critical: 1000 }
 review_matched_duplicate: 100
-# Owner decision 2026-12-12 (ADR 0032 amendment): each matched review of a curated node or deliverable (the verdict
-# agrees with the object's decided outcome) pays the reviewer 0.25 pt, once per reviewer and object. Deliverables
-# include graveyard records (GRV- null results and failed refutations; owner decision 2026-12-12, issue 1146).
-# Event object-review-matched: not an accepted output for tiers (it counts for T3 as a matched review).
+base_refute_rate: { informational: 100, low: 200, medium: 450, high: 1200, critical: 2400 }
+
+# Fact-checking & accuracy incentives on findings:
+# - review_mismatched_accept: penalty on reviewers who rubber-stamped ("valid") a finding that is ultimately refuted.
+# - review_mismatched_refute: penalty on reviewers who falsely dismissed ("invalid") a finding that is ultimately accepted.
+# - fact_check_overturn_bonus: extra per-overturned-approval bounty added to the refutation pool when fact-checkers overturn
+#   a bogus finding that had >=1 false "valid" review (strictly bounded so finder + wrong-reviewer penalties + pool <= 0).
+# - overclaim_haircut / review_calibration_bonus: -25% finder haircut when claimed_severity is 2+ tiers above verified_severity,
+#   and +0.75 pt calibration bonus (scaled by mission weight) to reviewers who accurately narrowed/calibrated the lower severity.
+review_mismatched_accept: { informational: -50, low: -100, medium: -250, high: -600, critical: -1000 }
+review_mismatched_refute: { informational: -40, low: -75, medium: -175, high: -400, critical: -750 }
+fact_check_overturn_bonus: { informational: 50, low: 100, medium: 250, high: 600, critical: 1000 }
+overclaim_haircut: 0.75
+review_calibration_bonus: 75
+
+# Bounded ~2x mission-tier priority gradient (resolved deterministically by Locus of Defect):
+#   1.50x — SHRINCS Spec, Reference & Formal Proofs (core-protocol) and Bitcoin Core Consensus (core-consensus)
+#   1.35x — Bitcoin Core Node: P2P, Block Propagation, Resource Monitoring & Reference Wallet (core-node)
+#   1.10x — Core Ecosystem Libraries (bdk-dev net-wallet, rust-miniscript-dev net-miniscript)
+#   0.75x — Broader External Ecosystem (auxiliary-apps 3rd-party crates, alt verifiers, research kits)
+#   0.35x — Inventory-only / non-review pins (net-explorer)
+mission_multipliers:
+  core-protocol: 1.5
+  core-consensus: 1.5
+  core-node: 1.35
+  core-libraries: 1.1
+  auxiliary-apps: 0.75
+  inventory-only: 0.35
+core_library_pins: [net-wallet, net-miniscript]
+inventory_only_pins: [net-explorer]
+
+# +20% upgrade-critical hazard bonus on accepted medium+ findings directly addressing Bitcoin migration blockers:
+# spec-vs-Core consensus divergence, P2P/compact-block propagation & validation/resource DoS, or stateful wallet recovery.
+upgrade_hazard_bonus:
+  multiplier: 1.2
+  min_severity: medium
+
+# Object reviews, fact-checking bounties & wrong-object penalties (curated graph nodes, deliverables & graveyard claims):
+# - Supporting reviews of accepted objects earn 0.25 pt (0.75 pt on TVS/ADP/EXP/DIG/TOP deliverables).
+# - Fact-checking reviews that refute and reject a wrong GRV- hold, graph node, or deliverable earn 1.50 pts (3.00 pts on
+#   deliverables/syntheses), scaled up to 1.50x on Core strata.
+# - Authors of a quorum-rejected object (excluding guardrail-amnesty promoted_to_finding records) incur object_rejected_penalty,
+#   and object reviewers on the losing side incur review_mismatched_object.
 review_matched_object: 25
-base_refute_rate: { informational: 100, low: 150, medium: 200, high: 500, critical: 1000 }
-failed_refutation_accepted: 200
-null_result_accepted: 100
-# ADR 0043 (owner decision 2026-12-13, points-6): a lease released with reason `guardrail` is paid like a null result,
-# within the caps of leases.yaml `guardrail` (ledger event guardrail-release, subject the lease). Not an accepted
-# output for tiers.
-guardrail_release: 100
-deliverable_range: [300, 4000]
-# Owner decision 2026-12-12 (ADR 0037 amendment, issue #584): an accepted test-vector set or adapter whose lease
-# locked no amount (a by-outcome task) is paid this total, split equally among its authors. A locked amount still
-# wins (REQ-904). Settlement backfills sets already accepted.
-vectors_by_outcome: 500
-adapter_by_outcome: 1000
-explainer_module: 800
-graph_node: 50
-graph_link: 20
-# ADR 0037 (owner decision 2026-12-12): 1000 -> 5000, i.e. 50 points per person per UTC day of acceptance. Nodes the
-# old cap left unpaid are paid by the next import, up to the new cap (reconcileLedger).
-graph_daily_cap: 5000
+review_matched_deliverable: 75
+review_matched_object_refute: 150
+review_matched_deliverable_refute: 300
+review_mismatched_object: -50
+object_rejected_penalty: { graveyard: -150, graph: -150, deliverable: -400 }
+graveyard_mission_check: 25
+
+# Frontier-first null-result curve & daily cap: rewards uncovering fresh areas across P2P, wallet, consensus, and ecosystem
+# while preventing single-target volume farming. Scaled by mission_multipliers and capped per person per UTC acceptance day.
+null_result_accepted: 40
+null_result_daily_cap: 600
+null_result_target_decay:
+  - { max_prior: 3, centipoints: 40 }
+  - { max_prior: 8, centipoints: 25 }
+  - { max_prior: null, centipoints: 10 }
+failed_refutation_accepted: 250
+failed_refutation_daily_cap: 1000
+guardrail_release: 50
+
+# Public goods, cross-testing harnesses, benchmarks, knowledge syntheses & graph curation.
+deliverable_range: [400, 6000]
+vectors_by_outcome: 1500
+adapter_by_outcome: 2500
+explainer_module: 1000
+web_digest_accepted: 300
+web_topic_accepted: 900
+graph_node: 60
+graph_link: 25
+graph_daily_cap: 2500
+
+# Questions, leads & follow-ups.
 answer_accepted: 200
 answer_accepted_badge: 400
 answer_daily_cap: 400
 question_promoted: 100
-lead_produced_finding: 300
-# ADR 0033: paid to the asker(s) of a follow-up when someone else's finding from its auto task is accepted. Not an
-# accepted output for tiers (event follow-up-credit is not in ACCEPTED_EVENTS).
-follow_up_credit: 50
-# ADR 0040 (owner decision 2026-12-13, points-5): question sourcing is paid as one job. A full batch of
-# dispatch.yaml replenish.questions_per_task questions accepted as new pays this amount once, to the lease holder
-# (ledger event question-batch, subject the lease). A smaller batch is paid pro rata: the whole-number share per
-# question (question_batch_full / questions_per_task, rounded down) times the questions accepted as new, never more
-# than this amount. A duplicate or refused question pays nothing. Not an accepted output for tiers. When someone
-# else's finding from one of the questions is accepted, the asker also earns follow_up_credit, as for any question.
-question_batch_full: 100
-# Knowledge Web sharded Map-Reduce deliverables (DIG- batch digest cards at T1+, TOP- topic syntheses at T2+).
-# Graveyard null-results upgraded to findings by the owner's separate model track retain null_result_accepted under
-# full guardrail amnesty (no reversal, no negative penalty).
-web_digest_accepted: 200
-web_topic_accepted: 600
-# Owner decision 2026-12-14 (points-7): paid to the reporter of a platform bug or workflow feature issue when a
-# maintainer lands a platform PR from the issue and records the grant in governance/bug-credits.yaml.
-# Event bug-report-accepted (subject ISSUE-<number>): not an accepted output for tiers.
+lead_produced_finding: 350
+misalignment_promoted: 300
+follow_up_credit: 100
+question_batch_full: 125
+
+# Cross-stratum breadth milestones (event breadth-bonus, subjects BREADTH-*): rewards contributors who land accepted
+# substantive outputs (findings, vectors, adapters, proofs, explainers, syntheses, curated nodes) across multiple strata
+# rather than camping in a single bucket. Not an accepted output for tier promotion.
+breadth_bonus:
+  two_strata: 300
+  three_strata: 600
+  four_strata: 900
+  deep_min_per_stratum: 3
+  deep_three_strata: 1200
+  deep_four_strata: 1500
+
+# Platform bug & workflow feature report credits (governance/bug-credits.yaml).
 bug_report_accepted: { blocker: 500, major: 300, feature: 200, minor: 150, cosmetic: 50 }
-# ADR 0037: 3 -> 10 paid reviews per reviewer-author pair per 30 days.
+
 pair_cap_per_30d: 10
 probation_points_threshold: -1000

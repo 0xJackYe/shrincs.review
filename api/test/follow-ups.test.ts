@@ -145,7 +145,7 @@ describe("follow-up auto tasks (ADR 0033)", () => {
     const repo = { ...base, findings: base.findings.map((b) => b.finding.data.id === "FND-000001" ? { ...b, finding: { ...b.finding, data: { ...b.finding.data, task } } } : b) } as RepoContent;
     importRepo(env.ctx, "r2", "system:import", repo);
     const credit = all<{ person: number; centipoints: number; subject: string }>(env.ctx.db, "SELECT person, centipoints, subject FROM ledger WHERE event = 'follow-up-credit'");
-    expect(credit).toEqual([{ person: ASKER, centipoints: 50, subject: "FND-000001" }]);
+    expect(credit).toEqual([{ person: ASKER, centipoints: 100, subject: "FND-000001" }]);
     expect(importRepo(env.ctx, "r3", "system:import", repo).ledger_posted).toBe(0);
   });
 });

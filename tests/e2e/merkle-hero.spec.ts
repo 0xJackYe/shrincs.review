@@ -10,6 +10,10 @@ async function withCsp(page: Page) {
   page.on("console", (m) => { if (m.type() === "error") problems.push(m.text()); });
   page.on("pageerror", (e) => problems.push(String(e)));
   await page.route("**/*", async (route) => {
+    if (new URL(route.request().url()).pathname.startsWith("/api/")) {
+      await route.fulfill({ status: 204, body: "" });
+      return;
+    }
     const res = await route.fetch();
     const headers = { ...res.headers() };
     if ((headers["content-type"] ?? "").includes("text/html")) headers["content-security-policy"] = CSP;

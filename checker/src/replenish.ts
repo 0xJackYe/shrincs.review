@@ -3,8 +3,9 @@
 // has little work recorded on it. This file holds the pure parts: the policy block, how many sourcing tasks are
 // needed, which part is chosen, the plain-language check on a sourced question and the pay for a batch. The Task API
 // (api/src/replenish.ts) does the rest.
+import { classifyCuratedNode, classifyTargetIdStratum, strataPolicy } from "./knowledge-web.ts";
+import { STRATA, type RepoContent, type Stratum } from "./model.ts";
 import type { Policy } from "./policy.ts";
-import type { RepoContent } from "./model.ts";
 
 /** `policy/dispatch.yaml` `replenish`. Off unless the policy turns it on. */
 export interface ReplenishPolicy {
@@ -34,6 +35,8 @@ export interface ReplenishPolicy {
   check_interval_seconds: number;
   /** When true, areas closed after yielding >=1 accepted question remain eligible for later rounds, and starved pools recycle. */
   recycle_productive_areas: boolean;
+  /** Optional mission-aligned target weights across the 4 strata when selecting areas for new sourcing tasks. */
+  stratum_weights?: Partial<Record<Stratum, number>>;
 }
 
 export const DEFAULT_REPLENISH_POLICY: ReplenishPolicy = {
@@ -43,11 +46,20 @@ export const DEFAULT_REPLENISH_POLICY: ReplenishPolicy = {
 };
 
 export function replenishPolicy(policy: Policy): ReplenishPolicy {
-  const raw = (policy.dispatch as Record<string, unknown>).replenish as Partial<ReplenishPolicy> | undefined;
-  const out = { ...DEFAULT_REPLENISH_POLICY, ...(raw ?? {}) };
+  const raw = (policy.dispatch as Record<string, unknown>).replenish as (Partial<ReplenishPolicy> & { stratum_weights?: unknown }) | undefined;
+  const out: ReplenishPolicy = { ...DEFAULT_REPLENISH_POLICY, ...(raw ?? {}) };
+  delete out.stratum_weights;
   out.enabled = raw?.enabled === true;
   out.recycle_productive_areas = raw?.recycle_productive_areas === true;
   if (!Array.isArray(out.area_kinds) || !out.area_kinds.every((k) => typeof k === "string")) out.area_kinds = DEFAULT_REPLENISH_POLICY.area_kinds;
+  if (raw?.stratum_weights && typeof raw.stratum_weights === "object" && !Array.isArray(raw.stratum_weights)) {
+    const clean: Partial<Record<Stratum, number>> = {};
+    for (const s of STRATA) {
+      const v = (raw.stratum_weights as Record<string, unknown>)[s];
+      if (typeof v === "number" && Number.isFinite(v) && v > 0) clean[s] = v;
+    }
+    if (Object.keys(clean).length > 0) out.stratum_weights = clean;
+  }
   return out;
 }
 
@@ -67,6 +79,7 @@ export function sourcingTasksNeeded(pol: ReplenishPolicy, pool: number, openTask
 export interface AreaOptions {
   kinds?: readonly string[];
   minLines?: number;
+  policy?: Partial<Policy>;
 }
 
 /** Lines a pin's `lines` field covers ("16-25", "3,10-12"), or null when it names none (the whole file). */
@@ -84,6 +97,8 @@ function lineCount(lines: unknown): number | null {
 /** A part of the subject a sourcing task can ask about. */
 export interface Area {
   id: string;
+  /** Architectural stratum of this part. */
+  stratum?: Stratum;
   /** The node's title, reduced to plain characters; null when it cannot be shown safely. */
   label: string | null;
   /** File and lines of the first pinned source, e.g. "SHRINCS.md lines 16-25". */
@@ -142,6 +157,7 @@ export function rankAreas(repo: RepoContent, extra: AreaMention[] = [], opts: Ar
       by.set(t, s);
     }
   }
+  const sp = strataPolicy(opts.policy);
   const out: Area[] = [];
   for (const n of repo.nodes) {
     const id = n.data.id;
@@ -152,7 +168,8 @@ export function rankAreas(repo: RepoContent, extra: AreaMention[] = [], opts: Ar
     const span = lineCount(pin?.lines);
     if (span !== null && span < minLines) continue; // a few lines (a copyright notice, a changelog entry)
     out.push({
-      id, label: areaLabel(n.data.title), path: n.path, pins: [...new Set((n.data.pins ?? []).map((p) => p.pin).filter((p): p is string => typeof p === "string"))],
+      id, stratum: classifyCuratedNode(n, sp), label: areaLabel(n.data.title), path: n.path,
+      pins: [...new Set((n.data.pins ?? []).map((p) => p.pin).filter((p): p is string => typeof p === "string"))],
       where, existing: [...(by.get(id) ?? [])].sort(),
     });
   }
@@ -162,13 +179,49 @@ export function rankAreas(repo: RepoContent, extra: AreaMention[] = [], opts: Ar
 /**
  * One part for a new sourcing task: at random among the `poolSize` least explored parts not in `exclude` (every part
  * that ties with the last of them is in the draw too), so tasks opened together land on different parts.
+ * When `stratumWeights` is configured, selects an available stratum proportionally to its mission weight first and draws
+ * among the `poolSize` least explored parts within that stratum (gracefully falling back when a stratum is exhausted).
  */
-export function pickArea(ranked: Area[], exclude: ReadonlySet<string>, poolSize: number, random: () => number): Area | null {
+export function pickArea(
+  ranked: Area[],
+  exclude: ReadonlySet<string>,
+  poolSize: number,
+  random: () => number,
+  stratumWeights?: Partial<Record<Stratum, number>>,
+): Area | null {
   const cands = ranked.filter((a) => !exclude.has(a.id));
   if (cands.length === 0) return null;
-  const cutoff = (cands[Math.min(Math.max(1, poolSize), cands.length) - 1] as Area).existing.length;
-  const pool = cands.filter((a) => a.existing.length <= cutoff);
-  return pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))] as Area;
+  let scoped = cands;
+  let u = Math.min(0.999999999, Math.max(0, random()));
+  if (stratumWeights && Object.keys(stratumWeights).length > 0) {
+    const byStratum = new Map<Stratum, Area[]>();
+    for (const a of cands) {
+      const s = a.stratum ?? classifyTargetIdStratum(a.id);
+      const list = byStratum.get(s);
+      if (list) list.push(a);
+      else byStratum.set(s, [a]);
+    }
+    const weighted = STRATA
+      .map((s) => ({ stratum: s, weight: stratumWeights[s] ?? 0, areas: byStratum.get(s) ?? [] }))
+      .filter((x) => x.weight > 0 && x.areas.length > 0);
+    if (weighted.length > 0) {
+      const totalWeight = weighted.reduce((acc, x) => acc + x.weight, 0);
+      const target = u * totalWeight;
+      let acc = 0;
+      for (const w of weighted) {
+        const next = acc + w.weight;
+        if (target < next || w === weighted[weighted.length - 1]) {
+          scoped = w.areas;
+          u = w.weight > 0 ? Math.min(0.999999999, Math.max(0, (target - acc) / w.weight)) : 0;
+          break;
+        }
+        acc = next;
+      }
+    }
+  }
+  const cutoff = (scoped[Math.min(Math.max(1, poolSize), scoped.length) - 1] as Area).existing.length;
+  const pool = scoped.filter((a) => a.existing.length <= cutoff);
+  return pool[Math.min(pool.length - 1, Math.floor(u * pool.length))] as Area;
 }
 
 /** Project identifiers a reader outside the project cannot resolve. They belong in `targets`, not in the sentence. */

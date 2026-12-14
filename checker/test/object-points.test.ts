@@ -3,15 +3,34 @@ import { describe, expect, it } from "vitest";
 import { acceptanceInstant, nodeAcceptedAt } from "../src/derive.ts";
 import type { Designation } from "../src/auto-review.ts";
 import type { CommonFrontMatter, GraveyardFrontMatter, RecordFile, RepoContent, ReviewFrontMatter } from "../src/model.ts";
-import { OBJECT_POINT_EVENTS, OBJECT_REVIEW_MATCHED_EVENT, acceptedObjects, objectPoints as allObjectPoints, type PointsPolicy } from "../src/points.ts";
+import { OBJECT_POINT_EVENTS, OBJECT_REVIEW_MATCHED_EVENT, OBJECT_REVIEW_MISMATCHED_EVENT, acceptedObjects, objectPoints as allObjectPoints, type PointsPolicy } from "../src/points.ts";
 import { common, conRec, ctx, decisionRec, emptyRepo, policy, rec, reviewRec, spcRec } from "./fixtures.ts";
 
-// The cap tests were sized for a 10-point daily cap; they keep checking the mechanism with that number (the value in
-// force is 5000 since ADR 0037, pinned in points.test.ts).
-const pp = { ...(policy.points as unknown as PointsPolicy), graph_daily_cap: 1000 };
+// Mechanism fixture sized for the classic flat numbers (50/20 graph, 1000 daily cap, 100 null-result, 500/1000 vectors/adapter).
+// The live points-8 mission multipliers, decay, breadth and fact-checking penalties are tested in points-overhaul.test.ts.
+const pp: PointsPolicy = {
+  ...(policy.points as unknown as PointsPolicy),
+  graph_node: 50,
+  graph_link: 20,
+  graph_daily_cap: 1000,
+  null_result_accepted: 100,
+  null_result_daily_cap: undefined,
+  null_result_target_decay: undefined,
+  failed_refutation_accepted: 200,
+  failed_refutation_daily_cap: undefined,
+  deliverable_range: [300, 4000],
+  vectors_by_outcome: 500,
+  adapter_by_outcome: 1000,
+  explainer_module: 800,
+  mission_multipliers: undefined,
+  breadth_bonus: undefined,
+  object_rejected_penalty: undefined,
+  review_mismatched_object: undefined,
+};
 const sum = (xs: { centipoints: number }[]) => xs.reduce((a, b) => a + b.centipoints, 0);
-/** Graph and deliverable entries only: matched object reviews (same function) are tested in object-review-points.test.ts. */
-const objectPoints = (...args: Parameters<typeof allObjectPoints>) => allObjectPoints(...args).filter((e) => e.event !== OBJECT_REVIEW_MATCHED_EVENT);
+/** Graph and deliverable entries only: matched/mismatched object reviews are tested in object-review-points.test.ts & points-overhaul.test.ts. */
+const objectPoints = (...args: Parameters<typeof allObjectPoints>) =>
+  allObjectPoints(...args).filter((e) => e.event !== OBJECT_REVIEW_MATCHED_EVENT && e.event !== OBJECT_REVIEW_MISMATCHED_EVENT);
 const of = (xs: { person: number; event: string; subject: string; centipoints: number }[]) => xs.map((x) => [x.person, x.event, x.subject, x.centipoints]);
 
 let seq = 0;
@@ -212,6 +231,8 @@ describe("deliverables (REQ-908)", () => {
     const repo = emptyRepo({
       nodes: [
         conRec("a"),
+        node("graph/code/COD-flockroot-a.md", "COD-flockroot-a", "code-location"),
+        conRec("bad"),
         node("crosstest/vectors/TVS-000001.md", "TVS-000001", "test-vector-set"),
         node("crosstest/adapters/ADP-x/ADP-x.md", "ADP-x", "adapter"),
         node("explainer/modules/EXP-01-a.md", "EXP-01-a", "explainer"),
@@ -225,8 +246,16 @@ describe("deliverables (REQ-908)", () => {
         bug_credits: [{ issue: 101, reporter: 42, kind: "bug", severity: "major", reason: "fixed API bug", granted_by: "Rob1Ham", granted_at: "2026-12-14" }],
       },
     });
-    repo.reviews = [...repo.nodes, ...repo.graveyard].flatMap((n) => two(String(n.data.id)));
-    const events = new Set(allObjectPoints(repo, ctx(), pp, { pointsLocked: () => 300 }).map((e) => e.event));
+    const acceptedNodes = repo.nodes.filter((n) => n.data.id !== "CON-bad");
+    repo.reviews = [
+      ...acceptedNodes.flatMap((n) => two(String(n.data.id))),
+      ...repo.graveyard.flatMap((n) => two(String(n.data.id))),
+      objReview("CON-bad", 8, "invalid"),
+      objReview("CON-bad", 9, "invalid"),
+      objReview("CON-bad", 10, "valid"),
+    ];
+    const realPp = policy.points as unknown as PointsPolicy;
+    const events = new Set(allObjectPoints(repo, ctx(), realPp, { pointsLocked: () => 400 }).map((e) => e.event));
     expect([...events].sort()).toEqual([...OBJECT_POINT_EVENTS].sort());
   });
 });

@@ -57,9 +57,9 @@ describe("guardrail releases (ADR 0043)", () => {
     await note(env, a, lease);
     const out = await release(env, a, lease);
     expect(out.lease).toMatchObject({ state: "released", release_reason: "guardrail" });
-    expect(out.guardrail).toEqual({ paid: 100, next: "POST /api/v1/leases/next" });
+    expect(out.guardrail).toEqual({ paid: 50, next: "POST /api/v1/leases/next" });
     expect(out.cooldown_until).toBeUndefined();
-    expect(ledger(env, 9_500_101)).toEqual([{ event: "guardrail-release", centipoints: 100, subject: lease }]);
+    expect(ledger(env, 9_500_101)).toEqual([{ event: "guardrail-release", centipoints: 50, subject: lease }]);
     // A replay of the same release pays nothing more.
     expect((await release(env, a, lease)).replayed).toBe(true);
     expect(ledger(env, 9_500_101)).toHaveLength(1);
@@ -74,7 +74,7 @@ describe("guardrail releases (ADR 0043)", () => {
     expect((await release(env, a, first)).guardrail).toMatchObject({ paid: 0, unpaid: "no-outcome-note" });
     const second = (await claim(env, a, "TASK-009702", OPEN)).lease.id as string;
     await note(env, a, second);
-    expect((await release(env, a, second)).guardrail).toMatchObject({ paid: 100 });
+    expect((await release(env, a, second)).guardrail).toMatchObject({ paid: 50 });
     const third = (await claim(env, a, "TASK-009702", OPEN)).lease.id as string;
     await note(env, a, third);
     expect((await release(env, a, third)).guardrail).toMatchObject({ paid: 0, unpaid: "already-paid-for-task" });
@@ -94,7 +94,7 @@ describe("guardrail releases (ADR 0043)", () => {
       await note(env, a, lease);
       outs.push((await release(env, a, lease)).guardrail);
     }
-    expect(outs.map((o) => o.paid)).toEqual([100, 100, 100, 0]);
+    expect(outs.map((o) => o.paid)).toEqual([50, 50, 50, 0]);
     expect(outs[cap]).toMatchObject({ unpaid: "daily-cap" });
     // Twenty more guardrail releases would pass non_submitted_releases_per_7d (15) if they counted.
     for (let i = 0; i < 20; i++) {
@@ -145,7 +145,7 @@ describe("guardrail releases (ADR 0043)", () => {
     expect((await env.req("POST", `/api/v1/leases/${l2}/release`, { token: b, body: { reason: "time-exhausted" } })).status).toBe(200);
     env.clock.advance(20_000);
     const g = await j(await env.req("GET", "/api/v1/guardrails"));
-    expect(g).toMatchObject({ reason: "guardrail", centipoints: 100, pay_per_person_per_day: 3, note_required: true, hold_after_releases: 1, total: { ended: 2, guardrail: 1 } });
+    expect(g).toMatchObject({ reason: "guardrail", centipoints: 50, pay_per_person_per_day: 3, note_required: true, hold_after_releases: 1, total: { ended: 2, guardrail: 1 } });
     expect(g.rows).toEqual([{ kind: "lead-research", model: "claude-opus-5-5", ended: 2, guardrail: 1, rate: 0.5 }]);
     expect(g.held).toHaveLength(1);
     expect(g.held[0]).toMatchObject({ task: "TASK-009741", kind: "lead-research", subject: "ASK-009741#question", state: "open", releases: 1, people: 1, models: ["claude-opus-5-5"], fulfilled_since: 0 });

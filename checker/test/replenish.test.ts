@@ -10,19 +10,18 @@ import { bundle, conRec, emptyRepo, findingData, policy, spcRec } from "./fixtur
 const on: ReplenishPolicy = { ...DEFAULT_REPLENISH_POLICY, enabled: true };
 
 describe("replenish policy", () => {
-  it("the repository policy turns the rule on at 500 / 2000 with batches of 25 and productive-area recycling, and a full batch pays question_batch_full", () => {
-    expect(policy.dispatch.version).toBe("dispatch-10");
+  it("the repository policy turns the rule on at 500 / 2000 with batches of 25, productive-area recycling and mission stratum weights, and a full batch pays question_batch_full", () => {
+    expect(policy.dispatch.version).toBe("dispatch-11");
     expect(replenishPolicy(policy)).toEqual({
       enabled: true, low_water: 500, target: 2000, questions_per_task: 25, max_open_sourcing_tasks: 20, per_person_concurrent: 1,
       per_person_tasks_per_day: 10, priority: 96, area_pool: 12, area_kinds: ["SPC", "COD", "IMP", "CON"], min_area_lines: 5,
       close_after_declined: 2, check_interval_seconds: 60, recycle_productive_areas: true,
+      stratum_weights: { "core-protocol": 25, "core-consensus": 25, "core-node": 30, "auxiliary-apps": 20 },
     });
     // The knob this block replaces is gone; no code ever read it.
     expect(policy.dispatch).not.toHaveProperty("seed_autospawn_when_general_slots_below");
-    expect(policy.points).toMatchObject({ version: "points-7", question_batch_full: 100 });
-    // The owner's bounds: below one accepted answer, equal to one accepted null result.
+    expect(policy.points).toMatchObject({ version: "points-8", question_batch_full: 125 });
     expect(policy.points.question_batch_full).toBeLessThan(policy.points.answer_accepted as number);
-    expect(policy.points.question_batch_full).toBe(policy.points.null_result_accepted);
   });
   it("is off without the block, and only `enabled: true` turns it on", () => {
     const without = { dispatch: { version: "dispatch-4" } } as unknown as Policy;

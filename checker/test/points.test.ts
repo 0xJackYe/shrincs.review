@@ -6,9 +6,31 @@ import {
 import { rec, bundle, ctx, findingData, policy, reviewRec } from "./fixtures.ts";
 
 const real = policy.points as unknown as PointsPolicy;
-// The cap tests were sized for the first caps (10 points a day, 3 paid reviews per pair); they keep checking the
-// mechanism with those numbers. The values in force are pinned in "launch-phase caps" below.
-const pp: PointsPolicy = { ...real, graph_daily_cap: 1000, pair_cap_per_30d: 3 };
+// The classic §9.1–9.2 mechanism tests below were sized for the flat points-1/points-7 reference numbers
+// (1000 medium, -600 refuted, 200 review, 10-pt graph daily cap, 3 paid reviews per pair); they keep checking
+// splits, caps and zero-sum pools with those numbers. The live points-8 rules are pinned below and in points-overhaul.test.ts.
+const pp: PointsPolicy = {
+  ...real,
+  finding_accepted: { informational: 100, low: 300, medium: 1000, high: 3000, critical: 6000 },
+  finding_refuted: { informational: -200, low: -300, medium: -600, high: -1500, critical: -3000 },
+  review_matched_accept: { informational: 100, low: 100, medium: 200, high: 400, critical: 400 },
+  base_refute_rate: { informational: 100, low: 150, medium: 200, high: 500, critical: 1000 },
+  review_mismatched_accept: undefined,
+  review_mismatched_refute: undefined,
+  fact_check_overturn_bonus: undefined,
+  overclaim_haircut: undefined,
+  review_calibration_bonus: undefined,
+  mission_multipliers: undefined,
+  upgrade_hazard_bonus: undefined,
+  failed_refutation_accepted: 200,
+  null_result_accepted: 100,
+  deliverable_range: [300, 4000],
+  explainer_module: 800,
+  graph_node: 50,
+  graph_link: 20,
+  graph_daily_cap: 1000,
+  pair_cap_per_30d: 3,
+};
 const F = "FND-000001";
 const sum = (xs: { centipoints: number }[]) => xs.reduce((a, b) => a + b.centipoints, 0);
 const of = (xs: { person: number; event: string; centipoints: number }[]) => xs.map((x) => [x.person, x.event, x.centipoints]);
@@ -81,25 +103,39 @@ describe("finding points (§9.2)", () => {
   });
 });
 
-describe("launch-phase caps (ADR 0037)", () => {
-  it("the repository policy is points-7: 50 points of graph work a day, 10 paid reviews per pair, 0.25 point per matched object review, 5 and 10 points per by-outcome vector set and adapter, bug-report credits, other amounts unchanged", () => {
+describe("mission-aligned policy (points-8)", () => {
+  it("the repository policy is points-8: mission-tier multipliers, steeper severity & fact-checking curve, frontier null-result decay & daily cap, public-good boosts, and cross-stratum breadth milestones", () => {
     expect(real).toMatchObject({
-      version: "points-7",
-      graph_daily_cap: 5000,
+      version: "points-8",
+      graph_daily_cap: 2500,
+      null_result_daily_cap: 600,
+      failed_refutation_daily_cap: 1000,
       pair_cap_per_30d: 10,
-      graph_node: 50,
-      graph_link: 20,
+      graph_node: 60,
+      graph_link: 25,
       review_matched_object: 25,
-      vectors_by_outcome: 500,
-      adapter_by_outcome: 1000,
+      review_matched_deliverable: 75,
+      review_matched_object_refute: 150,
+      review_matched_deliverable_refute: 300,
+      review_mismatched_object: -50,
+      vectors_by_outcome: 1500,
+      adapter_by_outcome: 2500,
+      mission_multipliers: {
+        "core-protocol": 1.5,
+        "core-consensus": 1.5,
+        "core-node": 1.35,
+        "core-libraries": 1.1,
+        "auxiliary-apps": 0.75,
+        "inventory-only": 0.35,
+      },
       bug_report_accepted: { blocker: 500, major: 300, feature: 200, minor: 150, cosmetic: 50 },
     });
     const [lo, hi] = real.deliverable_range;
     for (const v of [real.vectors_by_outcome!, real.adapter_by_outcome!]) expect(v >= lo && v <= hi).toBe(true);
-    expect(real.finding_accepted).toEqual({ informational: 100, low: 300, medium: 1000, high: 3000, critical: 6000 });
-    // 100 nodes of 70 cp in one day (7000 uncapped) pay 5000.
+    expect(real.finding_accepted).toEqual({ informational: 50, low: 300, medium: 1600, high: 5000, critical: 10000 });
+    // 100 nodes of 85 cp in one day (8500 uncapped) pay 2500.
     const items = Array.from({ length: 100 }, (_, i) => ({ subject: `CON-n${i}`, authors: [1], links: 1, day: "2026-12-10" }));
-    expect(sum(graphPoints(items, real))).toBe(5000);
+    expect(sum(graphPoints(items, real))).toBe(2500);
     // The pair cap stops the 11th paid review of the same author, not the 4th.
     const b = bundle(findingData(F), [reviewRec(F, 2, "valid"), reviewRec(F, 3, "valid"), reviewRec(F, 4, "valid")]);
     const paid = (prior: number) => of(findingPoints(b, deriveFinding(b, ctx()), real, { ctx: ctx(), history: { pairPaid: (r) => (r === 2 ? prior : 0) } })).map((x) => x[0]);

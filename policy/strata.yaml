@@ -20,16 +20,16 @@ strata:
   core-node:
     order: 3
     perimeter: "core"
-    title: "Core Node Implementation"
-    short_title: "Core Node Impl"
-    summary: "Non-consensus Bitcoin Core (bitcoin-dev) node implementation: mempool acceptance, witness and relay standardness policy, Tripwire mempool eviction, RPC endpoints, node address/wallet plumbing, and unit/functional test harnesses."
+    title: "Core Node: P2P, Block Propagation, Resource Monitoring & Wallet"
+    short_title: "Core Node & Wallet"
+    summary: "Bitcoin Core (bitcoin-dev) non-consensus upgrade critical path: P2P witness/transaction relay, compact-block reconstruction and block propagation, CPU/memory/bandwidth/sigcache resource monitoring and DoS bounds, resilient Bitcoin Core reference wallet implementation, mempool policy, and RPC/test harnesses."
     pin_keys: []
   auxiliary-apps:
     order: 4
     perimeter: "auxiliary"
-    title: "Auxiliary Applications & Ecosystem"
-    short_title: "Auxiliary Apps"
-    summary: "Companion wallets, descriptor libraries, alternative script verifiers, independent cryptographic crates, explorers, benchmarks, and contest kits outside the Core specification and Core node perimeter."
+    title: "Core Libraries & External Ecosystem"
+    short_title: "Libraries & Ecosystem"
+    summary: "Core deployed wallet/descriptor libraries (bdk-dev, rust-miniscript-dev) alongside alternative script verifiers, independent cryptographic crates, explorers, benchmarks, and research kits outside the Bitcoin Core node perimeter."
     pin_keys:
       - "net-wallet"
       - "net-miniscript"
@@ -55,11 +55,27 @@ strata:
       - "rel-camus"
       - "rel-ff"
 
+# Ecosystem pin sub-tiers used by mission-aligned points weighting (points-8).
+core_library_pin_keys:
+  - "net-wallet"
+  - "net-miniscript"
+inventory_only_pin_keys:
+  - "net-explorer"
+
 # Code-location and path overrides inside multi-role Core repositories (PIN-R1-net-node / shrincsnet/bitcoin-dev).
 overrides:
   concept_strata:
     CON-p2mr: "core-consensus"
   net_node_non_consensus_cod_patterns:
+    - "-p2p-"
+    - "-propagation"
+    - "-relay"
+    - "-compact"
+    - "-resource"
+    - "-sigcache"
+    - "-wallet"
+    - "-psbt"
+    - "-descriptor"
     - "-rpc-"
     - "-mempool-"
     - "-policy"
@@ -67,19 +83,24 @@ overrides:
     - "-tests"
     - "-vectors"
   net_node_non_consensus_path_prefixes:
-    - "src/rpc/"
+    - "src/net_processing"
+    - "src/net"
+    - "src/p2p"
+    - "src/blockencodings"
+    - "src/script/sigcache"
     - "src/wallet/"
+    - "src/script/sign"
+    - "src/script/descriptor"
+    - "src/addresstype"
+    - "src/rpc/"
     - "src/policy/"
     - "src/txmempool"
     - "src/node/"
-    - "src/net"
-    - "src/p2p"
     - "src/init"
     - "src/index/"
     - "src/rest"
     - "src/torcontrol"
     - "src/zmq/"
-    - "src/addresstype"
     - "contrib/"
     - "src/test/"
     - "test/"

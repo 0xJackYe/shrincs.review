@@ -13,7 +13,17 @@ import { importRepo } from "../src/tasks.ts";
 import { AGENT, POLICY, REAL_ROOT, makeEnv, type TestEnv } from "./helpers.ts";
 
 const CONTENT = resolve(REAL_ROOT, "tests", "fixtures", "content");
-const withCap = (cap: number) => ({ ...POLICY, points: { ...POLICY.points, graph_daily_cap: cap } }) as typeof POLICY;
+const withCap = (cap: number) => ({
+  ...POLICY,
+  points: {
+    ...POLICY.points,
+    graph_node: 50,
+    graph_link: 20,
+    graph_daily_cap: cap,
+    mission_multipliers: undefined,
+    breadth_bonus: undefined,
+  },
+}) as typeof POLICY;
 const A = 7001;
 
 type Row = { seq: number; person: number; centipoints: number; event: string; subject: string; reverses: number | null };

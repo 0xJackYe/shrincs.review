@@ -94,7 +94,7 @@ describe("Knowledge Web in lease work packets, MCP, and ledger settlement", () =
       env.ctx.db,
       "SELECT person, centipoints, event, subject FROM ledger WHERE subject = 'GRV-000901'",
     );
-    expect(rowsBefore).toEqual([{ person: 8801, centipoints: 100, event: "null-result-accepted", subject: "GRV-000901" }]);
+    expect(rowsBefore).toEqual([{ person: 8801, centipoints: 60, event: "null-result-accepted", subject: "GRV-000901" }]);
 
     // Upgrade GRV-000901 -> FND-000001 on separate model track: zero reversals posted!
     const repo2 = structuredClone(repo1);

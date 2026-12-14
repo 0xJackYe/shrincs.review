@@ -100,7 +100,13 @@ export function desiredLedger(ctx: Ctx, repo: RepoContent): LedgerDraft[] {
  */
 export function standingKeys(ctx: Ctx, repo: RepoContent): Set<string> {
   const pp = ctx.policy.points as unknown as PointsPolicy;
-  const uncapped: PointsPolicy = { ...pp, graph_daily_cap: Number.MAX_SAFE_INTEGER, pair_cap_per_30d: Number.MAX_SAFE_INTEGER };
+  const uncapped: PointsPolicy = {
+    ...pp,
+    graph_daily_cap: Number.MAX_SAFE_INTEGER,
+    null_result_daily_cap: Number.MAX_SAFE_INTEGER,
+    failed_refutation_daily_cap: Number.MAX_SAFE_INTEGER,
+    pair_cap_per_30d: Number.MAX_SAFE_INTEGER,
+  };
   return new Set(desiredFor(ctx, repo, uncapped).filter((d) => d.centipoints !== 0).map(ledgerKey));
 }
 
@@ -122,10 +128,10 @@ function desiredFor(ctx: Ctx, repo: RepoContent, pp: PointsPolicy): LedgerDraft[
   };
   const outcomes = repo.findings.map((b) => deriveFinding(b, dctx));
   return [
-    ...pointsForOutcomes(repo.findings, outcomes, pp, { ctx: dctx }),
+    ...pointsForOutcomes(repo.findings, outcomes, pp, { ctx: dctx, repo }),
     ...followUpCredit(ctx, repo.findings, outcomes, pp),
     ...misalignmentFindingOriginCredit(ctx, repo, outcomes, pp),
-    ...objectPoints(repo, dctx, pp, { pointsLocked: pointsLocked(ctx) }),
+    ...objectPoints(repo, dctx, pp, { pointsLocked: pointsLocked(ctx), findingOutcomes: outcomes }),
   ].filter(isSettled);
 }
 

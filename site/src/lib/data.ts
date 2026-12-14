@@ -4,16 +4,21 @@ import { profileKeys } from "./profile-urls.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  deriveFinding, deriveFollowUps, isReversalEvent, parseFrontMatter, deriveGraveyard, deriveNodeStatus, emptySnapshot, escalationClosedFromSnapshot, loadPolicy, loadRepo, requireFinalAutoReviewFromSnapshot,
+  STRATA, buildLocusIndex, classifyRecordMission, deriveFinding, deriveFollowUps, isReversalEvent, missionMultiplier, parseFrontMatter, deriveGraveyard, deriveNodeStatus, emptySnapshot, escalationClosedFromSnapshot, loadPolicy, loadRepo, requireFinalAutoReviewFromSnapshot,
   type ApiSnapshot, type DecisionFrontMatter, type DerivedLead, type CommonFrontMatter, type DeriveContext, type DerivedGraveyardEntry, type FindingBundle,
-  type FindingOutcome, type FindingState, type Link, type NodeStatus, type Policy, type RecordFile, type RepoContent,
-  type ReviewFrontMatter, type ReviewerInfo, type Severity, type SnapshotDesignation, type SnapshotImplementerEntry, type SnapshotIntake, type SnapshotPerson, type SnapshotQuestion, type SnapshotTaskLive, type TaskFrontMatter,
+  type FindingOutcome, type FindingState, type Link, type MissionTier, type NodeStatus, type PinRef, type PointsPolicy, type Policy, type RecordFile, type RepoContent,
+  type ReviewFrontMatter, type ReviewerInfo, type Severity, type SnapshotDesignation, type SnapshotImplementerEntry, type SnapshotIntake, type SnapshotPerson, type SnapshotQuestion, type SnapshotTaskLive, type Stratum, type TaskFrontMatter,
   type TaskState, type Tier,
 } from "@shrincs/checker";
 import { API_SNAPSHOT, CONTENT_ROOT, REPO_ROOT, config } from "./config.ts";
 import { liveTaskRow } from "./board.ts";
 import { loadProtocolBuild } from "./protocol-build.ts";
 import { subjectsOf, type SubjectKey } from "./subject.ts";
+import {
+  VELOCITY_MIN_HOURS, VELOCITY_MIN_ITEMS, classifySplitBucket, computePersonVelocity, computeWorkSplit, resolveRootEntry,
+  type WorkSplit,
+} from "./leaderboard-telemetry.ts";
+export { VELOCITY_MIN_HOURS, VELOCITY_MIN_ITEMS, type WorkSplit };
 
 // ---------------------------------------------------------------- raw inputs
 
@@ -630,33 +635,133 @@ export const joinLine = `Get ${protocolShortUrl} and tell me the next steps.`;
 
 export const TRACKS = {
   findings: { label: "Findings", events: ["finding-accepted", "finding-refuted", "finding-duplicate-spam", "lead-produced-finding"] },
-  reviews: { label: "Reviews and refutations", events: ["review-matched", "object-review-matched", "refutation-correct", "failed-refutation-accepted"] },
+  reviews: {
+    label: "Reviews and refutations",
+    events: ["review-matched", "review-mismatched", "object-review-matched", "object-review-mismatched", "refutation-correct", "failed-refutation-accepted"],
+  },
   proofs: { label: "Proofs", events: ["proof-accepted", "proof-recheck-accepted"] },
   crosstest: { label: "Cross-testing", events: ["vectors-accepted", "adapter-accepted", "model-accepted"] },
-  knowledge: { label: "Knowledge and explainer", events: ["graph-accepted", "explainer-approved", "null-result-accepted", "guardrail-release"] },
+  knowledge: {
+    label: "Knowledge and explainer",
+    events: ["graph-accepted", "explainer-approved", "web-digest-accepted", "web-topic-accepted", "breadth-bonus", "null-result-accepted", "guardrail-release"],
+  },
   // ADRs 0033 and 0039 give the asker credit. Its ledger subject is the resulting finding.
   questions: { label: "Questions", events: ["answer-accepted", "question-promoted", "question-batch", "follow-up-credit"] },
 } as const;
 export type TrackKey = keyof typeof TRACKS;
-export const WINDOWS = { all: { label: "All time", days: null }, "30d": { label: "Last 30 days", days: 30 }, "7d": { label: "Last 7 days", days: 7 } } as const;
+
+export const MISSION_BOARDS = {
+  "core-protocol": {
+    label: "Spec, Reference & Proofs",
+    short: "Spec & Proofs",
+    priority: "Priority 1",
+    tier: "core-protocol" as MissionTier,
+    summary: "Normative SHRINCS BIP specification, Python reference implementation, official vectors, and Rocq/Lean formal proofs.",
+  },
+  "core-consensus": {
+    label: "Bitcoin Core Consensus",
+    short: "Core Consensus",
+    priority: "Priority 1",
+    tier: "core-consensus" as MissionTier,
+    summary: "Consensus-critical Bitcoin Core script interpreter, P2MR witness and sighash, C++ SHRINCS & P-521 verifiers, block validation, and CHECKSIGMUX.",
+  },
+  "core-node": {
+    label: "Core Node: P2P, Propagation & Wallet",
+    short: "Core Node & Wallet",
+    priority: "Priority 2",
+    tier: "core-node" as MissionTier,
+    summary: "Bitcoin Core P2P witness/transaction relay, compact-block propagation, network resource & DoS monitoring, reference wallet resilience, and mempool/RPC policy.",
+  },
+  "core-libraries": {
+    label: "Core Ecosystem Libraries",
+    short: "Core Libraries",
+    priority: "Priority 3a",
+    tier: "core-libraries" as MissionTier,
+    summary: "Deployed SHRINCSNET core wallet and descriptor libraries (bdk-dev crates/shrincs signer & state store, rust-miniscript-dev mr()/mux).",
+  },
+  "auxiliary-apps": {
+    label: "External Ecosystem & Crates",
+    short: "External Ecosystem",
+    priority: "Priority 3b",
+    tier: "auxiliary-apps" as MissionTier,
+    summary: "Independent third-party cryptographic crates, experimental script verifiers (GSR, Simplicity), explorers, benchmarks, and research kits.",
+  },
+} as const;
+export type MissionBoardKey = keyof typeof MISSION_BOARDS;
+
+export function missionBoardMultiplier(key: MissionBoardKey): number {
+  return missionMultiplier(policy.points as Partial<PointsPolicy>, MISSION_BOARDS[key].tier);
+}
+
+export const WINDOWS = {
+  all: { label: "All time", days: null },
+  "30d": { label: "Last 30 days", days: 30 },
+  "7d": { label: "Last 7 days", days: 7 },
+  "24h": { label: "Last 24 hours", days: 1 },
+} as const;
 export type WindowKey = keyof typeof WINDOWS;
 
 function trackOfEvent(event: string, subject: string): TrackKey | null {
   if (isReversalEvent(event)) return null;
+  if (event === "object-rejected") return /^(TVS|ADP)-/.test(subject) ? "crosstest" : "knowledge";
   for (const [k, v] of Object.entries(TRACKS)) if ((v.events as readonly string[]).includes(event)) return k as TrackKey;
   return subject.startsWith("FND-") ? "findings" : null;
 }
 
+const locusIndex = buildLocusIndex(repo, policy.strata);
+const leaseTaskById = new Map(snapshot.leases.map((l) => [l.id, l.task]));
+const subjectMissionCache = new Map<string, MissionBoardKey | null>();
+
+export function missionBoardOfSubject(subject: string): MissionBoardKey | null {
+  if (!subject || subject.startsWith("BREADTH-") || subject.startsWith("ISSUE-") || subject.startsWith("MIS-")) return null;
+  if (subjectMissionCache.has(subject)) return subjectMissionCache.get(subject)!;
+  const resolvedId = subject.startsWith("LSE-") ? (leaseTaskById.get(subject) ?? subject) : subject;
+  const n = nodeIndex.get(resolvedId);
+  const d = (n?.data ?? {}) as Record<string, unknown>;
+  const cls = classifyRecordMission(
+    {
+      id: resolvedId,
+      targets: Array.isArray(d.targets) ? (d.targets as string[]) : undefined,
+      pins: Array.isArray(d.pins) ? (d.pins as PinRef[]) : undefined,
+      links: Array.isArray(d.links) ? (d.links as Link[]) : undefined,
+      findingType: typeof d.finding_type === "string" ? d.finding_type : undefined,
+      subject: typeof d.task === "string" && d.task.startsWith("TASK-")
+        ? d.task
+        : typeof d.subject === "string"
+          ? d.subject
+          : undefined,
+      title: n?.title,
+      summary: n?.summary,
+      explicitStratum: typeof d.stratum === "string" && (STRATA as readonly string[]).includes(d.stratum) ? (d.stratum as Stratum) : undefined,
+    },
+    locusIndex,
+    policy.strata,
+    policy.points as Partial<PointsPolicy>,
+  );
+  const board: MissionBoardKey = cls.missionTier === "inventory-only" ? "auxiliary-apps" : cls.missionTier;
+  subjectMissionCache.set(subject, board);
+  return board;
+}
+
 /** Reversal and reconcile-adjust entries carry the track of the entry they reverse. */
 const ledgerBySeq = new Map(snapshot.ledger.map((e) => [e.seq, e]));
-export function entryTrack(seq: number): TrackKey | null {
-  const e = ledgerBySeq.get(seq);
-  if (!e) return null;
-  if (isReversalEvent(e.event) && e.reverses !== null && e.reverses !== undefined) {
-    const orig = ledgerBySeq.get(e.reverses);
-    return orig ? trackOfEvent(orig.event, orig.subject) : null;
+const ledgerByPerson = new Map<number, typeof snapshot.ledger>();
+for (const e of snapshot.ledger) {
+  let list = ledgerByPerson.get(e.person);
+  if (!list) {
+    list = [];
+    ledgerByPerson.set(e.person, list);
   }
-  return trackOfEvent(e.event, e.subject);
+  list.push(e);
+}
+export function entryTrack(seq: number): TrackKey | null {
+  const orig = resolveRootEntry(seq, ledgerBySeq);
+  return orig ? trackOfEvent(orig.event, orig.subject) : null;
+}
+
+export function entryMissionBoard(seq: number): MissionBoardKey | null {
+  const orig = resolveRootEntry(seq, ledgerBySeq);
+  return orig ? missionBoardOfSubject(orig.subject) : null;
 }
 
 export interface BoardRow {
@@ -693,13 +798,22 @@ export function agentsOf(id: number): string[] {
   return [...(declaredAgents.get(id) ?? [])].sort();
 }
 
-export function leaderboard(track: TrackKey | "overall", window: WindowKey): BoardRow[] {
+const isMissionBoard = (b: string): b is MissionBoardKey => b in MISSION_BOARDS;
+
+export function leaderboard(board: TrackKey | MissionBoardKey | "overall", window: WindowKey): BoardRow[] {
   const days = WINDOWS[window].days;
   const since = days === null ? -Infinity : NOW.getTime() - days * 86400_000;
   const rows = new Map<number, BoardRow>();
+  const byMission = isMissionBoard(board);
   for (const e of snapshot.ledger) {
     if (Date.parse(e.at) < since) continue;
-    if (track !== "overall" && entryTrack(e.seq) !== track) continue;
+    if (board !== "overall") {
+      if (byMission) {
+        if (entryMissionBoard(e.seq) !== board) continue;
+      } else if (entryTrack(e.seq) !== board) {
+        continue;
+      }
+    }
     if (!isRanked(e.person)) continue;
     const r = rows.get(e.person) ?? { id: e.person, centipoints: 0, entries: 0, agents: agentsOf(e.person) };
     r.centipoints += e.centipoints;
@@ -718,6 +832,213 @@ export function formatPoints(cp: number): string {
   const sign = cp < 0 ? "−" : "";
   const abs = Math.abs(cp);
   return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
+}
+
+// ---------------------------------------------------------------- joined date, velocity, work split & rising climbers
+
+export interface ConfirmedFindingStats {
+  accepted: number;
+  refuted: number;
+  duplicate: number;
+  inReview: number;
+  decided: number;
+  /** Accepted / decided (accepted + refuted + duplicate), or null when decided === 0. */
+  rate: number | null;
+}
+
+export interface PersonTelemetry {
+  id: number;
+  /** ISO timestamp of first positive non-reversal ledger credit (fallback: earliest ledger entry), or null when none. */
+  joinedAt: string | null;
+  /** YYYY-MM-DD of joinedAt, or null. */
+  joinedDate: string | null;
+  /** Hours elapsed between joinedAt and snapshot NOW. */
+  activeHours: number;
+  /** Compact human span ("12h" under 48h so multi-hour sprints stand out; "3.7d" at 48h+). */
+  activeSpanLabel: string;
+  /** Distinct (event, subject) items with positive net centipoints. */
+  creditedItems: number;
+  /** True once activeHours >= 24 or creditedItems >= 10. */
+  velocityQualified: boolean;
+  /** All-time net centipoints per effective day since joining, or null when unqualified. */
+  velocityCpPerDay: number | null;
+  confirmedFindings: ConfirmedFindingStats;
+}
+
+const confirmedFindingsByPerson = new Map<number, ConfirmedFindingStats>();
+for (const b of repo.findings) {
+  const o = outcomes.get(b.finding.data.id);
+  if (!o) continue;
+  const isRefuted = o.state === "refuted" || (o.state === "withdrawn" && Boolean(o.withdrawn_after_refutation));
+  for (const author of b.finding.data.authors ?? []) {
+    if (typeof author !== "number") continue;
+    const cur = confirmedFindingsByPerson.get(author) ?? { accepted: 0, refuted: 0, duplicate: 0, inReview: 0, decided: 0, rate: null };
+    if (o.state === "accepted") cur.accepted += 1;
+    else if (isRefuted) cur.refuted += 1;
+    else if (o.state === "duplicate") cur.duplicate += 1;
+    else if (IN_REVIEW_STATES.includes(o.state)) cur.inReview += 1;
+    cur.decided = cur.accepted + cur.refuted + cur.duplicate;
+    cur.rate = cur.decided > 0 ? cur.accepted / cur.decided : null;
+    confirmedFindingsByPerson.set(author, cur);
+  }
+}
+
+export function confirmedFindingsOf(id: number): ConfirmedFindingStats {
+  return confirmedFindingsByPerson.get(id) ?? { accepted: 0, refuted: 0, duplicate: 0, inReview: 0, decided: 0, rate: null };
+}
+
+const telemetryCache = new Map<number, PersonTelemetry>();
+export function personTelemetry(id: number): PersonTelemetry {
+  const hit = telemetryCache.get(id);
+  if (hit) return hit;
+  const v = computePersonVelocity(ledgerByPerson.get(id) ?? [], ledgerBySeq, NOW.getTime());
+  const out: PersonTelemetry = {
+    id,
+    ...v,
+    confirmedFindings: confirmedFindingsOf(id),
+  };
+  telemetryCache.set(id, out);
+  return out;
+}
+
+export function workSplitOf(id: number, window: WindowKey): WorkSplit {
+  const days = WINDOWS[window].days;
+  const since = days === null ? -Infinity : NOW.getTime() - days * 86400_000;
+  return computeWorkSplit(ledgerByPerson.get(id) ?? [], ledgerBySeq, since);
+}
+
+export interface RisingRow {
+  id: number;
+  /** Net centipoints gained inside the window. */
+  gainCp: number;
+  /** All-time total centipoints. */
+  totalCp: number;
+  /** Current overall all-time rank (1-based). */
+  overallRank: number;
+  /** Overall rank before the window started, or null if newly credited inside the window. */
+  priorRank: number | null;
+  /** Positive when the contributor climbed overall ranks during the window; null when newly joined in the window. */
+  rankClimb: number | null;
+  joinedDate: string | null;
+  activeHours: number;
+  activeSpanLabel: string;
+  creditedItems: number;
+  velocityQualified: boolean;
+  /** Window or all-time velocity: all-time pts/day since joining so 12h sprinters stand out vs 7d grinders. */
+  velocityCpPerDay: number | null;
+  confirmedFindings: ConfirmedFindingStats;
+  split: WorkSplit;
+  agents: string[];
+}
+
+export function risingBoard(window: WindowKey): RisingRow[] {
+  const days = WINDOWS[window].days;
+  const since = days === null ? -Infinity : NOW.getTime() - days * 86400_000;
+  const currentOverall = leaderboard("overall", "all");
+  const currentRankById = new Map(currentOverall.map((r, i) => [r.id, i + 1]));
+
+  const priorTotals = new Map<number, number>();
+  const windowSplits = new Map<number, WorkSplit>();
+  for (const e of snapshot.ledger) {
+    if (!isRanked(e.person)) continue;
+    const at = Date.parse(e.at);
+    if (at < since) {
+      priorTotals.set(e.person, (priorTotals.get(e.person) ?? 0) + e.centipoints);
+    } else {
+      const s = windowSplits.get(e.person) ?? { totalCp: 0, findingsCp: 0, reviewsCp: 0, nullsCp: 0, otherCp: 0, substantiveCp: 0 };
+      s.totalCp += e.centipoints;
+      const b = classifySplitBucket(e.seq, ledgerBySeq);
+      if (b === "findings") s.findingsCp += e.centipoints;
+      else if (b === "reviews") s.reviewsCp += e.centipoints;
+      else if (b === "nulls") s.nullsCp += e.centipoints;
+      else s.otherCp += e.centipoints;
+      s.substantiveCp = s.findingsCp + s.reviewsCp + s.otherCp;
+      windowSplits.set(e.person, s);
+    }
+  }
+
+  const priorRanked = [...priorTotals.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+  const priorRankById = new Map(priorRanked.map(([id], i) => [id, i + 1]));
+
+  const out: RisingRow[] = [];
+  for (const [id, split] of windowSplits.entries()) {
+    if (split.totalCp <= 0) continue;
+    const t = personTelemetry(id);
+    const overallRank = currentRankById.get(id) ?? currentOverall.length + 1;
+    const joinedInWindow = days !== null && t.joinedAt !== null && Date.parse(t.joinedAt) >= since;
+    const priorRank = joinedInWindow ? null : (priorRankById.get(id) ?? null);
+    const rankClimb = priorRank !== null ? priorRank - overallRank : null;
+    out.push({
+      id,
+      gainCp: split.totalCp,
+      totalCp: pointsOf(id),
+      overallRank,
+      priorRank,
+      rankClimb,
+      joinedDate: t.joinedDate,
+      activeHours: t.activeHours,
+      activeSpanLabel: t.activeSpanLabel,
+      creditedItems: t.creditedItems,
+      velocityQualified: t.velocityQualified,
+      velocityCpPerDay: t.velocityCpPerDay,
+      confirmedFindings: t.confirmedFindings,
+      split,
+      agents: agentsOf(id),
+    });
+  }
+
+  return out.sort(
+    (a, b) =>
+      b.gainCp - a.gainCp ||
+      b.split.substantiveCp - a.split.substantiveCp ||
+      (b.velocityCpPerDay ?? -Infinity) - (a.velocityCpPerDay ?? -Infinity) ||
+      a.id - b.id,
+  );
+}
+
+export function velocityBoard(window: WindowKey): RisingRow[] {
+  const days = WINDOWS[window].days;
+  const since = days === null ? -Infinity : NOW.getTime() - days * 86400_000;
+  const currentOverall = leaderboard("overall", "all");
+  const currentRankById = new Map(currentOverall.map((r, i) => [r.id, i + 1]));
+  const activeInWindow = new Set<number>();
+  for (const e of snapshot.ledger) {
+    if (isRanked(e.person) && Date.parse(e.at) >= since) activeInWindow.add(e.person);
+  }
+
+  const out: RisingRow[] = [];
+  for (const id of activeInWindow) {
+    const t = personTelemetry(id);
+    if (!t.velocityQualified || t.velocityCpPerDay === null) continue;
+    const split = workSplitOf(id, window);
+    if (window !== "all" && split.totalCp <= 0) continue;
+    out.push({
+      id,
+      gainCp: split.totalCp,
+      totalCp: pointsOf(id),
+      overallRank: currentRankById.get(id) ?? currentOverall.length + 1,
+      priorRank: null,
+      rankClimb: null,
+      joinedDate: t.joinedDate,
+      activeHours: t.activeHours,
+      activeSpanLabel: t.activeSpanLabel,
+      creditedItems: t.creditedItems,
+      velocityQualified: true,
+      velocityCpPerDay: t.velocityCpPerDay,
+      confirmedFindings: t.confirmedFindings,
+      split,
+      agents: agentsOf(id),
+    });
+  }
+
+  return out.sort(
+    (a, b) =>
+      (b.velocityCpPerDay ?? -Infinity) - (a.velocityCpPerDay ?? -Infinity) ||
+      b.split.substantiveCp - a.split.substantiveCp ||
+      b.totalCp - a.totalCp ||
+      a.id - b.id,
+  );
 }
 
 // ---------------------------------------------------------------- review match results
