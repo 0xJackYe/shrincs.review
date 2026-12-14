@@ -3,6 +3,6 @@ import Base from "../../layouts/Base.astro";
 import ActivityPage from "../../components/board/ActivityPage.astro";
 import { activity } from "../../lib/data.ts";
 ---
-<Base title="Activity" description="Every state change in the review, newest first.">
+<Base title="Activity" description="Recent review activity from the task API snapshot and repository, newest first.">
   <ActivityPage items={activity} />
 </Base>

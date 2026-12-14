@@ -1,28 +1,56 @@
 ---
 // Typed outgoing links and backlinks, grouped by link type (01 §11.6 node page), as definition rows (.kv).
 import Ref from "./Ref.astro";
-import { backlinks, outgoing } from "../lib/data.ts";
+import { backlinks, coverageFor, nodeIndex, outgoing, repo } from "../lib/data.ts";
 interface Props { id: string; headingLevel?: 2 | 3 }
 const { id, headingLevel = 2 } = Astro.props;
 const out = [...outgoing(id).entries()].sort(([a], [b]) => a.localeCompare(b));
 const back = [...backlinks(id).entries()].sort(([a], [b]) => a.localeCompare(b));
+const notes = coverageFor(id);
+// A task or target can keep its ID when a new baseline is cut. Keep the earlier coverage distinct.
+const byBaseline = new Map<string, string[]>();
+for (const note of notes) {
+  const baseline = nodeIndex.get(note)?.data.baseline;
+  const key = typeof baseline === "string" && baseline ? baseline : "Unspecified";
+  const group = byBaseline.get(key);
+  if (group) group.push(note);
+  else byBaseline.set(key, [note]);
+}
+const groups = [...byBaseline].sort(([a], [b]) =>
+  Number(b === repo.baselineCurrent) - Number(a === repo.baselineCurrent) || b.localeCompare(a, "en", { numeric: true }),
+);
 const H = headingLevel === 2 ? "h2" : "h3";
 ---
-<section aria-labelledby={`links-${id}`}>
-  <H id={`links-${id}`}>Typed links</H>
-  {out.length === 0 ? <p class="muted">No outgoing links.</p> : (
+{nodeIndex.has(id) && (
+  <section aria-labelledby={`links-${id}`}>
+    <H id={`links-${id}`}>Typed links</H>
+    {out.length === 0 ? <p class="muted">No outgoing typed links.</p> : (
+      <dl class="kv">
+        {out.map(([label, list]) => (
+          <div><dt>{label}</dt><dd>{list.map((l, i) => <>{i > 0 && ", "}<Ref id={l.other} withTitle />{l.note && <span class="muted"> ({l.note})</span>}</>)}</dd></div>
+        ))}
+      </dl>
+    )}
+    <H>Backlinks</H>
+    {back.length === 0 ? <p class="muted">{notes.length ? "No typed backlinks." : "Nothing links here yet."}</p> : (
+      <dl class="kv">
+        {back.map(([label, list]) => (
+          <div><dt>{label}</dt><dd>{list.map((l, i) => <>{i > 0 && ", "}<Ref id={l.other} withTitle /></>)}</dd></div>
+        ))}
+      </dl>
+    )}
+  </section>
+)}
+{notes.length > 0 && (
+  <details class="fold fold-box" data-coverage-notes>
+    <summary>Coverage notes ({notes.length})</summary>
     <dl class="kv">
-      {out.map(([label, list]) => (
-        <div><dt>{label}</dt><dd>{list.map((l, i) => <>{i > 0 && ", "}<Ref id={l.other} withTitle />{l.note && <span class="muted"> ({l.note})</span>}</>)}</dd></div>
+      {groups.map(([baseline, ids]) => (
+        <div data-coverage-baseline={baseline}>
+          <dt>{baseline} ({ids.length}){baseline === repo.baselineCurrent && " · current"}</dt>
+          <dd><ul class="link-list">{ids.map((note) => <li><Ref id={note} withTitle /></li>)}</ul></dd>
+        </div>
       ))}
     </dl>
-  )}
-  <H>Backlinks</H>
-  {back.length === 0 ? <p class="muted">Nothing links here yet.</p> : (
-    <dl class="kv">
-      {back.map(([label, list]) => (
-        <div><dt>{label}</dt><dd>{list.map((l, i) => <>{i > 0 && ", "}<Ref id={l.other} withTitle /></>)}</dd></div>
-      ))}
-    </dl>
-  )}
-</section>
+  </details>
+)}

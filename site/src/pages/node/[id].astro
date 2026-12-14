@@ -4,7 +4,7 @@ import Base from "../../layouts/Base.astro";
 import NodeView from "../../components/NodeView.astro";
 import { NOINDEX_STATES, findings, nodeIndex, type NodeEntry } from "../../lib/data.ts";
 
-// Every graph node, task, pin, finding, review, decision, lead and graveyard file has a stable URL here (REQ-1203).
+// Every indexed record, including coverage notes cited by follow-ups, has a stable URL here (REQ-1203).
 // The layout picks the back link from the id prefix (lib/nav.ts).
 export const getStaticPaths = (() => [...nodeIndex.values()].map((node) => ({ params: { id: node.id }, props: { node } }))) satisfies GetStaticPaths;
 const { node } = Astro.props as { node: NodeEntry };

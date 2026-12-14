@@ -12,6 +12,7 @@ const ROUTES = [
   "/findings/claimed/high/", "/findings/verified/unverified/", "/findings/finder/erin-fixture/", "/questions/", "/questions/QST-000001/",
   "/leads/", "/leads/LEAD-000001/", "/node/SPC-state-management/", "/node/CON-merkle-tree/", "/node/TASK-000001/", "/node/REV-000001/",
   "/node/PIN-R0-bip/", "/board/", "/board/kind/area-review/", "/board/track/engineering/", "/activity/", "/activity/findings/",
+  "/activity/coverage/", "/node/COV-LSE-000001/",
   "/leaderboards/", "/leaderboards/reviews/30d/", "/leaderboards/reviewers/all/", "/people/", "/people/alice-fixture/", "/graveyard/",
   "/baseline/", "/status/", "/status/live/", "/guardrails/", "/audit/", "/orchestrator/", "/about/", "/about/independence/", "/about/governance/", "/about/licenses/",
   "/data/", "/learn/", "/shrincs/", "/notices/", "/notices/NTC-2026-12-08-fixture/", "/audit/op/lease.issue/", "/board/state/open/",
@@ -321,6 +322,69 @@ test("/join shows the one-line MCP setup for both servers and the JSON config", 
   expect(json.mcpServers["shrincs-review"]).toEqual({ type: "http", url: "https://shrincs.review/api/v1/mcp" });
   expect(json.mcpServers.shrincsnet).toEqual({ type: "http", url: "https://mcp.shrincsnet.com/mcp" });
   await expect(page.locator("a[href='/llms.txt']")).toHaveCount(1);
+});
+
+test("phone coverage links in consecutive short rows have separate tap targets", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 844 });
+  await page.goto("/node/TASK-000001/");
+  const notes = page.locator("[data-coverage-notes]");
+  await notes.locator("summary").click();
+  // The fixture has one short note. Repeat its row to measure the boundary between two targets.
+  const row = notes.locator(".link-list > li").first();
+  await row.evaluate((li) => li.after(li.cloneNode(true)));
+  const targets = await notes.locator(".link-list a").evaluateAll(async (links) => {
+    await document.fonts.ready;
+    return links.slice(0, 2).map((link) => {
+      const { top, bottom, height } = link.getBoundingClientRect();
+      return { top, bottom, height };
+    });
+  });
+  expect(targets).toHaveLength(2);
+  for (const target of targets) expect(target.height).toBeGreaterThanOrEqual(44);
+  expect(targets[0]!.bottom).toBeLessThanOrEqual(targets[1]!.top);
+});
+
+test("coverage notes link from activity to the source record and appear in the export", async ({ page }) => {
+  const id = "COV-LSE-000001";
+  const href = `/node/${id}/`;
+  await page.goto("/activity/coverage/");
+  const link = page.locator(`[data-activity="${id}"] a[href="${href}"]`);
+  await link.click();
+  await expect(page.locator("[data-record-type]")).toHaveText("Coverage");
+  await expect(page.locator("main h1")).toHaveText("Example coverage note");
+  await expect(page.locator('[data-facts] a[href="/node/TASK-000001/"]')).toHaveText("TASK-000001");
+  await expect(page.locator('[data-facts] a[href="/findings/FND-000001/"]')).toHaveText("FND-000001");
+  await expect(page.locator('[data-facts] a[href="/findings/FND-000090/"]')).toHaveText("FND-000090");
+
+  for (const path of ["/node/TASK-000001/", "/node/SPC-state-management/", "/findings/FND-000001/"]) {
+    await page.goto(path);
+    const notes = page.locator("[data-coverage-notes]");
+    await expect(notes.locator("summary")).toHaveText("Coverage notes (1)");
+    await notes.locator("summary").click();
+    const group = notes.locator("[data-coverage-baseline='R0']");
+    await expect(group.locator("dt")).toHaveText("R0 (1) · current");
+    await expect(group.locator(`a[href="${href}"]`)).toHaveText(id);
+  }
+
+  await page.goto("/findings/FND-000090/");
+  await expect(page.locator("[data-intake]")).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "Typed links", exact: true })).toHaveCount(0);
+  const intake = page.locator("[data-coverage-notes]");
+  await intake.locator("summary").click();
+  await expect(intake.locator(`a[href="${href}"]`)).toHaveText(id);
+  await page.goto("/findings/FND-000091/");
+  await expect(page.locator("[data-coverage-notes]")).toHaveCount(0);
+
+  const feed = await page.request.get("/activity/coverage.xml");
+  expect(feed.status()).toBe(200);
+  expect(await feed.text()).toContain(href);
+  const manifest = await (await page.request.get("/data/content-manifest.json")).json();
+  const nodes = manifest.files.find((f: { name: string }) => f.name === "nodes");
+  expect(nodes).toBeDefined();
+  const data = await (await page.request.get(nodes.path)).json();
+  expect(data.records.filter((r: { id: string }) => r.id === id)).toEqual([
+    expect.objectContaining({ type: "coverage", path: `findings/coverage/${id}.md` }),
+  ]);
 });
 
 test("data manifest entries resolve and hashes match", async ({ request }) => {

@@ -194,12 +194,13 @@ test.describe("board facet pages", () => {
 });
 
 test.describe("activity", () => {
-  test("/activity/ lists every event in one table; the type filter is a line of plain links with one chosen", async ({ page }) => {
+  test("the fixture activity fits on one page with a single chosen filter", async ({ page }) => {
     await page.goto("/activity/");
     await expect(page.locator("[data-back-link]")).toHaveText("← Board");
     expect(await headers(page, "table[data-activity-table]")).toEqual(["Time", "Actor", "Action", "Object", "Detail"]);
     const count = Number((await page.locator("[data-activity-count]").innerText()).match(/^(\d+) events?$/)?.[1]);
     await expect(page.locator("tbody tr[data-activity]")).toHaveCount(count);
+    await expect(page.locator("#activity-pages")).toHaveCount(0);
     const filter = page.locator("[data-activity-filter]");
     await expect(filter.locator("a[aria-current]")).toHaveCount(1);
     await expect(filter.locator("a[aria-current='true']")).toHaveText("Everything");
@@ -209,6 +210,42 @@ test.describe("activity", () => {
     await expect(page.locator("[data-activity-filter] a[aria-current='true']")).toHaveText("Findings");
     for (const id of await page.locator("tbody tr[data-activity]").evaluateAll((els) => els.map((e) => e.getAttribute("data-activity") ?? ""))) expect(id).toMatch(/^FND-/);
     await expect(page.locator("main [aria-current='page']")).toHaveCount(0);
+  });
+
+  test("older activity pages preserve event order and the selected type", async ({ page }) => {
+    test.skip(test.info().project.name !== "chromium", "one fixture build with a long event list");
+    test.setTimeout(240_000);
+    const { writeFileSync } = await import("node:fs");
+    const snapshot = JSON.parse(readFileSync(resolve("tests/fixtures/api-snapshot.json"), "utf8"));
+    const sample = snapshot.audit[0];
+    snapshot.audit = Array.from({ length: 1001 }, (_, i) => ({
+      ...sample, seq: i + 1, op: "lease.issue", object: `LSE-${800000 + i}`,
+      at: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
+    }));
+    const input = test.info().outputPath("long-activity.json");
+    const out = test.info().outputPath("dist-activity");
+    writeFileSync(input, JSON.stringify(snapshot));
+    execFileSync("npx", ["--no-install", "astro", "build", "--outDir", out], {
+      cwd: resolve("site"),
+      env: { ...process.env, CONTENT_ROOT: resolve("tests/fixtures/content"), API_SNAPSHOT: input },
+      stdio: "pipe",
+    });
+
+    for (const base of ["/activity/", "/activity/leases/"]) {
+      const next = `${base}page/2/`;
+      await page.setContent(readFileSync(join(out, base, "index.html"), "utf8"));
+      await expect(page.locator("[data-activity]")).toHaveCount(1000);
+      await expect(page.locator("#activity-pages a[rel='next']")).toHaveAttribute("href", next);
+      await expect(page.locator("#activity-pages a[rel='prev']")).toHaveCount(0);
+      await page.setContent(readFileSync(join(out, next, "index.html"), "utf8"));
+      await expect(page.locator("[data-activity-count]")).toContainText("Page 2 of 2");
+      await expect(page.locator("#activity-pages a[rel='prev']")).toHaveAttribute("href", base);
+      await expect(page.locator("#activity-pages a[rel='next']")).toHaveCount(0);
+      await expect(page.locator("[data-activity-filter] a[aria-current='true']")).toHaveAttribute("href", base);
+    }
+    await expect(page.locator("[data-activity]")).toHaveCount(1);
+    await expect(page.locator("[data-activity]")).toHaveAttribute("data-activity", "LSE-800000");
+    await expect(page.locator("head link[rel='alternate'][href='/activity/leases.xml']")).toHaveCount(1);
   });
 
   test("an object type with no events says so in one line", async ({ page }) => {

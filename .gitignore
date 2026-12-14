@@ -5,8 +5,9 @@ site/dist/
 test-results/
 playwright-report/
 coverage/
-# findings/coverage/ holds coverage notes (area-review template); keep it tracked.
+# Keep coverage notes in the live content and site fixtures.
 !/findings/coverage/
+!/tests/fixtures/content/findings/coverage/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

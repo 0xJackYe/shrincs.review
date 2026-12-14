@@ -439,6 +439,10 @@
     /* A list of links: each row is as tall as its target, so two targets never overlap. */
     .link-list > li { padding: 9px 0; }
     .link-list a { padding: 9px 0; margin: -9px 0; }
+    /* In a definition row the inline link already gets a 44px target from .kv. */
+    /* The fold uses a 23px line. Leave room for the full target even if the title fits on one line. */
+    .kv .link-list > li { padding-block: 13px; }
+    .kv .link-list a { display: inline; margin-block: 0; }
     /* A link inside a line (a header field, a definition row, the meta line of a row or a card): vertical padding on
        an inline box enlarges the target and leaves the line where it is. 22px - 0.575em above and below makes 44px
        for a font whose glyph box is 1.15em tall, and a little more for Plex (1.3em). */

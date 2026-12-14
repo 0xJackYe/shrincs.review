@@ -1,0 +1,14 @@
+---
+import type { GetStaticPaths } from "astro";
+import Base from "../../../layouts/Base.astro";
+import ActivityPage from "../../../components/board/ActivityPage.astro";
+import { activity } from "../../../lib/data.ts";
+import { olderActivityPages } from "../../../lib/activity-pages.ts";
+
+export const getStaticPaths = (() => olderActivityPages(activity).map((props) => ({
+  params: { page: String(props.page) }, props,
+}))) satisfies GetStaticPaths;
+---
+<Base title={`Activity, page ${Astro.props.page}`} description="Earlier activity in this build, newest first.">
+  <ActivityPage {...Astro.props} />
+</Base>

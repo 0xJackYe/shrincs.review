@@ -1,22 +1,22 @@
 ---
 // The body of /activity/ and of each /activity/<type>/ page: header, the object-type filter as one line of plain
-// links, the count, the table, and the Atom feeds. One component so the full log and its filtered views cannot drift.
+// links, the count, the table, and the Atom feeds. One component for the combined list and its filtered views.
 import "../../styles/pages-board.css";
 import ActivityList from "../ActivityList.astro";
 import SnapshotNote from "../SnapshotNote.astro";
 import { OBJECT_TYPES, type ActivityItem } from "../../lib/data.ts";
+import { ACTIVITY_PAGE_SIZE, activityWindow } from "../../lib/activity-pages.ts";
 import { plural } from "../../lib/format.ts";
 
-interface Props { items: ActivityItem[]; type?: string }
-const { items, type } = Astro.props;
-/** The page lists this many events at most; older ones stay in the repo history and the audit log. */
-const MAX_ROWS = 1000;
+interface Props { items: ActivityItem[]; type?: string; page?: number; total?: number }
+const { items, type, page = 1, total = items.length } = Astro.props;
+const range = activityWindow(total, page, type);
 const types = Object.entries(OBJECT_TYPES);
 const typeLabel = type ? (OBJECT_TYPES[type] ?? type) : null;
 ---
 <div class="page-head">
-  <h1>{typeLabel ? `Activity: ${typeLabel}` : "Activity"}</h1>
-  <p class="lede">Every state change, newest first: task API audit entries, new finding pull requests, and records merged into the repo.
+  <h1>{typeLabel ? `Activity: ${typeLabel}` : "Activity"}{page > 1 && `, page ${page}`}</h1>
+  <p class="lede">Recent activity includes entries from the <a href="/audit/">audit snapshot</a>, finding pull requests, merged records and notices, newest first.
     Refutations, withdrawals, expiries and failures are shown exactly like acceptances.</p>
 </div>
 <ul class="filter-row" aria-label="Filter by object type" data-activity-filter>
@@ -24,11 +24,20 @@ const typeLabel = type ? (OBJECT_TYPES[type] ?? type) : null;
   <li><a href="/activity/" aria-current={!type ? "true" : undefined}><span class="filter-v">Everything</span></a></li>
   {types.map(([k, label]) => <li><a href={`/activity/${k}/`} aria-current={type === k ? "true" : undefined}><span class="filter-v">{label}</span></a></li>)}
 </ul>
-<p class="list-count" data-activity-count>{plural(items.length, "event")}{items.length > MAX_ROWS && `, newest ${MAX_ROWS} shown`}</p>
-<ActivityList items={items} limit={MAX_ROWS} label={typeLabel ? `Activity: ${typeLabel}` : "Activity"} empty={typeLabel ? `No ${typeLabel.toLowerCase()} activity yet.` : "No activity yet."} />
+<p class="list-count" data-activity-count>{plural(total, "event")}{range.pages > 1 && (
+  <>. Showing {range.first}–{range.last}. <a href="#activity-pages">Page {page} of {range.pages}</a>.</>
+)}</p>
+<ActivityList items={items} limit={ACTIVITY_PAGE_SIZE} label={typeLabel ? `Activity: ${typeLabel}` : "Activity"} empty={typeLabel ? `No ${typeLabel.toLowerCase()} activity yet.` : "No activity yet."} />
+{range.pages > 1 && (
+  <ul id="activity-pages" class="pager" aria-label="Activity pages">
+    {range.newer && <li><a rel="prev" href={range.newer}>← Newer events</a></li>}
+    {range.older && <li><a rel="next" href={range.older}>Older events →</a></li>}
+  </ul>
+)}
 <details class="fold bd-how">
   <summary>How these are counted</summary>
-  <p>One event per audit entry in the task API snapshot, one per finding in intake, one per record merged into the repo (dated by its created field), and one per notice.</p>
+  <p>The task API snapshot includes only recent audit entries. Intake items can appear separately when the log has no matching receipt.
+    Merged records use their creation date. Each notice contributes one event.</p>
 </details>
 <SnapshotNote />
 <ul class="filter-row bd-feeds" aria-label="Atom feeds">

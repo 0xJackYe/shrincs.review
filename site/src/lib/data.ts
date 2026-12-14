@@ -310,6 +310,29 @@ for (const r of repo.reviews) addNode(r, "review", r.data.subject ? [{ type: "re
 for (const d of repo.decisions) addNode(d, "decision", d.data.subject ? [{ type: "about", target: d.data.subject }] : []);
 for (const l of repo.leads) addNode(l, "lead", (l.data.source_questions ?? []).map((target) => ({ type: "derived-from", target })));
 for (const g of repo.graveyard) addNode(g, "graveyard", g.data.subject ? [{ type: "about", target: g.data.subject }] : []);
+for (const c of repo.coverage) addNode(c, "coverage");
+
+// A coverage note can name a task, targets and findings without declaring typed links.
+// Keep these references separate from graph edges and count each note once per record.
+function coverageReferences(notes: RepoContent["coverage"]): Map<string, string[]> {
+  const index = new Map<string, string[]>();
+  for (const { data } of notes) {
+    const { id, task, targets, findings } = data;
+    if (typeof id !== "string") continue;
+    const related = [task, ...(Array.isArray(targets) ? targets : []), ...(Array.isArray(findings) ? findings : [])];
+    for (const key of new Set(related)) {
+      if (typeof key !== "string") continue;
+      const ids = index.get(key) ?? [];
+      ids.push(id);
+      index.set(key, ids);
+    }
+  }
+  return index;
+}
+const notesByRecord = coverageReferences(repo.coverage);
+export function coverageFor(id: string): readonly string[] {
+  return notesByRecord.get(id) ?? [];
+}
 
 // ---------------------------------------------------------------- what a finding is about
 
@@ -794,6 +817,7 @@ export interface ActivityItem {
 export const OBJECT_TYPES: Record<string, string> = {
   findings: "Findings",
   reviews: "Reviews",
+  coverage: "Coverage notes",
   decisions: "Decisions",
   tasks: "Tasks",
   leases: "Leases",
@@ -807,6 +831,7 @@ export const OBJECT_TYPES: Record<string, string> = {
 export function objectTypeOf(id: string): string {
   if (id.startsWith("FND-")) return "findings";
   if (id.startsWith("REV-")) return "reviews";
+  if (id.startsWith("COV-")) return "coverage";
   if (id.startsWith("DEC-")) return "decisions";
   if (id.startsWith("TASK-")) return "tasks";
   if (id.startsWith("LSE-")) return "leases";
