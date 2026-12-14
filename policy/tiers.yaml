@@ -1,4 +1,4 @@
-version: tiers-4
+version: tiers-5
 # Entry bar (owner decision 2026-12-12, ADR 0019): only the age of the GitHub account gates task access.
 # min_contributions and min_distinct_months are 0 (0 or absent = not in force). The public contribution counts over
 # window_days are still collected and shown as tier inputs, but they do not gate entry.
@@ -15,17 +15,19 @@ probation:
   or_matched_reviews: 4
 # Launch-phase limits (owner decision 2026-12-12, ADR 0037): open_prs 10 -> 50 (M 20 -> 100), leases 6 -> 12
 # (M 10 -> 20), T2 after 1 accepted output (was 3), T3 after 5 matched reviews on 1 distinct day (was 10 on 2).
+# tiers-5 (owner decision 2026-12-14): open_prs 50 -> 200 (M 100 -> 400). At 50, contributors with more open record
+# PRs than the limit were stuck: the gate fails every one of their PRs, so none merges and the count never drops.
 # submissions_per_day is advisory: it is published and returned in each person's limits, but no code path counts
 # submissions against it today.
 # T2 no_reversal_days: the Task API reads its reversal window from code (30 days, tier input `reversal_last_30d`),
 # not from this key, until an API release reads the key.
 tiers:
   T0: { leases: 0, open_prs: 0, submissions_per_day: 0 }
-  T1: { leases: 12, open_prs: 50, submissions_per_day: 200 }
-  T2: { leases: 12, open_prs: 50, submissions_per_day: 200, accepted_outputs: 1, distinct_days: 1, no_reversal_days: 7 }
-  T3: { leases: 12, open_prs: 50, submissions_per_day: 200, matched_reviews: 5, distinct_days: 1, match_rate: 0.8 }
-  E: { leases: 12, open_prs: 50, submissions_per_day: 200 }
-  M: { leases: 20, open_prs: 100, submissions_per_day: null }
+  T1: { leases: 12, open_prs: 200, submissions_per_day: 200 }
+  T2: { leases: 12, open_prs: 200, submissions_per_day: 200, accepted_outputs: 1, distinct_days: 1, no_reversal_days: 7 }
+  T3: { leases: 12, open_prs: 200, submissions_per_day: 200, matched_reviews: 5, distinct_days: 1, match_rate: 0.8 }
+  E: { leases: 12, open_prs: 200, submissions_per_day: 200 }
+  M: { leases: 20, open_prs: 400, submissions_per_day: null }
 recheck_per_day: 10
 # Tiers are also recomputed on every outcome and every import (ADR 0032); recheck_per_day is only the floor.
 # ADR 0037: 1 -> 10. The Task API still refuses a second POST /auth/recheck-tier in one UTC day (the limit is in

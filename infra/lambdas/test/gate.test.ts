@@ -120,9 +120,9 @@ describe("shrincs-gate", () => {
     expect(d.labels.add).toContain("hygiene:lease-unverified");
     expect(waitsOnOthers(d.reasons)).toBe(true);
   });
-  it("fails over the open-PR limit but never closes the PR for it (T1 = 50 in the launch phase, ADR 0037; owner decision 2026-12-12)", () => {
+  it("fails over the open-PR limit but never closes the PR for it (T1 = 200, tiers-5; owner decisions 2026-12-12 and 2026-12-14)", () => {
     const limit = policy.tiers.tiers.T1!.open_prs;
-    expect(limit).toBe(50);
+    expect(limit).toBe(200);
     const at = evaluateGate(base({ author: { tier: "T1", open_prs: limit, maintainer: false } }), policy);
     expect(at.conclusion).toBe("success");
     expect(at.reasons).not.toContain("limit-open-prs");
@@ -141,20 +141,20 @@ describe("shrincs-gate", () => {
     expect(evaluateGate(base({ author: { tier: "T1", open_prs: limit, maintainer: false } }), policy).conclusion).toBe("success");
   });
   it("still closes for the other reasons when the author is also over the open-PR limit", () => {
-    const d = evaluateGate(base({ author: { tier: "T1", open_prs: 99, maintainer: false }, lease: { status: "none" } }), policy);
+    const d = evaluateGate(base({ author: { tier: "T1", open_prs: 999, maintainer: false }, lease: { status: "none" } }), policy);
     expect(d.reasons).toEqual(expect.arrayContaining(["limit-open-prs", "no-lease"]));
     expect(d.close).toBe("no-lease");
   });
   it("lets the merge queue drain above the open-PR limit but still checks the lease", () => {
-    const group = base({ event: "merge_group", author: { tier: "T1", open_prs: 51, maintainer: false } });
+    const group = base({ event: "merge_group", author: { tier: "T1", open_prs: 999, maintainer: false } });
     expect(evaluateGate(group, policy).conclusion).toBe("success");
     const unleased = evaluateGate({ ...group, lease: { ...group.lease, status: "none" } }, policy);
     expect(unleased.conclusion).toBe("failure");
     expect(unleased.reasons).toContain("no-lease");
   });
   it("a throughput profile's open-PR limit raises, never lowers, the tier limit (ADR 0020)", () => {
-    expect(evaluateGate(base({ author: { tier: "T1", open_prs: 60, maintainer: false, open_prs_limit: 100 } }), policy).reasons).not.toContain("limit-open-prs");
-    const over = evaluateGate(base({ author: { tier: "T1", open_prs: 101, maintainer: false, open_prs_limit: 100 } }), policy);
+    expect(evaluateGate(base({ author: { tier: "T1", open_prs: 260, maintainer: false, open_prs_limit: 500 } }), policy).reasons).not.toContain("limit-open-prs");
+    const over = evaluateGate(base({ author: { tier: "T1", open_prs: 501, maintainer: false, open_prs_limit: 500 } }), policy);
     expect(over.reasons).toContain("limit-open-prs");
     expect(over.close).toBeNull();
     expect(evaluateGate(base({ author: { tier: "T1", open_prs: 3, maintainer: false, open_prs_limit: 1 } }), policy).reasons).not.toContain("limit-open-prs");

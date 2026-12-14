@@ -44,10 +44,10 @@ describe("throughput validation (rules throughput.*)", () => {
 
 describe("throughput resolution", () => {
   it("a missing key is the tier default; profile values only ever raise", () => {
-    const pol = withProfiles({ p: { open_prs: 50 } });
+    const pol = withProfiles({ p: { open_prs: 300 } });
     const r = resolveThroughput(pol, "T2", "p");
     const d = resolveThroughput(pol, "T2", null);
-    expect(r.open_prs).toBe(50);
+    expect(r.open_prs).toBe(300);
     expect({ ...r, open_prs: 0 }).toEqual({ ...d, open_prs: 0 });
     const low = withProfiles({ low: { open_prs: 1, pushes_per_hour: 1, heartbeat_min_interval_seconds: 9999 } });
     expect(resolveThroughput(low, "T3", "low")).toEqual(resolveThroughput(low, "T3", null));

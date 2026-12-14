@@ -13,15 +13,17 @@
 #   job_quota_per_day                         defaults in policy/rates.yaml
 # Validation (`bun run validate`, rules throughput.*): every count must be >= the highest default among T1, T2, T3
 # and E, and every *_interval_seconds must be <= its default (and >= 1), so a profile never lowers anyone's limits.
-version: throughput-4
+version: throughput-5
 # ADR 0037 (launch-phase limits): the tier and rate defaults rose, so the counts below rose with them to stay at or
 # above the floor (rule throughput.below-default), keeping the earlier ratio to the default (2x, 2x, 3x, 3x).
 # throughput-3 (2026-12-13): adds the `high-volume` profile.
 # throughput-4 (2026-12-13): adds the `leases` key (concurrent leases; tier default in policy/tiers.yaml) and the
 # `unrestricted` profile.
+# throughput-5 (owner decision 2026-12-14): the tier default for open_prs rose to 200 (tiers-5), so `partner` rises to
+# 400 to keep 2x the default; `high-volume` rises from 200 to 1000; adds the `backlog` profile (500).
 profiles:
   partner:
-    open_prs: 100
+    open_prs: 400
     submissions_per_day: 400
     contributor_mutations_per_minute: 120
     next_task_min_interval_seconds: 2
@@ -29,10 +31,21 @@ profiles:
     questions_per_day: 300
     pushes_per_hour: 600
     job_quota_per_day: 20
-  # For one contributor running many agents under supervision who asked for 200 open PRs (issue 3737, owner decision
-  # 2026-12-13). Only open_prs differs from `partner`.
+  # For contributors whose open record PRs were stuck over the old limit of 50 (owner decision 2026-12-14). Only
+  # open_prs differs from `partner`.
+  backlog:
+    open_prs: 500
+    submissions_per_day: 400
+    contributor_mutations_per_minute: 120
+    next_task_min_interval_seconds: 2
+    heartbeat_min_interval_seconds: 120
+    questions_per_day: 300
+    pushes_per_hour: 600
+    job_quota_per_day: 20
+  # For a contributor running many agents under supervision (issue 3737, owner decision 2026-12-13: 200 open PRs;
+  # raised to 1000 on 2026-12-14). Only open_prs differs from `partner`.
   high-volume:
-    open_prs: 200
+    open_prs: 1000
     submissions_per_day: 400
     contributor_mutations_per_minute: 120
     next_task_min_interval_seconds: 2

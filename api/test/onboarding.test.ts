@@ -47,9 +47,9 @@ describe("sign-in standing (ADR 0019)", () => {
     expect(r.missing_requirements).toEqual([{ requirement: "account_age_days", current: 30, required: 90 }]);
   });
 
-  it("account age is the only gate: an old account with no public contributions is eligible (tiers-3, kept by tiers-4)", async () => {
+  it("account age is the only gate: an old account with no public contributions is eligible (tiers-3, kept by tiers-5)", async () => {
     const env = makeEnv();
-    expect(POLICY.tiers.version).toBe("tiers-4");
+    expect(POLICY.tiers.version).toBe("tiers-5");
     expect(POLICY.tiers.entry_bar).toMatchObject({ account_age_days: 90 });
     const r = await poll(env, 7030, "quiet", { ageDays: 4000, contributions: 0 });
     expect(r).toMatchObject({ tier: "T1", eligible: true, tier_source: "computed", missing_requirements: [] });

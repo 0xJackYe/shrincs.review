@@ -18,8 +18,8 @@ describe("launch policy (ADR 0032)", () => {
   it("policy values: open tiers, T1 limits at T3 values, faster promotion, longer leases", () => {
     const t = POLICY.tiers as unknown as { launch_open_tiers: boolean; tiers: Record<string, Record<string, number>> };
     expect(t.launch_open_tiers).toBe(true);
-    // Launch-phase limits (ADR 0037, tiers-4): T1 keeps the T3 values, which rose; promotion is faster still.
-    expect(t.tiers.T1).toMatchObject({ leases: 12, open_prs: 50, submissions_per_day: 200 });
+    // Launch-phase limits (ADR 0037, tiers-5): T1 keeps the T3 values, which rose; promotion is faster still.
+    expect(t.tiers.T1).toMatchObject({ leases: 12, open_prs: 200, submissions_per_day: 200 });
     expect(t.tiers.T2).toMatchObject({ accepted_outputs: 1, distinct_days: 1 });
     expect(t.tiers.T3).toMatchObject({ matched_reviews: 5, distinct_days: 1, match_rate: 0.8 });
     expect(POLICY.leases.expire_after_silence_minutes).toBe(60);
@@ -30,11 +30,11 @@ describe("launch policy (ADR 0032)", () => {
 
   it("launch-phase limits (ADR 0037): the repository policy carries the owner's values and the API loads it", () => {
     const t = POLICY.tiers as unknown as { version: string; recheck_per_day: number; entry_bar: Record<string, number>; tiers: Record<string, Record<string, number | null>> };
-    expect(t.version).toBe("tiers-4");
+    expect(t.version).toBe("tiers-5");
     expect(t.entry_bar.account_age_days).toBe(90);
     expect(t.tiers.T0).toEqual({ leases: 0, open_prs: 0, submissions_per_day: 0 });
-    for (const k of ["T1", "T2", "T3", "E"]) expect(t.tiers[k]).toMatchObject({ leases: 12, open_prs: 50, submissions_per_day: 200 });
-    expect(t.tiers.M).toEqual({ leases: 20, open_prs: 100, submissions_per_day: null });
+    for (const k of ["T1", "T2", "T3", "E"]) expect(t.tiers[k]).toMatchObject({ leases: 12, open_prs: 200, submissions_per_day: 200 });
+    expect(t.tiers.M).toEqual({ leases: 20, open_prs: 400, submissions_per_day: null });
     expect(t.tiers.T2).toMatchObject({ accepted_outputs: 1, distinct_days: 1, no_reversal_days: 7 });
     expect(t.recheck_per_day).toBe(10);
     const r = POLICY.rates as unknown as Record<string, unknown> & { follow_ups: Record<string, unknown>; implementer_focus: Record<string, unknown> };
@@ -54,7 +54,7 @@ describe("launch policy (ADR 0032)", () => {
     expect(POLICY.leases.hoarding).toEqual({ cannot_assess_per_24h: 6, cooldown_hours: 2, expiries_per_7d: 10, non_submitted_releases_per_7d: 15, slot_penalty_days: 2, min_slots: 1, cooldown_release_reasons: ["cannot-assess", "time-exhausted", "other"] });
     // The API boots and imports the repository's own content on this policy (what content sync does after the merge).
     const real = makeEnv({ root: REAL_ROOT });
-    expect(real.ctx.policy.tiers.version).toBe("tiers-4");
+    expect(real.ctx.policy.tiers.version).toBe("tiers-5");
     expect(importRepo(real.ctx, "launch-phase").retired).toBe(0);
     expect(real.ctx.governance.badges.map((b) => [b.id, b.path, b.granted_by, String(b.date)])).toEqual([[3104223, 4, "Rob1Ham", "2026-12-12"], [86306035, 4, "Rob1Ham", "2026-12-12"]]);
   });

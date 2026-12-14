@@ -26,3 +26,45 @@ throughput:
     granted_by: "Rob1Ham"
     granted_at: "2026-12-13"
     expires: "2027-03-13"
+  - id: 289396684
+    login: "MrHodlX"
+    profile: backlog
+    reason: "Had 197 open PRs on 2026-12-14, over the old limit of 50, so none could pass the gate (limit-open-prs); owner decision: 500 for everyone stuck this way."
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-14"
+    expires: "2027-03-14"
+  - id: 3943063
+    login: "willccole"
+    profile: backlog
+    reason: "Had 122 open PRs on 2026-12-14, over the old limit of 50, so none could pass the gate (limit-open-prs); owner decision: 500 for everyone stuck this way."
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-14"
+    expires: "2027-03-14"
+  - id: 86735675
+    login: "reya01"
+    profile: backlog
+    reason: "Had 107 open PRs on 2026-12-14, over the old limit of 50, so none could pass the gate (limit-open-prs); owner decision: 500 for everyone stuck this way."
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-14"
+    expires: "2027-03-14"
+  - id: 32646250
+    login: "djschnei21"
+    profile: backlog
+    reason: "Had 100 open PRs on 2026-12-14, over the old limit of 50, so none could pass the gate (limit-open-prs); owner decision: 500 for everyone stuck this way."
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-14"
+    expires: "2027-03-14"
+  - id: 93045477
+    login: "oVservant"
+    profile: backlog
+    reason: "Had 87 open PRs on 2026-12-14, over the old limit of 50, so none could pass the gate (limit-open-prs); owner decision: 500 for everyone stuck this way."
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-14"
+    expires: "2027-03-14"
+  - id: 209363718
+    login: "banshutech-dev"
+    profile: backlog
+    reason: "Had 86 open PRs on 2026-12-14, over the old limit of 50, so none could pass the gate (limit-open-prs); owner decision: 500 for everyone stuck this way."
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-14"
+    expires: "2027-03-14"
