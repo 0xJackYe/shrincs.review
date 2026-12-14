@@ -1,0 +1,7 @@
+Command: python3 findings/FND-007054/evidence/verify_claim44_hybrids.py
+
+Algorithm 7 (query at gamma, b=0->H_gamma, b=1->H_{gamma+1}): 105 (gamma, a) pairs verified, 0 tweak overlaps.
+Literal p. 56 prose (query at gamma+1, swapped worlds):        105/105 pairs disagree with H_gamma AND H_{gamma+1}.
+Literal p. 56 prose challenge/collection tweak collisions:     105/105 pairs collide!
+Boundary example (gamma=w-3=13, a=w-1=15): challenge tweak=14, collection tweak at Alg 7 L18 (a-1)=14 -> COLLISION
+ALL ASSERTIONS PASSED
