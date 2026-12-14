@@ -3,8 +3,18 @@
 import { GUARDRAIL_REASON, guardrailHeldTaskIds, heldFromAgent, isGuardrailHeld, settleGuardrailRelease } from "./guardrail.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { MAX_SUBAGENTS, buildLeaseKnowledgeContext, envelope, followUpPolicy, newBoundary, similar, tokens, type AgentDeclaration, type Envelope, type SubagentDeclaration } from "@shrincs/checker";
-import { corpus } from "./mcp/corpus.ts";
+import { MAX_SUBAGENTS, buildKnowledgeAtlas, buildLeaseKnowledgeContext, envelope, followUpPolicy, newBoundary, similar, tokens, type AgentDeclaration, type Envelope, type KnowledgeAtlas, type RepoContent, type SubagentDeclaration } from "@shrincs/checker";
+
+const leaseAtlasCache = new WeakMap<RepoContent, KnowledgeAtlas>();
+function leaseAtlas(ctx: Ctx): KnowledgeAtlas | null {
+  if (!ctx.repo) return null;
+  let a = leaseAtlasCache.get(ctx.repo);
+  if (!a) {
+    a = buildKnowledgeAtlas(ctx.repo, { policy: ctx.policy });
+    leaseAtlasCache.set(ctx.repo, a);
+  }
+  return a;
+}
 import { Schema, Struct } from "effect";
 import { appendAudit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
@@ -1101,8 +1111,9 @@ export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
   const reserved = all<{ id: string }>(ctx.db, "SELECT id FROM lease_ids WHERE lease = ? ORDER BY id", l.id).map((r) => r.id);
   const targets = parseJson<string[]>(t.targets, []);
   const pins = parseJson<string[]>(t.pins, []);
-  const knowledge_context = ctx.repo
-    ? buildLeaseKnowledgeContext(corpus(ctx).atlas, { taskId: t.id, targets, pins, subject: t.subject, siteOrigin: ctx.config.siteOrigin }, boundary)
+  const atlas = leaseAtlas(ctx);
+  const knowledge_context = atlas
+    ? buildLeaseKnowledgeContext(atlas, { taskId: t.id, targets, pins, subject: t.subject, siteOrigin: ctx.config.siteOrigin }, boundary)
     : {
         atlas_url: `${ctx.config.siteOrigin}/atlas/`,
         guidance:

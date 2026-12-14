@@ -27,6 +27,7 @@ export const knowledgeAtlas: KnowledgeAtlas = buildKnowledgeAtlas(repo, {
   nodeStatuses,
   followUps,
   liveTaskStates,
+  computeAllShas: true,
 });
 
 export const digestShards: DigestShardPlan[] = planDigestShards(knowledgeAtlas);

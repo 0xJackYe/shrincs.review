@@ -130,7 +130,7 @@ export async function runCli(args: string[]): Promise<number> {
       const limit = value("limit") ? Number(value("limit")) : undefined;
       const policy = loadPolicy(root);
       const repo = loadRepo(root);
-      const atlas = buildKnowledgeAtlas(repo, { policy });
+      const atlas = buildKnowledgeAtlas(repo, { policy, computeAllShas: flags.has("--shards") });
       const ranked = rankGraveyardForReverification(repo, atlas, { strata, limit });
       if (flags.has("--jsonl")) {
         for (const r of ranked) console.log(JSON.stringify(r));
@@ -143,7 +143,7 @@ export async function runCli(args: string[]): Promise<number> {
       const only = value("stratum") as Stratum | undefined;
       const policy = loadPolicy(root);
       const repo = loadRepo(root);
-      const atlas = buildKnowledgeAtlas(repo, { policy });
+      const atlas = buildKnowledgeAtlas(repo, { policy, computeAllShas: flags.has("--shards") });
       const strataOut = only && (STRATA as readonly string[]).includes(only) ? { [only]: atlas.strata[only] } : atlas.strata;
       const shards = flags.has("--shards") ? planDigestShards(atlas) : undefined;
       console.log(JSON.stringify({ baseline: atlas.baseline, strata: strataOut, ...(shards ? { shards_total: shards.length, shards } : {}) }, null, 2));

@@ -150,7 +150,7 @@ describe("Graveyard upgrade guardrail amnesty & Merkle staleness", () => {
     expect(ledgerBefore.find((e) => e.subject === "GRV-000001" && e.person === 42)?.centipoints).toBe(100);
 
     // Build an authored TOP-* node referencing FND-000010 and GRV-000001
-    const atlasBefore = buildKnowledgeAtlas(repoBefore, { policy, ctx });
+    const atlasBefore = buildKnowledgeAtlas(repoBefore, { policy, ctx, computeAllShas: true });
     const inputs = [
       { id: "FND-000010", sha256: atlasBefore.records.get("FND-000010")!.sha256, state: atlasBefore.records.get("FND-000010")!.state, severity: atlasBefore.records.get("FND-000010")!.severity! },
       { id: "GRV-000001", sha256: atlasBefore.records.get("GRV-000001")!.sha256, state: atlasBefore.records.get("GRV-000001")!.state },

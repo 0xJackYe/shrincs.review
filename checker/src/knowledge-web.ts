@@ -554,10 +554,27 @@ export interface BuildAtlasOptions {
   liveTaskStates?: ReadonlyMap<string, string>;
   /** Precomputed record SHA-256 digests when bodies were dropped during streaming validation. */
   shaByPath?: ReadonlyMap<string, string>;
+  /** Compute SHA-256 over every record body eagerly (needed only when generating shard Merkle roots). Default false: hashes only records referenced by DIG-/TOP- nodes. */
+  computeAllShas?: boolean;
 }
 
 export function buildKnowledgeAtlas(repo: RepoContent, opts: BuildAtlasOptions = {}): KnowledgeAtlas {
-  const shaOf = (rec: RecordFile<unknown>) => opts.shaByPath?.get(rec.path) ?? recordContentSha256(rec);
+  const neededShas = new Set<string>();
+  if (!opts.computeAllShas) {
+    for (const n of repo.nodes) {
+      if (n.data.type !== "web-digest" && n.data.type !== "web-topic") continue;
+      const d = n.data as unknown as { id: string; records?: WebRecordInput[]; digests?: WebRecordInput[] };
+      neededShas.add(d.id);
+      for (const r of d.records ?? []) neededShas.add(r.id);
+      for (const r of d.digests ?? []) neededShas.add(r.id);
+    }
+  }
+  const shaOf = (rec: RecordFile<unknown>, id?: string) => {
+    const pre = opts.shaByPath?.get(rec.path);
+    if (pre) return pre;
+    if (opts.computeAllShas || (id !== undefined && neededShas.has(id))) return recordContentSha256(rec);
+    return "";
+  };
   const sp = strataPolicy(opts.policy);
   const ctx = opts.ctx ?? (opts.policy ? defaultContext(opts.policy, repo) : undefined);
   const derived = (!opts.outcomes || !opts.nodeStatuses) && ctx ? deriveAll(repo, ctx) : undefined;
@@ -576,7 +593,7 @@ export function buildKnowledgeAtlas(repo: RepoContent, opts: BuildAtlasOptions =
     nodeMeta.set(p.data.id, { stratum: s, isConcrete: s !== "core-protocol", title: p.data.title, summary: p.data.summary });
     curatedNodeIds.add(p.data.id);
     records.set(p.data.id, {
-      id: p.data.id, kind: "pin", stratum: s, sha256: shaOf(p), state: p.data.baseline === repo.baselineCurrent ? "active" : "historical",
+      id: p.data.id, kind: "pin", stratum: s, sha256: shaOf(p, p.data.id), state: p.data.baseline === repo.baselineCurrent ? "active" : "historical",
       severity: null, amnesty_promoted_to: null, reproduction: null, targets: [], title: p.data.title, summary: p.data.summary, authors: [], created: p.data.date_pinned,
     });
   }
@@ -591,7 +608,7 @@ export function buildKnowledgeAtlas(repo: RepoContent, opts: BuildAtlasOptions =
     nodeMeta.set(id, { stratum: s, isConcrete, title: String(n.data.title ?? id), summary: String(n.data.summary ?? "") });
     curatedCountByStratum[s]++;
     records.set(id, {
-      id, kind: String(n.data.type), stratum: s, sha256: shaOf(n), state: nodeStatuses[id] ?? "accepted",
+      id, kind: String(n.data.type), stratum: s, sha256: shaOf(n, id), state: nodeStatuses[id] ?? "accepted",
       severity: null, amnesty_promoted_to: null, reproduction: null, targets: ((n.data as unknown as { targets?: string[] }).targets ?? []),
       title: String(n.data.title ?? id), summary: String(n.data.summary ?? ""), authors: n.data.authors ?? [], created: String(n.data.created ?? ""),
     });
@@ -616,7 +633,7 @@ export function buildKnowledgeAtlas(repo: RepoContent, opts: BuildAtlasOptions =
     inheritedStratum.set(d.id, attr.primary);
     const st = opts.liveTaskStates?.get(d.id) ?? (d.retired ? "retired" : d.paused ? "paused" : "open");
     records.set(d.id, {
-      id: d.id, kind: "task", stratum: attr.primary, sha256: shaOf(t), state: st,
+      id: d.id, kind: "task", stratum: attr.primary, sha256: shaOf(t, d.id), state: st,
       severity: null, amnesty_promoted_to: null, reproduction: null, targets: d.targets ?? [],
       title: d.title, summary: d.summary, authors: d.authors ?? [], created: d.created,
     });
@@ -633,7 +650,7 @@ export function buildKnowledgeAtlas(repo: RepoContent, opts: BuildAtlasOptions =
     const sev = o?.verified_severity ?? d.claimed_severity;
     const hasRepro = b.reviews.some((r) => r.data.reproduction === "reproduced");
     records.set(d.id, {
-      id: d.id, kind: "finding", stratum: attr.primary, sha256: shaOf(b.finding), state: st,
+      id: d.id, kind: "finding", stratum: attr.primary, sha256: shaOf(b.finding, d.id), state: st,
       severity: sev, amnesty_promoted_to: null, reproduction: hasRepro ? "reproduced" : "reading-only",
       targets: d.targets ?? [], title: d.title, summary: d.summary, authors: d.authors ?? [], created: d.created,
     });
@@ -652,7 +669,7 @@ export function buildKnowledgeAtlas(repo: RepoContent, opts: BuildAtlasOptions =
     const st = amnestyTarget ? "superseded-by-finding" : rawStatus;
     const anchorTargets = targets.length > 0 ? targets : (d.subject && !d.subject.startsWith("TASK-") ? [d.subject] : (records.get(d.subject)?.targets ?? []));
     records.set(d.id, {
-      id: d.id, kind: "graveyard", stratum: attr.primary, sha256: shaOf(g), state: st,
+      id: d.id, kind: "graveyard", stratum: attr.primary, sha256: shaOf(g, d.id), state: st,
       severity: null, amnesty_promoted_to: amnestyTarget, reproduction: null, targets: anchorTargets,
       title: d.title, summary: d.summary, authors: d.authors ?? [], created: d.created,
     });
@@ -671,7 +688,7 @@ export function buildKnowledgeAtlas(repo: RepoContent, opts: BuildAtlasOptions =
     const task = typeof d.task === "string" ? d.task : undefined;
     const attr = resolveLocusStratum({ targets, subject: task }, nodeMeta, inheritedStratum, sp);
     records.set(id, {
-      id, kind: "coverage", stratum: attr.primary, sha256: shaOf(c), state: "accepted",
+      id, kind: "coverage", stratum: attr.primary, sha256: shaOf(c, id), state: "accepted",
       severity: null, amnesty_promoted_to: null, reproduction: null, targets,
       title: String(d.title ?? id), summary: String(d.summary ?? ""), authors: Array.isArray(d.authors) ? (d.authors as number[]) : [], created: String(d.created ?? ""),
     });
@@ -693,7 +710,7 @@ export function buildKnowledgeAtlas(repo: RepoContent, opts: BuildAtlasOptions =
     const d = l.data;
     const attr = resolveLocusStratum({ targets: d.targets, pins: d.pins, links: d.links }, nodeMeta, inheritedStratum, sp);
     records.set(d.id, {
-      id: d.id, kind: "lead", stratum: attr.primary, sha256: shaOf(l), state: d.state,
+      id: d.id, kind: "lead", stratum: attr.primary, sha256: shaOf(l, d.id), state: d.state,
       severity: null, amnesty_promoted_to: null, reproduction: null, targets: d.targets ?? [],
       title: d.title, summary: d.summary, authors: d.authors ?? [], created: d.created,
     });
@@ -711,7 +728,7 @@ export function buildKnowledgeAtlas(repo: RepoContent, opts: BuildAtlasOptions =
     webFreshness.set(d.id, fresh);
     const st = nodeStatuses[d.id] ?? "draft";
     records.set(d.id, {
-      id: d.id, kind: "web-digest", stratum: d.stratum, sha256: shaOf(dig), state: fresh.fresh ? st : `${st}:stale`,
+      id: d.id, kind: "web-digest", stratum: d.stratum, sha256: shaOf(dig, d.id), state: fresh.fresh ? st : `${st}:stale`,
       severity: null, amnesty_promoted_to: null, reproduction: null, targets: d.targets ?? [],
       title: d.title, summary: d.summary, authors: d.authors ?? [], created: d.created,
     });
@@ -725,7 +742,7 @@ export function buildKnowledgeAtlas(repo: RepoContent, opts: BuildAtlasOptions =
     webFreshness.set(d.id, fresh);
     const st = nodeStatuses[d.id] ?? "draft";
     records.set(d.id, {
-      id: d.id, kind: "web-topic", stratum: d.stratum, sha256: shaOf(top), state: fresh.fresh ? st : `${st}:stale`,
+      id: d.id, kind: "web-topic", stratum: d.stratum, sha256: shaOf(top, d.id), state: fresh.fresh ? st : `${st}:stale`,
       severity: null, amnesty_promoted_to: null, reproduction: null, targets: d.targets ?? [],
       title: d.title, summary: d.summary, authors: d.authors ?? [], created: d.created,
     });
