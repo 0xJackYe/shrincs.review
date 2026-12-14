@@ -1,0 +1,16 @@
+[B] A: q after = 1, len = 324, verify = true
+[B] B: sign_stateful returned Ok, len = 308 (= N + WOTS_SIGN_LEN: true), verify = false, state q now = 0
+[B] C: q after = 1, len = 324, verify = true
+[B] A vs C: same length = true, same auth path (same leaf) = true, WOTS+C part differs = true
+[B]   A wots[..8] = 1766ce0325c79f96  C wots[..8] = 0eccd48239ea13ec
+[L] A: q after = 1, len = 1092, verify = true
+[L] B: sign_stateful returned Ok, len = 1076 (= N + WOTS_SIGN_LEN: true), verify = false, state q now = 0
+[L] C: q after = 1, len = 1092, verify = true
+[L] A vs C: same length = true, same auth path (same leaf) = true, WOTS+C part differs = true
+[L]   A wots[..8] = 1766ce0325c79f96  C wots[..8] = 0eccd48239ea13ec
+[B32] A: q after = 1, len = 324, verify = true
+[B32] B: sign_stateful returned Ok, len = 308 (= N + WOTS_SIGN_LEN: true), verify = false, state q now = 0
+[B32] C: q after = 1, len = 324, verify = true
+[B32] A vs C: same length = true, same auth path (same leaf) = true, WOTS+C part differs = true
+[B32]   A wots[..8] = 1766ce0325c79f96  C wots[..8] = 0eccd48239ea13ec
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.55s

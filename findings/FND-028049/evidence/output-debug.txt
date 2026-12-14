@@ -1,0 +1,10 @@
+[B] A: q after = 1, len = 324, verify = true
+thread panicked at src/shrincs.rs:195:13:
+[B] B: sign_stateful PANICKED (overflow check) with q = u32::MAX
+[L] A: q after = 1, len = 1092, verify = true
+thread panicked at src/shrincs.rs:195:13:
+[L] B: sign_stateful PANICKED (overflow check) with q = u32::MAX
+[B32] A: q after = 1, len = 324, verify = true
+thread panicked at src/shrincs.rs:195:13:
+[B32] B: sign_stateful PANICKED (overflow check) with q = u32::MAX
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.08s
