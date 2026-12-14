@@ -1156,6 +1156,8 @@ export function release(ctx: Ctx, person: number, id: string, body: Record<strin
     }
     // ADR 0037 amendment (dispatch-3, issues 1178, 1180): an answered question that enough people found already
     // answered is retired, so next-task stops offering it. Active leases on it are not touched.
+    // The same for a question with no answer linked to it once `dispatch.already_reported_retire_after` different
+    // people released it as already-reported (dispatch-9, issue 5301).
     if (reason === "already-reported" && settleAnswered(ctx, l.task, requestId, "system:dispatcher") === "retired") out.task_retired = true;
     // ADR 0043: the holder's model refused the work. No penalty; paid like a null result within the daily cap.
     if (reason === GUARDRAIL_REASON) out.guardrail = settleGuardrailRelease(ctx, l, requestId);
