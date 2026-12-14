@@ -1,0 +1,11 @@
+chains_0_15_distinct True
+l_public_end_equals_b_position_3 16
+l_trials 1555185 l_ctr 1555184
+l_digits_first16 [2, 3, 2, 3, 3, 0, 2, 2, 2, 1, 0, 3, 3, 3, 2, 2] l_digit_max 3 l_digit_min 0
+walk_matches_b_ends True
+b_pk 87908d33ec7d9836e5f339e717b40e58
+b_trials 133 b_ctr 132
+forged_digit_min 20 forged_sum 2040
+forged_pk_matches True
+below_min_blocked True
+slack_above_floor 2007 floor_sum 33
