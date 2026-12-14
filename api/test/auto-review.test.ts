@@ -7,7 +7,7 @@ import { buildAutoReviewPrompt } from "@shrincs/checker";
 import { autoReviewDeliveryKey, deriveFinding, deriveNodeStatus, isProofRelated, loadRepo, parseAutoReviewOutput, requireFinalAutoReviewFromSnapshot, type AutoReviewJob, type RecordFile, type ReviewFrontMatter } from "@shrincs/checker";
 import { AUTO_REVIEW_LIMITS, applyResult, autoReviewStatus, backfill, confirmDesignation, dispatch, dispatchReviews, failedWithoutUsage, proverVerified, resettleForTest, retryFailed, spend, type AutoReviewRuntime } from "../src/autoreview.ts";
 import { allAudit } from "../src/audit.ts";
-import { all, get, openDb } from "../src/db.ts";
+import { all, get, openDb, run } from "../src/db.ts";
 import { makeCtx } from "../src/context.ts";
 import { buildSnapshot, rebuildFromAudit } from "../src/snapshot.ts";
 import { deriveCtx, importRepo } from "../src/tasks.ts";
@@ -505,6 +505,46 @@ describe("auto-review rebuild replay", () => {
     rebuildFromAudit(ctx2, entries);
     const d = get<{ verdict: string; severity: string; confirmed_by: string }>(ctx2.db, "SELECT verdict, severity, confirmed_by FROM designations WHERE object = 'FND-000004'");
     expect(d).toEqual({ verdict: "valid", severity: "critical", confirmed_by: "operator:test" });
+  });
+});
+
+describe("a maintainer's confirmation and a later automatic review", () => {
+  const confirmation = (db: Parameters<typeof get>[0]) => get<{ severity: string; confirmed_by: string | null; confirmed_at: string | null }>(db, "SELECT severity, confirmed_by, confirmed_at FROM designations WHERE object = 'FND-000004'");
+  /** The item is reviewed again (in production a new job for a changed content hash; here the same job, dispatched again). */
+  const reviewAgain = async (s: ReturnType<typeof setup>, job: AutoReviewJob, severity: string) => {
+    run(s.env.ctx.db, "UPDATE auto_review_jobs SET state = 'dispatched' WHERE id = ?", job.job_id);
+    await runJob(s.env, job, [verdict(job, { severity, confidence: 0.9 })]);
+  };
+  const rebuilt = (s: ReturnType<typeof setup>) => {
+    const ctx2 = makeCtx({ db: openDb(":memory:"), clock: s.env.clock, github: s.env.gh, repoRoot: FIXTURE, config: s.env.ctx.config, secrets: s.env.ctx.secrets, policy: s.env.ctx.policy, random: () => 0 });
+    rebuildFromAudit(ctx2, allAudit(s.env.ctx.db));
+    return ctx2.db;
+  };
+
+  it("keeps the confirmation when the new review reaches the same verdict and severity, live and after a rebuild", async () => {
+    const s = setup();
+    const [job] = await queueAndDispatch(s, "finding");
+    await runJob(s.env, job!, [verdict(job!, { severity: "high" })]);
+    confirmDesignation(s.env.ctx, "FND-000004", "operator:test", "checked by hand", "c");
+    const before = confirmation(s.env.ctx.db)!;
+    expect(before.confirmed_by).toBe("operator:test");
+    await reviewAgain(s, job!, "high");
+    expect(get<{ confidence: number }>(s.env.ctx.db, "SELECT confidence FROM designations WHERE object = 'FND-000004'")!.confidence).toBe(0.9);
+    expect(confirmation(s.env.ctx.db)).toEqual(before);
+    expect(outcome(s.env).state).toBe("accepted");
+    expect(confirmation(rebuilt(s))).toEqual(before);
+  });
+
+  it("drops the confirmation when the new review changes the severity, live and after a rebuild", async () => {
+    const s = setup();
+    const [job] = await queueAndDispatch(s, "finding");
+    await runJob(s.env, job!, [verdict(job!, { severity: "high" })]);
+    confirmDesignation(s.env.ctx, "FND-000004", "operator:test", "checked by hand", "c");
+    await reviewAgain(s, job!, "critical");
+    const dropped = { severity: "critical", confirmed_by: null, confirmed_at: null };
+    expect(confirmation(s.env.ctx.db)).toEqual(dropped);
+    expect(outcome(s.env).state).toBe("in-review");
+    expect(confirmation(rebuilt(s))).toEqual(dropped);
   });
 });
 

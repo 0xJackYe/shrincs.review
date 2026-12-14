@@ -572,7 +572,7 @@ export function applyResult(ctx: Ctx, ev: Record<string, unknown>, requestId: st
     run(ctx.db, `INSERT INTO designations (object, kind, job, content_hash, verdict, severity, confidence, duplicate_of, citations, reasoning, model, cost_micros, effect, confirmed_by, confirmed_at, at, proof_related)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,?,?) ON CONFLICT(object) DO UPDATE SET kind=excluded.kind, job=excluded.job, content_hash=excluded.content_hash,
       verdict=excluded.verdict, severity=excluded.severity, confidence=excluded.confidence, duplicate_of=excluded.duplicate_of, citations=excluded.citations,
-      reasoning=excluded.reasoning, model=excluded.model, cost_micros=excluded.cost_micros, effect=excluded.effect, confirmed_by=NULL, confirmed_at=NULL, at=excluded.at,
+      reasoning=excluded.reasoning, model=excluded.model, cost_micros=excluded.cost_micros, effect=excluded.effect, ${KEEP_CONFIRMATION}, at=excluded.at,
       proof_related=excluded.proof_related, prover_verified_by=NULL, prover_verified_at=NULL, prover_evidence=NULL`,
       j.object, j.kind, j.id, j.content_hash, v.verdict, v.severity, v.confidence, v.duplicate_of, JSON.stringify(v.citations), v.reasoning, model, cost, effect, now, proofRelated ? 1 : 0);
     appendAudit(ctx.db, {
@@ -588,6 +588,15 @@ export function applyResult(ctx: Ctx, ev: Record<string, unknown>, requestId: st
   ctx.autoReview?.onResult?.();
   return { job: j.id, state: "done", object: j.object, verdict: v.verdict, effect, advisory: proofRelated, ledger_posted: posted };
 }
+
+/**
+ * A maintainer's confirmation survives a later automatic review of the same item (its content hash changed, for
+ * example when a review of it merged) as long as that review reaches the same verdict, severity and effect. A
+ * different verdict or severity drops it, and a maintainer has to confirm again. The live path and the audit replay
+ * share this rule, so a rebuilt database agrees with the running one.
+ */
+const KEEP_CONFIRMATION = `confirmed_by=CASE WHEN designations.verdict IS excluded.verdict AND designations.severity IS excluded.severity AND designations.effect IS excluded.effect THEN designations.confirmed_by ELSE NULL END,
+      confirmed_at=CASE WHEN designations.verdict IS excluded.verdict AND designations.severity IS excluded.severity AND designations.effect IS excluded.effect THEN designations.confirmed_at ELSE NULL END`;
 
 /** `shrincs-admin auto-review confirm <object>`: a maintainer confirms a provisional (high/critical) designation. */
 export function confirmDesignation(ctx: Ctx, object: string, actor: string, reason: string, requestId: string): Record<string, unknown> {
@@ -704,8 +713,11 @@ export function replayAutoReview(ctx: Ctx, e: { op: string; object: string; acto
   const d = (e.data ?? {}) as Record<string, unknown>;
   switch (e.op) {
     case "auto-review.designate":
-      run(ctx.db, `INSERT OR REPLACE INTO designations (object, kind, job, content_hash, verdict, severity, confidence, duplicate_of, citations, reasoning, model, cost_micros, effect, confirmed_by, confirmed_at, at, proof_related)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,?,?)`, e.object, String(d.kind), String(d.job), String(d.content_hash), String(d.verdict), (d.severity as string | null) ?? null,
+      run(ctx.db, `INSERT INTO designations (object, kind, job, content_hash, verdict, severity, confidence, duplicate_of, citations, reasoning, model, cost_micros, effect, confirmed_by, confirmed_at, at, proof_related)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,?,?) ON CONFLICT(object) DO UPDATE SET kind=excluded.kind, job=excluded.job, content_hash=excluded.content_hash,
+        verdict=excluded.verdict, severity=excluded.severity, confidence=excluded.confidence, duplicate_of=excluded.duplicate_of, citations=excluded.citations,
+        reasoning=excluded.reasoning, model=excluded.model, cost_micros=excluded.cost_micros, effect=excluded.effect, ${KEEP_CONFIRMATION}, at=excluded.at,
+        proof_related=excluded.proof_related, prover_verified_by=NULL, prover_verified_at=NULL, prover_evidence=NULL`, e.object, String(d.kind), String(d.job), String(d.content_hash), String(d.verdict), (d.severity as string | null) ?? null,
         Number(d.confidence), (d.duplicate_of as string | null) ?? null, JSON.stringify(d.citations ?? []), String(d.reasoning ?? ""), String(d.model ?? ""), Number(d.cost_micros ?? 0), String(d.effect), String(d.at ?? e.at), d.proof_related === true ? 1 : 0);
       run(ctx.db, `INSERT INTO auto_review_jobs (id, kind, object, content_hash, state, actual_micros, day, month, created_at, updated_at) VALUES (?,?,?,?, 'done', ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET state = 'done', actual_micros = excluded.actual_micros`, String(d.job), String(d.kind), e.object, String(d.content_hash), Number(d.cost_micros ?? 0), e.at.slice(0, 10), e.at.slice(0, 7), e.at, e.at);
