@@ -1,0 +1,94 @@
+FND-006017 — static evidence for the verify.py policy-gate coverage gap
+Pinned tree: Layr-Labs/shrincs.golf @ 248bc2094066e6566975fd8dfd486af571b9af6d
+Read-only inspection; no repository code was built or executed.
+
+1. Documented test command and test count
+   README.md:55
+     python3 -m unittest discover -s verifier/tests -p 'test_*.py'
+   $ grep -c "def test_" verifier/tests/test_interface.py verifier/tests/test_policy.py \
+         verifier/tests/test_promotion.py
+     verifier/tests/test_interface.py:2
+     verifier/tests/test_policy.py:14
+     verifier/tests/test_promotion.py:6
+   => 22 test methods.
+
+2. No test reaches verifier/verify.py
+   $ grep -rn "verify" verifier/tests/
+     (no matches; exit 1)
+   The only verifier imports in the tests:
+     verifier/tests/test_policy.py:8       from check_submission import check
+     verifier/tests/test_promotion.py:16   from promotion import ...
+     verifier/tests/test_promotion.py:17   from check_submission import claim
+   fetch.py, linux_exec.py and verify.py are never imported by a test.
+
+3. The two tests that run scripts/run.py stub the subprocess
+   verifier/tests/test_interface.py:39-44
+     with patch("sys.platform", "linux"), \
+          patch("subprocess.run", return_value=subprocess.CompletedProcess(
+              [], 0, stdout=json.dumps(report))), \
+          patch("subprocess.check_output", return_value="test-contract\n"), \
+          contextlib.redirect_stdout(io.StringIO()):
+         runpy.run_path(str(ROOT / "scripts/run.py"), run_name="__main__")
+   verifier/tests/test_promotion.py:82-88 does the same.
+   scripts/run.py:15-17 is the only place verify.py is launched:
+     command = [sys.executable, "verifier/verify.py", "--local", "submission",
+                "--trusted", ".", "--work", f".work/{uuid.uuid4().hex}"]
+     result = subprocess.run(command, stdout=subprocess.PIPE, text=True)
+   Because subprocess.run is patched where run.py is invoked, verify() never runs.
+
+4. The covered policy path stops at check()
+   verifier/tests/test_policy.py:65-69
+     def test_cross_import_is_rejected(self):
+         (self.root / 'ShrincsGolfCandidate' / 'Helper.lean').write_text(
+             'import ShrincsGolfCandidateX.Helper\n')
+         value = check(self.root)
+         self.assertFalse(value['ok'])
+         self.assertIn('outside the allowed modules', value['errors'][0])
+   This proves check() returning ok=False is tested; no test consumes that result.
+
+5. The gate that no test observes
+   verifier/verify.py:193-198
+     policy = check(source)
+     result['claim'] = policy['claim']
+     if not policy['ok']:
+         result.update(status='policy_rejected', errors=policy['errors'])
+         log.write_text('\n'.join(policy['errors']) + '\n')
+         return result
+   What runs if it is removed:
+   verifier/verify.py:208   shutil.copy2(source / 'Solution.lean', project / 'Solution.lean')
+   verifier/verify.py:210   placeholders = {key: policy['claim'][key] for key in ('S','C','A')}
+   verifier/verify.py:226   command = ['lake', 'env', env['COMPARATOR_BIN'], ...]
+   verifier/verify.py:236-238
+     elif exit_code == 0 and 'Your solution is okay!' in log.read_text(errors='replace'):
+         result.update(status='verified', algorithm_bytes=policy['claim']['A'],
+                       score=promotion_score(policy['claim']['S'], policy['claim']['A']))
+
+6. A concrete out-of-policy submission: import Qq
+   verifier/check_submission.py:20
+     ALLOWED_LIBRARIES = ("Mathlib", "ToMathlib", "VCVio", "RiscvZkvm", "Batteries", "Lean", "Init", "Std")
+   verifier/check_submission.py:21-22
+     ALLOWED_CONTRACT = {"ShrincsGolf", "ShrincsGolf.Parameters", "ShrincsGolf.Oracle",
+                         "ShrincsGolf.Riscv", "ShrincsGolf.Programs", "ShrincsGolf.Security",
+                         "ShrincsGolf.Statements"}
+   verifier/check_submission.py:53-67 imports() returns the module token for a plain
+   import line.
+   Replayed in memory with the pinned module on sys.path (no repository logic run):
+     imports('import Qq\n') -> ['Qq']
+     'Qq' in ALLOWED_LIBRARIES -> False
+   check_submission.py:151-155 then appends the error:
+     errors.append(f"{...}: import {module} is outside the allowed modules")
+   lake-manifest.json:101-111 pins the package so the import resolves in the copied
+   project:
+     {"url": "https://github.com/leanprover-community/quote4", ..., "rev":
+      "92c15be17b7caf78c2ad767ec40f89052d908d81", "name": "Qq", "inherited": true}
+   verify.py:201 copies lake-manifest.json from the trusted tree into the project,
+   so `import Qq` builds inside the same Lake workspace.
+
+7. Prior records checked
+   Searched findings/ and graveyard/ on main for verify.py, policy_rejected and
+   shrincs.golf, and the open-PR corpus for the same terms. The only related open
+   record is FND-005597 (PR 5485): imports() returns [] for alternate module
+   headers and therefore bypasses the module ban and the allowlist. That is a
+   parser bug in check_submission.py; it does not mention verify.py, the
+   consumption of check()'s ok field, or the test gap above. FND-004681 (PR 4871)
+   is about signingOracle Q-inflation and is unrelated.
