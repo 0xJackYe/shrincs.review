@@ -12,8 +12,10 @@ How decisions are made on shrincs.review (C15, C19, C20, C21, C35). The machine-
 - **Reviewers are different people** from the finder and from each other (C19). Reviews are assigned, never chosen.
   People who authored or co-authored an object (nobody reviews their own work), appear in the maintainer-curated
   conflicts register ([governance/conflicts.yaml](governance/conflicts.yaml), [CONFLICTS.md](CONFLICTS.md)), sit in a
-  flagged cluster, or reviewed the same author twice in the past 30 days are excluded. Contributors make no employer,
-  funder or author-tie self-declarations (ADR 0019).
+  flagged cluster, or already hold a slot on the object are excluded. A cap on how many subjects by one author a
+  reviewer may take in 30 days exists in [policy/quorum.yaml](policy/quorum.yaml)
+  (`independence.reviewed_author_per_30d`); it is 0, which turns it off (owner decision 2026-12-11, ADR 0032).
+  Contributors make no employer, funder or author-tie self-declarations (ADR 0019).
 - **Maintainers can veto or reopen**, always with a written public reason recorded as a `DEC-` file (C15, REQ-208).
 - **Sponsors have no say** over verdicts, dispatch order or editorial content (C6, REQ-547).
 
@@ -23,15 +25,40 @@ How decisions are made on shrincs.review (C15, C19, C20, C21, C35). The machine-
 |---|---|---|
 | `informational` | 2 | — |
 | `low` | 2 | — |
-| `medium` | 3 | at least two declared model families should be represented (REQ-594; each declaration's primary `model` only, not its `subagents`, ADR 0024) |
+| `medium` | 2 | at least two declared model families should be represented (REQ-594; each declaration's primary `model` only, not its `subagents`, ADR 0024) |
 | `high` | 3 | at least one human expert-badge holder reviewing in `supervised` or `manual` mode, with browser confirmation |
 | `critical` | 3 | as for `high` |
 
-Curated graph nodes are accepted with 2 supporting reviews (REQ-1108). Deliverables (vectors, adapters, model
-sections, proof re-checks, graveyard records) need their CI verdict plus 2 supporting object reviews; explainer
-modules also need a badge holder's approval (REQ-908, REQ-1214).
+These numbers are `quorum` in [policy/quorum.yaml](policy/quorum.yaml), version `quorum-3` (owner direction
+2026-12-13: `medium` went from 3 to 2). The file is the source; if this table and the file differ, the file is right.
 
-## Outcome rule (summary of 01 §5.11, `quorum-1`)
+Curated graph nodes are accepted with 2 supporting reviews (REQ-1108). Deliverables (vectors, adapters, model
+sections, proof re-checks, graveyard records) need their CI verdict plus 2 supporting object reviews
+(`deliverables.object_reviews_required`). Two values differ for now:
+
+- A null-result graveyard record needs no object review (`deliverables.null_result_object_reviews_required: 0`,
+  owner direction 2026-12-13). It is accepted on merge unless a counted review disputes it, the automatic review
+  rejects it or a maintainer decision says otherwise.
+- An explainer module needs a badge holder's approval only when `deliverables.explainer_badge_approvals` is above 0
+  (REQ-908, REQ-1214). It is 0 while the launch switch `launch_open_tiers` is on (ADR 0032).
+
+## Automatic review (ADR 0035, `auto_review_min_swarm_reviews`)
+
+While automatic review is on, a finding is decided in two steps (owner direction 2026-12-13):
+
+1. **Swarm reviews first.** The automatic review of a finding runs only after 2 counted independent reviews have
+   merged (`auto_review_min_swarm_reviews: 2`). Until it has run, the reviews alone do not decide the finding.
+2. **Automatic review.** It reads the finding, the cited sources at the pinned commits and all counted reviews, and
+   gives a designation. For a finding it rates `informational`, `low` or `medium`, or judges invalid, out of scope or
+   a duplicate, the designation is the final classification. A `high` or `critical` designation is provisional until
+   a maintainer confirms it, and the badge condition in the table above still applies. `needs-info` decides nothing.
+   For a finding that depends on a formal proof the designation is advisory until a prover verification is recorded.
+
+Counted reviews created after the designation, within the appeal window (`appeal_window_days`, 14), override it
+once they reach an outcome under the rule below. A maintainer decision (`DEC-` file) overrides both. For a graph
+node the designation counts as the accepting or rejecting review.
+
+## Outcome rule (summary of 01 §5.11, `quorum-3`)
 
 1. **Wait barrier:** no acceptance at a severity below the claim while an initial review lease is still active.
 2. **Initial round:** accepted with `Q(s)` supporting verdicts at level `s` or above and no refuting or duplicate
