@@ -9,7 +9,7 @@ import BoardView from "../../components/BoardView.astro";
 import FollowUpList from "../../components/FollowUpList.astro";
 import BoardFreshness from "../../components/board/BoardFreshness.astro";
 import { activity, openFollowUps, tasks } from "../../lib/data.ts";
-import { BOARD_FACETS, boardTotals, columnCap, facetHref, facetRows, type BoardFacet } from "../../lib/board.ts";
+import { BOARD_FACETS, boardTotals, columnCap, totalsText, facetHref, facetRows, type BoardFacet } from "../../lib/board.ts";
 import { plural } from "../../lib/format.ts";
 
 const RECENT = 10;
@@ -28,7 +28,7 @@ const facets: [BoardFacet, readonly string[]][] = [["kind", TASK_KINDS], ["track
     <div class="section-head">
       <h2 id="tasks-h">Tasks by state</h2>
       <p data-board-count data-live-tasks={tasks.filter((t) => t.live).map((t) => t.id).join(" ")}
-        data-local-slots={JSON.stringify(tasks.filter((t) => !t.live).map((t) => [t.id, t.slots]))}>{plural(totals.tasks, "task")} · {totals.leased} of {plural(totals.slots, "slot")} leased{totals.fulfilled > 0 && ` · ${totals.fulfilled} fulfilled`}</p>
+        data-local-slots={JSON.stringify(tasks.filter((t) => !t.live).map((t) => [t.id, t.slots]))}>{totalsText(totals)}</p>
     </div>
     <BoardFreshness tasks />
     <details class="fold bd-filter" data-board-filter>

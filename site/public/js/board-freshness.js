@@ -72,20 +72,25 @@
     const local = overview ? new Map(JSON.parse(summary.dataset.localSlots)) :
       new Map(rows.filter((r) => r.hasAttribute("data-local-slots")).map((r) => [r.dataset.task, Number(r.dataset.localSlots)]));
     const ids = overview ? [...summary.dataset.liveTasks.split(" ").filter(Boolean), ...local.keys()] : rows.map((r) => r.dataset.task);
-    let active = 0, capacity = 0, fulfilled = 0;
+    // A task with 0 slots has no slot limit: its leases fill no slot and are named apart (as totalsText in
+    // src/lib/board.ts does for the built page).
+    let active = 0, unlimited = 0, capacity = 0, fulfilled = 0;
     for (const id of ids) {
       const task = tasks.get(id);
       if (!task && !local.has(id)) throw Error("Incomplete board snapshot");
-      active += task?.active ?? 0;
-      capacity += task?.slots ?? local.get(id);
+      const limit = task?.slots ?? local.get(id);
+      if (limit === 0) unlimited += task?.active ?? 0;
+      else active += task?.active ?? 0;
+      capacity += limit;
       fulfilled += task?.fulfilled ?? 0;
     }
     for (const row of rows) {
       const task = tasks.get(row.dataset.task);
       if (task) updateRow(row, task);
     }
-    summary.textContent = plural(ids.length, "task") + (ids.length ? ` · ${active} of ${plural(capacity, "slot")} leased` : "") +
-      (fulfilled ? ` · ${fulfilled} fulfilled` : "");
+    const occupancy = !ids.length ? "" : capacity === 0 ? ` · ${unlimited} leased, no slot limit` :
+      ` · ${active} of ${plural(capacity, "slot")} leased` + (unlimited ? ` · ${unlimited} leased with no slot limit` : "");
+    summary.textContent = plural(ids.length, "task") + occupancy + (fulfilled ? ` · ${fulfilled} fulfilled` : "");
     lastUpdate = at;
     const time = document.createElement("time");
     time.dateTime = new Date(at).toISOString();

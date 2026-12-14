@@ -45,6 +45,18 @@ for (const path of ["/board/", "/board/state/open/"]) {
   });
 }
 
+// Issue 6944: a task with 0 slots has no slot limit. Its leases were added to the leased slots of the other tasks.
+test("names leases on tasks without a slot limit apart from the fixed slots", async ({ page }) => {
+  const open = { ...tasks[1]!, slots: 0, active: 3, holders: [] };
+  await page.route("**/api/v1/board", (route) => route.fulfill({
+    json: { schema: "shrincs-board/1", generated_at: new Date(now), tasks: [tasks[0], open, tasks[2]] },
+  }));
+  await page.goto("/board/");
+  const summary = page.locator("[data-board-count]");
+  await expect(summary).toContainText(/ · 1 of \d+ slots leased · 3 leased with no slot limit · 2 fulfilled$/);
+  await expect(page.locator('[data-task="TASK-000002"] [data-slots]')).toHaveText("3 leased, no slot limit");
+});
+
 test("leaderboard signals a newer publication without polling leases or reordering scores", async ({ page }) => {
   const requests: string[] = [];
   page.on("request", (r) => requests.push(new URL(r.url()).pathname));
