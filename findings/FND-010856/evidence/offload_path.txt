@@ -1,0 +1,41 @@
+zero depth=27 packet_len=32 hash_len=32
+  honest_27_matches=True
+  forged_len=64 shorter_siblings=26 shorter_matches=True
+  fixed_27_matches=False
+  domain_sep_shorter_matches=False
+  forged_is_zero_packet=False
+  forged_head=66687aadf862bd77
+  zero_bytes_among_27_distinct_pairs=4
+zero depth=27 packet_len=64 hash_len=32
+  honest_27_matches=True
+  forged_len=64 shorter_siblings=26 shorter_matches=True
+  fixed_27_matches=False
+  domain_sep_shorter_matches=False
+  forged_is_zero_packet=False
+  forged_head=f5a5fd42d16a2030
+  zero_bytes_among_27_distinct_pairs=14
+zero depth=27 packet_len=32 hash_len=16
+  honest_27_matches=True
+  forged_len=32 shorter_siblings=26 shorter_matches=True
+  fixed_27_matches=False
+  domain_sep_shorter_matches=False
+  forged_is_zero_packet=False
+  forged_head=66687aadf862bd77
+  zero_bytes_among_27_distinct_pairs=4
+mixed depth=10 hash_len=32 leaves=1024
+  honest_matches=True honest_siblings=10
+  internal_nodes=1023 nodes_whose_pair_contains_0=209 nodes_with_0_in_first_32=109 zero_byte_occurrences=234
+  sample_level_parent_offset_siblings_matches=(0, 7, 10, 9, True)
+  raw_hash_equals_parent=True
+  leaf_prefix_equals_parent=False
+  forced_10_matches=False
+mixed depth=10 hash_len=16 leaves=1024
+  honest_matches=True honest_siblings=10
+  internal_nodes=1023 nodes_whose_pair_contains_0=113 nodes_with_0_in_first_32=113 zero_byte_occurrences=120
+  sample_level_parent_offset_siblings_matches=(0, 2, 22, 9, True)
+  raw_hash_equals_parent=True
+  leaf_prefix_equals_parent=False
+  forced_10_matches=False
+depth27_internal_nodes=134217727
+depth27_expected_offsets_per_byte_64byte_pair=33554431.8
+depth27_expected_offsets_per_byte_32byte_pair=16777215.9
