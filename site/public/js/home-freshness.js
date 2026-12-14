@@ -3,6 +3,12 @@
 // diffs DOM updates in-place so unchanged counters/bars never thrash or shift layout, and polls every 30s.
 // Strict CSP compliance: external script only, credentials: "omit", zero inline style attributes.
 (() => {
+  if (
+    (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost") &&
+    !window.__SHRINCS_ENABLE_HOME_LIVE__
+  ) {
+    return;
+  }
   const snapWrap = document.querySelector("section[aria-labelledby='counters'] [data-snapshot-time]");
   if (!snapWrap) return;
 

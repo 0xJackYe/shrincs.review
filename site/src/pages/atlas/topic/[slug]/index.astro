@@ -4,14 +4,12 @@ import "../../../../styles/pages-b.css";
 import "../../../../styles/figure.css";
 import "../../../../styles/atlas.css";
 import Base from "../../../../layouts/Base.astro";
-import AtlasGraphWorkbench from "../../../../components/AtlasGraphWorkbench.astro";
 import Ref from "../../../../components/Ref.astro";
 import Severity from "../../../../components/Severity.astro";
 import StateLabel from "../../../../components/StateLabel.astro";
 import UntrustedText from "../../../../components/UntrustedText.astro";
 import WrapId from "../../../../components/WrapId.astro";
 import {
-  buildTopicGraphPayload,
   knowledgeAtlas,
   lineageTree,
   recordHref,
@@ -32,7 +30,11 @@ const stratum = knowledgeAtlas.strata[topic.stratum];
 const sublayerDef = topologyOverview.sublayer_lookup.get(topic.sublayer);
 const findingById = new Map(findings.map((f) => [f.id, f]));
 const freshnessDetail = knowledgeAtlas.webFreshness.get(topic.id);
-const topicGraph = buildTopicGraphPayload(topic);
+const primaryGraphNode =
+  topic.finding_ids[0] ?? topic.anchors[0] ?? topic.hold_ids[0] ?? topic.open_task_ids[0] ?? "";
+const topicGraphHref = primaryGraphNode
+  ? `/atlas/graph/?zone=${topic.stratum}&sublayer=${encodeURIComponent(topic.sublayer)}&node=${encodeURIComponent(primaryGraphNode)}`
+  : `/atlas/graph/?zone=${topic.stratum}&sublayer=${encodeURIComponent(topic.sublayer)}`;
 
 const breakRows = topic.finding_ids.slice(0, 60).map((id) => ({
   fact: knowledgeAtlas.records.get(id)!,
@@ -76,8 +78,8 @@ for (const t of openTaskRows) bumpMap(recordStates, t.state);
 ---
 <Base
   title={`${topic.title} — ${stratum.short_title} Atlas`}
-  description={`Topological Q&A graph, synthesized breaks, tested null-result invariants, open frontier, and related tickets for ${topic.title} in ${stratum.title}.`}
-  scripts={["/js/multi-filter.js", "/js/atlas-graph.js"]}
+  description={`Synthesized breaks, tested null-result invariants, open frontier, and related tickets for ${topic.title} in ${stratum.title}.`}
+  scripts={["/js/multi-filter.js"]}
 >
   <header class="page-head">
     <p class="atlas-card-kicker">
@@ -119,6 +121,19 @@ for (const t of openTaskRows) bumpMap(recordStates, t.state);
         Themes: <span data-untrusted>{topic.themes.join(", ")}</span>
       </p>
     )}
+
+    <div class="atlas-graph-cta" role="region" aria-label="Explore topic in Full-Screen Knowledge Graph">
+      <div class="atlas-graph-cta-copy">
+        <p class="atlas-graph-cta-title">Explore Connectivity in the Full-Screen Knowledge Graph</p>
+        <p class="atlas-graph-cta-desc">
+          Jump straight to this topic's neighborhood inside Group {stratum.order} ({stratum.short_title}) on the interactive circular graph.
+        </p>
+      </div>
+      <div class="atlas-graph-cta-actions">
+        <a class="btn btn-primary" href={topicGraphHref} data-go-to-graph>View in Full-Screen Graph →</a>
+        <a class="btn" href={`/atlas/${stratum.id}/`}>← {stratum.short_title} Text Index</a>
+      </div>
+    </div>
   </header>
 
   {freshnessDetail && !freshnessDetail.fresh && (
@@ -386,15 +401,6 @@ for (const t of openTaskRows) bumpMap(recordStates, t.state);
       )}
     </section>
   </div>
-
-  <AtlasGraphWorkbench
-    id="topic-workbench"
-    mode="topic"
-    fixedStratum={topic.stratum}
-    initialPayload={topicGraph}
-    heading="Topic Q&A & Related-Ticket Provenance Diagram"
-    subheading="Visual 5-lane DAG of this topic's code/spec anchors, questions/tasks, breaks vs. tested holds, reviews, follow-ups, and ticket citations. Click any card to inspect its connected tickets or open the issue."
-  />
 
   {lineageHighlights.length > 0 && (
     <section class="section" id="lineage" aria-labelledby="lineage-h" data-section="lineage">

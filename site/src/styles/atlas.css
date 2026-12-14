@@ -381,11 +381,13 @@
     font-size: 12.5px;
     line-height: 1.35;
     text-align: left;
+    text-decoration: none;
     cursor: pointer;
   }
   .topo-drill-link:hover {
     border-color: var(--color-accent);
     color: var(--color-ink);
+    text-decoration: none;
   }
   @media (max-width: 640px), (pointer: coarse) {
     .topo-drill-link { min-height: 44px; }
@@ -993,6 +995,95 @@
     .ag-node { transition: none; }
   }
 
+  /* ---- Full-Screen Dedicated Graph Page (/atlas/graph/) & Bidirectional Atlas CTA ------------------------ */
+
+  main.wrap:has(.ac-fullpage) {
+    max-width: none;
+    width: 100%;
+    padding-left: clamp(16px, 2vw, 32px);
+    padding-right: clamp(16px, 2vw, 32px);
+  }
+  @media (max-width: 640px) {
+    main.wrap:has(.ac-fullpage) {
+      padding-left: 14px;
+      padding-right: 14px;
+    }
+  }
+
+  .ac-fullpage {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+  }
+  .ac-fullpage-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 14px 24px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--color-line);
+  }
+  .ac-fullpage-titles {
+    flex: 1 1 520px;
+    min-width: 0;
+  }
+  .ac-fullpage-titles h1 {
+    margin: 4px 0 6px;
+  }
+  .ac-fullpage-sub {
+    margin: 0;
+    max-width: 96ch;
+    font-size: 14.5px;
+    line-height: 1.48;
+    color: var(--color-muted);
+  }
+  .ac-fullpage-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+  }
+
+  .atlas-graph-cta {
+    margin: 16px 0 4px;
+    padding: 14px 16px;
+    border: 1px solid var(--color-line-strong);
+    border-left: 3px solid var(--color-accent);
+    border-radius: 2px;
+    background: var(--color-panel);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 20px;
+  }
+  .atlas-graph-cta-copy {
+    flex: 1 1 380px;
+    min-width: 0;
+  }
+  .atlas-graph-cta-title {
+    margin: 0 0 3px;
+    font-size: 15.5px;
+    font-weight: 600;
+    color: var(--color-ink);
+  }
+  .atlas-graph-cta-desc {
+    margin: 0;
+    max-width: 82ch;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--color-muted);
+  }
+  .atlas-graph-cta-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+  }
+
   /* ---- Force-Directed Swarm Knowledge Network & 40k Constellation (Canvas 2D + Hover HUD + Evidence Sidebar) ---- */
 
   .ac-section {
@@ -1060,12 +1151,18 @@
     gap: 8px 14px;
     min-width: 0;
   }
+  .ac-zone-row {
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--color-line);
+  }
+  .ac-zone-pill,
   .ac-cat-pill {
     display: inline-flex;
     align-items: center;
     gap: 6px;
   }
 
+  /* Every node & legend swatch is strictly circular (border-radius: 50% — zero squares or diamonds) */
   .ac-sw {
     display: inline-block;
     width: 10px;
@@ -1074,23 +1171,15 @@
     flex: none;
     box-sizing: border-box;
   }
-  .ac-sw--agent {
-    background: var(--ac-agent);
-    border-radius: 2px;
-  }
+  .ac-sw--zone-0 { background: var(--ac-proof); }
+  .ac-sw--zone-1 { background: var(--color-bad); }
+  .ac-sw--zone-2 { background: var(--ac-impl); }
+  .ac-sw--zone-3 { background: var(--color-accent); }
+  .ac-sw--agent { background: var(--ac-agent); }
   .ac-sw--fnd-acc { background: var(--color-bad); }
   .ac-sw--fnd-rev { border: 2px solid var(--color-accent); background: transparent; }
-  .ac-sw--proof {
-    background: var(--ac-proof);
-    border-radius: 1px;
-    transform: rotate(45deg);
-    width: 8px;
-    height: 8px;
-  }
-  .ac-sw--impl {
-    background: var(--ac-impl);
-    border-radius: 1px;
-  }
+  .ac-sw--proof { background: var(--ac-proof); }
+  .ac-sw--impl { background: var(--ac-impl); }
   .ac-sw--q-open { background: var(--ac-q-open); }
   .ac-sw--q-ans { background: var(--ac-q-ans); }
   .ac-sw--hold { background: var(--color-good); }
@@ -1195,9 +1284,12 @@
   .ac-canvas {
     display: block;
     width: 100%;
-    height: 600px;
+    height: 620px;
     cursor: grab;
     touch-action: none;
+  }
+  .ac-fullpage .ac-canvas {
+    height: clamp(580px, calc(100vh - 260px), 960px);
   }
   .ac-canvas:active {
     cursor: grabbing;
@@ -1404,8 +1496,16 @@
     color: var(--color-muted);
   }
 
+  .ac-fallback-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    margin-top: 12px;
+  }
+
   @media (max-width: 720px) {
-    .ac-canvas { height: 460px; }
+    .ac-canvas,
+    .ac-fullpage .ac-canvas { height: 480px; }
     .ac-hud,
     .ac-hud.ac-hud--left {
       position: static;

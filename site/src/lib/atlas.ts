@@ -670,6 +670,8 @@ export interface ConstellationZoneBand {
   perimeter: "core" | "auxiliary";
   title: string;
   short_title: string;
+  x0: number;
+  x1: number;
   y0: number;
   y1: number;
   dot_count: number;
@@ -681,6 +683,8 @@ export interface ConstellationSublayerBand {
   stratum: Stratum;
   zone_idx: number;
   short_title: string;
+  x0: number;
+  x1: number;
   y0: number;
   y1: number;
   dot_count: number;
@@ -692,6 +696,7 @@ export interface ConstellationPayload {
   is_full: boolean;
   total_corpus_dots: number;
   total_corpus_edges: number;
+  isolation_x: number;
   isolation_y: number;
   zones: ConstellationZoneBand[];
   sublayers: ConstellationSublayerBand[];
@@ -804,8 +809,8 @@ function formatRecordAgents(id: string, authors: readonly number[]): string {
 }
 
 function computeFullConstellation(): ConstellationPayload {
-  const WIDTH = 10000;
-  const HEIGHT = 6400;
+  const WIDTH = 22000;
+  const HEIGHT = 14400;
 
   const flatSubs: { def: SublayerDef; stratum: Stratum; zoneIdx: number; idx: number }[] = [];
   const subKeyToIdx = new Map<string, number>();
@@ -1310,7 +1315,11 @@ function computeFullConstellation(): ConstellationPayload {
     }
   }
 
-  // ---- Topographical Vertical Territory Allocation (Zones -> Sublayers -> Topic Streams) ----
+  // ---- Topographical 2x2 Quadrant Territory Allocation (4 Distinct Wide-Spread Rooms) ----
+  // Zone 0 (Top-Left):     1. SHRINCS Spec, Reference & Formal Proofs [CORE]
+  // Zone 1 (Top-Right):    2. Core Consensus-Touching Code            [CORE]
+  // Zone 2 (Bottom-Left):  3. Core Node Implementation                [CORE]
+  // Zone 3 (Bottom-Right): 4. Auxiliary Applications                  [OUTSIDE CORE / ISOLATED]
   const zoneCounts = [0, 0, 0, 0];
   const subCounts = Array.from({ length: flatSubs.length }, () => 0);
   for (const d of rawDots) {
@@ -1318,63 +1327,59 @@ function computeFullConstellation(): ConstellationPayload {
     subCounts[d.subIdx]!++;
   }
 
-  const TOP_PAD = 110;
-  const BOT_PAD = 110;
-  const CORE_ZONE_GAP = 56;
-  const ISOLATION_GAP = 190;
-  const usableZoneH = HEIGHT - TOP_PAD - BOT_PAD - CORE_ZONE_GAP * 2 - ISOLATION_GAP;
+  const QUAD_BOXES: readonly { x0: number; x1: number; y0: number; y1: number }[] = [
+    { x0: 320, x1: 10360, y0: 320, y1: 6560 },
+    { x0: 11640, x1: 21680, y0: 320, y1: 6560 },
+    { x0: 320, x1: 10360, y0: 7840, y1: 14080 },
+    { x0: 11640, x1: 21680, y0: 7840, y1: 14080 },
+  ];
+  const isolationX = 11000;
+  const isolationY = 7200;
 
-  const zoneWeights = zoneCounts.map((c, z) => Math.sqrt(Math.max(16, c)) + (z === 2 ? 22 : 30));
-  const totalZoneW = zoneWeights.reduce((a, b) => a + b, 0) || 1;
-
-  const zones: ConstellationZoneBand[] = [];
-  let curY = TOP_PAD;
-  let isolationY = Math.round(HEIGHT * 0.66);
-
-  for (let z = 0; z < STRATA.length; z++) {
-    const st = STRATA[z]!;
+  const zones: ConstellationZoneBand[] = STRATA.map((st, z) => {
     const info = knowledgeAtlas.strata[st];
-    const h = Math.round((zoneWeights[z]! / totalZoneW) * usableZoneH);
-    const y0 = curY;
-    const y1 = z === STRATA.length - 1 ? HEIGHT - BOT_PAD : curY + h;
-    zones.push({
+    const qb = QUAD_BOXES[z]!;
+    return {
       id: st,
       idx: z,
       order: info.order,
       perimeter: info.perimeter,
       title: info.title,
       short_title: info.short_title,
-      y0,
-      y1,
+      x0: qb.x0,
+      x1: qb.x1,
+      y0: qb.y0,
+      y1: qb.y1,
       dot_count: zoneCounts[z]!,
-    });
-    if (z === 2) {
-      isolationY = Math.round(y1 + ISOLATION_GAP / 2);
-      curY = y1 + ISOLATION_GAP;
-    } else {
-      curY = y1 + CORE_ZONE_GAP;
-    }
-  }
+    };
+  });
 
   const sublayers: ConstellationSublayerBand[] = [];
   for (let z = 0; z < STRATA.length; z++) {
     const zBand = zones[z]!;
     const zSubs = flatSubs.filter((s) => s.zoneIdx === z);
-    const innerTop = zBand.y0 + 36;
-    const innerBot = zBand.y1 - 22;
-    const subGap = 14;
-    const availH = Math.max(60, innerBot - innerTop - subGap * Math.max(0, zSubs.length - 1));
-    const weights = zSubs.map((s) => Math.sqrt(Math.max(6, subCounts[s.idx]!)) + 6);
+    const sx0 = zBand.x0 + 180;
+    const sx1 = zBand.x1 - 180;
+    const innerTop = zBand.y0 + 360;
+    const innerBot = zBand.y1 - 160;
+    const subGap = 90;
+    const availH = Math.max(400, innerBot - innerTop - subGap * Math.max(0, zSubs.length - 1));
+    const weights = zSubs.map((s) => Math.sqrt(Math.max(10, subCounts[s.idx]!)) + 16);
     const wSum = weights.reduce((a, b) => a + b, 0) || 1;
     let sy = innerTop;
     zSubs.forEach((s, k) => {
-      const sh = k === zSubs.length - 1 ? Math.max(28, innerBot - sy) : Math.max(28, Math.round((weights[k]! / wSum) * availH));
+      const sh =
+        k === zSubs.length - 1
+          ? Math.max(220, innerBot - sy)
+          : Math.max(220, Math.round((weights[k]! / wSum) * availH));
       sublayers.push({
         id: s.def.id,
         idx: s.idx,
         stratum: s.stratum,
         zone_idx: z,
         short_title: s.def.short_title,
+        x0: sx0,
+        x1: sx1,
         y0: sy,
         y1: sy + sh,
         dot_count: subCounts[s.idx]!,
@@ -1394,23 +1399,24 @@ function computeFullConstellation(): ConstellationPayload {
     }
     const entries = [...streamMap.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     if (entries.length === 0) continue;
-    const pad = 10;
-    const yStart = sb.y0 + pad;
-    const avail = Math.max(20, sb.y1 - sb.y0 - pad * 2);
-    const sWeights = entries.map(([, cnt]) => Math.sqrt(cnt) + 1.2);
+    const topHeadroom = 72;
+    const botPad = 48;
+    const yStart = sb.y0 + topHeadroom;
+    const avail = Math.max(120, sb.y1 - sb.y0 - topHeadroom - botPad);
+    const sWeights = entries.map(([, cnt]) => Math.sqrt(cnt) + 2.2);
     const swSum = sWeights.reduce((a, b) => a + b, 0) || 1;
     let cursor = yStart;
     entries.forEach(([sk, _cnt], idx) => {
-      const span = idx === entries.length - 1 ? Math.max(8, sb.y1 - pad - cursor) : (sWeights[idx]! / swSum) * avail;
+      const span = idx === entries.length - 1 ? Math.max(40, sb.y1 - botPad - cursor) : (sWeights[idx]! / swSum) * avail;
       streamCenterY.set(sk, {
         cy: cursor + span * 0.5,
-        ry: Math.max(5, span * 0.45),
+        ry: Math.max(28, span * 0.46),
       });
       cursor += span;
     });
   }
 
-  // Topological Stage Buckets for 40k Constellation View (and initial seed positions for Force Physics!)
+  // Topological Stage Fractions inside each Zone's Sub-Room [sb.x0 .. sb.x1]
   function stageOfCat(cat: number): number {
     if (cat === 0 || cat === 1) return 0; // Proofs, Papers & Implementations
     if (cat === 3) return 1; // Answered Questions
@@ -1421,14 +1427,14 @@ function computeFullConstellation(): ConstellationPayload {
     return 6; // Follow-Ups
   }
 
-  const STAGE_X: [number, number][] = [
-    [380, 1140],
-    [1420, 3460],
-    [3520, 4300],
-    [4620, 6920],
-    [5120, 7520],
-    [7740, 8880],
-    [9040, 9720],
+  const STAGE_FRAC: readonly [number, number][] = [
+    [0.025, 0.165],
+    [0.185, 0.375],
+    [0.395, 0.505],
+    [0.525, 0.735],
+    [0.545, 0.785],
+    [0.805, 0.915],
+    [0.925, 0.985],
   ];
 
   const groups = new Map<string, number[]>();
@@ -1451,28 +1457,35 @@ function computeFullConstellation(): ConstellationPayload {
     const stg = Number(parts[parts.length - 1]);
     const sk = parts.slice(0, -1).join("|");
     const sb = sublayers[rawDots[idxs[0]!]!.subIdx]!;
-    const stream = streamCenterY.get(sk) ?? { cy: (sb.y0 + sb.y1) * 0.5, ry: Math.max(10, (sb.y1 - sb.y0) * 0.35) };
-    const [xMin, xMax] = STAGE_X[stg]!;
+    const subW = sb.x1 - sb.x0;
+    const stream = streamCenterY.get(sk) ?? {
+      cy: (sb.y0 + 72 + sb.y1 - 48) * 0.5,
+      ry: Math.max(48, (sb.y1 - sb.y0 - 120) * 0.42),
+    };
+    const [f0, f1] = STAGE_FRAC[stg]!;
+    const xMin = sb.x0 + subW * f0;
+    const xMax = sb.x0 + subW * f1;
     const xCenter = (xMin + xMax) * 0.5;
-    const rxMax = (xMax - xMin) * 0.46;
+    const rxMax = (xMax - xMin) * 0.48;
     const count = idxs.length;
-    const scale = Math.min(1, Math.sqrt(count / 28) + 0.16);
-    const rx = Math.max(18, rxMax * scale);
-    const ry = Math.max(5, stream.ry * Math.min(1, Math.sqrt(count / 10) + 0.28));
+    const scaleX = Math.min(1, Math.sqrt(count / 14) + 0.38);
+    const scaleY = Math.min(1, Math.sqrt(count / 6) + 0.45);
+    const rx = Math.max(55, rxMax * scaleX);
+    const ry = Math.max(32, stream.ry * scaleY);
 
     for (let k = 0; k < count; k++) {
       const idx = idxs[k]!;
       const d = rawDots[idx]!;
       const frac = count === 1 ? 0 : Math.sqrt((k + 0.5) / count);
-      const theta = k * GOLDEN_ANGLE;
+      const theta = k * GOLDEN_ANGLE + (idx % 13) * 0.17;
       let px = xCenter + Math.cos(theta) * rx * frac;
       const py = stream.cy + Math.sin(theta) * ry * frac;
 
       if (citeHop[idx]! > 0) {
-        px = Math.min(xMax + 120, px + citeHop[idx]! * 145);
+        px = Math.min(xMax + 90, px + citeHop[idx]! * 110);
       }
-      d.x = Math.max(140, Math.min(WIDTH - 140, Math.round(px)));
-      d.y = Math.max(sb.y0 + 5, Math.min(sb.y1 - 5, Math.round(py)));
+      d.x = Math.max(sb.x0 + 80, Math.min(sb.x1 - 80, Math.round(px)));
+      d.y = Math.max(sb.y0 + 68, Math.min(sb.y1 - 44, Math.round(py)));
     }
   }
 
@@ -1483,19 +1496,19 @@ function computeFullConstellation(): ConstellationPayload {
       const d = rawDots[i]!;
       if (d.cat === 10) continue;
       const p = rawDots[pIdx]!;
-      if (d.zoneIdx !== p.zoneIdx) continue;
+      if (d.zoneIdx !== p.zoneIdx || d.subIdx !== p.subIdx) continue;
       const sb = sublayers[d.subIdx]!;
       const stg = stageOfCat(d.cat);
       if (stg >= 5) {
-        const hashJitter = (((i * 2654435761) >>> 0) % 31) - 15;
-        const blendedY = Math.round(p.y * 0.76 + d.y * 0.24 + hashJitter);
-        d.y = Math.max(sb.y0 + 5, Math.min(sb.y1 - 5, blendedY));
+        const hashJitter = (((i * 2654435761) >>> 0) % 71) - 35;
+        const blendedY = Math.round(p.y * 0.62 + d.y * 0.38 + hashJitter);
+        d.y = Math.max(sb.y0 + 68, Math.min(sb.y1 - 44, blendedY));
       } else if (stg === 3 || stg === 4) {
-        const blendedY = Math.round(p.y * 0.42 + d.y * 0.58);
-        d.y = Math.max(sb.y0 + 5, Math.min(sb.y1 - 5, blendedY));
+        const blendedY = Math.round(p.y * 0.35 + d.y * 0.65);
+        d.y = Math.max(sb.y0 + 68, Math.min(sb.y1 - 44, blendedY));
       }
-      if (stageOfCat(p.cat) < stg && d.x < p.x + 180) {
-        d.x = Math.min(WIDTH - 130, p.x + 180 + (i % 90));
+      if (stageOfCat(p.cat) < stg && d.x < p.x + 190) {
+        d.x = Math.min(sb.x1 - 80, p.x + 190 + (i % 110));
       }
     }
   }
@@ -1536,6 +1549,7 @@ function computeFullConstellation(): ConstellationPayload {
     is_full: true,
     total_corpus_dots: dots.length,
     total_corpus_edges: edges.length / 3,
+    isolation_x: isolationX,
     isolation_y: isolationY,
     zones,
     sublayers,
@@ -1614,6 +1628,7 @@ export function buildConstellationPreview(focusStratum?: Stratum): Constellation
     is_full: previewDots.length >= matchingTotalDots,
     total_corpus_dots: fullConstellation.total_corpus_dots,
     total_corpus_edges: fullConstellation.total_corpus_edges,
+    isolation_x: fullConstellation.isolation_x,
     isolation_y: fullConstellation.isolation_y,
     zones: fullConstellation.zones,
     sublayers: fullConstellation.sublayers,

@@ -18,7 +18,7 @@ const ROUTES = [
   "/data/", "/learn/", "/shrincs/", "/notices/", "/notices/NTC-2026-12-08-fixture/", "/audit/op/lease.issue/", "/board/state/open/",
   // The two fixture records that carry an automatic review (ADR 0035): a finding and a graph node.
   "/findings/FND-000002/", "/node/CON-one-time-signature/",
-  "/atlas/", "/atlas/core-protocol/", "/atlas/core-consensus/", "/atlas/core-node/", "/atlas/auxiliary-apps/",
+  "/atlas/", "/atlas/graph/", "/atlas/core-protocol/", "/atlas/core-consensus/", "/atlas/core-node/", "/atlas/auxiliary-apps/",
 ];
 
 for (const route of ROUTES) {

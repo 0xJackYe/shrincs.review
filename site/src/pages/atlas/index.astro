@@ -3,15 +3,13 @@ import "../../styles/pages-b.css";
 import "../../styles/figure.css";
 import "../../styles/atlas.css";
 import Base from "../../layouts/Base.astro";
-import AtlasConstellationMap from "../../components/AtlasConstellationMap.astro";
-import AtlasGraphWorkbench from "../../components/AtlasGraphWorkbench.astro";
 import AtlasTopicExplorer from "../../components/AtlasTopicExplorer.astro";
 import AtlasTopologyMap from "../../components/AtlasTopologyMap.astro";
 import SnapshotNote from "../../components/SnapshotNote.astro";
 import {
   STRATA,
-  buildInitialOverviewGraph,
   digestShards,
+  fullConstellation,
   knowledgeAtlas,
 } from "../../lib/atlas.ts";
 import { plural } from "../../lib/format.ts";
@@ -24,23 +22,17 @@ const totalTopics = allTopics.length;
 const totalFnd = STRATA.reduce((s, k) => s + knowledgeAtlas.strata[k].counts.findings, 0);
 const totalHolds = STRATA.reduce((s, k) => s + knowledgeAtlas.strata[k].counts.graveyard_active_holds, 0);
 const totalTasks = STRATA.reduce((s, k) => s + knowledgeAtlas.strata[k].counts.tasks, 0);
-
-const defaultGraphStratum =
-  (["core-consensus", "core-protocol", "core-node", "auxiliary-apps"] as const).find(
-    (k) => knowledgeAtlas.strata[k].counts.topics > 0,
-  ) ?? "core-consensus";
-const initialGraph = buildInitialOverviewGraph(defaultGraphStratum);
 ---
 <Base
   title="Knowledge Atlas"
-  description="Full-swarm topological ticket map, multi-filterable topic index, topographical architecture breakdown, and subsystem Q&A DAG across SHRINCS Spec & Formal Proofs, Core Consensus, Core Node Implementation, and Auxiliary Applications."
-  scripts={["/js/multi-filter.js", "/js/atlas-constellation.js", "/js/atlas-graph.js"]}
+  description="Multi-filterable pure-text topic index and topographical architecture breakdown across SHRINCS Spec & Formal Proofs, Core Consensus, Core Node Implementation, and Auxiliary Applications, with one-click launch to the dedicated full-screen Knowledge Graph."
+  scripts={["/js/multi-filter.js"]}
 >
   <header class="page-head">
     <p class="eyebrow">Distributed Knowledge Web · Baseline {knowledgeAtlas.baseline}</p>
     <h1>Knowledge Atlas</h1>
     <p class="lede">
-      A topographically isolated evaluation map of <strong>{num(totalTasks)}</strong> tasks and questions,
+      A topographically isolated evaluation index of <strong>{num(totalTasks)}</strong> tasks and questions,
       <strong>{num(totalFnd)}</strong> findings, and <strong>{num(totalHolds)}</strong> tested null-result invariants,
       organized into <strong>{num(totalTopics)}</strong> ranked topics and <strong>{num(digestShards.length)}</strong> Merkle-tracked digest shards.
     </p>
@@ -52,13 +44,26 @@ const initialGraph = buildInitialOverviewGraph(defaultGraphStratum);
       <code>atlas_map</code>, <code>topic_synthesis</code>, and <code>lineage_tree</code> over MCP, or mirror exports under{" "}
       <a href="/data/">/data/</a>.
     </p>
+
+    <div class="atlas-graph-cta" role="region" aria-label="Interactive Swarm Knowledge Graph">
+      <div class="atlas-graph-cta-copy">
+        <p class="atlas-graph-cta-title">Explore in the Dedicated Full-Screen Knowledge Graph</p>
+        <p class="atlas-graph-cta-desc">
+          Inspect all {num(fullConstellation.total_corpus_dots)} circular nodes and {num(fullConstellation.total_corpus_edges)} semantic
+          edges widely spread across the 4 isolated topological rooms — hover for confidence &amp; agents, click for supporting evidence,
+          or double-click any circle to expand underlying tickets.
+        </p>
+      </div>
+      <div class="atlas-graph-cta-actions">
+        <a class="btn btn-primary" href="/atlas/graph/" data-go-to-graph>Go to Full-Screen Graph →</a>
+        <a class="btn" href="/atlas/graph/?mode=galaxy">40k Ticket Map →</a>
+      </div>
+    </div>
+
     <SnapshotNote />
   </header>
 
-  {/* 1. Full-Swarm Topological Ticket Dot Map (~40,000 tickets + ~82,000 links) */}
-  <AtlasConstellationMap id="atlas-constellation" />
-
-  {/* 2. Normal Multi-Filterable Ranked Text Table so developers can read & filter directly as text */}
+  {/* 1. Pure Multi-Filterable Ranked Text Table for fast reading & multi-facet lookup */}
   <section class="section" aria-labelledby="all-topics-h" data-section="atlas-all-topics">
     <AtlasTopicExplorer
       topics={allTopics}
@@ -70,14 +75,6 @@ const initialGraph = buildInitialOverviewGraph(defaultGraphStratum);
     />
   </section>
 
-  {/* 3. Topographical 4-Zone Architecture & Isolation Breakdown + Detailed Subsystem 5-Lane Q&A Box DAG below the text list */}
-  <AtlasTopologyMap workbenchId="atlas-workbench" />
-
-  <AtlasGraphWorkbench
-    id="atlas-workbench"
-    mode="hub"
-    initialPayload={initialGraph}
-    heading="Subsystem Q&A & Related-Ticket Provenance Diagram"
-    subheading="Drill into a single subsystem's 5-lane provenance flow (Anchor → Question/Task → Break/Hold Answer → Review → Follow-Up) and cross-ticket citations. Click any card to inspect connected tickets or open the issue."
-  />
+  {/* 2. Topographical 4-Zone Architecture & Isolation Breakdown (with deep-links into each zone/sub-layer in the Full-Screen Graph) */}
+  <AtlasTopologyMap />
 </Base>

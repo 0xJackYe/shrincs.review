@@ -1,13 +1,17 @@
-// Interactive Force-Directed Swarm Knowledge Network & 40k Topological Constellation (Canvas 2D, 60fps).
-// - Force mode: Coulomb repulsion + Hooke spring tension + radius collision + draggable nodes + double-click expansion
-// - Galaxy mode: All ~39,800 swarm nodes & ~100,000 semantic edges in left-to-right topological order
+// Interactive Full-Screen Force-Directed Swarm Knowledge Network & 40k Topological Constellation (Canvas 2D, 60fps).
+// - All nodes rendered strictly as circles (ctx.arc) — differentiated by color, radius, soft glow aura, and concentric/dashed rings
+// - 4 clearly separated 2D Topological Territory Rooms (1. Spec & Formal Proofs, 2. Core Consensus, 3. Core Node Impl, 4. Auxiliary Apps)
+// - Wide node dispersion with live Spread -/+ spacing control & strict per-zone room confinement
 // - Hover: Summary, status, confidence & associated agents
 // - Single-click: Expand detailed Supporting Evidence Sidebar
 // - Double-click: Expand (or collapse) a node's underlying relationships
+// - Deep-linking via ?zone=<stratum>, ?sublayer=<id>, ?node=<ID>, and ?q=<term>
 // Strict CSP compliance (script-src 'self'; style-src 'self'): external script only, zero .style.* mutations.
 (() => {
   const sections = document.querySelectorAll("[data-atlas-constellation]");
   if (!sections.length) return;
+
+  const ZONE_IDS = ["core-protocol", "core-consensus", "core-node", "auxiliary-apps"];
 
   const CAT_LABELS = [
     "Proof / Research Paper",
@@ -27,14 +31,16 @@
   const SEV_NAMES = ["", "informational", "low", "medium", "high", "critical"];
   const EDGE_GROUP_NAMES = ["Dependencies & Targets", "Reviews & Agent Provenance", "Confirmations", "Contradictions & Refutations"];
 
-  const STAGE_HEADERS = [
-    { x: 760, label: "1 · PROOFS, PAPERS & IMPLS" },
-    { x: 2440, label: "2 · QUESTIONS ANSWERED" },
-    { x: 3910, label: "3 · OPEN FRONTIER" },
-    { x: 6050, label: "4 · FINDINGS & TESTED HOLDS" },
-    { x: 8310, label: "5 · REVIEWS & AGENTS" },
-    { x: 9380, label: "6 · FOLLOW-UPS" },
+  const STAGE_FRAC_HEADERS = [
+    { frac: 0.095, label: "1 · PROOFS & IMPLS" },
+    { frac: 0.28, label: "2 · ANSWERED Qs" },
+    { frac: 0.45, label: "3 · OPEN FRONTIER" },
+    { frac: 0.65, label: "4 · FINDINGS & HOLDS" },
+    { frac: 0.86, label: "5 · REVIEWS & AGENTS" },
+    { frac: 0.955, label: "6 · LEADS" },
   ];
+
+  const GOLDEN_ANGLE = 2.399963229728653;
 
   function decodeHref(id, code) {
     if (code === "f") return `/findings/${id}/`;
@@ -77,17 +83,18 @@
       perimCons: isLight ? "#C6362E" : "#E5574F",
       perimNode: isLight ? "#0072B2" : "#56B4E9",
       perimAux: isLight ? "#B87714" : "#E0A33A",
-      bandCoreFill: isLight ? "rgba(22, 24, 28, 0.022)" : "rgba(234, 236, 239, 0.022)",
-      bandAuxFill: isLight ? "rgba(184, 119, 20, 0.028)" : "rgba(224, 163, 58, 0.024)",
-      edgeDep: isLight ? "rgba(95, 108, 126, 0.24)" : "rgba(145, 162, 188, 0.22)",
-      edgeRev: isLight ? "rgba(184, 119, 20, 0.30)" : "rgba(224, 163, 58, 0.27)",
+      roomCoreBg: isLight ? "rgba(22, 24, 28, 0.026)" : "rgba(234, 236, 239, 0.024)",
+      roomAuxBg: isLight ? "rgba(184, 119, 20, 0.036)" : "rgba(224, 163, 58, 0.028)",
+      roomHeaderBg: isLight ? "rgba(236, 234, 228, 0.92)" : "rgba(21, 25, 32, 0.92)",
+      edgeDep: isLight ? "rgba(95, 108, 126, 0.23)" : "rgba(145, 162, 188, 0.21)",
+      edgeRev: isLight ? "rgba(184, 119, 20, 0.29)" : "rgba(224, 163, 58, 0.26)",
       edgeConf: isLight ? "rgba(31, 122, 76, 0.34)" : "rgba(63, 178, 122, 0.30)",
-      edgeContra: isLight ? "rgba(198, 54, 46, 0.55)" : "rgba(229, 87, 79, 0.56)",
+      edgeContra: isLight ? "rgba(198, 54, 46, 0.56)" : "rgba(229, 87, 79, 0.56)",
       galaxyDep: isLight ? "rgba(95, 108, 126, 0.08)" : "rgba(145, 162, 188, 0.07)",
       galaxyConf: isLight ? "rgba(31, 122, 76, 0.09)" : "rgba(63, 178, 122, 0.08)",
       galaxyContra: isLight ? "rgba(198, 54, 46, 0.24)" : "rgba(229, 87, 79, 0.24)",
       dimAlpha: isLight ? 0.13 : 0.11,
-      pillBg: isLight ? "rgba(245, 244, 240, 0.92)" : "rgba(14, 16, 19, 0.9)",
+      pillBg: isLight ? "rgba(245, 244, 240, 0.93)" : "rgba(14, 16, 19, 0.92)",
     };
   }
 
@@ -129,6 +136,14 @@
     let palette = readPalette();
     const fmt = (n) => Number(n).toLocaleString("en-US");
 
+    // Parse URL deep-link query parameters (?zone=, ?sublayer=, ?node=, ?q=, ?mode=)
+    const urlParams = new URLSearchParams(window.location.search);
+    const paramZoneSlug = (urlParams.get("zone") || "").trim();
+    const paramSublayerId = (urlParams.get("sublayer") || "").trim();
+    let pendingDeepNodeId = (urlParams.get("node") || "").trim();
+    let pendingDeepQuery = (urlParams.get("q") || "").trim();
+    const paramMode = (urlParams.get("mode") || "").trim();
+
     // Hover HUD DOM refs
     const hudZoneEl = hudEl.querySelector("[data-ac-hud-zone]");
     const hudCatEl = hudEl.querySelector("[data-ac-hud-cat]");
@@ -157,21 +172,54 @@
     const sbCenterBtn = sidebarEl.querySelector("[data-sb-center]");
     const sbRelsEl = sidebarEl.querySelector("[data-sb-rels]");
 
-    // Modes & Filters
-    let layoutMode = "force"; // "force" | "galaxy"
+    // Modes, Spread Spacing & Filters
+    let layoutMode = paramMode === "galaxy" ? "galaxy" : "force"; // "force" | "galaxy"
     let colorMode = "role"; // "role" | "perimeter"
-    let activeZone = typeof cfg.focusZoneIdx === "number" ? cfg.focusZoneIdx : -1;
+    let spreadMult = 1.35; // Wide default spacing between circular nodes (adjustable 0.75 .. 2.40)
+    const paramZoneIdx = paramZoneSlug ? ZONE_IDS.indexOf(paramZoneSlug) : -1;
+    let activeZone = paramZoneIdx >= 0 ? paramZoneIdx : typeof cfg.focusZoneIdx === "number" ? cfg.focusZoneIdx : -1;
     const enabledCats = new Uint8Array(11).fill(1);
     const enabledEdges = new Uint8Array([1, 1, 1, 1]);
 
+    // Sync initial UI button pressed states & Back-to-Atlas contextual link if deep-linked via ?zone= or ?mode=
+    const modeBtns = section.querySelectorAll("[data-ac-mode]");
+    if (layoutMode === "galaxy") {
+      for (const b of modeBtns) {
+        b.setAttribute("aria-pressed", b.getAttribute("data-ac-mode") === "galaxy" ? "true" : "false");
+      }
+    }
+    const zoneBtns = section.querySelectorAll("[data-ac-zone]");
+    if (paramZoneIdx >= 0) {
+      for (const b of zoneBtns) {
+        b.setAttribute("aria-pressed", Number(b.getAttribute("data-ac-zone")) === paramZoneIdx ? "true" : "false");
+      }
+    }
+
+    function syncBackAtlasLinks() {
+      const backLinks = document.querySelectorAll("[data-ac-back-atlas]");
+      if (!backLinks.length) return;
+      if (activeZone >= 0 && data && data.zones && data.zones[activeZone]) {
+        const z = data.zones[activeZone];
+        for (const el of backLinks) {
+          el.setAttribute("href", `/atlas/${z.id}/`);
+          el.textContent = `← Back to ${z.short_title} Atlas`;
+        }
+      } else {
+        for (const el of backLinks) {
+          el.setAttribute("href", "/atlas/");
+          el.textContent = "← Back to Knowledge Atlas";
+        }
+      }
+    }
+
     // Camera state
-    let cssW = 1120;
-    let cssH = 600;
+    let cssW = 1360;
+    let cssH = 720;
     let dpr = 1;
-    let camX = 5000;
-    let camY = 3200;
-    let camScale = 0.11;
-    let minScale = 0.05;
+    let camX = 11000;
+    let camY = 7200;
+    let camScale = 0.06;
+    let minScale = 0.03;
     const maxScale = 5.5;
     let cameraInitialized = false;
 
@@ -209,8 +257,8 @@
     let draggedNodeIdx = -1;
 
     // Galaxy mode uniform spatial grid
-    const GRID_COLS = 100;
-    const GRID_ROWS = 64;
+    const GRID_COLS = 110;
+    const GRID_ROWS = 72;
     let galaxyGrid = [];
     let galaxyDrawOrder = new Int32Array(0);
 
@@ -229,6 +277,34 @@
     }
     function curY(i) {
       return layoutMode === "force" ? forceY[i] : topoY[i];
+    }
+
+    function zoneAccentColor(zIdx) {
+      if (zIdx === 0) return palette.perimSpec;
+      if (zIdx === 1) return palette.perimCons;
+      if (zIdx === 2) return palette.perimNode;
+      return palette.perimAux;
+    }
+
+    // Strict inner bounds for a node's assigned Topological Room so nodes never cross into another group
+    function roomBoundsForZone(zIdx) {
+      if (data && data.zones && data.zones[zIdx]) {
+        const z = data.zones[zIdx];
+        return {
+          minX: z.x0 + 280,
+          maxX: z.x1 - 280,
+          minY: z.y0 + 420,
+          maxY: z.y1 - 240,
+        };
+      }
+      const w = (data && data.width) || 22000;
+      const h = (data && data.height) || 14400;
+      return { minX: 360, maxX: w - 360, minY: 420, maxY: h - 300 };
+    }
+
+    function clampToZoneRoom(idx, x, y) {
+      const b = roomBoundsForZone(zones[idx]);
+      return [Math.max(b.minX, Math.min(b.maxX, x)), Math.max(b.minY, Math.min(b.maxY, y))];
     }
 
     function ingestPayload(payload, preserveSelectedId, expandedIdsSnapshot) {
@@ -259,8 +335,18 @@
       idToIdx = new Map();
 
       galaxyGrid = Array.from({ length: GRID_COLS * GRID_ROWS }, () => []);
-      const w = payload.width || 10000;
-      const h = payload.height || 6400;
+      const w = payload.width || 22000;
+      const h = payload.height || 14400;
+
+      // Count seeds per zone so initial force coordinates disperse widely across the entire 2D room
+      const zoneSeedTotals = [0, 0, 0, 0];
+      for (let i = 0; i < dotCount; i++) {
+        const d = payload.dots[i];
+        if (d[15] || dotCount <= 220) {
+          zoneSeedTotals[d[2]] = (zoneSeedTotals[d[2]] || 0) + 1;
+        }
+      }
+      const zoneSeedSeen = [0, 0, 0, 0];
 
       for (let i = 0; i < dotCount; i++) {
         const d = payload.dots[i];
@@ -276,28 +362,43 @@
         confidences[i] = typeof d[12] === "number" ? d[12] : -1;
         isSeed[i] = d[15] ? 1 : 0;
 
-        // Initialize force coordinates near topological territory scaled to compact force arena [1500..8500, 700..5700]
-        const saved = prevPosById.get(id);
-        if (saved) {
-          forceX[i] = saved[0];
-          forceY[i] = saved[1];
-        } else {
-          forceX[i] = 1600 + (d[4] / w) * 6800;
-          forceY[i] = 650 + (d[5] / h) * 5100;
+        if (isSeed[i] || dotCount <= 220 || (expandedIdsSnapshot && expandedIdsSnapshot.has(id))) {
+          inForceSet[i] = 1;
         }
 
-        if (isSeed[i] || (expandedIdsSnapshot && expandedIdsSnapshot.has(id))) {
-          inForceSet[i] = 1;
+        const saved = prevPosById.get(id);
+        if (saved) {
+          const [cx, cy] = clampToZoneRoom(i, saved[0], saved[1]);
+          forceX[i] = cx;
+          forceY[i] = cy;
+        } else {
+          const zIdx = zones[i];
+          const b = roomBoundsForZone(zIdx);
+          const rcx = (b.minX + b.maxX) * 0.5;
+          const rcy = (b.minY + b.maxY) * 0.5;
+          const rx = (b.maxX - b.minX) * 0.46;
+          const ry = (b.maxY - b.minY) * 0.46;
+          if (inForceSet[i]) {
+            const k = zoneSeedSeen[zIdx]++;
+            const tot = Math.max(1, zoneSeedTotals[zIdx]);
+            const frac = tot === 1 ? 0 : Math.sqrt((k + 0.5) / tot);
+            const theta = k * GOLDEN_ANGLE + zIdx * 1.1;
+            const spiralX = rcx + Math.cos(theta) * rx * frac;
+            const spiralY = rcy + Math.sin(theta) * ry * frac;
+            // Blend wide 2D room-filling spiral (58%) with topological sub-layer position (42%) for wide, uncluttered start
+            const [cx, cy] = clampToZoneRoom(i, spiralX * 0.58 + d[4] * 0.42, spiralY * 0.58 + d[5] * 0.42);
+            forceX[i] = cx;
+            forceY[i] = cy;
+          } else {
+            const [cx, cy] = clampToZoneRoom(i, d[4], d[5]);
+            forceX[i] = cx;
+            forceY[i] = cy;
+          }
         }
 
         const gx = Math.max(0, Math.min(GRID_COLS - 1, Math.floor((d[4] / w) * GRID_COLS)));
         const gy = Math.max(0, Math.min(GRID_ROWS - 1, Math.floor((d[5] / h) * GRID_ROWS)));
         galaxyGrid[gy * GRID_COLS + gx].push(i);
-      }
-
-      // Ensure Small Fixture Corpora (< 200 nodes) show all nodes in Force Mode immediately
-      if (dotCount <= 220) {
-        inForceSet.fill(1);
       }
 
       // Build CSR adjacency
@@ -342,10 +443,11 @@
       let cur = 0;
       for (const b of buckets) for (let k = 0; k < b.length; k++) galaxyDrawOrder[cur++] = b[k];
 
-      rebuildForceGraph(prevPosById.size === 0 ? 0.85 : 0.18);
+      syncBackAtlasLinks();
+      rebuildForceGraph(prevPosById.size === 0 ? 0.9 : 0.16);
 
       if (statusEl && payload.is_full) {
-        statusEl.textContent = `${fmt(dotCount)} nodes · ${fmt(Math.round(eArr.length / 3))} relationships`;
+        statusEl.textContent = `${fmt(dotCount)} circular nodes · ${fmt(Math.round(eArr.length / 3))} relationships · 4 isolated rooms`;
       }
 
       if (preserveSelectedId && idToIdx.has(preserveSelectedId)) {
@@ -372,7 +474,6 @@
       for (let i = 0; i < dotCount; i++) {
         if (dotVisible(i)) forceNodes.push(i);
       }
-      // Sort forceNodes by importance ascending so largest hubs & accepted findings draw on top
       forceNodes.sort((a, b) => importances[a] - importances[b]);
 
       forceEdges = [];
@@ -403,27 +504,27 @@
       if (!badgeEl || !data) return;
       if (layoutMode === "force") {
         const expCount = expandedByParent.size;
-        badgeEl.textContent = `${fmt(forceNodes.length)} active hubs${expCount > 0 ? ` (+${expCount} expanded)` : ""} · ${fmt(Math.round(forceEdges.length / 3))} edges${data.is_full ? "" : " (streaming 40k…)"}`;
+        badgeEl.textContent = `${fmt(forceNodes.length)} active circles${expCount > 0 ? ` (+${expCount} expanded)` : ""} · ${fmt(Math.round(forceEdges.length / 3))} edges · spread ${spreadMult.toFixed(2)}×${data.is_full ? "" : " (streaming 40k…)"}`;
       } else {
-        badgeEl.textContent = `All ${fmt(dotCount)} nodes · ${fmt(Math.round((data.edges || []).length / 3))} topological edges`;
+        badgeEl.textContent = `All ${fmt(dotCount)} circular tickets · ${fmt(Math.round((data.edges || []).length / 3))} topological edges`;
       }
     }
 
-    // ---- D3-Style Velocity-Verlet Force Physics Engine (Coulomb Repulsion + Spring Tension + Collision) ----
+    // ---- Wide-Spread 4-Room Velocity-Verlet Force Physics Engine ----
     function forceRadiusWorld(idx) {
       const imp = importances[idx] || 4;
       const deg = adjCount[idx] || 0;
-      return 16 + Math.min(48, Math.sqrt(deg) * 2.3 + imp * 0.95);
+      return 22 + Math.min(58, Math.sqrt(deg) * 2.6 + imp * 1.15);
     }
 
     function stepForcePhysics() {
       const n = forceNodes.length;
       if (n === 0) return;
 
-      // 1. Spatial-grid accelerated Coulomb Many-Body Repulsion + Circle Collision
-      const CELL = 260;
-      const COLS = 42;
-      const ROWS = 28;
+      // 1. Spatial-grid accelerated Coulomb Many-Body Repulsion + Wide Circle Separation strictly per Topological Room
+      const CELL = 760;
+      const COLS = 30;
+      const ROWS = 20;
       const buckets = new Map();
       const cellMass = new Map();
 
@@ -439,9 +540,11 @@
         }
         b.push(i);
 
-        let cm = cellMass.get(key);
-        const m = 1 + (importances[i] || 4) * 0.14;
-        if (!cm) cellMass.set(key, { wx: forceX[i] * m, wy: forceY[i] * m, m, gx, gy });
+        const zIdx = zones[i];
+        const massKey = zIdx * 10000 + key;
+        let cm = cellMass.get(massKey);
+        const m = 1 + (importances[i] || 4) * 0.16;
+        if (!cm) cellMass.set(massKey, { wx: forceX[i] * m, wy: forceY[i] * m, m, gx, gy, zIdx });
         else {
           cm.wx += forceX[i] * m;
           cm.wy += forceY[i] * m;
@@ -449,13 +552,15 @@
         }
       }
 
-      const massCells = [...cellMass.values()];
-      for (const cm of massCells) {
+      const massCellsByZone = [[], [], [], []];
+      for (const cm of cellMass.values()) {
         cm.cx = cm.wx / cm.m;
         cm.cy = cm.wy / cm.m;
+        if (massCellsByZone[cm.zIdx]) massCellsByZone[cm.zIdx].push(cm);
       }
 
-      const repulseStrength = 2400 * simAlpha;
+      const repulseStrength = 34000 * spreadMult * spreadMult * simAlpha;
+      const minGapPad = 125 * spreadMult;
 
       for (let k = 0; k < n; k++) {
         const i = forceNodes[k];
@@ -463,13 +568,14 @@
         const xi = forceX[i];
         const yi = forceY[i];
         const ri = forceRadiusWorld(i);
+        const zi = zones[i];
         const gx = Math.max(0, Math.min(COLS - 1, Math.floor(xi / CELL)));
         const gy = Math.max(0, Math.min(ROWS - 1, Math.floor(yi / CELL)));
 
         let fxAcc = 0;
         let fyAcc = 0;
 
-        // Exact pairwise Coulomb repulsion + collision separation in 3x3 local cells
+        // Exact pairwise Coulomb repulsion + generous circle separation in 3x3 local cells (2,280 x 2,280 world units)
         for (let dyCell = -1; dyCell <= 1; dyCell++) {
           const ny = gy + dyCell;
           if (ny < 0 || ny >= ROWS) continue;
@@ -480,63 +586,75 @@
             if (!b) continue;
             for (let m = 0; m < b.length; m++) {
               const j = b[m];
-              if (i === j) continue;
+              if (i === j || zones[j] !== zi) continue;
               let dx = xi - forceX[j];
               let dy = yi - forceY[j];
               let d2 = dx * dx + dy * dy;
               if (d2 < 1) {
-                dx = ((i * 73) % 11) - 5 || 1;
-                dy = ((j * 37) % 11) - 5 || 1;
+                dx = ((i * 73) % 13) - 6 || 1;
+                dy = ((j * 37) % 13) - 6 || 1;
                 d2 = dx * dx + dy * dy;
               }
               const rj = forceRadiusWorld(j);
-              const minSep = ri + rj + 14;
+              const minSep = ri + rj + minGapPad;
               if (d2 < minSep * minSep) {
                 const dist = Math.sqrt(d2);
-                const push = ((minSep - dist) / dist) * 0.34;
+                const push = ((minSep - dist) / dist) * 0.42;
                 fxAcc += dx * push;
                 fyAcc += dy * push;
               }
               const charge = repulseStrength * (1 + (importances[j] || 4) * 0.08);
-              const inv = charge / (d2 + 900);
+              const inv = charge / (d2 + 2400);
               fxAcc += dx * inv;
               fyAcc += dy * inv;
             }
           }
         }
 
-        // Far-field monopole cell repulsion (Barnes-Hut approximation)
-        for (let c = 0; c < massCells.length; c++) {
-          const cm = massCells[c];
+        // Far-field monopole repulsion inside the same Topological Room so circles disperse wall-to-wall
+        const zMassCells = massCellsByZone[zi] || [];
+        for (let c = 0; c < zMassCells.length; c++) {
+          const cm = zMassCells[c];
           if (Math.abs(cm.gx - gx) <= 1 && Math.abs(cm.gy - gy) <= 1) continue;
           const dx = xi - cm.cx;
           const dy = yi - cm.cy;
-          const d2 = dx * dx + dy * dy + 2500;
-          const inv = (repulseStrength * cm.m * 0.72) / d2;
+          const d2 = dx * dx + dy * dy + 6400;
+          const inv = (repulseStrength * cm.m * 0.85) / d2;
           fxAcc += dx * inv;
           fyAcc += dy * inv;
         }
 
-        // Soft topological & security-perimeter gravity well (keeps Core Perimeter above Isolation Boundary & Auxiliary below!)
-        const homeX = 1600 + (topoX[i] / 10000) * 6800;
-        const homeY = 650 + (topoY[i] / 6400) * 5100;
-        fxAcc += (homeX - xi) * 0.036 * simAlpha;
-        fyAcc += (homeY - yi) * 0.052 * simAlpha;
+        // Gentle inward wall cushion inside the Zone Room so circles don't flatten along room borders
+        const rb = roomBoundsForZone(zi);
+        const cushion = 420;
+        if (xi < rb.minX + cushion) fxAcc += ((rb.minX + cushion - xi) / cushion) * 28 * simAlpha;
+        else if (xi > rb.maxX - cushion) fxAcc -= ((xi - (rb.maxX - cushion)) / cushion) * 28 * simAlpha;
+        if (yi < rb.minY + cushion) fyAcc += ((rb.minY + cushion - yi) / cushion) * 28 * simAlpha;
+        else if (yi > rb.maxY - cushion) fyAcc -= ((yi - (rb.maxY - cushion)) / cushion) * 28 * simAlpha;
 
-        velX[i] = (velX[i] + fxAcc) * 0.62;
-        velY[i] = (velY[i] + fyAcc) * 0.62;
+        // Subtle topological sub-layer anchor so architectural ordering stays coherent without clumping
+        fxAcc += (topoX[i] - xi) * 0.0085 * simAlpha;
+        fyAcc += (topoY[i] - yi) * 0.011 * simAlpha;
+
+        velX[i] = (velX[i] + fxAcc) * 0.6;
+        velY[i] = (velY[i] + fyAcc) * 0.6;
       }
 
-      // 2. Hooke Spring Link Tension along active edges
-      const linkK = 0.095 * Math.max(0.25, simAlpha);
+      // 2. Hooke Spring Link Tension along active edges (long rest distance; cross-room links gently tensioned)
+      const baseLinkK = 0.075 * Math.max(0.24, simAlpha);
       for (let e = 0; e < forceEdges.length; e += 3) {
         const u = forceEdges[e];
         const v = forceEdges[e + 1];
         const rc = forceEdges[e + 2];
+        const sameZone = zones[u] === zones[v];
+        const linkK = sameZone ? baseLinkK : baseLinkK * 0.07;
         const dx = forceX[v] - forceX[u];
         const dy = forceY[v] - forceY[u];
         const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-        const ideal = forceRadiusWorld(u) + forceRadiusWorld(v) + (rc === 3 ? 190 : rc === 1 ? 155 : 125);
+        const ideal =
+          forceRadiusWorld(u) +
+          forceRadiusWorld(v) +
+          (rc === 3 ? 490 : rc === 1 ? 420 : 360) * spreadMult;
         const delta = ((dist - ideal) / dist) * linkK;
         const degU = Math.max(1, adjCount[u]);
         const degV = Math.max(1, adjCount[v]);
@@ -553,15 +671,15 @@
         }
       }
 
-      // 3. Integrate positions within world bounds & respect Core vs. Auxiliary perimeter separation softly
+      // 3. Integrate & strictly confine every circle within its own Topological Group Room
       for (let k = 0; k < n; k++) {
         const i = forceNodes[k];
         if (i === draggedNodeIdx) continue;
-        // Clamp max step speed for silky stability
-        const vx = Math.max(-95, Math.min(95, velX[i]));
-        const vy = Math.max(-95, Math.min(95, velY[i]));
-        forceX[i] = Math.max(260, Math.min(9740, forceX[i] + vx));
-        forceY[i] = Math.max(180, Math.min(6220, forceY[i] + vy));
+        const vx = Math.max(-145, Math.min(145, velX[i]));
+        const vy = Math.max(-145, Math.min(145, velY[i]));
+        const [cx, cy] = clampToZoneRoom(i, forceX[i] + vx, forceY[i] + vy);
+        forceX[i] = cx;
+        forceY[i] = cy;
       }
     }
 
@@ -576,7 +694,7 @@
         stepForcePhysics();
         draw();
         if (draggedNodeIdx < 0) {
-          simAlpha *= 0.968;
+          simAlpha *= 0.966;
         }
         if (simAlpha > 0.008 || draggedNodeIdx >= 0) {
           simLoopId = requestAnimationFrame(tick);
@@ -606,7 +724,6 @@
     function toggleExpandNode(idx) {
       if (idx < 0 || !data) return false;
       if (layoutMode !== "force") {
-        // In 40k galaxy mode, all nodes are already visible -> zoom straight into neighborhood
         frameNeighborhood(idx);
         return true;
       }
@@ -622,7 +739,6 @@
       }
 
       if (unexpanded.length > 0) {
-        // Prioritize highest-importance neighbors first (findings, agents, proofs, contradictions, reviews, questions, holds)
         unexpanded.sort((a, b) => importances[b] - importances[a] || cats[a] - cats[b]);
         const batch = unexpanded.slice(0, 28);
         const existing = expandedByParent.get(idx) || [];
@@ -633,21 +749,23 @@
           const child = batch[k];
           inForceSet[child] = 1;
           const angle = (k / batch.length) * Math.PI * 2 + (idx % 7) * 0.4;
-          const rad = 110 + (k % 3) * 45;
-          forceX[child] = Math.max(260, Math.min(9740, px + Math.cos(angle) * rad));
-          forceY[child] = Math.max(180, Math.min(6220, py + Math.sin(angle) * rad));
-          velX[child] = Math.cos(angle) * 14;
-          velY[child] = Math.sin(angle) * 14;
+          const rad = (240 + (k % 3) * 95) * spreadMult;
+          const baseX = zones[child] === zones[idx] ? px + Math.cos(angle) * rad : topoX[child];
+          const baseY = zones[child] === zones[idx] ? py + Math.sin(angle) * rad : topoY[child];
+          const [cx, cy] = clampToZoneRoom(child, baseX, baseY);
+          forceX[child] = cx;
+          forceY[child] = cy;
+          velX[child] = Math.cos(angle) * 20;
+          velY[child] = Math.sin(angle) * 20;
           existing.push(child);
         }
         expandedByParent.set(idx, existing);
-        rebuildForceGraph(0.62);
+        rebuildForceGraph(0.65);
         if (selectedIdx === idx) openEvidenceSidebar(idx);
         updateHighlightFocus(idx);
         return true;
       }
 
-      // If this node previously expanded children and has 0 remaining hidden neighbors, collapse its spawned children!
       const spawned = expandedByParent.get(idx);
       if (spawned && spawned.length > 0) {
         for (const child of spawned) {
@@ -656,7 +774,7 @@
           }
         }
         expandedByParent.delete(idx);
-        rebuildForceGraph(0.42);
+        rebuildForceGraph(0.45);
         if (selectedIdx === idx) openEvidenceSidebar(idx);
         updateHighlightFocus(idx);
         return true;
@@ -678,9 +796,10 @@
 
     // ---- Camera Sizing & Coordinate Projections ----
     function measureAndFit(resetCam) {
-      const rect = (viewportEl || canvas).getBoundingClientRect();
-      const nextW = Math.max(280, Math.round(rect.width || 960));
-      const nextH = nextW < 640 ? 460 : 600;
+      const vpRect = (viewportEl || canvas).getBoundingClientRect();
+      const canvasRect = canvas.getBoundingClientRect();
+      const nextW = Math.max(280, Math.round(vpRect.width || 1120));
+      const nextH = Math.max(420, Math.round(canvasRect.height || (nextW < 640 ? 480 : 680)));
       dpr = Math.min(window.devicePixelRatio || 1, 2);
       cssW = nextW;
       cssH = nextH;
@@ -689,9 +808,9 @@
       if (canvas.width !== bw) canvas.width = bw;
       if (canvas.height !== bh) canvas.height = bh;
 
-      const worldW = (data && data.width) || 10000;
-      const worldH = (data && data.height) || 6400;
-      minScale = Math.min(cssW / (worldW * 1.04), cssH / (worldH * 1.05));
+      const worldW = (data && data.width) || 22000;
+      const worldH = (data && data.height) || 14400;
+      minScale = Math.min(cssW / (worldW * 1.03), cssH / (worldH * 1.04));
 
       if (resetCam || !cameraInitialized) {
         cameraInitialized = true;
@@ -701,23 +820,12 @@
       }
     }
 
-    function fitZoneCamera(zoneIdx, animate) {
-      const worldW = (data && data.width) || 10000;
-      const worldH = (data && data.height) || 6400;
-      let x0 = layoutMode === "force" ? 1150 : 80;
-      let x1 = layoutMode === "force" ? 8850 : worldW - 80;
-      let y0 = layoutMode === "force" ? 380 : 60;
-      let y1 = layoutMode === "force" ? 6020 : worldH - 60;
-
-      if (zoneIdx >= 0 && data && data.zones && data.zones[zoneIdx]) {
-        y0 = Math.max(0, data.zones[zoneIdx].y0 - 160);
-        y1 = Math.min(worldH, data.zones[zoneIdx].y1 + 160);
-      }
+    function fitBoxCamera(x0, x1, y0, y1, animate) {
       const tx = (x0 + x1) * 0.5;
       const ty = (y0 + y1) * 0.5;
-      const spanW = Math.max(1200, x1 - x0);
-      const spanH = Math.max(700, y1 - y0);
-      const ts = Math.max(minScale, Math.min(maxScale, Math.min((cssW * 0.92) / spanW, (cssH * 0.9) / spanH)));
+      const spanW = Math.max(1400, x1 - x0);
+      const spanH = Math.max(900, y1 - y0);
+      const ts = Math.max(minScale * 0.96, Math.min(maxScale, Math.min((cssW * 0.94) / spanW, (cssH * 0.92) / spanH)));
       if (animate) animateCameraTo(tx, ty, ts);
       else {
         camX = tx;
@@ -725,6 +833,24 @@
         camScale = ts;
         scheduleDraw();
       }
+    }
+
+    function fitZoneCamera(zoneIdx, animate) {
+      const worldW = (data && data.width) || 22000;
+      const worldH = (data && data.height) || 14400;
+      let x0 = 140;
+      let x1 = worldW - 140;
+      let y0 = 140;
+      let y1 = worldH - 140;
+
+      if (zoneIdx >= 0 && data && data.zones && data.zones[zoneIdx]) {
+        const z = data.zones[zoneIdx];
+        x0 = Math.max(0, z.x0 - 220);
+        x1 = Math.min(worldW, z.x1 + 220);
+        y0 = Math.max(0, z.y0 - 220);
+        y1 = Math.min(worldH, z.y1 + 220);
+      }
+      fitBoxCamera(x0, x1, y0, y1, animate);
     }
 
     function animateCameraTo(tx, ty, ts) {
@@ -751,21 +877,22 @@
       if (idx < 0 || !data) return;
       const cx = curX(idx);
       const cy = curY(idx);
-      let maxDx = 350;
-      let maxDy = 240;
+      const zi = zones[idx];
+      let maxDx = 580;
+      let maxDy = 400;
       const start = adjStart[idx];
       const cnt = adjCount[idx];
       for (let k = 0; k < cnt; k++) {
         const p = adjPeer[start + k];
-        if (!dotVisible(p)) continue;
+        if (!dotVisible(p) || zones[p] !== zi) continue;
         const dx = Math.abs(curX(p) - cx);
         const dy = Math.abs(curY(p) - cy);
         if (dx > maxDx) maxDx = dx;
         if (dy > maxDy) maxDy = dy;
       }
-      const spanX = Math.max(700, maxDx * 2 + 420);
-      const spanY = Math.max(480, maxDy * 2 + 320);
-      const ts = Math.max(minScale * 1.4, Math.min(maxScale * 0.72, Math.min((cssW * 0.82) / spanX, (cssH * 0.82) / spanY)));
+      const spanX = Math.max(1200, Math.min(9200, maxDx * 2 + 800));
+      const spanY = Math.max(820, Math.min(5800, maxDy * 2 + 620));
+      const ts = Math.max(minScale * 1.8, Math.min(maxScale * 0.72, Math.min((cssW * 0.82) / spanX, (cssH * 0.82) / spanY)));
       animateCameraTo(cx, cy, ts);
     }
 
@@ -784,11 +911,7 @@
 
     function colorForNode(idx) {
       if (colorMode === "perimeter") {
-        const z = zones[idx];
-        if (z === 0) return palette.perimSpec;
-        if (z === 1) return palette.perimCons;
-        if (z === 2) return palette.perimNode;
-        return palette.perimAux;
+        return zoneAccentColor(zones[idx]);
       }
       const cat = cats[idx];
       if (cat === 0) return palette.proof;
@@ -812,25 +935,25 @@
 
     function screenRadiusForNode(idx, isHighlighted) {
       if (layoutMode === "force") {
-        const rPx = Math.max(4.2, Math.min(22, forceRadiusWorld(idx) * camScale * 1.45));
-        return isHighlighted ? rPx * 1.18 : rPx;
+        const rPx = Math.max(4.4, Math.min(23, forceRadiusWorld(idx) * camScale * 1.65));
+        return isHighlighted ? rPx * 1.2 : rPx;
       }
-      const zoomBoost = Math.min(2.3, Math.max(0.82, Math.sqrt(camScale / Math.max(0.05, minScale)) * 0.88));
+      const zoomBoost = Math.min(2.6, Math.max(0.86, Math.sqrt(camScale / Math.max(0.02, minScale)) * 0.92));
       const cat = cats[idx];
       const base =
         cat === 10
-          ? 3.8
+          ? 3.9
           : cat === 0 || cat === 1
-            ? 3.7
+            ? 3.8
             : cat === 4
               ? sevs[idx] >= 3
-                ? 4.3
-                : 3.5
+                ? 4.4
+                : 3.6
               : cat === 5
-                ? 2.9
+                ? 3.0
                 : cat === 9 || cat === 2
-                  ? 2.3
-                  : 1.75;
+                  ? 2.4
+                  : 1.85;
       return base * zoomBoost * (isHighlighted ? 1.35 : 1);
     }
 
@@ -1017,7 +1140,6 @@
         }
       }
 
-      // Group all connected relationships into Confirmations (2), Contradictions (3), Dependencies (0), and Reviews/Agents (1)
       if (sbRelsEl) {
         sbRelsEl.replaceChildren();
         const groups = [[], [], [], []];
@@ -1029,7 +1151,6 @@
           groups[rel].push(peer);
         }
 
-        // Display order: Contradictions first (high signal!), then Confirmations, Reviews/Agents, Dependencies
         for (const relOrder of [3, 2, 1, 0]) {
           const list = groups[relOrder];
           if (!list.length) continue;
@@ -1064,15 +1185,25 @@
             focusBtn.append(idSpan, badgeSpan, titleSpan);
 
             focusBtn.addEventListener("click", () => {
+              if (activeZone >= 0 && activeZone !== pd[2]) {
+                activeZone = -1;
+                for (const zb of zoneBtns) {
+                  zb.setAttribute("aria-pressed", zb.getAttribute("data-ac-zone") === "-1" ? "true" : "false");
+                }
+                syncBackAtlasLinks();
+              }
               if (layoutMode === "force" && !inForceSet[peer]) {
                 inForceSet[peer] = 1;
-                forceX[peer] = forceX[idx] + 130;
-                forceY[peer] = forceY[idx] + 40;
+                const rawX = zones[peer] === zones[idx] ? forceX[idx] + 240 : topoX[peer];
+                const rawY = zones[peer] === zones[idx] ? forceY[idx] + 80 : topoY[peer];
+                const [cx, cy] = clampToZoneRoom(peer, rawX, rawY);
+                forceX[peer] = cx;
+                forceY[peer] = cy;
                 rebuildForceGraph(0.35);
               }
               openEvidenceSidebar(peer);
               updateHighlightFocus(peer);
-              animateCameraTo(curX(peer), curY(peer), Math.max(camScale, minScale * 2.6));
+              animateCameraTo(curX(peer), curY(peer), Math.max(camScale, minScale * 3.0));
             });
 
             const openLink = document.createElement("a");
@@ -1089,7 +1220,6 @@
         }
       }
 
-      // Resize canvas smoothly now that sidebar column is visible
       requestAnimationFrame(() => measureAndFit(false));
     }
 
@@ -1121,11 +1251,10 @@
         return best;
       }
 
-      // Galaxy 40k O(1) spatial grid hit-test
       const wx = screenToWorldX(sx);
       const wy = screenToWorldY(sy);
-      const w = data.width || 10000;
-      const h = data.height || 6400;
+      const w = data.width || 22000;
+      const h = data.height || 14400;
       const hitPx = 15;
       const wr = hitPx / camScale;
       const cw = w / GRID_COLS;
@@ -1161,7 +1290,7 @@
       return bestIdx;
     }
 
-    // ---- Canvas Rendering ----
+    // ---- Canvas Rendering (All Nodes Strictly Circles, 4 Distinct Topological Rooms) ----
     function drawPillLabel(text, sx, sy, borderCol) {
       ctx.font = '600 11px "IBM Plex Mono", ui-monospace, monospace';
       const padX = 5;
@@ -1182,70 +1311,157 @@
     }
 
     function drawTerritoryBackdrop() {
-      const worldW = data.width || 10000;
-      const xLeft = worldToScreenX(80);
-      const xRight = worldToScreenX(worldW - 80);
+      if (!data || !data.zones) return;
 
-      if (data.zones) {
-        for (const z of data.zones) {
-          if (activeZone >= 0 && z.idx !== activeZone) continue;
-          const sy0 = worldToScreenY(z.y0);
-          const sy1 = worldToScreenY(z.y1);
-          if (sy1 < 0 || sy0 > cssH) continue;
+      // 1. Draw the 4 Main Topological Rooms (2x2 Distinct Quadrants)
+      for (const z of data.zones) {
+        if (activeZone >= 0 && z.idx !== activeZone) continue;
+        const zx0 = typeof z.x0 === "number" ? z.x0 : 200;
+        const zx1 = typeof z.x1 === "number" ? z.x1 : (data.width || 22000) - 200;
+        const sx0 = worldToScreenX(zx0);
+        const sx1 = worldToScreenX(zx1);
+        const sy0 = worldToScreenY(z.y0);
+        const sy1 = worldToScreenY(z.y1);
+        if (sx1 < -20 || sx0 > cssW + 20 || sy1 < -20 || sy0 > cssH + 20) continue;
 
-          ctx.fillStyle = z.perimeter === "core" ? palette.bandCoreFill : palette.bandAuxFill;
-          ctx.fillRect(Math.max(0, xLeft), sy0, Math.min(cssW, xRight) - Math.max(0, xLeft), sy1 - sy0);
+        const sw = sx1 - sx0;
+        const sh = sy1 - sy0;
+        const zCol = zoneAccentColor(z.idx);
+        const isCore = z.perimeter === "core";
 
-          ctx.strokeStyle = palette.line;
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(Math.max(0, xLeft), Math.round(sy0) + 0.5);
-          ctx.lineTo(Math.min(cssW, xRight), Math.round(sy0) + 0.5);
-          ctx.moveTo(Math.max(0, xLeft), Math.round(sy1) + 0.5);
-          ctx.lineTo(Math.min(cssW, xRight), Math.round(sy1) + 0.5);
-          ctx.stroke();
+        // Room interior surface
+        ctx.fillStyle = isCore ? palette.roomCoreBg : palette.roomAuxBg;
+        ctx.fillRect(sx0, sy0, sw, sh);
 
-          const labelY = Math.max(24, Math.min(sy1 - 14, sy0 + 15));
-          if (sy1 - sy0 > 26 && labelY >= sy0 + 8 && labelY <= cssH - 8) {
-            ctx.font = '600 11px "IBM Plex Mono", ui-monospace, monospace';
-            ctx.fillStyle = z.perimeter === "core" ? palette.ink : palette.accent;
-            ctx.textAlign = "left";
-            ctx.textBaseline = "middle";
-            ctx.fillText(
-              `ZONE ${z.order} · ${z.short_title.toUpperCase()} [${z.perimeter === "core" ? "CORE" : "AUXILIARY"}]`,
-              12,
-              labelY,
-            );
-          }
-        }
-      }
-
-      if (activeZone === -1 && data.isolation_y) {
-        const isoSy = worldToScreenY(data.isolation_y);
-        if (isoSy > 16 && isoSy < cssH - 10) {
+        // Outer Isolation Boundary moat around Zone 4 (Auxiliary Applications)
+        if (!isCore && activeZone === -1) {
+          const moatPad = Math.max(8, 260 * camScale);
           ctx.save();
           ctx.strokeStyle = palette.accent;
-          ctx.lineWidth = 1.4;
-          ctx.setLineDash([7, 5]);
-          ctx.beginPath();
-          ctx.moveTo(10, Math.round(isoSy) + 0.5);
-          ctx.lineTo(cssW - 10, Math.round(isoSy) + 0.5);
-          ctx.stroke();
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([9, 6]);
+          ctx.strokeRect(sx0 - moatPad, sy0 - moatPad, sw + moatPad * 2, sh + moatPad * 2);
           ctx.setLineDash([]);
 
-          const banner = "CORE SECURITY PERIMETER ↑   ·   ISOLATION BOUNDARY   ·   AUXILIARY APPLICATIONS ↓";
-          ctx.font = '600 10.5px "IBM Plex Mono", ui-monospace, monospace';
-          const tw = ctx.measureText(banner).width + 18;
-          const bx = Math.max(12, (cssW - tw) * 0.5);
-          ctx.fillStyle = palette.panel;
-          ctx.fillRect(bx, isoSy - 9, tw, 18);
-          ctx.strokeStyle = palette.accent;
-          ctx.lineWidth = 1;
-          ctx.strokeRect(bx + 0.5, isoSy - 8.5, tw - 1, 17);
-          ctx.fillStyle = palette.ink;
+          if (sw > 220 && sy0 - moatPad > 12 && sy0 - moatPad < cssH - 18) {
+            const isoTag = "ISOLATION BOUNDARY · OUTSIDE CORE SECURITY PERIMETER";
+            ctx.font = '600 10.5px "IBM Plex Mono", ui-monospace, monospace';
+            const tw = Math.min(sw - 16, ctx.measureText(isoTag).width + 18);
+            const bx = sx0 + (sw - tw) * 0.5;
+            const by = sy0 - moatPad - 9;
+            ctx.fillStyle = palette.panel;
+            ctx.fillRect(bx, by, tw, 18);
+            ctx.strokeStyle = palette.accent;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(bx + 0.5, by + 0.5, tw - 1, 17);
+            ctx.fillStyle = palette.accent;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(isoTag, bx + tw * 0.5, by + 9.5);
+          }
+          ctx.restore();
+        }
+
+        // Crisp 2D Room Border + Colored Top Architectural Accent Bar
+        ctx.save();
+        ctx.strokeStyle = zCol;
+        ctx.globalAlpha = isCore ? 0.62 : 0.72;
+        ctx.lineWidth = 1.75;
+        ctx.strokeRect(Math.round(sx0) + 0.5, Math.round(sy0) + 0.5, Math.round(sw) - 1, Math.round(sh) - 1);
+        ctx.globalAlpha = 0.88;
+        ctx.fillStyle = zCol;
+        ctx.fillRect(sx0, sy0, sw, Math.min(5, Math.max(3, sh * 0.015)));
+        ctx.restore();
+
+        // Sub-layer Architectural Tiles inside the Room
+        if (data.sublayers && sh > 130 && sw > 180) {
+          for (const sb of data.sublayers) {
+            if (sb.zone_idx !== z.idx) continue;
+            const sbx0 = worldToScreenX(typeof sb.x0 === "number" ? sb.x0 : zx0 + 180);
+            const sbx1 = worldToScreenX(typeof sb.x1 === "number" ? sb.x1 : zx1 - 180);
+            const sby0 = worldToScreenY(sb.y0);
+            const sby1 = worldToScreenY(sb.y1);
+            if (sby1 < 0 || sby0 > cssH || sbx1 < 0 || sbx0 > cssW) continue;
+            const sbH = sby1 - sby0;
+            const sbW = sbx1 - sbx0;
+            if (sbH < 32) continue;
+
+            ctx.save();
+            ctx.strokeStyle = palette.line;
+            ctx.lineWidth = 1;
+            ctx.setLineDash([4, 4]);
+            ctx.strokeRect(Math.round(sbx0) + 0.5, Math.round(sby0) + 0.5, Math.round(sbW) - 1, Math.round(sbH) - 1);
+            ctx.setLineDash([]);
+
+            const lx = Math.max(10, sbx0 + 8);
+            const ly = Math.max(34, sby0 + 12);
+            if (ly < sby1 - 12 && lx < sbx1 - 110) {
+              ctx.font = '500 10.5px "IBM Plex Mono", ui-monospace, monospace';
+              ctx.fillStyle = palette.muted;
+              ctx.textAlign = "left";
+              ctx.textBaseline = "middle";
+              ctx.fillText(`↳ ${sb.short_title.toUpperCase()} (${fmt(sb.dot_count)})`, lx, ly);
+            }
+            ctx.restore();
+          }
+        }
+
+        // Bold Room Header Banner (sticks cleanly inside visible top of the room when zoomed in!)
+        if (sh > 36 && sw > 120) {
+          const visLeft = Math.max(6, sx0 + 6);
+          const visRight = Math.min(cssW - 6, sx1 - 6);
+          const visW = visRight - visLeft;
+          const bannerY = Math.max(8, Math.min(sy1 - 30, sy0 + 8));
+
+          if (visW > 110 && bannerY >= sy0 + 4 && bannerY <= cssH - 26) {
+            ctx.save();
+            ctx.fillStyle = palette.roomHeaderBg;
+            ctx.fillRect(visLeft, bannerY, visW, 24);
+            ctx.strokeStyle = zCol;
+            ctx.lineWidth = 1.2;
+            ctx.strokeRect(visLeft + 0.5, bannerY + 0.5, visW - 1, 23);
+
+            // Colored circular zone badge dot inside header
+            ctx.fillStyle = zCol;
+            ctx.beginPath();
+            ctx.arc(visLeft + 13, bannerY + 12, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.font = '600 11.5px "IBM Plex Mono", ui-monospace, monospace';
+            ctx.fillStyle = palette.ink;
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            const perimTag = isCore ? "CORE PERIMETER" : "AUXILIARY · ISOLATED";
+            const fullHeader = `GROUP ${z.order} · ${z.title.toUpperCase()}`;
+            const shortHeader = `${z.order}. ${z.short_title.toUpperCase()}`;
+            const titleText = visW > 460 ? fullHeader : shortHeader;
+            ctx.fillText(titleText, visLeft + 24, bannerY + 12.5);
+
+            if (visW > 330) {
+              ctx.font = '600 10.5px "IBM Plex Mono", ui-monospace, monospace';
+              ctx.fillStyle = zCol;
+              ctx.textAlign = "right";
+              ctx.fillText(`${perimTag} · ${fmt(z.dot_count)} NODES`, visRight - 10, bannerY + 12.5);
+            }
+            ctx.restore();
+          }
+        }
+
+        // Topological left-to-right stage markers inside each room in Galaxy 40k view
+        if (layoutMode === "galaxy" && sw > 420 && sy0 + 42 > 8 && sy0 + 42 < cssH - 16) {
+          ctx.save();
+          ctx.font = '600 9.5px "IBM Plex Mono", ui-monospace, monospace';
+          ctx.fillStyle = palette.muted;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText(banner, bx + tw * 0.5, isoSy + 0.5);
+          const innerX0 = zx0 + 180;
+          const innerW = zx1 - zx0 - 360;
+          for (const stg of STAGE_FRAC_HEADERS) {
+            const stgSx = worldToScreenX(innerX0 + innerW * stg.frac);
+            if (stgSx > sx0 + 45 && stgSx < sx1 - 45 && stgSx > 30 && stgSx < cssW - 30) {
+              ctx.fillText(stg.label, stgSx, sy0 + 40);
+            }
+          }
           ctx.restore();
         }
       }
@@ -1268,7 +1484,7 @@
                 : palette.edgeDep;
         ctx.lineWidth = rcPass === 3 ? 1.7 : rcPass === 2 ? 1.35 : 1.05;
         if (rcPass === 3) ctx.setLineDash([6, 4]);
-        if (hasFocus) ctx.globalAlpha = 0.22;
+        if (hasFocus) ctx.globalAlpha = 0.2;
 
         ctx.beginPath();
         for (let e = 0; e < forceEdges.length; e += 3) {
@@ -1279,8 +1495,8 @@
           const y1 = worldToScreenY(forceY[u]);
           const x2 = worldToScreenX(forceX[v]);
           const y2 = worldToScreenY(forceY[v]);
-          if ((x1 < -50 && x2 < -50) || (x1 > cssW + 50 && x2 > cssW + 50)) continue;
-          if ((y1 < -50 && y2 < -50) || (y1 > cssH + 50 && y2 > cssH + 50)) continue;
+          if ((x1 < -60 && x2 < -60) || (x1 > cssW + 60 && x2 > cssW + 60)) continue;
+          if ((y1 < -60 && y2 < -60) || (y1 > cssH + 60 && y2 > cssH + 60)) continue;
           ctx.moveTo(x1, y1);
           ctx.lineTo(x2, y2);
         }
@@ -1288,13 +1504,13 @@
         ctx.restore();
       }
 
-      // 2. Draw Degree-Sized Force Nodes (with glowing hub auras, entity shapes, and +N expandable indicators)
+      // 2. Draw ALL Force Nodes Strictly as Circles (ctx.arc only — zero squares, hexagons, or diamonds)
       const labelCandidates = [];
       for (let k = 0; k < forceNodes.length; k++) {
         const i = forceNodes[k];
         const sx = worldToScreenX(forceX[i]);
         const sy = worldToScreenY(forceY[i]);
-        if (sx < -28 || sx > cssW + 28 || sy < -28 || sy > cssH + 28) continue;
+        if (sx < -32 || sx > cssW + 32 || sy < -32 || sy > cssH + 32) continue;
 
         const mask = neighborMask[i];
         ctx.globalAlpha = hasFocus && mask === 0 ? palette.dimAlpha : 1;
@@ -1304,74 +1520,38 @@
         const r = screenRadiusForNode(i, mask > 0);
         const hiddenCnt = countHiddenNeighbors(i);
 
-        // Soft luminous outer aura on major hubs, agents, and accepted findings (Clyune graph aesthetic)
-        if (r >= 7.5 && (!hasFocus || mask > 0)) {
+        // Soft circular glow halo on hubs, agents, proofs, implementations & accepted findings
+        if (r >= 6.8 && (!hasFocus || mask > 0)) {
           ctx.save();
           ctx.fillStyle = col;
-          ctx.globalAlpha = mask > 0 ? 0.24 : 0.14;
+          ctx.globalAlpha = mask > 0 ? 0.25 : 0.14;
           ctx.beginPath();
-          ctx.arc(sx, sy, r + 4.5, 0, Math.PI * 2);
+          ctx.arc(sx, sy, r + 5, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         }
 
-        // Outer dashed ring when node holds unexpanded underlying relationships (double-click to expand!)
-        if (hiddenCnt > 0 && r >= 5.5 && (!hasFocus || mask > 0)) {
+        // Circular dashed orbit ring when node holds unexpanded underlying relationships (+N on double-click)
+        if (hiddenCnt > 0 && r >= 5.2 && (!hasFocus || mask > 0)) {
           ctx.save();
           ctx.strokeStyle = col;
-          ctx.lineWidth = 1.1;
-          ctx.globalAlpha = mask > 0 ? 0.9 : 0.55;
+          ctx.lineWidth = 1.15;
+          ctx.globalAlpha = mask > 0 ? 0.92 : 0.58;
           ctx.setLineDash([3, 2.5]);
           ctx.beginPath();
-          ctx.arc(sx, sy, r + 2.6, 0, Math.PI * 2);
+          ctx.arc(sx, sy, r + 2.8, 0, Math.PI * 2);
           ctx.stroke();
           ctx.restore();
         }
 
-        if (cat === 10) {
-          // Swarm Agent: Crisp Hexagon Hub
-          ctx.fillStyle = col;
-          ctx.beginPath();
-          for (let h = 0; h < 6; h++) {
-            const ang = (h * Math.PI) / 3 - Math.PI / 6;
-            const hx = sx + Math.cos(ang) * r;
-            const hy = sy + Math.sin(ang) * r;
-            if (h === 0) ctx.moveTo(hx, hy);
-            else ctx.lineTo(hx, hy);
-          }
-          ctx.closePath();
-          ctx.fill();
-          ctx.strokeStyle = palette.paper;
-          ctx.lineWidth = 1.4;
-          ctx.stroke();
-        } else if (cat === 0) {
-          // Formal Proof / Research Paper: Rounded Diamond / Shield
-          ctx.fillStyle = col;
-          ctx.beginPath();
-          ctx.moveTo(sx, sy - r * 1.15);
-          ctx.lineTo(sx + r * 1.1, sy);
-          ctx.lineTo(sx, sy + r * 1.15);
-          ctx.lineTo(sx - r * 1.1, sy);
-          ctx.closePath();
-          ctx.fill();
-          ctx.strokeStyle = palette.paper;
-          ctx.lineWidth = 1.3;
-          ctx.stroke();
-        } else if (cat === 1) {
-          // Implementation: Crisp Square Module Hub
-          ctx.fillStyle = col;
-          ctx.fillRect(sx - r * 0.92, sy - r * 0.92, r * 1.84, r * 1.84);
-          ctx.strokeStyle = palette.paper;
-          ctx.lineWidth = 1.3;
-          ctx.strokeRect(sx - r * 0.92, sy - r * 0.92, r * 1.84, r * 1.84);
-        } else if (cat === 5 || cat === 6) {
-          // Under-review / Closed finding: High-contrast ring node
+        if (cat === 5 || cat === 6) {
+          // Under-review / Closed finding: High-contrast circular ring with circular bullseye dot
           ctx.fillStyle = palette.paper;
           ctx.beginPath();
           ctx.arc(sx, sy, r, 0, Math.PI * 2);
           ctx.fill();
           ctx.strokeStyle = col;
-          ctx.lineWidth = cat === 5 ? 2.2 : 1.4;
+          ctx.lineWidth = cat === 5 ? 2.2 : 1.45;
           ctx.stroke();
           if (cat === 5) {
             ctx.fillStyle = col;
@@ -1380,17 +1560,29 @@
             ctx.fill();
           }
         } else {
-          // Accepted findings, Questions, Tested Holds, Reviews, Leads
+          // Pure circular node for Swarm Agents, Proofs & Papers, Implementations, Findings, Questions, Holds, Reviews & Leads
           ctx.fillStyle = col;
           ctx.beginPath();
           ctx.arc(sx, sy, r, 0, Math.PI * 2);
           ctx.fill();
           ctx.strokeStyle = palette.paper;
-          ctx.lineWidth = r >= 6 ? 1.35 : 0.9;
+          ctx.lineWidth = r >= 6 ? 1.45 : 1.0;
           ctx.stroke();
+
+          // Subtle inner concentric circle ring on primary structural hubs (Agents, Proofs, Implementations)
+          if ((cat === 10 || cat === 0 || cat === 1) && r >= 7.2) {
+            ctx.save();
+            ctx.strokeStyle = palette.paper;
+            ctx.globalAlpha *= 0.48;
+            ctx.lineWidth = 1.05;
+            ctx.beginPath();
+            ctx.arc(sx, sy, r * 0.58, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
         }
 
-        if (!hasFocus && (r >= 9.2 || (camScale >= minScale * 2.1 && r >= 6.5))) {
+        if (!hasFocus && (r >= 9.0 || (camScale >= minScale * 1.9 && r >= 6.2))) {
           labelCandidates.push({ i, sx, sy, r, imp: importances[i] });
         }
       }
@@ -1400,17 +1592,17 @@
       if (!hasFocus && labelCandidates.length > 0) {
         labelCandidates.sort((a, b) => b.imp - a.imp);
         const placedBoxes = [];
-        for (let k = 0; k < labelCandidates.length && placedBoxes.length < 34; k++) {
+        for (let k = 0; k < labelCandidates.length && placedBoxes.length < 40; k++) {
           const cand = labelCandidates[k];
           const rawLabel = data.dots[cand.i][0].replace(/^AGT-/, "@");
           const lx = cand.sx + cand.r + 5;
           const ly = cand.sy;
-          if (lx < 12 || lx > cssW - 110 || ly < 22 || ly > cssH - 16) continue;
-          const approxW = rawLabel.length * 7 + 12;
+          if (lx < 14 || lx > cssW - 115 || ly < 36 || ly > cssH - 18) continue;
+          const approxW = rawLabel.length * 7 + 14;
           let collides = false;
           for (let b = 0; b < placedBoxes.length; b++) {
             const box = placedBoxes[b];
-            if (Math.abs(lx - box.x) < (approxW + box.w) * 0.55 && Math.abs(ly - box.y) < 19) {
+            if (Math.abs(lx - box.x) < (approxW + box.w) * 0.58 && Math.abs(ly - box.y) < 21) {
               collides = true;
               break;
             }
@@ -1426,24 +1618,12 @@
     function drawGalaxy40k() {
       const hasFocus = activeFocusIdx >= 0;
 
-      // Top topological stage headers
-      ctx.font = '600 10px "IBM Plex Mono", ui-monospace, monospace';
-      ctx.textAlign = "center";
-      ctx.textBaseline = "top";
-      for (const stg of STAGE_HEADERS) {
-        const sx = worldToScreenX(stg.x);
-        if (sx >= 40 && sx <= cssW - 40) {
-          ctx.fillStyle = palette.muted;
-          ctx.fillText(stg.label, sx, 6);
-        }
-      }
-
-      // Batched 100k edges
+      // Batched 100k semantic edges
       if (data.edges && data.edges.length > 0) {
         const eArr = data.edges;
         const stride = camScale < minScale * 1.4 && eArr.length / 3 > 28000 ? 2 : 1;
-        ctx.lineWidth = Math.min(1.2, Math.max(0.55, camScale * 3.5));
-        if (hasFocus) ctx.globalAlpha = 0.22;
+        ctx.lineWidth = Math.min(1.2, Math.max(0.55, camScale * 4.2));
+        if (hasFocus) ctx.globalAlpha = 0.2;
 
         for (const [rcSet, strokeCol] of [
           [[0, 1], palette.galaxyDep],
@@ -1481,37 +1661,32 @@
         ctx.globalAlpha = 1;
       }
 
-      // All 39,800 dots
+      // All ~39,800 tickets rendered strictly as circles (ctx.arc only — zero squares!)
+      const TWO_PI = Math.PI * 2;
       for (let ord = 0; ord < dotCount; ord++) {
         const i = galaxyDrawOrder[ord];
         if (!dotVisible(i)) continue;
         const sx = worldToScreenX(topoX[i]);
         const sy = worldToScreenY(topoY[i]);
-        if (sx < -10 || sx > cssW + 10 || sy < -10 || sy > cssH + 10) continue;
+        if (sx < -12 || sx > cssW + 12 || sy < -12 || sy > cssH + 12) continue;
 
         const mask = neighborMask[i];
         ctx.globalAlpha = hasFocus && mask === 0 ? palette.dimAlpha : 1;
         const cat = cats[i];
         const col = colorForNode(i);
-        const r = screenRadiusForNode(i, mask > 0);
+        const r = Math.max(1.45, screenRadiusForNode(i, mask > 0));
 
-        if (cat === 0 || cat === 1) {
-          ctx.fillStyle = col;
-          ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
-        } else if (cat === 5 || cat === 6) {
+        if (cat === 5 || cat === 6) {
           ctx.strokeStyle = col;
-          ctx.lineWidth = 1.4;
+          ctx.lineWidth = 1.35;
           ctx.beginPath();
-          ctx.arc(sx, sy, r, 0, Math.PI * 2);
+          ctx.arc(sx, sy, r, 0, TWO_PI);
           ctx.stroke();
         } else {
           ctx.fillStyle = col;
-          if (r <= 1.6) ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
-          else {
-            ctx.beginPath();
-            ctx.arc(sx, sy, r, 0, Math.PI * 2);
-            ctx.fill();
-          }
+          ctx.beginPath();
+          ctx.arc(sx, sy, r, 0, TWO_PI);
+          ctx.fill();
         }
       }
       ctx.globalAlpha = 1;
@@ -1543,7 +1718,7 @@
         ctx.restore();
 
         const pCol = colorForNode(peer);
-        const pr = Math.max(4.4, screenRadiusForNode(peer, true));
+        const pr = Math.max(4.6, screenRadiusForNode(peer, true));
         ctx.fillStyle = pCol;
         ctx.beginPath();
         ctx.arc(px, py, pr, 0, Math.PI * 2);
@@ -1558,7 +1733,7 @@
         }
       }
 
-      const focusR = Math.max(6, screenRadiusForNode(activeFocusIdx, true));
+      const focusR = Math.max(6.2, screenRadiusForNode(activeFocusIdx, true));
       ctx.strokeStyle = palette.ink;
       ctx.lineWidth = 2.3;
       ctx.beginPath();
@@ -1591,7 +1766,71 @@
       ctx.restore();
     }
 
-    // ---- Pointer Dragging (Node Drag in Force Mode + Camera Pan) & Click / Double-Click ----
+    // ---- Deep-Link Resolution (?sublayer=, ?node=, ?q=) ----
+    let appliedSublayerCamera = false;
+    function applyUrlDeepLinks() {
+      if (!data) return;
+
+      if (paramSublayerId && !appliedSublayerCamera && data.sublayers) {
+        const sb = data.sublayers.find((s) => s.id === paramSublayerId);
+        if (sb) {
+          appliedSublayerCamera = true;
+          fitBoxCamera(sb.x0 - 240, sb.x1 + 240, sb.y0 - 200, sb.y1 + 200, false);
+        }
+      }
+
+      if (pendingDeepNodeId) {
+        let targetIdx = idToIdx.has(pendingDeepNodeId) ? idToIdx.get(pendingDeepNodeId) : -1;
+        if (targetIdx < 0) {
+          const low = pendingDeepNodeId.toLowerCase();
+          for (let i = 0; i < dotCount; i++) {
+            if (data.dots[i][0].toLowerCase() === low) {
+              targetIdx = i;
+              break;
+            }
+          }
+        }
+        if (targetIdx >= 0) {
+          pendingDeepNodeId = "";
+          enabledCats[cats[targetIdx]] = 1;
+          if (layoutMode === "force" && !inForceSet[targetIdx]) {
+            inForceSet[targetIdx] = 1;
+            rebuildForceGraph(0.25);
+          }
+          openEvidenceSidebar(targetIdx);
+          updateHighlightFocus(targetIdx);
+          frameNeighborhood(targetIdx);
+          return;
+        }
+      }
+
+      if (pendingDeepQuery) {
+        const searchEl = section.querySelector("input[data-ac-search]");
+        if (searchEl) {
+          searchEl.value = pendingDeepQuery;
+        }
+        const low = pendingDeepQuery.toLowerCase().replace(/^@/, "");
+        let best = -1;
+        for (let i = 0; i < dotCount; i++) {
+          if (data.dots[i][0].toLowerCase().includes(low) || data.dots[i][8].toLowerCase().includes(low)) {
+            best = i;
+            break;
+          }
+        }
+        if (best >= 0) {
+          pendingDeepQuery = "";
+          if (layoutMode === "force" && !inForceSet[best]) {
+            inForceSet[best] = 1;
+            rebuildForceGraph(0.25);
+          }
+          openEvidenceSidebar(best);
+          updateHighlightFocus(best);
+          frameNeighborhood(best);
+        }
+      }
+    }
+
+    // ---- Pointer Dragging (Constrained to Node's Topological Room) & Click / Double-Click ----
     let pointerDown = false;
     let pointerMoved = false;
     let downX = 0;
@@ -1634,9 +1873,9 @@
 
         if (pointerMoved) {
           if (draggedNodeIdx >= 0) {
-            // Drag individual node in live force simulation!
-            forceX[draggedNodeIdx] = Math.max(220, Math.min(9780, screenToWorldX(sx)));
-            forceY[draggedNodeIdx] = Math.max(150, Math.min(6250, screenToWorldY(sy)));
+            const [cx, cy] = clampToZoneRoom(draggedNodeIdx, screenToWorldX(sx), screenToWorldY(sy));
+            forceX[draggedNodeIdx] = cx;
+            forceY[draggedNodeIdx] = cy;
             velX[draggedNodeIdx] = 0;
             velY[draggedNodeIdx] = 0;
             startSimulation(0.28);
@@ -1649,7 +1888,6 @@
         }
       }
 
-      // Auto-flip Hover HUD left/right via CSS class so it never covers the pointer
       hudEl.classList.toggle("ac-hud--left", sx > cssW * 0.54);
       const near = findNearestNode(sx, sy);
       canvas.classList.toggle("is-hovering-dot", near >= 0);
@@ -1703,7 +1941,6 @@
       }
     });
 
-    // Double-Click: Expand (or collapse) the node's underlying relationships!
     canvas.addEventListener("dblclick", (ev) => {
       const rect = canvas.getBoundingClientRect();
       const hit = findNearestNode(ev.clientX - rect.left, ev.clientY - rect.top);
@@ -1735,7 +1972,7 @@
     );
 
     canvas.addEventListener("keydown", (ev) => {
-      const panStep = 90 / camScale;
+      const panStep = 110 / camScale;
       if (ev.key === "Escape" && selectedIdx >= 0) closeEvidenceSidebar();
       else if (ev.key === "+" || ev.key === "=") {
         ev.preventDefault();
@@ -1777,7 +2014,6 @@
       });
     }
 
-    const modeBtns = section.querySelectorAll("[data-ac-mode]");
     for (const btn of modeBtns) {
       btn.addEventListener("click", () => {
         const nextMode = btn.getAttribute("data-ac-mode") === "galaxy" ? "galaxy" : "force";
@@ -1800,6 +2036,24 @@
       });
     }
 
+    for (const btn of section.querySelectorAll("[data-ac-spread]")) {
+      btn.addEventListener("click", () => {
+        const dir = btn.getAttribute("data-ac-spread");
+        spreadMult =
+          dir === "wider"
+            ? Math.min(2.4, Math.round((spreadMult + 0.25) * 100) / 100)
+            : Math.max(0.75, Math.round((spreadMult - 0.25) * 100) / 100);
+        if (layoutMode !== "force") {
+          layoutMode = "force";
+          for (const b of modeBtns) {
+            b.setAttribute("aria-pressed", b.getAttribute("data-ac-mode") === "force" ? "true" : "false");
+          }
+        }
+        updateBadgeText();
+        startSimulation(0.68);
+      });
+    }
+
     const reheatBtn = section.querySelector("[data-ac-reheat]");
     if (reheatBtn) {
       reheatBtn.addEventListener("click", () => {
@@ -1809,17 +2063,17 @@
             b.setAttribute("aria-pressed", b.getAttribute("data-ac-mode") === "force" ? "true" : "false");
           }
         }
-        startSimulation(0.75);
+        startSimulation(0.78);
       });
     }
     if (collapseBtn) collapseBtn.addEventListener("click", collapseAllExpansions);
 
-    const zoneBtns = section.querySelectorAll("[data-ac-zone]");
     for (const btn of zoneBtns) {
       btn.addEventListener("click", () => {
         const z = Number(btn.getAttribute("data-ac-zone"));
         activeZone = Number.isFinite(z) ? z : -1;
         for (const b of zoneBtns) b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+        syncBackAtlasLinks();
         rebuildForceGraph(0.38);
         fitZoneCamera(activeZone, true);
       });
@@ -1911,6 +2165,7 @@
                 for (const zb of zoneBtns) {
                   zb.setAttribute("aria-pressed", zb.getAttribute("data-ac-zone") === "-1" ? "true" : "false");
                 }
+                syncBackAtlasLinks();
               }
               if (layoutMode === "force" && !inForceSet[idx]) {
                 inForceSet[idx] = 1;
@@ -1947,11 +2202,12 @@
       resizeTimer = window.setTimeout(() => measureAndFit(false), 90);
     });
 
-    // 1. Ingest embedded initial network & start live Force Physics immediately
+    // 1. Ingest embedded initial network, fit camera, and apply URL deep links immediately
     ingestPayload(initialPayload, null, null);
     measureAndFit(true);
+    applyUrlDeepLinks();
 
-    // 2. Stream full 39,800-node / 100,000-edge shard in background for unlimited double-click expansion & 40k Galaxy mode
+    // 2. Stream full ~39,800-node / ~100,000-edge shard in background for unlimited double-click expansion & 40k Galaxy mode
     if (!initialPayload.is_full && cfg.shardUrl) {
       fetch(cfg.shardUrl, { credentials: "omit" })
         .then((res) => (res.ok ? res.json() : null))
@@ -1965,6 +2221,7 @@
             }
           }
           ingestPayload(fullData, prevSelId, expandedIds);
+          applyUrlDeepLinks();
         })
         .catch(() => {
           updateBadgeText();

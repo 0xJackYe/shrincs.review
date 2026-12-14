@@ -2,6 +2,7 @@
 // Topographical Architecture & Domain Isolation Map:
 // Visually segregates the Core Security Perimeter (1. Spec & Formal Proofs, 2. Core Consensus-Touching Code,
 // 3. Core Node Implementation) from Outside Core (4. Auxiliary Applications), organized into architectural sub-layers.
+// Every zone and sub-layer links directly to its focused room in the dedicated full-screen /atlas/graph/ workspace.
 // Zero inline style attributes (CSP style-src 'self'): proportional telemetry bars use pure SVG geometry.
 import UntrustedText from "./UntrustedText.astro";
 import {
@@ -16,11 +17,9 @@ import { layoutBar } from "../lib/work-done.ts";
 interface Props {
   /** Render all 4 zones with Core vs. Auxiliary isolation, or a single stratum's sub-layer topography. */
   focusStratum?: Stratum;
-  /** Target workbench ID on the same page so clicking a sub-layer drills straight into the visual Q&A graph. */
-  workbenchId?: string;
 }
 
-const { focusStratum, workbenchId = "atlas-workbench" } = Astro.props;
+const { focusStratum } = Astro.props;
 const num = (n: number) => n.toLocaleString("en-US");
 
 const coreTotals = topologyOverview.core_totals;
@@ -60,8 +59,8 @@ function sublayerBarRects(sub: SublayerSummary): { x: number; w: number; cls: st
       <p>Core Perimeter (Zones 1–3) isolated from Auxiliary Applications (Zone 4)</p>
     </div>
     <p class="note">
-      Select any architectural sub-layer below to load its tasks, questions, answers, and cross-ticket connectivity into the
-      interactive graph workbench, or open a dedicated zone page.
+      Open any architectural zone's pure-text topic index, or launch straight into its isolated 2D room in the dedicated
+      full-screen <a href="/atlas/graph/">Swarm Knowledge Graph</a>.
     </p>
 
     <div class="topo-perimeter-compare" role="region" aria-label="Core Perimeter versus Auxiliary Applications summary">
@@ -111,16 +110,9 @@ function sublayerBarRects(sub: SublayerSummary): { x: number; w: number; cls: st
           </div>
           <div class="topo-zone-actions">
             <span class="tag tag-state">{plural(coreSpecZone.counts.topics, "topic")}</span>
-            <button
-              type="button"
-              class="fig-btn"
-              data-topo-drill
-              data-drill-stratum="core-protocol"
-              data-drill-sublayer=""
-              data-drill-target={workbenchId}
-            >
-              Inspect in graph ↓
-            </button>
+            <a class="topo-drill-link" href="/atlas/graph/?zone=core-protocol" data-go-to-graph>
+              Open in graph →
+            </a>
           </div>
         </div>
         <p class="atlas-card-desc">{coreSpecZone.summary}</p>
@@ -160,17 +152,13 @@ function sublayerBarRects(sub: SublayerSummary): { x: number; w: number; cls: st
                     Top: <a href={`/atlas/topic/${sub.top_topics[0].slug}/`}><UntrustedText inline text={sub.top_topics[0].title} objectId={sub.top_topics[0].anchors[0] ?? sub.top_topics[0].id} authorId={null} /></a>
                   </p>
                 )}
-                <button
-                  type="button"
+                <a
                   class="topo-drill-link"
-                  data-topo-drill
-                  data-drill-stratum="core-protocol"
-                  data-drill-sublayer={sub.def.id}
-                  data-drill-topic={sub.top_topics[0]?.id ?? ""}
-                  data-drill-target={workbenchId}
+                  href={`/atlas/graph/?zone=core-protocol&sublayer=${sub.def.id}`}
+                  data-go-to-graph
                 >
-                  Graph {sub.def.short_title} ↓
-                </button>
+                  Graph {sub.def.short_title} →
+                </a>
               </div>
             );
           })}
@@ -194,16 +182,9 @@ function sublayerBarRects(sub: SublayerSummary): { x: number; w: number; cls: st
             </div>
             <div class="topo-zone-actions">
               <span class="tag tag-state">{plural(coreConsensusZone.counts.topics, "topic")}</span>
-              <button
-                type="button"
-                class="fig-btn"
-                data-topo-drill
-                data-drill-stratum="core-consensus"
-                data-drill-sublayer=""
-                data-drill-target={workbenchId}
-              >
-                Inspect in graph ↓
-              </button>
+              <a class="topo-drill-link" href="/atlas/graph/?zone=core-consensus" data-go-to-graph>
+                Open in graph →
+              </a>
             </div>
           </div>
           <p class="atlas-card-desc">{coreConsensusZone.summary}</p>
@@ -238,17 +219,13 @@ function sublayerBarRects(sub: SublayerSummary): { x: number; w: number; cls: st
                       <span><strong>{num(sub.counts.tasks)}</strong> tasks</span>
                     </div>
                   </div>
-                  <button
-                    type="button"
+                  <a
                     class="topo-drill-link"
-                    data-topo-drill
-                    data-drill-stratum="core-consensus"
-                    data-drill-sublayer={sub.def.id}
-                    data-drill-topic={sub.top_topics[0]?.id ?? ""}
-                    data-drill-target={workbenchId}
+                    href={`/atlas/graph/?zone=core-consensus&sublayer=${sub.def.id}`}
+                    data-go-to-graph
                   >
-                    Graph {sub.def.short_title} ↓
-                  </button>
+                    Graph {sub.def.short_title} →
+                  </a>
                 </div>
               );
             })}
@@ -269,16 +246,9 @@ function sublayerBarRects(sub: SublayerSummary): { x: number; w: number; cls: st
             </div>
             <div class="topo-zone-actions">
               <span class="tag tag-state">{plural(coreNodeZone.counts.topics, "topic")}</span>
-              <button
-                type="button"
-                class="fig-btn"
-                data-topo-drill
-                data-drill-stratum="core-node"
-                data-drill-sublayer=""
-                data-drill-target={workbenchId}
-              >
-                Inspect in graph ↓
-              </button>
+              <a class="topo-drill-link" href="/atlas/graph/?zone=core-node" data-go-to-graph>
+                Open in graph →
+              </a>
             </div>
           </div>
           <p class="atlas-card-desc">{coreNodeZone.summary}</p>
@@ -313,17 +283,13 @@ function sublayerBarRects(sub: SublayerSummary): { x: number; w: number; cls: st
                       <span><strong>{num(sub.counts.tasks)}</strong> tasks</span>
                     </div>
                   </div>
-                  <button
-                    type="button"
+                  <a
                     class="topo-drill-link"
-                    data-topo-drill
-                    data-drill-stratum="core-node"
-                    data-drill-sublayer={sub.def.id}
-                    data-drill-topic={sub.top_topics[0]?.id ?? ""}
-                    data-drill-target={workbenchId}
+                    href={`/atlas/graph/?zone=core-node&sublayer=${sub.def.id}`}
+                    data-go-to-graph
                   >
-                    Graph {sub.def.short_title} ↓
-                  </button>
+                    Graph {sub.def.short_title} →
+                  </a>
                 </div>
               );
             })}
@@ -360,16 +326,9 @@ function sublayerBarRects(sub: SublayerSummary): { x: number; w: number; cls: st
           </div>
           <div class="topo-zone-actions">
             <span class="tag">{plural(auxZone.counts.topics, "topic")}</span>
-            <button
-              type="button"
-              class="fig-btn"
-              data-topo-drill
-              data-drill-stratum="auxiliary-apps"
-              data-drill-sublayer=""
-              data-drill-target={workbenchId}
-            >
-              Inspect in graph ↓
-            </button>
+            <a class="topo-drill-link" href="/atlas/graph/?zone=auxiliary-apps" data-go-to-graph>
+              Open in graph →
+            </a>
           </div>
         </div>
         <p class="atlas-card-desc">{auxZone.summary}</p>
@@ -409,17 +368,13 @@ function sublayerBarRects(sub: SublayerSummary): { x: number; w: number; cls: st
                     Top: <a href={`/atlas/topic/${sub.top_topics[0].slug}/`}><UntrustedText inline text={sub.top_topics[0].title} objectId={sub.top_topics[0].anchors[0] ?? sub.top_topics[0].id} authorId={null} /></a>
                   </p>
                 )}
-                <button
-                  type="button"
+                <a
                   class="topo-drill-link"
-                  data-topo-drill
-                  data-drill-stratum="auxiliary-apps"
-                  data-drill-sublayer={sub.def.id}
-                  data-drill-topic={sub.top_topics[0]?.id ?? ""}
-                  data-drill-target={workbenchId}
+                  href={`/atlas/graph/?zone=auxiliary-apps&sublayer=${sub.def.id}`}
+                  data-go-to-graph
                 >
-                  Graph {sub.def.short_title} ↓
-                </button>
+                  Graph {sub.def.short_title} →
+                </a>
               </div>
             );
           })}
@@ -467,17 +422,13 @@ function sublayerBarRects(sub: SublayerSummary): { x: number; w: number; cls: st
                 <span><strong>{num(sub.counts.tasks)}</strong> tasks</span>
               </div>
             </div>
-            <button
-              type="button"
+            <a
               class="topo-drill-link"
-              data-topo-drill
-              data-drill-stratum={renderZones[0]}
-              data-drill-sublayer={sub.def.id}
-              data-drill-topic={sub.top_topics[0]?.id ?? ""}
-              data-drill-target={workbenchId}
+              href={`/atlas/graph/?zone=${renderZones[0]}&sublayer=${sub.def.id}`}
+              data-go-to-graph
             >
-              Load {sub.def.short_title} in Q&amp;A Graph ↓
-            </button>
+              Open {sub.def.short_title} in Full-Screen Graph →
+            </a>
           </div>
         );
       })}

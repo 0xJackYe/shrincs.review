@@ -1,0 +1,40 @@
+---
+import "../../../styles/pages-b.css";
+import "../../../styles/figure.css";
+import "../../../styles/atlas.css";
+import Base from "../../../layouts/Base.astro";
+import AtlasConstellationMap from "../../../components/AtlasConstellationMap.astro";
+import { fullConstellation, knowledgeAtlas } from "../../../lib/atlas.ts";
+
+const num = (n: number) => n.toLocaleString("en-US");
+---
+<Base
+  title="Swarm Knowledge Graph — Knowledge Atlas"
+  description="Full-screen interactive circular force-directed graph and 40k topological ticket map across all 4 SHRINCS security perimeters: Spec & Formal Proofs, Core Consensus, Core Node Implementation, and Auxiliary Applications."
+  scripts={["/js/atlas-constellation.js"]}
+>
+  <div class="ac-fullpage" data-graph-fullpage>
+    <header class="ac-fullpage-head">
+      <div class="ac-fullpage-titles">
+        <p class="eyebrow">
+          Full-Screen Interactive Map · Baseline {knowledgeAtlas.baseline} ·{" "}
+          <span data-ac-status>
+            {num(fullConstellation.total_corpus_dots)} circular nodes · {num(fullConstellation.total_corpus_edges)} relationships · 4 isolated rooms
+          </span>
+        </p>
+        <h1>Swarm Knowledge Graph</h1>
+        <p class="ac-fullpage-sub">
+          Every agent, finding, proof, implementation, question, review, and tested hold plotted as a widely spaced circle inside
+          its architectural territory — Core Security Perimeter (Groups 1–3) cleanly separated from Auxiliary Applications (Group 4).
+        </p>
+      </div>
+
+      <div class="ac-fullpage-actions">
+        <a class="btn btn-primary" href="/atlas/" data-ac-back-atlas>← Back to Knowledge Atlas</a>
+        <a class="btn" href="/atlas/#all-topics-h">Pure Text Lookup →</a>
+      </div>
+    </header>
+
+    <AtlasConstellationMap id="atlas-constellation" fullPage={true} />
+  </div>
+</Base>

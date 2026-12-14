@@ -1,17 +1,25 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
-const ATLAS_ZONES = [
+const ATLAS_ROUTES = [
   "/atlas/",
+  "/atlas/graph/",
   "/atlas/core-protocol/",
   "/atlas/core-consensus/",
   "/atlas/core-node/",
   "/atlas/auxiliary-apps/",
 ];
 
-test("atlas topographical map segregates Core Perimeter (Spec, Consensus, Node) from Auxiliary Applications with zero inline styles", async ({ page }) => {
+test("atlas pages remain pure text-first lookup with Core vs. Auxiliary isolation, zero inline styles, and direct Go-to-Graph navigation", async ({ page }) => {
   await page.goto("/atlas/");
   await expect(page.locator("h1")).toHaveCount(1);
+
+  // Pure text lookup: no heavy graph canvas or SVG workbench embedded on /atlas/
+  await expect(page.locator("canvas[data-constellation-canvas]")).toHaveCount(0);
+  await expect(page.locator("svg[data-graph-svg]")).toHaveCount(0);
+  await expect(page.locator("#atlas-all-topics-region")).toBeVisible();
 
   // Core Security Perimeter contains Zones 1-3; Outside Core Perimeter contains Zone 4
   const corePerim = page.locator("[data-perimeter='core']");
@@ -28,52 +36,103 @@ test("atlas topographical map segregates Core Perimeter (Spec, Consensus, Node) 
   // Strict CSP style-src 'self' check: zero inline style attributes anywhere in document
   const html = await page.content();
   expect(html).not.toMatch(/\sstyle="/);
+
+  // Prominent "Go to Full-Screen Graph" button navigates straight to /atlas/graph/
+  const goToGraph = page.locator("a[data-go-to-graph]").first();
+  await expect(goToGraph).toBeVisible();
+  await expect(goToGraph).toHaveAttribute("href", "/atlas/graph/");
+  await goToGraph.click();
+  await expect(page).toHaveURL(/\/atlas\/graph\/$/);
+  await expect(page.locator("h1")).toHaveText("Swarm Knowledge Graph");
+
+  // And dedicated graph page links back to Knowledge Atlas
+  const backToAtlas = page.locator("a[data-ac-back-atlas]").first();
+  await expect(backToAtlas).toBeVisible();
+  await expect(backToAtlas).toHaveAttribute("href", "/atlas/");
+  await backToAtlas.click();
+  await expect(page).toHaveURL(/\/atlas\/$/);
 });
 
-test("zero-JS atlas keeps static Q&A and constellation fallbacks visible and clickable", async ({ page, javaScriptEnabled }) => {
+test("zero-JS dedicated graph page shows accessible static fallback with links back to text Atlas", async ({ page, javaScriptEnabled }) => {
   test.skip(javaScriptEnabled, "zero-JS progressive enhancement check");
-  await page.goto("/atlas/");
+  await page.goto("/atlas/graph/");
   await expect(page.locator("[data-ac-fallback]")).toBeVisible();
   await expect(page.locator("[data-ac-controls]")).toBeHidden();
-  await expect(page.locator("[data-graph-fallback]")).toBeVisible();
-  await expect(page.locator("[data-graph-controls]")).toBeHidden();
+  await expect(page.locator("[data-ac-fallback] a[href='/atlas/']")).toBeVisible();
 });
 
-test("force-directed swarm knowledge network renders agents, proofs, implementations & findings, opens evidence sidebar, previews confidence on hover, and precedes text list", async ({ page, request, javaScriptEnabled }) => {
+test("dedicated full-screen /atlas/graph/ renders full viewport width, strictly circular nodes across 4 isolated 2x2 rooms, live spread, hover HUD, evidence sidebar, and ?zone deep-linking", async ({ page, request, javaScriptEnabled }) => {
   test.skip(!javaScriptEnabled, "interactive canvas force network requires JS");
 
-  // Verify static /atlas/graph/constellation.json shard serves enriched entities, semantic edge types, importance, and confidence
+  // 1. Verify staticJS source & CSS strictly enforce circles (zero fillRect/strokeRect node shapes, 50% swatch radius)
+  const jsSrc = readFileSync(resolve(process.cwd(), "site/public/js/atlas-constellation.js"), "utf8");
+  const forceFnBody = jsSrc.split("function drawForceNetwork()")[1]?.split("function drawGalaxy40k()")[0] ?? "";
+  const galaxyFnBody = jsSrc.split("function drawGalaxy40k()")[1]?.split("function drawHighlightedNeighborhood()")[0] ?? "";
+  expect(forceFnBody).not.toContain("fillRect");
+  expect(forceFnBody).not.toContain("strokeRect");
+  expect(galaxyFnBody).not.toContain("fillRect");
+  expect(galaxyFnBody).not.toContain("strokeRect");
+
+  // 2. Verify /atlas/graph/constellation.json partitions all nodes strictly into 4 non-overlapping 2x2 topological rooms
   const shardRes = await request.get("/atlas/graph/constellation.json");
   expect(shardRes.status()).toBe(200);
   const shard = await shardRes.json();
-  expect(Array.isArray(shard.dots)).toBe(true);
-  expect(shard.dots.length).toBeGreaterThan(10);
-  expect(Array.isArray(shard.edge_totals)).toBe(true);
-  expect(shard.edge_totals).toHaveLength(4);
-  // Confirm Swarm Agent nodes (`cat === 10`) and Proof/Implementation nodes (`cat === 0 | 1`) exist
-  expect(shard.dots.some((d: unknown[]) => d[1] === 10)).toBe(true);
-  expect(shard.dots.some((d: unknown[]) => d[1] === 0 || d[1] === 1)).toBe(true);
+  expect(shard.width).toBe(22000);
+  expect(shard.height).toBe(14400);
+  expect(Array.isArray(shard.zones)).toBe(true);
+  expect(shard.zones).toHaveLength(4);
 
-  await page.goto("/atlas/");
+  // Verify the 4 rooms do not overlap and are separated by wide corridors
+  for (let a = 0; a < 4; a++) {
+    const za = shard.zones[a];
+    expect(za.x1 - za.x0).toBeGreaterThan(8000);
+    expect(za.y1 - za.y0).toBeGreaterThan(5000);
+    for (let b = a + 1; b < 4; b++) {
+      const zb = shard.zones[b];
+      const separatedX = za.x1 + 800 <= zb.x0 || zb.x1 + 800 <= za.x0;
+      const separatedY = za.y1 + 800 <= zb.y0 || zb.y1 + 800 <= za.y0;
+      expect(separatedX || separatedY).toBe(true);
+    }
+  }
 
-  // Verify vertical layout order:
-  // 1. Force-directed Swarm Knowledge Network (#atlas-constellation)
-  // 2. Normal multi-filterable text table (#atlas-all-topics-region)
-  // 3. 5-lane provenance diagram (#atlas-workbench) BELOW the normal multi-filterable text table
-  const constellationBox = await page.locator("#atlas-constellation").boundingBox();
-  const topicsBox = await page.locator("#atlas-all-topics-region").boundingBox();
-  const workbenchBox = await page.locator("#atlas-workbench").boundingBox();
-  expect(constellationBox).not.toBeNull();
-  expect(topicsBox).not.toBeNull();
-  expect(workbenchBox).not.toBeNull();
-  expect(constellationBox!.y).toBeLessThan(topicsBox!.y);
-  expect(topicsBox!.y).toBeLessThan(workbenchBox!.y);
+  // Every dot's coordinates [x=d[4], y=d[5]] lie strictly inside its assigned zone room d[2]
+  for (const d of shard.dots as [string, number, number, number, number, number][]) {
+    const z = shard.zones[d[2]];
+    expect(d[4]).toBeGreaterThanOrEqual(z.x0);
+    expect(d[4]).toBeLessThanOrEqual(z.x1);
+    expect(d[5]).toBeGreaterThanOrEqual(z.y0);
+    expect(d[5]).toBeLessThanOrEqual(z.y1);
+  }
+
+  // 3. Verify full-screen width breakout on a 1920x1080 desktop display (> 1800px content width, breaking out of 1440px wrap)
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/atlas/graph/");
+  const graphHtml = await page.content();
+  expect(graphHtml).not.toMatch(/\sstyle="/);
+
+  const mainWidth = await page.locator("main.wrap").evaluate((el) => el.getBoundingClientRect().width);
+  expect(mainWidth).toBeGreaterThanOrEqual(1880);
 
   const constellation = page.locator("#atlas-constellation");
   const canvas = constellation.locator("canvas[data-constellation-canvas]");
   await expect(canvas).toBeVisible();
+  const initialCanvasBox = await canvas.boundingBox();
+  expect(initialCanvasBox!.width).toBeGreaterThan(1800);
 
-  // Search for FND-000002 (carries automatic AI review confidence 72% in fixture!) or FND-000001 and verify Evidence Sidebar
+  // Verify every legend node swatch is 100% circular (border-radius: 50%)
+  const swatchRadii = await constellation.locator(".ac-sw").evaluateAll((els) =>
+    els.map((el) => getComputedStyle(el).borderRadius),
+  );
+  expect(swatchRadii.length).toBeGreaterThan(8);
+  for (const br of swatchRadii) {
+    expect(br).toBe("50%");
+  }
+
+  // Verify live Spread + control increases node spread multiplier cleanly
+  await constellation.locator("[data-ac-spread='wider']").click();
+  await expect(constellation.locator("[data-ac-badge]")).toContainText("spread 1.60×");
+
+  // Search for FND-000002 (carries automatic AI review confidence 72% in fixture!) and verify Supporting Evidence Sidebar
   const searchInput = constellation.locator("input[data-ac-search]");
   await searchInput.fill("FND-000002");
   const firstHit = constellation.locator("[data-ac-search-results] button.ag-search-hit").first();
@@ -86,13 +145,12 @@ test("force-directed swarm knowledge network renders agents, proofs, implementat
   await expect(sidebar.locator("[data-sb-conf]")).toContainText("72% confidence");
   await expect(sidebar.locator("[data-sb-evidence]")).not.toHaveText("");
 
-  // Switch color mode & layout mode (Force Network <-> All Tickets Topological Map) cleanly
+  // Switch to All-Tickets Topological Map, center on FND-000002, hover circle, and verify Hover HUD
   await constellation.locator("[data-ac-color='perimeter']").click();
   await expect(constellation.locator("[data-ac-color='perimeter']")).toHaveAttribute("aria-pressed", "true");
   await constellation.locator("[data-ac-mode='galaxy']").click();
   await expect(constellation.locator("[data-ac-mode='galaxy']")).toHaveAttribute("aria-pressed", "true");
 
-  // Re-center on FND-000002 in galaxy mode (no physics drift), close sidebar, and verify cursor hover shows HUD with confidence & summary
   await sidebar.locator("[data-sb-center]").click();
   await page.waitForTimeout(360);
   await sidebar.locator("[data-sb-close]").click();
@@ -108,7 +166,7 @@ test("force-directed swarm knowledge network renders agents, proofs, implementat
   await expect(hud).toBeVisible();
   await expect(hud.locator("[data-ac-hud-id]")).not.toHaveText("");
 
-  // Click centered node to reopen Supporting Evidence Sidebar and follow "Open <ID> ->" link to verify 200 OK page
+  // Click centered circle to reopen Supporting Evidence Sidebar and verify "Open <ID> ->" reaches 200 OK record page
   await canvas.click({ position: centerPos });
   await expect(sidebar).toBeVisible();
   const href = await sidebar.locator("[data-sb-open]").getAttribute("href");
@@ -116,59 +174,22 @@ test("force-directed swarm knowledge network renders agents, proofs, implementat
   const issueRes = await page.goto(href!);
   expect(issueRes?.status()).toBe(200);
   await expect(page.locator("h1")).toHaveCount(1);
+
+  // 4. Verify deep-linking from /atlas/core-consensus/ -> /atlas/graph/?zone=core-consensus pre-selects Group 2 & updates Back link
+  await page.goto("/atlas/core-consensus/");
+  await expect(page.locator("canvas[data-constellation-canvas]")).toHaveCount(0);
+  const zoneGraphBtn = page.locator("a[data-go-to-graph]").first();
+  await expect(zoneGraphBtn).toHaveAttribute("href", "/atlas/graph/?zone=core-consensus");
+  await zoneGraphBtn.click();
+  await expect(page).toHaveURL(/\/atlas\/graph\/\?zone=core-consensus$/);
+  await expect(page.locator("[data-ac-zone='1']")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("a[data-ac-back-atlas]").first()).toHaveAttribute("href", "/atlas/core-consensus/");
 });
 
-test("interactive Q&A and related-ticket DAG supports node inspection, neighborhood pivot, search, and click-through to issues", async ({ page, javaScriptEnabled }) => {
-  test.skip(!javaScriptEnabled, "interactive SVG DAG requires JS");
-  await page.goto("/atlas/");
+test("all atlas text pages, topic pages, and full-screen graph page pass WCAG AA and have zero 320px overflow", async ({ page, javaScriptEnabled }) => {
+  test.skip(!javaScriptEnabled, "axe checks require JS");
 
-  const workbench = page.locator("#atlas-workbench");
-  await expect(workbench.locator("[data-graph-controls]")).toBeVisible();
-  await expect(workbench.locator("[data-graph-stage]")).toBeVisible();
-  await expect(workbench.locator("[data-graph-fallback]")).toBeHidden();
-
-  // Wait for SVG nodes to render
-  const nodes = workbench.locator("svg[data-graph-svg] g.ag-node");
-  expect(await nodes.count()).toBeGreaterThan(0);
-
-  // Click a node in the visual graph and verify the inline Issue Inspector populates and links to a valid 200 issue page
-  const targetNode = workbench.locator("svg[data-graph-svg] g.ag-node[data-node-lane='finding']").first();
-  const clickedNode = (await targetNode.count()) > 0 ? targetNode : nodes.first();
-  const clickedId = await clickedNode.getAttribute("data-node-id");
-  expect(clickedId).toBeTruthy();
-
-  await clickedNode.click();
-  await expect(workbench.locator("[data-inspector-content]")).toBeVisible();
-  await expect(workbench.locator("[data-insp-id]")).toHaveText(clickedId!);
-
-  // Verify neighborhood pivot ("Center neighborhood" -> "Exit neighborhood")
-  const egoBtn = workbench.locator("[data-insp-ego]");
-  await egoBtn.click();
-  await expect(workbench.locator("[data-graph-exit-ego]")).toBeVisible();
-  await workbench.locator("[data-graph-exit-ego]").click();
-  await expect(workbench.locator("[data-graph-exit-ego]")).toBeHidden();
-
-  // Verify search bar finds tickets/anchors and focuses them
-  const searchInput = workbench.locator("input[data-graph-search]");
-  await searchInput.fill("FND-");
-  const firstHit = workbench.locator("[data-graph-search-results] button.ag-search-hit").first();
-  if ((await firstHit.count()) > 0) {
-    await firstHit.click();
-    await expect(workbench.locator("[data-insp-id]")).toContainText("FND-");
-  }
-
-  // Click "Open <ID> ->" to navigate straight into the canonical issue page and confirm 200 OK + 1 h1
-  const openHref = await workbench.locator("[data-insp-open]").getAttribute("href");
-  expect(openHref).toBeTruthy();
-  const res = await page.goto(openHref!);
-  expect(res?.status()).toBe(200);
-  await expect(page.locator("h1")).toHaveCount(1);
-});
-
-test("topic page renders scoped Q&A connectivity DAG, zero WCAG AA violations, and zero 320px overflow across all 4 zones", async ({ page, javaScriptEnabled }) => {
-  test.skip(!javaScriptEnabled, "axe and interactive SVG checks require JS");
-
-  for (const route of ATLAS_ZONES) {
+  for (const route of ATLAS_ROUTES) {
     await page.setViewportSize({ width: 320, height: 640 });
     const res = await page.goto(route);
     expect(res?.status(), `status on ${route}`).toBe(200);
@@ -180,13 +201,14 @@ test("topic page renders scoped Q&A connectivity DAG, zero WCAG AA violations, a
     expect(bad.map((v) => `${v.id}: ${v.help}`), `a11y on ${route}`).toEqual([]);
   }
 
-  // Also test a topic page at 320px and desktop
+  // Verify topic page is pure text lookup with direct Go-to-Graph link and zero 320px overflow / WCAG violations
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/atlas/");
   const topicHref = await page.locator("#atlas-all-topics-region tbody tr a[href^='/atlas/topic/']").first().getAttribute("href");
   expect(topicHref).toBeTruthy();
   await page.goto(topicHref!);
-  await expect(page.locator("#topic-workbench svg[data-graph-svg] g.ag-node").first()).toBeVisible();
+  await expect(page.locator("svg[data-graph-svg]")).toHaveCount(0);
+  await expect(page.locator("a[data-go-to-graph]")).toBeVisible();
 
   await page.setViewportSize({ width: 320, height: 640 });
   const topicOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

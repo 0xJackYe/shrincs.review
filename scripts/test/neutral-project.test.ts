@@ -11,7 +11,7 @@ const NAME = ["anchor", "watch"].join("");
 
 describe("neutral project (ADR 0015)", () => {
   it(`no tracked file mentions the former sponsor (case-insensitive)`, () => {
-    const files = execFileSync("git", ["ls-files", "-z"], { cwd: ROOT, encoding: "utf8" }).split("\0").filter(Boolean);
+    const files = execFileSync("git", ["ls-files", "-z"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
     expect(files.length).toBeGreaterThan(100);
     const hits: string[] = [];
     for (const f of files) {
