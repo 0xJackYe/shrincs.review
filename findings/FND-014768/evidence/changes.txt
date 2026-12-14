@@ -1,0 +1,15 @@
+Four one-line changes to impl/shrincs.py of SHRINCS/shrincs-bip at 4a01ad5
+(blob 414ed01cf03ab909cc4c3e1e248b890a33d9b04b). run.py applies each to a
+fresh copy, one at a time.
+
+M1  line 850, wots_c_map_digest: the comparison of sum(indexes) with
+    WOTS_C_CONSTANT_SUM is changed from == to !=.
+M2  line 128, WOTS_C_CONSTANT_SUM: the "- 1" after WOTS_C_CHAIN_COUNT is
+    removed. The constant becomes 248.
+M3  line 128, WOTS_C_CONSTANT_SUM: the "- 1" after 2**WOTS_C_CHAIN_BITS is
+    removed. The constant becomes 256.
+M4  line 118, WOTS_TW_CHECKSUM_MAX: the "- 1" after 2**WOTS_TW_CHAIN_BITS is
+    removed. The maximum becomes 512.
+
+Not claimed: line 121, "<=" to "<" in WOTS_TW_CHAIN_COUNT2. It still gives 3,
+so it is equivalent.

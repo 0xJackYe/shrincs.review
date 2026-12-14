@@ -1,0 +1,15 @@
+pinned
+  repository suite: Ran 56 tests in 185.264s OK
+  attached tests:   Ran 5 tests in 6.130s OK []
+M1 line 850, == to !=
+  repository suite: Ran 56 tests in 183.783s OK
+  attached tests:   Ran 5 tests in 6.216s FAILED (failures=2) ['FAIL: test_map_digest_accepts_exactly_sum_240', 'FAIL: test_stateful_signature_bytes']
+M2 line 128, drop first - 1
+  repository suite: Ran 56 tests in 182.066s OK
+  attached tests:   Ran 5 tests in 6.333s FAILED (failures=3) ['FAIL: test_constant_sum_matches_spec_table', 'FAIL: test_map_digest_accepts_exactly_sum_240', 'FAIL: test_stateful_signature_bytes']
+M3 line 128, drop second - 1
+  repository suite: Ran 56 tests in 184.788s OK
+  attached tests:   Ran 5 tests in 6.252s FAILED (failures=3) ['FAIL: test_constant_sum_matches_spec_table', 'FAIL: test_map_digest_accepts_exactly_sum_240', 'FAIL: test_stateful_signature_bytes']
+M4 line 118, drop - 1
+  repository suite: Ran 56 tests in 179.778s OK
+  attached tests:   Ran 5 tests in 9.098s FAILED (failures=2) ['FAIL: test_stateless_signature_bytes', 'FAIL: test_checksum_digits']
