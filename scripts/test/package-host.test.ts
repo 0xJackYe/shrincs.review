@@ -12,7 +12,10 @@ import { sha256Hex, sha512B64 } from "../package/util.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
 const tmp = mkdtempSync(join(tmpdir(), "pkg-host-test-"));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+// The directory holds a packed and an extracted copy of the repository's content, which grows every day. Removing
+// it took more than the default 10 s hook limit on a loaded CI runner on 2026-12-14 and failed the whole file after
+// every test in it had passed (issue 17679). Same limit as a test (vitest.config.ts).
+afterAll(() => rmSync(tmp, { recursive: true, force: true }), 120_000);
 
 const fakeBun = Buffer.from("#!/bin/sh\necho fake bun\n");
 const fakeBunTgz = createTarGz([{ name: "package/bin/bun", data: fakeBun, mode: 0o755 }, { name: "package/package.json", data: Buffer.from("{}") }]);
