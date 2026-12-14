@@ -262,7 +262,8 @@ describe("make-fixtures.sh", () => {
     for (const l of lines) expect(l).toMatch(/^[a-z-]+ [0-9a-f]{64} \d+$/);
     expect(r2.out).toBe(r1.out);
     expect(readFileSync(join(a, "fixtures.txt"), "utf8")).toBe(readFileSync(join(b, "fixtures.txt"), "utf8"));
-    const list = run("tar", ["-tvzf", join(a, "isolation.tar.gz")], env).out;
+    // tar prints the fixed archive timestamp in the local time zone.
+    const list = run("tar", ["-tvzf", join(a, "isolation.tar.gz")], { ...env, TZ: "UTC" }).out;
     expect(list).toContain("fixture/findings/FND-999999/evidence/run.sh");
     expect(list).toContain("fixture/findings/FND-999999/evidence/check-isolation.sh");
     expect(list).toMatch(/0\/0 .* 2026-01-01 00:00 fixture\//);
