@@ -331,21 +331,28 @@ test("work done: questions asked and answered, and what came back, with the spli
   // Each row starts further right than the one above: the block narrows.
   const lefts = await rows.evaluateAll((els) => els.map((li) => Math.round(li.getBoundingClientRect().left)));
   for (let k = 1; k < lefts.length; k++) expect(lefts[k]).toBeGreaterThan(lefts[k - 1]!);
-  // One row at desktop width, under the situation report.
+  // One row at desktop width, positioned first right under the hero (above the situation report).
   const tops = await cells.evaluateAll((els) => els.map((a) => Math.round(a.getBoundingClientRect().top)));
   expect(new Set(tops).size).toBe(1);
   const sitrepTop = await page.locator("section[aria-labelledby='counters']").evaluate((el) => el.getBoundingClientRect().top);
-  expect(tops[0]).toBeGreaterThan(sitrepTop);
+  expect(tops[0]).toBeLessThan(sitrepTop);
   const defs = sec.locator("details");
   await expect(defs).toHaveJSProperty("open", false);
   await expect(defs.locator("[data-counter]")).toHaveCount(5);
 });
 
-test("sections follow the mockup's order, then what the old page had that a newcomer needs", async ({ page }) => {
+test("sections follow the topline-first order: Work done, Situation report, Topological breakdown, then findings & onboarding", async ({ page }) => {
   await page.goto("/");
   // The fixture has one notice, so the Notices block is shown; it is left out when there are none.
   await expect(page.locator("main h2")).toHaveText([
-    "Give this line to your AI agent", "Situation report", "Work done", "Latest accepted findings", "High and critical claims under review", "How it works", "Notices",
+    "Give this line to your AI agent",
+    "Work done",
+    "Situation report",
+    "Topological breakdown by security perimeter",
+    "Latest accepted findings",
+    "High and critical claims under review",
+    "How it works",
+    "Notices",
   ]);
   const latest = page.locator("section[aria-labelledby='latest']");
   await expect(latest.locator(".home-id").first()).toHaveAttribute("href", /^\/findings\/FND-\d+\/$/);
@@ -360,6 +367,33 @@ test("sections follow the mockup's order, then what the old page had that a newc
     expect(Math.abs((await x("#latest")) - (await x("#hero-title")))).toBeLessThan(1);
     expect(Math.abs((await x("#steps")) - (await x("main figure")))).toBeLessThan(1);
   }
+});
+
+test("homepage topological deep dive isolates BIP & Core Consensus / Core Node from Auxiliary Applications and reconciles accepted counts", async ({ page }) => {
+  await page.goto("/");
+  const topo = page.locator("[data-home-topology]");
+  await expect(topo).toBeVisible();
+  await expect(topo).not.toContainText(BANNED);
+
+  const corePerim = topo.locator("[data-home-perimeter='core']");
+  const auxPerim = topo.locator("[data-home-perimeter='auxiliary']");
+  await expect(corePerim).toBeVisible();
+  await expect(auxPerim).toBeVisible();
+  await expect(topo.locator("[data-home-isolation-boundary]")).toBeVisible();
+
+  await expect(corePerim.locator("[data-home-zone='core-protocol']")).toHaveCount(1);
+  await expect(corePerim.locator("[data-home-zone='core-consensus']")).toHaveCount(1);
+  await expect(corePerim.locator("[data-home-zone='core-node']")).toHaveCount(1);
+  await expect(auxPerim.locator("[data-home-zone='auxiliary-apps']")).toHaveCount(1);
+
+  // Attribution bar in Situation report reconciles to the exact accepted-findings counter
+  const acceptedCount = Number(
+    ((await page.locator("[data-counter-cell='accepted findings'] .sitrep-n").textContent()) ?? "0").replace(/,/g, ""),
+  );
+  const attribNums = (await page.locator("[data-findings-attribution] [data-attrib-part] strong").allTextContents()).map((s) =>
+    Number(s.replace(/,/g, "")),
+  );
+  expect(attribNums.reduce((a, b) => a + b, 0)).toBe(acceptedCount);
 });
 
 test("390px: one column in reading order, readable figure labels, a clean counter grid, nothing sideways", async ({ page }) => {
