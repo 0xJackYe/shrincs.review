@@ -1,0 +1,9 @@
+0x01 SHRINCS, stateful, counter 0                  signature   549 B  vsize   255  fits
+0x01 SHRINCS, stateful, depth 64                   signature  1564 B  vsize   508  fits
+0x01 SHRINCS, stateful, largest                    signature  4620 B  vsize  1272  over
+0x01 SHRINCS, stateless                            signature  5778 B  vsize  1562  over
+0x03 SHRINCS+P-521, stateful, counter 0            signature   681 B  vsize   304  fits
+0x03 SHRINCS+P-521, stateless                      signature  5910 B  vsize  1612  over
+0x07 SHRINCS+P-521+secp256k1, stateful, counter 0  signature   745 B  vsize   328  fits
+0x07 SHRINCS+P-521+secp256k1, stateless            signature  5974 B  vsize  1636  over
+smallest 0x01 signature (with hash type) that no longer fits: 3533 bytes
