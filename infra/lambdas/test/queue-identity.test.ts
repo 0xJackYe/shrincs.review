@@ -82,6 +82,14 @@ describe("isQueueTip", () => {
     expect(await isQueueTip(gh, head)).toBe(false);
   });
 
+  it("reads every page of a long queue before answering", async () => {
+    const other = "c".repeat(40);
+    const pages = (last: unknown[]) => client(({ url }) => jsonResponse(url.searchParams.get("page") === "1" ? Array(100).fill({ object: { sha: other } }) : last));
+    expect(await isQueueTip(pages([{ object: { sha } }]), sha)).toBe(true);
+    expect(await isQueueTip(pages([{ object: { sha: other } }]), sha)).toBe(false);
+    expect(await isQueueTip(pages([]), sha)).toBe(false);
+  });
+
   it("never clears a PR write on a partial listing or API failure", async () => {
     for (const response of [
       jsonResponse([], 200, { link: '<https://api.github.com/next>; rel="next"' }),
