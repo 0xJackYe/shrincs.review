@@ -1113,6 +1113,43 @@ function retireAfter(ctx: Ctx): number {
   return Number.isInteger(n) && n >= 0 ? n : ANSWERED_RETIRE_AFTER_DEFAULT;
 }
 
+/** Retire rule (audit `task.state` data) of a question closed because enough people found it already answered elsewhere. */
+export const ALREADY_REPORTED_UNLINKED = "already-reported-unlinked";
+
+/**
+ * `dispatch.already_reported_retire_after`: how many different people must release an unanswered question as
+ * already-reported before it is closed (issue 5301). Absent, 0 or not a positive integer: the rule is off.
+ */
+export function alreadyReportedRetireAfter(ctx: Ctx): number {
+  const n = Number(ctx.policy.dispatch.already_reported_retire_after);
+  return Number.isInteger(n) && n > 0 ? n : 0;
+}
+
+/**
+ * Why an open question with no answer linked to it is retired now, or null (issue 5301). The answered check is keyed
+ * on the task ID (`answerIndex`), so a question answered by a record that names another task, or no task, stays
+ * unanswered for the API: every person who is handed it finds the answer on `main` and releases it as
+ * already-reported, and `no_reoffer_release_reasons` spares only that person the repeat. Once
+ * `dispatch.already_reported_retire_after` different people have said so, the task is closed. Only `ANSWERABLE_KINDS`
+ * (questions), never a question-sourcing task (it has its own rule, `replenish.close_after_declined`), and never
+ * while someone holds the task or an answer to it waits in an open pull request: that work is let finish, and the
+ * next release or import checks again. Releases from before the task was last reopened (`answer-reverted`) do not
+ * count: they were about an answer that has since left `main`.
+ */
+function unlinkedRetireRule(ctx: Ctx, t: TaskRow): { rule: string; already_reported_by: number; leases: string[] } | null {
+  const target = alreadyReportedRetireAfter(ctx);
+  if (target === 0 || !ANSWERABLE_KINDS.includes(t.kind) || isSourcingTask(t)) return null;
+  const reopened = get<{ at: string }>(ctx.db,
+    "SELECT at FROM audit WHERE object = ? AND op = 'task.state' AND reason = ? ORDER BY seq DESC LIMIT 1", t.id, ANSWER_REVERTED)?.at ?? "";
+  const rows = all<{ id: string; holder: number }>(ctx.db,
+    "SELECT id, holder FROM leases WHERE task = ? AND state = 'released' AND release_reason = 'already-reported' AND COALESCE(ended_at, '') > ? ORDER BY issued_at, id", t.id, reopened);
+  const people = new Set(rows.map((r) => r.holder));
+  if (people.size < target) return null;
+  if (get(ctx.db, "SELECT 1 AS x FROM leases WHERE task = ? AND state = 'active' LIMIT 1", t.id)) return null;
+  if (hasPendingAnswer(ctx, t) || get(ctx.db, "SELECT 1 AS x FROM leases l JOIN prs p ON p.lease = l.id WHERE l.task = ? AND p.state = 'open' LIMIT 1", t.id)) return null;
+  return { rule: ALREADY_REPORTED_UNLINKED, already_reported_by: people.size, leases: rows.map((r) => r.id) };
+}
+
 /**
  * Why an answered open task is retired now, or null: immediately when `dispatch.answered_retire_after` is 0, once
  * at least `dispatch.answered_retire_after` distinct people released it as already-reported after the answer merged,
@@ -1163,12 +1200,24 @@ export function settleAnswered(
       // Only reopen a duplicate-answered task when the caller (import) verified no matching record/task remains.
       if (opts.duplicateMatch !== null) return null;
     }
+    // Closed on what people reported, not on a linked answer: there is no answer whose absence could reopen it.
+    if (ruleUsed === ALREADY_REPORTED_UNLINKED) return null;
     run(ctx.db, "UPDATE tasks SET base_state = 'open' WHERE id = ?", t.id);
     answeredDupCaches.delete(ctx.db);
     appendAudit(ctx.db, { at: now, actor, op: "task.state", object: t.id, prior_state: "done", new_state: "open", request_id: requestId, reason: ANSWER_REVERTED });
     return "reopened";
   }
-  if (t.base_state !== "open" || !ans) return null;
+  if (t.base_state !== "open") return null;
+  if (!ans) {
+    const unlinked = unlinkedRetireRule(ctx, t);
+    if (!unlinked) return null;
+    run(ctx.db, "UPDATE tasks SET base_state = 'done' WHERE id = ?", t.id);
+    appendAudit(ctx.db, {
+      at: now, actor, op: "task.state", object: t.id, prior_state: "open", new_state: "done", request_id: requestId, reason: ANSWERED_RETIRED,
+      data: { rule: unlinked.rule, already_reported_by: unlinked.already_reported_by, retire_after: alreadyReportedRetireAfter(ctx), released_leases: unlinked.leases },
+    });
+    return "retired";
+  }
   const why = retireRule(ctx, t, ans);
   if (!why) return null;
   run(ctx.db, "UPDATE tasks SET base_state = 'done' WHERE id = ?", t.id);
@@ -1209,6 +1258,17 @@ function settleAnsweredTasks(ctx: Ctx, requestId: string, actor: string): void {
     const moved = settleAnswered(ctx, t.id, requestId, actor);
     if (moved === "retired") t.base_state = "done";
     else if (moved === "reopened") t.base_state = "open";
+  }
+  // Questions enough people released as already-reported with no answer linked to them (issue 5301). One grouped
+  // query finds them, so the release history from before this rule counts at the first import after the release.
+  const unlinkedAfter = alreadyReportedRetireAfter(ctx);
+  if (unlinkedAfter > 0) {
+    const reported = new Set(all<{ task: string }>(ctx.db,
+      "SELECT task FROM leases WHERE state = 'released' AND release_reason = 'already-reported' GROUP BY task HAVING COUNT(DISTINCT holder) >= ?", unlinkedAfter).map((r) => r.task));
+    for (const t of tasks) {
+      if (t.base_state !== "open" || answered.has(t.id) || !reported.has(t.id)) continue;
+      if (settleAnswered(ctx, t.id, requestId, actor) === "retired") t.base_state = "done";
+    }
   }
   // Semantic duplicate retirement for single_answer_kinds, strictly scoped by task kind so deliverables of one kind
   // (e.g. lead-research / findings / graveyard) never retire open tasks of another kind (e.g. proof-new, explainer-module).

@@ -291,3 +291,37 @@ Code: `api/src/tasks.ts` (`withheld`), `api/src/leases.ts` (`issueLease`, `rankC
 `api/src/db.ts` (index `prs_lease`, migration v13). Tests: `api/test/no-duplicate-work.test.ts`. Takes effect with
 the next API release. Without the key the rule is off. Protocol 5.3 does not describe it. Until a later protocol
 version does, the API is authoritative.
+
+## Amendment 2026-12-14: a question answered elsewhere is retired after repeated already-reported releases (`dispatch-9`, issue 5301)
+
+The answered check is keyed on the task: a record answers a task when its `subject`, `task` or `lease` names that
+task or one of its leases. A question answered by a record that names another task, or no task, stays unanswered for
+the API. Each person who is handed it finds the answer on `main`, files a prior-work report and releases the lease as
+`already-reported`. `no_reoffer_release_reasons` spares only that person the repeat, so the task goes on to the next
+one. Issue 5301 and the later reports like it list tasks released this way three to nine times within minutes, and one
+task with 29 leases. The title match added with the active task window (`duplicate-answered`) catches a question
+whose title is close to a merged record's title. It does not catch one that is worded differently.
+
+Decision:
+
+- **Retirement on what people report.** A lead-research task with no answer linked to it is retired (base state
+  `done`, audit `task.state` reason `answered-retired`, rule `already-reported-unlinked`, with the number of people
+  and the leases counted) once `dispatch.already_reported_retire_after` (2) different people have released it as
+  `already-reported`. One person releasing twice counts once. The release that triggers it returns
+  `task_retired: true`. This replaces "an unanswered question is never retired by already-reported releases" of the
+  `dispatch-3` amendment.
+- **Work in flight is let finish.** The task is not retired while someone holds an active lease on it or an answer to
+  it waits in an open pull request. The next release or import checks again.
+- **Each import checks again**, so the release history from before this change counts at the first import after the
+  API release.
+- **It stays retired.** A retired task is not claimable, an admin reassign does not reopen it, and no import reopens
+  it: there is no linked answer whose removal could. If a linked answer was reverted and the task reopened
+  (`answer-reverted`), only releases after that count. A rebuild from the audit log replays the move.
+- **Not covered.** Other kinds, other release reasons (`premise-doubtful` flags a task under REQ-555), and
+  question-sourcing tasks (`replenish.close_after_declined`). Points, tiers, quorum, independence and the release
+  limits are unchanged. Nothing checks that the answer the releases point to exists: the rule trusts two different
+  accounts. `0` or no key turns it off.
+
+Code: `api/src/tasks.ts` (`unlinkedRetireRule`, `settleAnswered`, `settleAnsweredTasks`). Tests:
+`api/test/answered-questions.test.ts` (section 3b). Takes effect with the next API release. The protocol does not
+describe it. Until a later protocol version does, the API is authoritative.

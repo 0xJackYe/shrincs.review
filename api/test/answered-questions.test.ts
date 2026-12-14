@@ -99,7 +99,7 @@ const SEVERAL_HOLDERS = { single_answer_kinds: [] };
 
 describe("the repository policy (dispatch-5)", () => {
   it("retires answered questions on merge and does not re-offer after already-reported, premise-doubtful or out-of-scope", () => {
-    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-8", answered_retire_after: 0, no_reoffer_release_reasons: ["already-reported", "premise-doubtful", "out-of-scope"] });
+    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-9", answered_retire_after: 0, no_reoffer_release_reasons: ["already-reported", "premise-doubtful", "out-of-scope"] });
   });
 });
 
@@ -312,8 +312,8 @@ describe("3. retiring an answered question", () => {
     expect(stateAudit(env, "TASK-009881")[0]?.data).toMatchObject({ rule: "other-slots-already-reported", already_reported_by: 1 });
   });
 
-  it("an unanswered question is never retired by already-reported releases", async () => {
-    const env = makeEnv();
+  it("with already_reported_retire_after off, an unanswered question is never retired by already-reported releases", async () => {
+    const env = makeEnv({ policy: policyWith({ already_reported_retire_after: 0 }) });
     emptyQueue(env);
     task(env, { id: "TASK-009891", slots: 2 });
     for (const id of [9_400_191, 9_400_192, 9_400_193]) {
@@ -376,6 +376,114 @@ describe("3. retiring an answered question", () => {
     env.ctx.db.prepare("UPDATE tasks SET base_state = 'done' WHERE id = ?").run(id);
     onMain(env, base, []);
     expect(row(env, id).base_state).toBe("done");
+  });
+});
+
+describe("3b. a question with no linked answer that enough people released as already-reported (dispatch-9, issue 5301)", () => {
+  it("the repository policy retires it after two different people", () => {
+    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-9", already_reported_retire_after: 2 });
+  });
+
+  it("is retired by the second person's release, not by one person releasing twice; next-task and a claim no longer issue it", async () => {
+    const env = makeEnv();
+    emptyQueue(env);
+    task(env, { id: "TASK-009895" });
+    const [a, b, c] = [await contributor(env, 9_400_231), await contributor(env, 9_400_232), await contributor(env, 9_400_233)];
+
+    const la = await nextTask(env, a);
+    expect(la.task.id).toBe("TASK-009895");
+    expect((await release(env, a, la.lease.id, "already-reported")).task_retired).toBeUndefined();
+    expect((await release(env, a, await claim(env, a, "TASK-009895"), "already-reported")).task_retired).toBeUndefined();
+    expect(row(env, "TASK-009895").base_state).toBe("open");
+
+    const lb = await nextTask(env, b);
+    expect(lb.task.id).toBe("TASK-009895");
+    expect((await release(env, b, lb.lease.id, "already-reported")).task_retired).toBe(true);
+    expect(row(env, "TASK-009895").base_state).toBe("done");
+    const audit = stateAudit(env, "TASK-009895");
+    expect(audit.map((e) => [e.actor, e.prior_state, e.new_state, e.reason])).toEqual([["system:dispatcher", "open", "done", ANSWERED_RETIRED]]);
+    expect(audit[0]?.data).toMatchObject({ rule: "already-reported-unlinked", already_reported_by: 2, retire_after: 2, released_leases: [la.lease.id, expect.stringMatching(/^LSE-/), lb.lease.id] });
+
+    expect(await nextTask(env, c)).toMatchObject({ error: "no-work" });
+    const refused = await env.req("POST", "/api/v1/leases/claim", { token: c, body: { agent: AGENT, task: "TASK-009895" } });
+    expect(refused.status).not.toBe(200);
+    // An admin reassign of a released slot does not reopen it, and neither does an import.
+    reassign(env.ctx, "u1", lb.lease.id, { reason: "requeue test" }, "rq-5301");
+    onMain(env, env.ctx.repo as RepoContent, []);
+    expect(row(env, "TASK-009895").base_state).toBe("done");
+    expect(stateAudit(env, "TASK-009895")).toHaveLength(1);
+  });
+
+  it("the number of people is policy; other release reasons, other kinds and sourcing tasks are not counted", async () => {
+    const env = makeEnv({ policy: policyWith({ already_reported_retire_after: 3 }) });
+    emptyQueue(env);
+    task(env, { id: "TASK-009896" });
+    task(env, { id: "TASK-009898" });
+    task(env, { id: "TASK-009899", kind: "area-review" });
+    task(env, { id: "TASK-009900" });
+    env.ctx.db.prepare("UPDATE tasks SET subject = 'ASK-009900#sourcing' WHERE id = 'TASK-009900'").run();
+    const ids = [9_400_241, 9_400_242, 9_400_243];
+    const out: unknown[] = [];
+    for (const id of ids) {
+      const t = await contributor(env, id);
+      out.push((await release(env, t, await claim(env, t, "TASK-009896"), "already-reported")).task_retired);
+      await release(env, t, await claim(env, t, "TASK-009898"), "premise-doubtful");
+      // Leases as they would stand after an already-reported release of a task of another kind and of a sourcing task.
+      const at = env.clock.now().toISOString();
+      for (const [other, kind] of [["TASK-009899", "area-review"], ["TASK-009900", "lead-research"]] as const) {
+        env.ctx.db.prepare(`INSERT INTO leases (id, task, slot, holder, kind, agent, issued_at, last_heartbeat_at, expires_at, hard_deadline, state, release_reason, ended_at, last_checkpoint_at)
+          VALUES (?, ?, 1, ?, ?, '{}', ?, ?, ?, ?, 'released', 'already-reported', ?, ?)`).run(`LSE-${other.slice(5)}-${id}`, other, id, kind, at, at, at, at, at, at);
+      }
+    }
+    expect(out).toEqual([undefined, undefined, true]);
+    onMain(env, env.ctx.repo as RepoContent, []);
+    expect(["TASK-009896", "TASK-009898", "TASK-009899"].map((id) => row(env, id).base_state)).toEqual(["done", "open", "open"]);
+    // A sourcing task is left to its own rule (replenish.close_after_declined): this one never closes it.
+    expect(allAudit(env.ctx.db).filter((e) => (e.data as any)?.rule === "already-reported-unlinked").map((e) => e.object)).toEqual(["TASK-009896"]);
+  });
+
+  it("is not retired while an answer to it waits in an open pull request; the import retires it once that closes unmerged", async () => {
+    const env = makeEnv({ policy: policyWith({ already_reported_retire_after: 2, ...SEVERAL_HOLDERS }) });
+    emptyQueue(env);
+    task(env, { id: "TASK-009902" });
+    const [a, b, c] = [await contributor(env, 9_400_251), await contributor(env, 9_400_252), await contributor(env, 9_400_253)];
+    await release(env, a, await claim(env, a, "TASK-009902"), "already-reported");
+    const lc = await claim(env, c, "TASK-009902");
+    expect((await env.internal("/internal/events", { type: "pr.opened", pr: 995, author: 9_400_253, lease: lc })).status).toBe(200);
+    expect((await env.req("POST", `/api/v1/leases/${lc}/submissions`, { token: c, body: { pr: 995, claim: "answer", evidence: "e", closing: true } })).status).toBe(200);
+    expect((await release(env, b, await claim(env, b, "TASK-009902"), "already-reported")).task_retired).toBeUndefined();
+    onMain(env, env.ctx.repo as RepoContent, []);
+    expect(row(env, "TASK-009902").base_state).toBe("open");
+
+    expect((await env.internal("/internal/events", { type: "pr.closed", pr: 995 })).status).toBe(200);
+    onMain(env, env.ctx.repo as RepoContent, []);
+    expect(row(env, "TASK-009902").base_state).toBe("done");
+    expect(stateAudit(env, "TASK-009902").map((e) => [e.actor, e.reason, (e.data as any)?.rule])).toEqual([["system:import", ANSWERED_RETIRED, "already-reported-unlinked"]]);
+  });
+
+  it("the import retires from the release history of before the rule, and a rebuild from the audit log restores it", async () => {
+    const env = makeEnv({ policy: policyWith({ already_reported_retire_after: 0 }) });
+    const base = env.ctx.repo as RepoContent;
+    freshLeases(env);
+    const asker = await env.signIn(ASKER, "asker");
+    const ask = async (title: string, question: string) => (await j(await env.req("POST", "/api/v1/questions", { token: asker, body: { title, question } }))).task as string;
+    const two = await ask("Reused state on restore", "What does a node do with a reused state after a restore?");
+    const one = await ask("Counter file on a full disk", "What does the signer do when the counter file cannot be written because the disk is full?");
+    for (const p of [9_400_261, 9_400_262]) {
+      const t = await contributor(env, p);
+      await release(env, t, await claim(env, t, two), "already-reported");
+      if (p === 9_400_261) await release(env, t, await claim(env, t, one), "already-reported");
+    }
+    expect(row(env, two).base_state).toBe("open");
+    env.ctx.policy = policyWith({ already_reported_retire_after: 2 });
+    onMain(env, base, []);
+    expect(row(env, two).base_state).toBe("done");
+    expect(row(env, one).base_state).toBe("open");
+    expect(stateAudit(env, two).map((e) => [e.actor, e.reason, (e.data as any)?.rule, (e.data as any)?.already_reported_by])).toEqual([["system:import", ANSWERED_RETIRED, "already-reported-unlinked", 2]]);
+    const fresh = makeCtx({ db: openDb(":memory:"), clock: env.clock, github: env.gh, repoRoot: FIXTURE, config: env.ctx.config, secrets: env.ctx.secrets, policy: env.ctx.policy, random: () => 0 });
+    rebuildFromAudit(fresh, allAudit(env.ctx.db));
+    expect((taskRow(fresh, two) as TaskRow).base_state).toBe("done");
+    expect((taskRow(fresh, one) as TaskRow).base_state).toBe("open");
   });
 });
 
