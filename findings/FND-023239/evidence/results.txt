@@ -1,0 +1,25 @@
+=== 1. Live loopback TCP zero-window writer freeze & unbounded part_tx test ===
+  streams: 2
+  frames_sent: 48
+  frame_kib: 256
+  send_elapsed_ms: 0.83
+  outgoing_qsize: 0
+  part_qsizes: [43, 43]
+  writers_blocked_alive: True
+  writer_errors: 0
+  pinned_userspace_mib: 10.75
+
+=== 2. Single-operation DATA outbound RAM pinned on P_1 -> P_3 before verify() ===
+  keygen(balanced, depth=11)   | words=1304      | rounds=7312 | P_1 queued=  8.60 GiB (9,230,901,248 B) | >16 GiB RAM: False
+  keygen(balanced, depth=12)   | words=2328      | rounds=7312 | P_1 queued= 15.35 GiB (16,479,707,136 B) | >16 GiB RAM: False
+  keygen(balanced, depth=13)   | words=4376      | rounds=7312 | P_1 queued= 28.85 GiB (30,977,318,912 B) | >16 GiB RAM: True
+  keygen(balanced, depth=14)   | words=8472      | rounds=7312 | P_1 queued= 55.85 GiB (59,972,542,464 B) | >16 GiB RAM: True
+  keygen(balanced, depth=15)   | words=16664     | rounds=7312 | P_1 queued=109.86 GiB (117,962,989,568 B) | >16 GiB RAM: True
+  keygen(balanced, depth=16)   | words=33048     | rounds=7312 | P_1 queued=217.88 GiB (233,943,883,776 B) | >16 GiB RAM: True
+  sign_sl(cached)              | words=2400/1120 | rounds=7312 | P_1 queued=  8.44 GiB (9,061,007,360 B) | >16 GiB RAM: False
+
+=== 3. Multi-slot CONTROL unbounded O(N) outbound accumulation ===
+  Per-slot PROPOSE(Sign, 32 KiB msg, 256 B ctx -> BadRequest, 0 leaves burned): 32,832 B
+  Slots to accumulate 16 GiB in P_0's frozen CONTROL part_tx to P_3 (0 PeerGone): 523,266
+
+ALL ASSERTIONS PASSED
