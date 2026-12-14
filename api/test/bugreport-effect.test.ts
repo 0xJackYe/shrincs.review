@@ -204,6 +204,38 @@ it("enforces per-person and global daily quotas under concurrent filing without 
   ctx.db.close();
 });
 
+it("still adds a +1 to an open issue once the day's new-issue limit is reached, and refuses only a new issue", async () => {
+  const { ctx } = makeEnv();
+  const day = ctx.now().toISOString().slice(0, 10);
+  for (let i = 0; i < BUG_LIMITS.globalPerDay; i++) {
+    run(ctx.db, "INSERT INTO bug_reports (id, reporter, day, component, severity, title, outcome, issue_url, at) VALUES (?,?,?,?,?,?,?,?,?)",
+      `BUG-full-${i}`, 600 + i, day, "api", "minor", `seed ${i}`, "filed", `https://example.test/${i}`, ctx.now().toISOString());
+  }
+  const create = vi.fn(async () => ({ number: 99, url: "issue/99" }));
+  const comment = vi.fn(async () => ({ url: "comment/1" }));
+  const filer: IssueFiler = { hasIssuesWrite: async () => true, searchOpenBugs: async () => [issue], create, comment };
+  const file = (person: number, body: Record<string, unknown>, req: string) =>
+    Effect.runPromise(Effect.result(fileBugEffect(ctx, person, body, req).pipe(Effect.provideService(BugReportFiler, makeBugReportFiler(filer)))));
+
+  // The same problem as the open issue: a +1, from two different people, with the day's limit already used.
+  for (const person of [901, 902]) {
+    const r = await file(person, bug, `req_plus_${person}`);
+    expect(r._tag).toBe("Success");
+    expect(r._tag === "Success" && r.success).toMatchObject({ filed: false, duplicate_of: issue.url, comment_url: "comment/1" });
+  }
+  expect(comment).toHaveBeenCalledTimes(2);
+
+  // A different problem would be a new issue: refused as before, nothing created and nothing recorded for it.
+  const fresh = await file(903, { ...bug, title: "Completely unrelated export failure in snapshots" }, "req_new");
+  expect(fresh._tag).toBe("Failure");
+  expect(fresh._tag === "Failure" && (fresh.failure as ApiError).reason).toBe("bug-reports-global-per-day");
+  expect(fresh._tag === "Failure" && (fresh.failure as ApiError).category).toBe("rate-limited");
+  expect(fresh._tag === "Failure" && (fresh.failure as ApiError).retryAfter).toBe(3600);
+  expect(create).not.toHaveBeenCalled();
+  expect(all(ctx.db, "SELECT outcome FROM bug_reports WHERE reporter >= 900 ORDER BY reporter")).toEqual([{ outcome: "plus-one" }, { outcome: "plus-one" }]);
+  ctx.db.close();
+});
+
 it("coalesces concurrent identical Idempotency-Key POSTs and rejects conflicting concurrent payloads", async () => {
   const env = makeEnv();
   const token = await env.signIn(501, "reporter1");

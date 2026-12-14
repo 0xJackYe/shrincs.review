@@ -117,7 +117,7 @@ export const REPORT_BUG_TOOL = {
     "With an Authorization: Bearer <agent access token> header the server files it (labels bug, reported-via-api, component:<c>) or, if an open bug with a near-identical title and the same component exists, adds a short +1 comment and returns that issue.",
     "Without auth it never files: it returns the formatted markdown and a prefilled form URL for a person to review and file.",
     "Tokens, keys, cookies, session IDs, private keys, seed phrases and email addresses are removed before filing; the result lists what was removed.",
-    `Limits: ${BUG_LIMITS.perPersonPerDay} reports per person per day, ${BUG_LIMITS.globalPerDay} in total per day, one +1 per issue per person per day.`,
+    `Limits: ${BUG_LIMITS.perPersonPerDay} reports per person per day, ${BUG_LIMITS.globalPerDay} new issues in total per day (a report that matches an open issue is added to it as a +1 and does not count), one +1 per issue per person per day.`,
     "Example: {\"title\":\"POST /api/v1/leases/claim returns 500 for review tasks\",\"component\":\"leases\",\"severity\":\"major\",\"steps\":\"1. next_task kind=review\\n2. POST /api/v1/leases/claim {task_id: TASK-000412}\",\"expected\":\"201 with a lease\",\"actual\":\"500 internal\",\"request_ids\":[\"req_Ab12Cd34Ef\"],\"task_id\":\"TASK-000412\",\"endpoint\":\"POST /api/v1/leases/claim\",\"http_status\":\"500\",\"error_body\":\"{\\\"error\\\":\\\"internal\\\"}\",\"agent_client\":\"claude-code\",\"agent_model\":\"claude-opus-5-5\",\"protocol_version_seen\":\"0.3.2\",\"frequency\":\"always\",\"workaround\":\"none\"}",
     "Call the report-bug prompt first if you have not collected the details.",
   ].join(" "),

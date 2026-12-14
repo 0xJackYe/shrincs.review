@@ -191,7 +191,7 @@ const issueLabels = (component: string) => ["bug", "reported-via-api", `componen
 
 // Do not carry provider errors (which may contain credentials) into the response or trace.
 class FilingFailure extends Schema.TaggedError<FilingFailure>()("BugReport.FilingFailure", {
-  reason: Schema.Literals(["github-app-lacks-issues-write", "issue-filer-unavailable"]),
+  reason: Schema.Literals(["github-app-lacks-issues-write", "issue-filer-unavailable", "bug-reports-global-per-day"]),
 }) {}
 
 const unavailable = () => new FilingFailure({ reason: "issue-filer-unavailable" });
@@ -257,6 +257,16 @@ function plusOneBody(login: string, clean: BugInput): string {
   return details.join("\n");
 }
 
+const inFlightNewIssues = new WeakMap<Ctx["db"], Map<string, number>>();
+function newIssuesByDay(db: Ctx["db"]): Map<string, number> {
+  let m = inFlightNewIssues.get(db);
+  if (!m) {
+    m = new Map();
+    inFlightNewIssues.set(db, m);
+  }
+  return m;
+}
+
 /** REST and MCP reserve quota before provider I/O and settle the report and audit together afterwards. */
 export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
   ctx: Ctx, person: number, body: Record<string, unknown>, requestId: string,
@@ -264,6 +274,7 @@ export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
   const { clean, removed } = redact(yield* Effect.fromResult(parseBug(body)));
   const login = get<{ login: string }>(ctx.db, "SELECT login FROM people WHERE id = ?", person)?.login ?? `u${person}`;
   const d = utcDay(ctx.now());
+  let releaseNewIssue = (): void => {};
   return yield* Effect.gen(function* () {
     const title = issueTitle(clean);
     const md = formatBody(clean, serverFacts(ctx, clean, login), removed);
@@ -271,15 +282,39 @@ export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
     const id = `BUG-${randomToken(8)}`;
     const issues = yield* BugReportFiler;
     const limit = tx(ctx.db, () => {
-      const counts = get<{ mine: number; total: number }>(ctx.db, `SELECT COUNT(CASE WHEN reporter = ? THEN 1 END) AS mine, COUNT(*) AS total
-        FROM bug_reports WHERE day = ? AND outcome IN ('filed','manual','pending')`, person, d)!;
+      const counts = get<{ mine: number }>(ctx.db, `SELECT COUNT(*) AS mine
+        FROM bug_reports WHERE reporter = ? AND day = ? AND outcome IN ('filed','manual','pending')`, person, d)!;
       if (Number(counts.mine) >= BUG_LIMITS.perPersonPerDay) return "bug-reports-per-person-per-day";
-      if (Number(counts.total) >= BUG_LIMITS.globalPerDay) return "bug-reports-global-per-day";
       run(ctx.db, "INSERT INTO bug_reports (id, reporter, day, component, severity, title, outcome, at) VALUES (?,?,?,?,?,?,'pending',?)",
         id, person, d, component, clean.severity as string, title, iso(ctx.now()));
       return null;
     });
     if (limit) return yield* Effect.fail(new ApiError("rate-limited", limit, 3600));
+    /**
+     * The total-per-day limit bounds new issues only. A report that matches an open issue becomes a +1 comment and is
+     * never refused by this limit, so a problem many people hit at once can still be reported after the day's
+     * new-issue slots are used.
+     */
+    const reserveNewIssue = (): boolean => tx(ctx.db, () => {
+      const byDay = newIssuesByDay(ctx.db);
+      const committed = Number(get<{ n: number }>(ctx.db, `SELECT COUNT(*) AS n
+        FROM bug_reports WHERE day = ? AND outcome IN ('filed','manual')`, d)?.n ?? 0);
+      const active = byDay.get(d) ?? 0;
+      if (committed + active >= BUG_LIMITS.globalPerDay) {
+        run(ctx.db, "DELETE FROM bug_reports WHERE id = ? AND outcome = 'pending'", id);
+        return false;
+      }
+      byDay.set(d, active + 1);
+      let released = false;
+      releaseNewIssue = () => {
+        if (released) return;
+        released = true;
+        const next = (byDay.get(d) ?? 1) - 1;
+        if (next > 0) byDay.set(d, next);
+        else byDay.delete(d);
+      };
+      return true;
+    });
     const record = (outcome: "manual" | "filed" | "plus-one", issue: string | null) => tx(ctx.db, () => {
       const now = iso(ctx.now());
       const updated = run(ctx.db, "UPDATE bug_reports SET outcome = ?, issue_url = ?, at = ? WHERE id = ? AND outcome = 'pending'", outcome, issue, now, id);
@@ -298,6 +333,8 @@ export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
     const dispatch = Effect.gen(function* () {
       const match = yield* issues.findDuplicate(component, title);
       if (!match) {
+        const reserved = yield* Effect.try({ try: reserveNewIssue, catch: unavailable });
+        if (!reserved) return yield* Effect.fail(new FilingFailure({ reason: "bug-reports-global-per-day" }));
         const issue = yield* issues.create(component, title, md);
         return { outcome: "filed" as const, issue };
       }
@@ -313,6 +350,8 @@ export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
     );
     if (Result.isFailure(result)) {
       const { reason } = result.failure;
+      // Nothing was filed and nothing is recorded: the caller gets the same 429 as before and can retry tomorrow.
+      if (reason === "bug-reports-global-per-day") return yield* Effect.fail(new ApiError("rate-limited", reason, 3600));
       return reason === "github-app-lacks-issues-write"
         ? manual(reason, `grant the shrincs.review GitHub App 'issues: write' on ${ctx.config.contentRepo}`)
         : manual(reason, "the reporter broker or GitHub did not answer; file this report by hand");
@@ -328,7 +367,7 @@ export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
     }
     const { comment } = result.success;
     return { report: id, filed: false, duplicate_of: issue.url, issue_number: issue.number, comment_url: comment, comment_skipped: comment ? null : "rate-limited: one +1 per issue per day, at most 10 a day", redacted: removed };
-  });
+  }).pipe(Effect.ensuring(Effect.sync(() => releaseNewIssue())));
 }, Effect.uninterruptible);
 
 /** Promise boundary for REST mutation and MCP handlers; ApiError rejections retain their identity. */

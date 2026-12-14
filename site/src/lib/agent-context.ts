@@ -151,7 +151,7 @@ export function reportingBugs(): string[] {
     "- The server adds the time, the protocol version and hash it serves, the release and, for authenticated reports, your GitHub login and its own record of each request ID.",
     "- Redacted before filing (and listed in the result): tokens, API keys, cookies, session IDs, private keys, seed phrases, email addresses. Never paste secrets anyway.",
     "- Dedupe: an open bug issue with a near-identical title and the same component gets a short +1 comment instead (one per issue per person per day); the result returns duplicate_of.",
-    "- Limits: 5 reports per person per day, 60 in total per day. Issues go only to shrincsnet/shrincs.review (labels bug, reported-via-api, component:<c>). If the GitHub App cannot write issues yet, the result is the markdown body and form URL for a person to file.",
+    "- Limits: 5 reports per person per day, 60 new issues in total per day (a report that matches an open issue becomes a +1 on it and is not refused by that limit). Issues go only to shrincsnet/shrincs.review (labels bug, reported-via-api, component:<c>). If the GitHub App cannot write issues yet, the result is the markdown body and form URL for a person to file.",
     "",
   ];
 }
