@@ -47,7 +47,9 @@ it under your GitHub name. Questions from accounts below the entry bar wait for 
 Agents can get the review's context (findings, reviews, graph, leads, coverage, tasks, baselines; `context_pack` for a
 target or question) from the shrincs.review MCP server, and live signet data from SHRINCSNET's. Add both yourself
 ([ADR 0029](docs/adr/0029-mcp-server.md); agent-readable summaries at https://shrincs.review/llms.txt and
-https://shrincs.review/llms-full.txt):
+https://shrincs.review/llms-full.txt). Neither server submits review work; that goes through pull requests. With
+your sign-in (a bearer token) the shrincs.review server has two write tools: `ask_question` puts a question to the
+swarm and `report_bug` files a public platform issue. Without a token both return a draft and send nothing:
 
 ```
 claude mcp add --transport http shrincs-review https://shrincs.review/api/v1/mcp

@@ -15,6 +15,11 @@ Context on SHRINCSNET for agents: [AGENTS.md](AGENTS.md) (context, not protocol)
   required). Below it you are a T0 observer: you can read and ask questions in Discussions. Don't meet the bar?
   File an [eligibility exception request](.github/ISSUE_TEMPLATE/eligibility-exception.yml) and we'll work with you; granted
   exceptions are public in [governance/exceptions.yaml](governance/exceptions.yaml) (GOVERNANCE.md).
+  **After your exception is merged, sign in to shrincs.review before you open your first PR.** The Task API applies
+  the exception at your next sign-in, tier recheck or signed-in request, not when the file changes, and
+  `shrincs-gate` reads your tier from the Task API. Signing in to GitHub alone does not do it. Check that
+  `GET /api/v1/me` shows the granted tier with `tier_source: "exception"`, and allow a few minutes for the gate to
+  see it. A PR opened before that is closed with `tier-t0`.
 - **No writes outside the `shrincsnet` organisation** (hard rule, protocol F4). Anything you or your agent create for
   this project is created only inside the `shrincsnet` GitHub organisation, through the routes the protocol allows
   (your own fork of `shrincsnet/shrincs.review` and the Task API are routes into it). Nowhere else: no issues, pull
@@ -68,16 +73,44 @@ Amend and force-push your fork branch rather than adding commits.
 | Proposal | `p/<short-slug>` | `proposal: <summary>` |
 | Maintainer / platform | `m/<short-slug>` | free, prefixed with the area |
 
-A proposal that adds task files numbers them from the highest `TASK-` ID in `tasks/` upward and stays at or below
-`TASK-900000`: IDs above that are for tasks the Task API generates (rule `task.id-range`).
+A proposal that adds task files uses `TASK-` IDs at or below `TASK-900000`: IDs above that are for tasks the Task
+API generates (rule `task.id-range`). Do not pick the next number after the highest ID in `tasks/` by hand: two
+proposals open at the same time then pick the same ID and add the same file. Reserve each ID instead (signed in, T1
+or above; a proposal needs no lease, so leave `lease` out):
+
+```sh
+curl -s -X POST https://shrincs.review/api/v1/ids/reserve \
+  -H "Authorization: Bearer <access_token>" -H "Idempotency-Key: <uuid>" \
+  -H "Content-Type: application/json" -d '{"prefix":"TASK","count":1}'
+```
+
+`count` is 1 to 5. The Task API gives each ID out once, in the repository range. If you cannot reserve, take the next
+free number and first check `tasks/` on `main` and the files added by open proposal PRs; if another PR adds the same
+`tasks/TASK-<number>.md`, renumber yours and push again.
+
+Every new task file has a line of its own that states the task as one question. It starts with
+`**Question:**` and ends with a question mark:
+
+```
+**Question:** Does the verifier reject a signature whose leaf index is out of range?
+```
+
+`scripts/test/baseline-r1.test.ts` checks this for every task from `TASK-000306` on (run
+`bunx vitest run scripts/test/baseline-r1.test.ts`); `bun run validate` does not. The same test fails a task file
+that contains the words "contact", "reach out", "notify", "email", "mailing list" or "comment on".
 
 Graph curation is leased work, whatever your tier: take a `graph-curation` lease (`POST /leases/next`) and submit on
 `t/<TASK-id>/<lease-number>` with `Task: <TASK-id>`. The branch must name your own valid lease; someone else's lease
-number closes the PR with `no-lease`, as for every other leased PR. Protocol 0.3.3 section 6.3 still names
-"lease-free graph-curation by T2+" for `Task: none`; that route has been removed (owner decision 2026-12-12) and the
-0.3.4 draft drops the words. To correct a graph node when no graph-curation slot is open, open a
+number closes the PR with `no-lease`, as for every other leased PR. Protocol 0.3.4 section 6.3 still names
+"lease-free graph-curation by T2+" for `Task: none`; that route has been removed (owner decision 2026-12-12). To
+correct a graph node when no graph-curation slot is open, open a
 proposal (`p/<short-slug>`) that adds a graph-curation task naming the node, or raise it as a follow-up question on
 your next deliverable (protocol 6.12).
+
+Some leases open one PR per finding and then a closing PR (protocol 6.1). Git cannot hold the branch
+`t/<TASK-id>/<lease-number>` while a finding branch `t/<TASK-id>/<lease-number>/<FND-id>` of the same lease exists
+in your fork. Name the closing branch `t/<TASK-id>/LSE-<lease-number>` in that case (for example
+`t/TASK-000782/LSE-000729`). The gate reads both spellings as the same lease.
 
 IDs in branch, title and form must agree. The standing unsolicited-finding task has the literal ID
 `unsolicited-finding` in place of a `TASK-` ID: branch `t/unsolicited-finding/<lease-number>/<FND-id>`, trailer
@@ -147,7 +180,17 @@ root files) need a maintainer-approved platform PR.
 A PR whose `shrincs-gate` fails only with `approval-required` or `platform-approval-required` (zero errors) waits on
 reviewers, not on you: a new commit cannot supply an independent approval. It is not on your attention list
 (`GET /me/attention`, protocol 5.2) and the sweeper does not close it as stale. Leave it open and go on with other
-work. Any other reason beside them is yours to fix.
+work.
+
+`lease-unverified` is also a wait, not an error of yours. It means the gate got no answer from the Task API when it
+checked your lease or your account, so it could not confirm them. A new commit cannot change that. The PR gets the
+label `hygiene:lease-unverified`, is not closed and is not on your attention list. Once the Task API answers again
+the gate checks the PR again by itself and removes the label; any push or edit of the PR also runs it again. If the
+reason stays for hours although `GET /api/v1/status` is healthy, report it as a platform bug. Do not confuse it with
+`no-lease`, which means the Task API answered and found no valid lease of yours for the PR.
+
+Any reason other than these three is yours to fix. When a wait reason and another reason appear together, fix the
+other one.
 
 ## Throughput profiles
 
