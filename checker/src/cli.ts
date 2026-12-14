@@ -6,6 +6,11 @@
 //        bun checker/src/cli.ts lint-pr-body <file> [repoRoot] [--json]
 //        (runs the gate's notification lint, REQ-1218, on a PR body file BEFORE the PR is opened: once a PR exists,
 //        GitHub has already created the backlink or sent the notification, protocol F5. Exit 0 clean, 1 errors.)
+//        bun checker/src/cli.ts presubmit --title=<PR title> --body=<PR body file> [--branch=<branch>]
+//            [--base=<ref>] [--kind=<task kind>] [--validate] [repoRoot] [--json]
+//        (the gate's pull request rules on the checked-out commit BEFORE the PR is opened: branch, title, form,
+//        one commit, trailers, paths, file sizes and the body lint. --validate also runs validate. It cannot
+//        check the lease or ID reservations; it prints what it left out. Exit 0 clean, 1 errors.)
 //
 // validate and derive load the whole repository, so they first take a machine-wide validation slot (one at a time
 // by default outside CI; SHRINCS_VALIDATE_CONCURRENCY, see validation-slot.ts). This file imports nothing else
@@ -20,9 +25,9 @@ const cmd = positional[0] ?? "validate";
 
 async function main(): Promise<number> {
   let slot: ValidationSlot | undefined;
-  if (cmd === "validate" || cmd === "derive") {
+  if (cmd === "validate" || cmd === "derive" || (cmd === "presubmit" && args.includes("--validate") && !args.includes("--json"))) {
     try {
-      slot = await acquireValidationSlot(resolve(positional[1] ?? "."), cmd);
+      slot = await acquireValidationSlot(resolve(positional[1] ?? "."), cmd === "derive" ? "derive" : "validate");
     } catch (e) {
       if (!(e instanceof ValidationSlotError)) throw e;
       console.error(e.message);

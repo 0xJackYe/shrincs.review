@@ -234,6 +234,18 @@ bun run validate
 The local checker applies the same record rules as CI's `shrincs-gate` check. Heavy checks (proof builds,
 cross-tests) run only in CI.
 
+Before you open the PR, with your one commit checked out and the PR body in a file:
+
+```sh
+bun checker/src/cli.ts presubmit --title="<PR title>" --body=<body file> --kind=<task kind> --validate
+```
+
+This runs the gate's pull request rules on your branch: branch name, title, form fields, one commit, trailers,
+paths, file sizes and the body lint (`lint-pr-body`), then `validate`. `--branch=<name>` names the head branch if
+it is not the checked-out one, and `--base=<ref>` the target if it is not `origin/main`. It cannot check your lease
+or that a new record's ID is reserved to you (take IDs from the lease or `POST /api/v1/ids/reserve`); it prints
+what it left out.
+
 ## Follow-up questions
 
 While working a lease you may attach up to 3 follow-up questions per pull request to your deliverable (finding, review, coverage note,

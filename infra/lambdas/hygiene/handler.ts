@@ -9,7 +9,7 @@ import * as Result from "effect/Result";
 import { parseFrontMatter } from "../../../checker/src/frontmatter.ts";
 import type { Issue } from "../../../checker/src/issues.ts";
 import type { Policy } from "../../../checker/src/policy.ts";
-import { parseBranch, type CommitInput, type PrFile, type PrForm } from "../../../checker/src/pr.ts";
+import { parseBranch, parsePrForm, type CommitInput, type PrFile } from "../../../checker/src/pr.ts";
 import type { TaskKind, Tier } from "../../../checker/src/model.ts";
 import { BudgetExhaustedError } from "../lib/github.ts";
 import type { NormalizedEvent } from "../webhook-ingest/core.ts";
@@ -100,36 +100,8 @@ export interface HygieneDeps {
   nowMs?: () => number;
 }
 
-/**
- * Parse the PR form: the fenced `key: value` blocks of the PR template (.github/pull_request_template.md), and the
- * `- key: value` list items of the task-kind templates (protocol/templates/<kind>.md, protocol 6.5), which is how
- * an agent following its template writes the form (issue 754). A list item counts only when its value is one token.
- * Last, a bare `key: value` line outside the fenced blocks, starting at the line's first column (a form written as
- * plain lines, or a record's YAML front matter pasted into the body, issue 1181); the value may be quoted.
- * The fenced block wins over list items, and list items over bare lines. `none` and empty values are treated as
- * absent; unknown keys are ignored.
- */
-export function parsePrForm(raw: string): PrForm {
-  const body = raw.replace(/\r\n?/g, "\n"); // bodies edited on github.com carry CRLF line ends
-  const keys = new Set<keyof PrForm>(["task", "lease", "finding", "review", "subject"]);
-  const fenced: PrForm = {};
-  const listed: PrForm = {};
-  const bare: PrForm = {};
-  const take = (into: PrForm, m: RegExpExecArray | null) => {
-    if (!m) return;
-    const k = m[1] as keyof PrForm;
-    const v = m[2] ?? "";
-    if (keys.has(k) && v !== "" && v !== "none") into[k] = v;
-  };
-  for (const block of body.matchAll(/```[^\n]*\n([\s\S]*?)```/g)) {
-    for (const ln of (block[1] ?? "").split("\n")) take(fenced, /^\s*([a-z_]+)\s*:\s*(\S*)\s*$/.exec(ln));
-  }
-  for (const ln of body.replace(/```[^\n]*\n[\s\S]*?```/g, "").split("\n")) {
-    take(listed, /^[ \t]*[-*][ \t]+([a-z_]+)[ \t]*:[ \t]*`?([^\s`]+)`?[ \t]*$/.exec(ln));
-    take(bare, /^([a-z_]+)[ \t]*:[ \t]*["'`]?([^\s"'`]+)["'`]?[ \t]*$/.exec(ln));
-  }
-  return { ...bare, ...listed, ...fenced };
-}
+// The PR form parser lives with the other PR rules so the local presubmit check reads a body the same way.
+export { parsePrForm };
 
 /** A lease as the PR form writes it (`266`, `LSE-266` or `LSE-000266`), in the Task API's ID form. */
 export function formLeaseId(value: string | undefined): string | undefined {

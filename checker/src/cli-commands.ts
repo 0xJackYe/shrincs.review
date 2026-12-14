@@ -8,6 +8,7 @@ import { deriveAll, defaultContext } from "./derive.ts";
 import { lintNotifications } from "./lint-notify.ts";
 import { loadRepo } from "./loader.ts";
 import { loadPolicy } from "./policy.ts";
+import { NOT_CHECKED, PresubmitUsageError, presubmitFromGit } from "./presubmit.ts";
 import { loadValidatedRepoAsync } from "./validate-cache.ts";
 import { validateContent } from "./validate.ts";
 
@@ -15,6 +16,36 @@ class CommandError extends Error {
   constructor(message: string, readonly code: 1 | 2) {
     super(message);
   }
+}
+
+/** `validate`: the record rules on the whole tree at `root`. Resolves to the exit code. */
+async function runValidate(root: string, args: string[], flags: Set<string>): Promise<number> {
+  const started = performance.now();
+  const icArg = args.find((a) => a.startsWith("--implementer-context="));
+  let implementerContext: ImplementerContextIndex | undefined;
+  if (icArg) {
+    const text = readFileSync(icArg.slice("--implementer-context=".length), "utf8");
+    implementerContext = (JSON.parse(text) as { context?: ImplementerContextIndex }).context ?? {};
+  }
+  const policy = loadPolicy(root);
+  const issues: Issue[] = [];
+  // Bounded async I/O + cross-worktree SQLite cache (when enabled) + streamed per-record checks & compaction.
+  const { repo, prechecked, pinIssuesByPath } = await loadValidatedRepoAsync(root, policy, issues);
+  issues.push(...validateContent(repo, policy, { implementerContext, prechecked, pinIssuesByPath }));
+  const errors = issues.filter((i) => i.level === "error");
+  const warnings = issues.filter((i) => i.level === "flag");
+  if (flags.has("--json")) {
+    console.log(JSON.stringify({ errors, flags: warnings }, null, 2));
+  } else {
+    for (const i of errors) console.error(`error ${i.path}: [${i.rule}] ${i.message}`);
+    if (!flags.has("--quiet-flags")) for (const i of warnings) console.warn(`flag  ${i.path}: [${i.rule}] ${i.message}`);
+    const ms = Math.round(performance.now() - started);
+    console.log(
+      `${errors.length ? "FAIL" : "ok"}: ${errors.length} error(s), ${warnings.length} flag(s); ` +
+        `${repo.tasks.length} tasks, ${repo.findings.length} findings, ${repo.pins.length} pins, ${repo.nodes.length} nodes (${ms} ms)`,
+    );
+  }
+  return errors.length ? 1 : 0;
 }
 
 /** Run one checker command; resolves to the process exit code. */
@@ -27,32 +58,7 @@ export async function runCli(args: string[]): Promise<number> {
     const root = resolve((cmd === "lint-pr-body" ? positional[2] : positional[1]) ?? ".");
 
     if (cmd === "validate") {
-      const started = performance.now();
-      const icArg = args.find((a) => a.startsWith("--implementer-context="));
-      let implementerContext: ImplementerContextIndex | undefined;
-      if (icArg) {
-        const text = readFileSync(icArg.slice("--implementer-context=".length), "utf8");
-        implementerContext = (JSON.parse(text) as { context?: ImplementerContextIndex }).context ?? {};
-      }
-      const policy = loadPolicy(root);
-      const issues: Issue[] = [];
-      // Bounded async I/O + cross-worktree SQLite cache (when enabled) + streamed per-record checks & compaction.
-      const { repo, prechecked, pinIssuesByPath } = await loadValidatedRepoAsync(root, policy, issues);
-      issues.push(...validateContent(repo, policy, { implementerContext, prechecked, pinIssuesByPath }));
-      const errors = issues.filter((i) => i.level === "error");
-      const warnings = issues.filter((i) => i.level === "flag");
-      if (flags.has("--json")) {
-        console.log(JSON.stringify({ errors, flags: warnings }, null, 2));
-      } else {
-        for (const i of errors) console.error(`error ${i.path}: [${i.rule}] ${i.message}`);
-        if (!flags.has("--quiet-flags")) for (const i of warnings) console.warn(`flag  ${i.path}: [${i.rule}] ${i.message}`);
-        const ms = Math.round(performance.now() - started);
-        console.log(
-          `${errors.length ? "FAIL" : "ok"}: ${errors.length} error(s), ${warnings.length} flag(s); ` +
-            `${repo.tasks.length} tasks, ${repo.findings.length} findings, ${repo.pins.length} pins, ${repo.nodes.length} nodes (${ms} ms)`,
-        );
-      }
-      return errors.length ? 1 : 0;
+      return await runValidate(root, args, flags);
     } else if (cmd === "derive") {
       const policy = loadPolicy(root);
       const repo = loadRepo(root);
@@ -81,8 +87,40 @@ export async function runCli(args: string[]): Promise<number> {
         );
       }
       return errors.length ? 1 : 0;
+    } else if (cmd === "presubmit") {
+      const usage = "usage: bun checker/src/cli.ts presubmit --title=<PR title> --body=<PR body file> [--branch=<branch>] [--base=<ref>] [--kind=<task kind>] [--validate] [repoRoot] [--json]";
+      const value = (name: string) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+      const title = value("title");
+      const bodyFile = value("body");
+      if (!title || !bodyFile) throw new CommandError(usage, 2);
+      let body: string;
+      try {
+        body = readFileSync(bodyFile, "utf8");
+      } catch (e) {
+        throw new CommandError(`cannot read ${bodyFile}: ${(e as Error).message}`, 2);
+      }
+      let result;
+      try {
+        result = presubmitFromGit({ root, title, body, branch: value("branch"), base: value("base"), kind: value("kind") }, loadPolicy(root));
+      } catch (e) {
+        if (e instanceof PresubmitUsageError) throw new CommandError(e.message, 2);
+        throw e;
+      }
+      // The JSON form prints one document, so the tree check runs only in the plain form.
+      const validated = flags.has("--validate") && !flags.has("--json");
+      const notChecked = [...result.notes, ...NOT_CHECKED, ...(validated ? [] : ["the record rules on the whole tree: run `bun run validate`, or pass --validate"])];
+      if (flags.has("--json")) {
+        console.log(JSON.stringify({ errors: result.errors, not_checked: notChecked }, null, 2));
+      } else {
+        for (const i of result.errors) console.error(`error ${i.path}: [${i.rule}] ${i.message}`);
+        console.log(result.errors.length ? `FAIL: ${result.errors.length} error(s) in the pull request as it would be opened` : "ok: branch, title, form, commit, trailers and paths pass the gate's pull request rules");
+        console.log("Not checked here:");
+        for (const n of notChecked) console.log(`- ${n}`);
+      }
+      const tree = validated ? await runValidate(root, args, flags) : 0;
+      return result.errors.length || tree ? 1 : 0;
     } else {
-      throw new CommandError(`unknown command: ${cmd} (expected validate, derive or lint-pr-body)`, 2);
+      throw new CommandError(`unknown command: ${cmd} (expected validate, derive, lint-pr-body or presubmit)`, 2);
     }
   } catch (error) {
     console.error((error as Error).message);
