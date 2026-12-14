@@ -5,7 +5,7 @@ All hosted workflows use only the read-only `GITHUB_TOKEN`. There are no Actions
 
 | File | Trigger | Jobs |
 |---|---|---|
-| `ci.yml` | `pull_request`, `merge_group`, `push` to `main` and `build/**` | `record-pr` (PR routing and record checks), `check` (full suite), `ci-merge-group` (batch verification), `infra` (OpenTofu formatting and offline validation) |
+| `ci.yml` | `pull_request`, `merge_group`, `push` to `main` and `build/**` | `record-pr` (PR routing and record checks), `check` (full suite), `queue-build` and `queue-test` (merge-group checks), `ci-merge-group` (the required merge-group verdict: both queue jobs succeeded), `infra` (OpenTofu formatting and offline validation; not on merge groups) |
 | `site.yml` | `push` to `main` that touches anything but record paths (`graveyard/`, `reviews/`, `findings/`, `graph/`); `workflow_dispatch`; every ten minutes when enabled (both jobs require `main`). Records reach the site with the scheduled build | `build` (read-only, uploads `site.tgz`), `site-publish` (runs no repo code; attests `site.tgz` and updates the rolling `site-current` release) |
 | `site-freshness.yml` | Every ten minutes when enabled; `workflow_dispatch` on `main` | Checks the published board and leaderboard HTML for snapshots over 15 minutes old; no checkout or token permissions. |
 
@@ -15,15 +15,21 @@ All hosted workflows use only the read-only `GITHUB_TOKEN`. There are no Actions
 adds a regular, non-executable file matching one of these record ID formats:
 
 - `reviews/REV-<number>.md`
+- `findings/FND-<number>/reviews/REV-<number>.md`
 - `findings/coverage/COV-<number>.md` or `findings/coverage/COV-LSE-<number>.md`
 - `findings/FND-<number>/finding.md`
+- `graveyard/GRV-<number>.md`
 - `graph/code/COD-<slug>.md`
 
 These PRs run full-tree `validate` with the same implementer context lookup as the merge queue. Graph additions
 also run the `graph seed` tests against the live records. All other PRs (including edits, renames, evidence files
-or an unavailable diff) and pushes run `check` and `infra`. Merge groups run `ci-merge-group` and `infra`.
+or an unavailable diff) and pushes run `check` and `infra`.
+
+Merge groups run `queue-build` and `queue-test`, then `ci-merge-group`, which succeeds only if both succeeded. They
+do not run `record-pr`, `check` or `infra`.
 
 In a merge group the same test decides whether the group skips lint, typecheck, the full suite and the site build.
+A record-only group still runs `validate` and the `seed` and `baseline-r1` tests.
 There, and only there, regular non-executable files added under `findings/FND-<number>/evidence/` also count as
 record additions: the PR already ran the full suite, and nothing in the suite or the site build reads their content.
 
