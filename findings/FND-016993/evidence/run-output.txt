@@ -1,0 +1,17 @@
+== pinned
+-- test_verifiers.py
+Ran 16 tests in 26.306s
+OK
+-- test_stage3_high_index.py
+Ran 1 test in 0.016s
+OK
+== changed
+-- test_verifiers.py
+Ran 16 tests in 25.905s
+OK
+-- test_stage3_high_index.py
+FAIL: test_depth_64_top_bit_set
+FAIL: test_depth_64_top_bit_set
+FAIL: test_depth_64_top_bit_set
+Ran 1 test in 0.012s
+FAILED
