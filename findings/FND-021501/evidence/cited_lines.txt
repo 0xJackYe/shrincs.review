@@ -1,0 +1,96 @@
+Cited lines for the two-CPU finding, with the revision each comes from.
+Everything here was read, not run. Paraphrased; short identifiers only.
+
+A. Layr-Labs/shrincs.golf at 248bc2094066e6566975fd8dfd486af571b9af6d
+   README.md (blob dc08187c8ffe5bb626e4e7bbc8d4f9c60c78839f)
+     L114      the guest is started with 12 virtual CPUs and 32 GB of memory
+     L115-116  verification runs unprivileged with Landlock and systemd isolation, no network,
+               "and limits of ten hours, 24 GiB, and two CPUs"
+   scripts/blacksmith.sh (blob 6a31281c538e2a1b0c6fffe75250e225de0f7fdb)
+     L42       qemu-system-x86_64 ... -smp 12 -m 32G
+     L75       in the guest, as user sig: python3 scripts/run.py  (run.py L15 calls verify.py --local)
+   verifier/verify.py (blob ead7062e11cc0bd7745d1b18a6461ba9374df337)
+     L32-33    WALL_SECONDS = 600*60, MEMORY_BYTES = 24 GiB
+     L85-87    comment: Lake scales parallel builds to visible CPUs; "the host has eight CPUs";
+               the purpose given is keeping Lean modules under the 24 GiB memory limit
+     L88       cpus = first two entries of the judge's own sched_getaffinity set
+     L89-99    the complete property list passed to systemd-run:
+               MemoryMax, MemorySwapMax=0, RuntimeMaxSec        -> time and memory limits
+               CPUAffinity=<two CPUs>                           -> the only CPU-related property
+               KillMode, TimeoutStopSec, SendSIGKILL, TasksMax=512, RestrictAddressFamilies,
+               NoNewPrivileges, ProtectSystem=strict, ReadWritePaths=<project>/.lake, PrivateTmp,
+               PrivatePIDs, ProcSubset, InaccessiblePaths (x2), PrivateDevices,
+               TemporaryFileSystem=/dev/shm, PrivateIPC, SystemCallErrorNumber=EPERM,
+               SystemCallFilter=~`@network-io` `@debug` ptrace process_vm_readv process_vm_writev
+                                 pidfd_getfd kill tkill tgkill pidfd_send_signal
+               No CPUQuota=, AllowedCPUs=, CPUWeight= or other cgroup CPU control.
+     L112-114  systemd-run --user --wait ... -p <each property> -- env -i ... linux_exec.py <cmd>
+     L204-205  appends "lean_lib Solution" to the copied lakefile
+     L226      cmd = lake env <comparator> verifier/comparator.json
+     L232      linux_command(...) wraps it on Linux; this is the only caller
+   verifier/linux_exec.py (blob ef7845e31dddb6261dbbc8806a99f692484eade4)
+     L19-64    isolation_check: devices, /dev/shm, read-only mounts, PID namespace, /sys/kernel,
+               /etc/sig-golf, sockets, kill. Nothing about CPUs.
+     L72       execvpe of the command (the comparator) inside the unit
+   verifier/check_submission.py (blob 637415c7a4844c55c794ffa015e5e547d0171b29)
+     L20       allowed imports include Lean, Init and Std
+     L53-68, L109-159  the policy checks file names, sizes, claim.json and import lines only;
+               it does not look at commands such as #eval in the body of a Lean file
+   verifier/setup_tools.sh (blob dca25bed52be48e9c70750ffcb466df6b9c9d97a)
+     L19       comparator revision c0c5a52d2aff92b457c3e5ed4a68c1ebc5795809
+     L21       landrun revision 811cfff51ceaf3d9843708aa6d22e9b84ccac8b4
+   lean-toolchain: leanprover/lean4:v4.33.1
+
+B. leanprover/comparator at c0c5a52d2aff92b457c3e5ed4a68c1ebc5795809, Main.lean
+   (file sha1 b58c2f55b1b9dc732b62b5ba729b2d6e7731293a, https://github.com/leanprover/comparator/blob/c0c5a52d2aff92b457c3e5ed4a68c1ebc5795809/Main.lean)
+     L81-87    buildLandrunArgs: --best-effort --ro / --rw /dev -ldd -add-exec;
+               writablePaths are passed as --rwx, executablePaths as --rox
+     L115-133  safeLakeBuild: runs "lake build <target>" under landrun with
+               writablePaths = [<project>/.lake], executablePaths = [Lean prefix, git]
+
+C. Zouuup/landrun at 811cfff51ceaf3d9843708aa6d22e9b84ccac8b4
+   cmd/landrun/main.go (file sha1 ff9f38cdfbd8296cbb01116419e1fe06aa804480)
+     L44-46    --rwx: "Allow read-write access with execution to this path"
+     L131-137  --rwx paths go to both the read-write and the read-write-executable lists
+   internal/sandbox/sandbox.go (file sha1 d1db84fa93eb5cf3f24e59acb51b065790eb9979)
+     L66-70    read-write-executable rights include Landlock EXECUTE, READ_FILE, WRITE_FILE
+     L212-214  those rights are applied to every --rwx path
+   Neither file installs a seccomp filter or touches scheduling (grep: no seccomp, prctl, sched).
+
+D. leanprover/lean4 at v4.33.1 (commit 819816b2e0a3bf405af45ae5c7af2491d8f5bee6), src/Init/System/IO.lean (file sha1 befd1ef5c5d78f8757c09d1ebd673c2c124e6ce0)
+     L1051     IO.FS.writeBinFile
+     L1489     IO.Process.spawn
+     L1655     IO.setAccessRights (chmod; L1650 is the primitive it calls)
+   These are in Init, which every Lean file has without any import.
+
+E. systemd/systemd at tag v258 (commit 781d9d0789379d1ea1f2ecefb804d41e9c8b6c38). The guest's scripts/vm-setup.sh L7
+   (blob 119a26c68f97071959df6882ae64d05a750b53b7) stops unless systemd is version 257 or later;
+   seccomp-util.c at v257 (commit 70bae7648f2c18010187c9cf20093155eaa26029, sha1 2e58ab7fab698fd83e5c979a74d91b19e329badc)
+   and v259 (commit 9ca433482f2281d71718718705ca8cd3bf562ad6, sha1 377c55f578d64fbc57d30a44b23537f1ccb0c9c7)
+   have the same `@debug` list and put sched_setaffinity in `@resources` (v257 L811-821, v259 L865-875).
+   src/shared/seccomp-util.c (file sha1 6db2df37fc40c73256d73494e1234f863b365d9e)
+     L465-475  `@debug` = lookup_dcookie perf_event_open pidfd_getfd ptrace rtas
+               s390_runtime_instr sys_debug_setcontext
+     L668-693  `@network-io` = accept ... socketpair (socket calls only)
+     L821-830  sched_setaffinity is in `@resources`, which verify.py does not deny
+   man/systemd.exec.xml (file sha1 6a6be95fe8b6717fb71f9f4150d68f4dc30d546c)
+     L1358-1367 CPUAffinity= "Controls the CPU affinity of the executed processes" and refers
+               to sched_setaffinity(2); it is an execution setting, not a resource-control one
+   man/systemd.resource-control.xml (file sha1 87a6c68682b651eab8039359e6164f85ca6a8f4e)
+     L232-244  CPUQuota= sets cpu.max of the cpu controller
+     L278-296  AllowedCPUs= uses the cpuset controller
+   units/user@.service.in (file sha1 94a2d05d556966983af522633be7aed9b70009a5)
+     L28       Delegate=pids memory cpu   (a user manager gets the cpu controller, not cpuset)
+
+F. Kernel behaviour (sched_setaffinity(2)): an unprivileged process may set the affinity of its
+   own threads to any CPU allowed by its cpuset; the affinity is inherited across fork and exec.
+   The model in affinity_model.c / affinity_model_output.txt shows exactly that on an 8-CPU host:
+   narrowed to 2, inherited as 2 across exec and fork, widened back to 8 by a process with uid
+   1000 and no capabilities.
+
+Chain by reading (A -> B -> C -> D, with E for the filter):
+   systemd unit (CPUAffinity only) -> linux_exec.py execs lake env comparator -> comparator runs
+   landrun ... lake build Solution -> lean elaborates Solution.lean, whose #eval IO commands run in
+   that process -> such code can write a file under .lake (landrun --rwx, systemd ReadWritePaths),
+   mark it executable and spawn it -> that process calls sched_setaffinity, which neither the
+   systemd deny list nor landrun blocks -> it, and anything it starts, may run on all 12 vCPUs.

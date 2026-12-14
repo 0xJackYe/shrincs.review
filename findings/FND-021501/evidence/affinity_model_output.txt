@@ -1,0 +1,14 @@
+# Output of my own model affinity_model.c (not upstream code). No repository, comparator, landrun, Lean or systemd code was run.
+# Run on 2026-12-14 with:
+#   podman run --rm --network none --cap-drop=all --userns=keep-id -v <dir>:/w docker.io/library/gcc:14-bookworm \
+#     sh -c 'cd /w && gcc -O1 -Wall -static -o model_bin affinity_model.c && mkdir -p out && mv model_bin out/model && ./out/model unit; echo exit=$?'
+# Host: 8 configured CPUs; container user uid 1000, all capabilities dropped (CapEff 0).
+gcc (GCC) 14.3.0
+[unit]  uid=1000 euid=1000 configured CPUs=8 allowed at start=8
+[unit]  after CPUAffinity-style narrowing: allowed=2
+[inner] inherited across exec: allowed=2
+[widen] uid=1000 inherited: allowed=2
+[widen] CapEff:	0000000000000000
+[widen] sched_setaffinity(all 8) returned 0 (ok); allowed now=8
+[inner] own mask unchanged: allowed=2
+exit=0
