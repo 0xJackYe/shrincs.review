@@ -25,7 +25,7 @@ it("keeps catalog, queue, snapshot and ledger reads inside the caller's rollback
     for (const slot of [2, 1]) {
       run(ctx.db, `INSERT INTO leases (id, task, slot, holder, kind, agent, issued_at, last_heartbeat_at,
         expires_at, hard_deadline, state, last_checkpoint_at)
-        VALUES (?, 'TASK-000001', ?, ?, 'review', '{}', '', '', '', '', 'active', '')`, `L-${3 - slot}`, slot, slot);
+        VALUES (?, 'TASK-000001', ?, ?, 'review', '{}', '', '', '2999-01-01T00:00:00.000Z', '2999-01-01T00:00:00.000Z', 'active', '')`, `L-${3 - slot}`, slot, slot);
     }
     run(ctx.db, `INSERT INTO ledger VALUES (1, 1, 25, 'credit', 'task', 'pv', '', null, null)`);
     const expected = taskPublic(ctx, taskRow(ctx, "TASK-000001")!);

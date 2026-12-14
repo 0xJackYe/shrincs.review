@@ -5,7 +5,7 @@ import type { Ctx } from "./context.ts";
 import { warnProjectionMismatch } from "./http-public-projection.ts";
 import { sqliteReadLayer } from "./sqlite-reads.ts";
 import { PublicTaskSlots } from "./task-slots.ts";
-import { liveState, MERGED_LEASE_SQL } from "./tasks.ts";
+import { LIVE_LEASE_SQL, liveState, MERGED_LEASE_SQL } from "./tasks.ts";
 import { iso } from "./util.ts";
 
 const counts = { active: Schema.Int, fulfilled: Schema.Int };
@@ -52,8 +52,8 @@ export const readPublicBoard = Effect.fn("Board.read")(function* (ctx: Ctx) {
        COUNT(*) FILTER (WHERE l.state = 'fulfilled') AS fulfilled,
        COUNT(*) FILTER (WHERE ${sql.literal(MERGED_LEASE_SQL)}) AS merged,
        json_group_array(p.login ORDER BY l.slot) FILTER (WHERE l.state = 'active' AND p.login IS NOT NULL) AS logins
-     FROM tasks t LEFT JOIN leases l ON l.task = t.id AND
-       (l.state = 'fulfilled' OR (l.state = 'active' AND l.expires_at > ${now} AND l.hard_deadline > ${now}))
+     FROM tasks t JOIN (SELECT ${now} AS now) clock LEFT JOIN leases l ON l.task = t.id AND
+       (l.state = 'fulfilled' OR (${sql.literal(LIVE_LEASE_SQL)}))
      LEFT JOIN people p ON p.id = l.holder
      GROUP BY t.id ORDER BY t.id`;
   const tasks = yield* decodeBoardRows(rows.map((row) => ({

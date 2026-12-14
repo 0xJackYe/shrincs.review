@@ -83,12 +83,25 @@ export function allSlotCounts(ctx: Ctx): Map<string, SlotCounts> {
   return slotCountMap(all(ctx.db, `${countsSql} GROUP BY task`));
 }
 
-/** A missing group has no active or fulfilled leases. */
-export const readSlotCounts = Effect.fn("Tasks.slotCounts")(function* (id?: string) {
+/**
+ * A missing group has no active or fulfilled leases. With `now`, an active lease past its heartbeat or hard deadline
+ * is not counted, as on the board: the public task reads pass it so the task detail, the task list and the board
+ * agree in the seconds before the sweep marks the lease expired (issue 13279). Issuing work reads the stored state
+ * (`allSlotCounts`) after its own sweep.
+ */
+export const readSlotCounts = Effect.fn("Tasks.slotCounts")(function* (id?: string, now?: string) {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql`${sql.literal(countsSql)} ${id === undefined ? sql.literal("") : sql`AND task = ${id}`} GROUP BY task`;
+  const filter = id === undefined ? sql.literal("") : sql`AND task = ${id}`;
+  const rows = now === undefined
+    ? yield* sql`${sql.literal(countsSql)} ${filter} GROUP BY task`
+    : yield* sql`SELECT task, SUM(CASE WHEN ${sql.literal(LIVE_LEASE_SQL)} THEN 1 ELSE 0 END) AS a,
+        SUM(CASE WHEN state = 'fulfilled' THEN 1 ELSE 0 END) AS f FROM leases l, (SELECT ${now} AS now) clock
+        WHERE state IN ('active','fulfilled') ${filter} GROUP BY task`;
   return slotCountMap(yield* decodeCounts(rows));
 });
+
+/** An active lease that neither deadline has ended yet; `l` is the lease and `clock.now` the time of the read. */
+export const LIVE_LEASE_SQL = "l.state = 'active' AND l.expires_at > clock.now AND l.hard_deadline > clock.now";
 
 /** Shared by the board and single-task queries; `l` is the lease being counted. */
 export const MERGED_LEASE_SQL = `l.state = 'fulfilled'
@@ -1409,9 +1422,15 @@ interface Occupancy {
 }
 
 function taskOccupancy(ctx: Ctx, t: Pick<typeof PublicCatalogRow.Type, keyof typeof TaskSummary.fields>, pre?: Occupancy) {
-  const counts = pre?.counts ?? slotCounts(ctx, t.id);
+  // Without a preloaded read, apply the same deadline rule as `readOccupancy` and the board (issue 13279).
+  const now = pre ? "" : iso(ctx.now());
+  const live = pre ? undefined : get<{ a: number | null; f: number | null }>(ctx.db,
+    `SELECT SUM(CASE WHEN ${LIVE_LEASE_SQL} THEN 1 ELSE 0 END) AS a, SUM(CASE WHEN l.state = 'fulfilled' THEN 1 ELSE 0 END) AS f
+     FROM leases l, (SELECT ? AS now) clock WHERE l.task = ?`, now, t.id);
+  const counts = pre?.counts ?? { active: live?.a ?? 0, fulfilled: live?.f ?? 0 };
   const holders = pre?.holders ?? all<{ holder: number; id: string; login: string | null }>(ctx.db,
-    "SELECT l.holder, l.id, p.login FROM leases l LEFT JOIN people p ON p.id = l.holder WHERE l.task = ? AND l.state = 'active' ORDER BY l.slot", t.id);
+    `SELECT l.holder, l.id, p.login FROM leases l JOIN (SELECT ? AS now) clock LEFT JOIN people p ON p.id = l.holder
+     WHERE l.task = ? AND ${LIVE_LEASE_SQL} ORDER BY l.slot`, now, t.id);
   // Active task window (ADR 0041): an open task waiting in the backlog is shown as `backlog`, not `open`: it cannot be
   // claimed yet. Never while the window is off.
   const waiting = isBacklogged(ctx, t);
@@ -1470,13 +1489,15 @@ export function allMergedSlots(ctx: Ctx): Map<string, number> {
   return runSqlRead(ctx.db, readMergedSlots());
 }
 
-const readOccupancy = Effect.fn("Tasks.occupancy")(function* (id?: string) {
+const readOccupancy = Effect.fn("Tasks.occupancy")(function* (now: string, id?: string) {
   const sql = yield* SqlClient.SqlClient;
-  const countsMap = yield* readSlotCounts(id);
+  // One timestamp for counts and holders, and the board's deadline rule for both (issue 13279).
+  const countsMap = yield* readSlotCounts(id, now);
   const mergedMap = yield* readMergedSlots(id);
   const taskFilter = id === undefined ? sql.literal("") : sql`AND l.task = ${id}`;
   const holders = yield* decodeHolders(yield* sql`SELECT l.task, l.holder, l.id, p.login FROM leases l
-    LEFT JOIN people p ON p.id = l.holder WHERE l.state = 'active' ${taskFilter} ORDER BY l.task, l.slot`);
+    JOIN (SELECT ${now} AS now) clock LEFT JOIN people p ON p.id = l.holder
+    WHERE ${sql.literal(LIVE_LEASE_SQL)} ${taskFilter} ORDER BY l.task, l.slot`);
   const holdersMap = new Map<string, (typeof Holder.Type)[]>();
   for (const h of holders) {
     let arr = holdersMap.get(h.task);
@@ -1503,7 +1524,7 @@ export const readTaskCatalog = Effect.fn("Tasks.catalog")(function* (ctx: Ctx, i
     ${id === undefined ? sql.literal(backlogFilter(ctx, includeBacklog)) : sql`WHERE id = ${id}`} ORDER BY id`;
   const tasks = yield* (mode === "public" ? decodePublicCatalog : decodeCatalog)(rows);
   if (!tasks.length) return [];
-  const occupancy = yield* readOccupancy(id);
+  const occupancy = yield* readOccupancy(iso(ctx.now()), id);
   return tasks.map((t) => taskPublic(ctx, t, occupancy(t.id)));
 });
 
@@ -1512,7 +1533,7 @@ export const readTaskSummaries = Effect.fn("Tasks.summaries")(function* (ctx: Ct
   const sql = yield* SqlClient.SqlClient;
   const tasks = yield* decodeSummaries(yield* sql`SELECT ${sql.literal(summaryColumns)} FROM tasks
     ${sql.literal(backlogFilter(ctx, includeBacklog))} ORDER BY id`);
-  const occupancy = yield* readOccupancy();
+  const occupancy = yield* readOccupancy(iso(ctx.now()));
   return tasks.map((t) => {
     const summary = { id: t.id, ...taskOccupancy(ctx, t, occupancy(t.id)) };
     if (t.synthetic !== 1) return summary;
