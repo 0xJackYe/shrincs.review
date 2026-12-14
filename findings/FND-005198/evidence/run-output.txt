@@ -1,0 +1,21 @@
+Rigidity/rue-shrincs at fd732341731364bc2963dcf75276d983432d0a45, crate driver, `cargo test --offline --release
+--no-default-features` with the test targets counter, counter_cwd, mutations, roundtrip, vectors and the library's unit
+tests, container with no network. The chia-only dependencies were removed from the copy's driver/Cargo.toml
+(offline-manifest.diff) and Cargo.lock regenerated offline. Each change is one hunk of mutations.diff, applied alone to
+driver/src/file_store.rs.
+
+as pinned, the tests above (43 tests):
+  unmodified                                                       passed=43 failed=0
+  open: non-regular file not refused (line 164)                    passed=43 failed=0
+  check_unchanged: replaced directory not detected (line 198)      passed=43 failed=0
+  decode: trailing data or missing final newline accepted (line 298) passed=43 failed=0
+
+with tests/file_store_negative.rs added, that file alone (3 tests):
+  unmodified                                    passed=3 failed=0
+  non-regular file not refused        failed: a_fifo_at_the_store_path_is_refused_without_blocking
+                                      (open blocks on the FIFO; the test gives up after 10 seconds)
+  replaced directory not detected     failed: a_store_whose_directory_was_replaced_refuses_to_write (reserve succeeds)
+  trailing data accepted              failed: a_counter_file_cut_short_or_with_trailing_data_is_refused
+
+What the store reads with the format check removed, from a counter file at 15 cut to end after "1" (probe build):
+  FileCounterStore::open(...).next_counter() == 1

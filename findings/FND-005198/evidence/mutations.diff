@@ -1,0 +1,32 @@
+# driver/src/file_store.rs: if !metadata.is_file()
+--- a/driver/src/file_store.rs
++++ b/driver/src/file_store.rs
+@@ -162,5 +162,5 @@
+             return Err(Error::StoreSymlink(path));
+         }
+-        if !metadata.is_file() {
++        if false {
+             return Err(Error::InvalidStorePath(path));
+         }
+
+# driver/src/file_store.rs: if dir_now.ok() != Some(self.dir_id)
+--- a/driver/src/file_store.rs
++++ b/driver/src/file_store.rs
+@@ -196,5 +196,5 @@
+     fn check_unchanged(&self) -> Result<()> {
+         let dir_now = fs::metadata(&self.dir).map(|m| file_id(&m));
+-        if dir_now.ok() != Some(self.dir_id) {
++        if false {
+             return Err(Error::StoreReplaced(self.path.clone()));
+         }
+
+# driver/src/file_store.rs: if lines.next().is_some() || !contents.ends_with('\n')
+--- a/driver/src/file_store.rs
++++ b/driver/src/file_store.rs
+@@ -296,5 +296,5 @@
+         .parse()
+         .map_err(|_| corrupt("counter is not a number"))?;
+-    if lines.next().is_some() || !contents.ends_with('\n') {
++    if false {
+         return Err(corrupt("unexpected trailing data"));
+     }
