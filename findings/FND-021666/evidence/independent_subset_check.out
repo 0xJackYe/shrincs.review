@@ -1,0 +1,13 @@
+STEP 0  sizes (wots.go L86-118, unbalanced_xmss.go L67-81, sphincs.go L106-112, pors.go L144-146)
+  stateful body(q) = 324 + 16q; stateless body = 4052; stateful used for q = 0..232
+  -> fallback_test.go loop: iterations 0..232 stateful, iteration 233 is the first fallback; the loop then stops (sawFallback and len(outcomes) = 234 >= 2)
+  Body[len/2] = byte 2026: R is bytes 0..31, so the flip leaves R and the verifier's subset unchanged; it lies in PORS+FP auth slot 113
+STEP 1  key generation vs repository known answer shrincs_pk (seed 0x42*32)
+  public key matches: True
+  grinding reproduces R of shrincs_stateless_roundtrip: True (counter 138957, auth set 118)
+STEP 2  seed 0xFB*32 (fallback_test.go L22), fallback signature over 'exhaust-test-233'
+  public key: 34fa9bafef8754674f9712d0f37c4b217c59ca5f1cf7d1848e3df69018805595
+  R = 7a18ac9253a8a4e2de28e3df399565aa669ff1cc0dc7d1dc2eab4ef9950f5c38 (grinding counter 221308)
+STEP 3  what the verifier derives from that R (sphincs.go L234-238, pors.go L453-457)
+  'exhaust-test-233' tau=120672787461 indices=[34807, 39190, 66852, 66915, 68568, 71714, 84427, 89383, 89939, 136217, 136220] auth set=118 <= MMax: PORS+FP walk continues
+  'exhaust-test-0'   tau=1063979698987 indices=[8469, 17682, 54968, 62985, 74160, 86037, 105776, 118512, 131799, 140785, 152174] auth set=152 > MMax 118: PKFromSig error (pors.go L455-457), verifyStateless returns false at L689-690

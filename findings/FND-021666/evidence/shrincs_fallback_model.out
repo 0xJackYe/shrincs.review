@@ -1,0 +1,11 @@
+STEP 1  model vs repository KATs (seed 0x42*32)
+  public key matches shrincs_pk.expected_pk_hex           : True
+  4052-byte stateless body matches expected_body_hex      : True (len 4052, R counter 138957, auth nodes 118)
+  model verifier accepts the KAT body                     : True
+STEP 2  TestStatelessFallbackTransition tamper check (seed 0xFB*32)
+  fallback body length 4052, flipped offset 2026 = PORS+FP auth slot 113 of 118 (slots 0..117 are used, 0 are padding)
+  untampered sig, signed message   'exhaust-test-233' : True
+  untampered sig, test's message   'exhaust-test-0'   : False
+  TAMPERED   sig, test's message   'exhaust-test-0'   : False  <- what the test asserts is false
+  TAMPERED   sig, signed message   'exhaust-test-233' : False  <- what the comment says it checks
+RESULT model-matches-KATs=True

@@ -1,0 +1,9 @@
+A. inputs of the repository test (key seed 0xFB*32, fallback signature over 'exhaust-test-233', 118 auth nodes)
+  valid body, signed message (fallback_test.go L63)          pinned=True  mutated=True   [PKFromSig ok, reached L692]
+  middle byte flipped, 'exhaust-test-0' (fallback_test.go L93) pinned=False mutated=False  [PKFromSig error: Octopus auth set has 152 nodes > MMax 118 (pors.go L455-457)]
+  UNMODIFIED body, 'exhaust-test-0'                          pinned=False mutated=False  [PKFromSig error: Octopus auth set has 152 nodes > MMax 118 (pors.go L455-457)]
+B. inputs no repository test supplies
+  middle byte flipped, signed message                        pinned=False mutated=False  [PKFromSig error: WOTS+C digit sum mismatch in the hypertree]
+  sibling (last byte) flipped, signed message                pinned=False mutated=True   [PKFromSig ok, reached L692]
+C. signature on 'pay everything to the attacker' made WITHOUT the victim's seed (attacker's own SPHINCS+ key)
+  attacker-key signature + zero sibling                      pinned=False mutated=True   [PKFromSig ok, reached L692]
