@@ -1,0 +1,14 @@
+ok   B: AES-256-CTR expander reproduces the answer file's seed (stream bytes 1..48) and message (bytes 97..224)  length byte 163 -> pool entry 128 = mlen 128; alternative seed 49033977…
+ok   L: AES-256-CTR expander reproduces the answer file's seed (stream bytes 1..48) and message (bytes 97..100)  length byte 255 -> pool entry 4 = mlen 4; alternative seed 5f35e703…
+B: prefix [0, 1600), draws: 79(leaf 1), 1561(slot 88), 1162(slot 63), 803(slot 41), 1321(slot 73), 967(slot 51), 1544(slot 87), 1105(slot 60), 306(slot 10), 927(slot 48), 819(slot 42), 1095(slot 59), 1332(slot 74), 1590(slot 90), 526(slot 23)
+B: sum of offsets 15137, draws in PK.sf [0,16): 0
+L: prefix [0, 1600), draws: 222(slot 4), 764(slot 38), 1421(slot 79), 138(leaf 5), 171(slot 1), 1155(slot 63), 740(slot 37), 267(slot 7), 663(slot 32), 684(slot 33), 1479(slot 83), 1236(slot 68), 1577(slot 89), 1368(slot 76), 1156(slot 63)
+L: sum of offsets 13041, draws in PK.sf [0,16): 0
+B32: prefix [0, 2000), draws: 622(slot 24), 1564(slot 83), 1821(slot 99), 1738(slot 94), 571(slot 21), 1555(slot 83), 1940(slot 107), 267(slot 2), 1063(slot 52), 284(slot 3), 279(slot 3), 436(slot 13), 1177(slot 59), 1768(slot 96), 1156(slot 58)
+B32: sum of offsets 16241, draws in PK.sf [0,16): 0
+ok   B: first three offsets 79, 1561, 1162 and sum 15137 as published in FND-006873
+ok   L: first three offsets 222, 764, 1421 and sum 13041 as published in FND-006873
+ok   B: no stateless corruption draw lands in PK.sf [0,16)
+ok   L: no stateless corruption draw lands in PK.sf [0,16)
+ok   B32: no stateless corruption draw lands in PK.sf [0,16)
+Corruption plan check: 7 passed, 0 failed

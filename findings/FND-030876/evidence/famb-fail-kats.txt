@@ -1,0 +1,81 @@
+== SHRINCS-B: 9 records
+ok   B#0 stateful wrong-msg byte=18 mask=0x87 mlen=128: result field says Fail
+ok   B#0 stateful wrong-msg byte=18 mask=0x87 mlen=128: mlen 128 and siglen 324 match the data
+ok   B#0 stateful wrong-msg byte=18 mask=0x87 mlen=128: original signature verifies (stateful)  q 1
+ok   B#0 stateful wrong-msg byte=18 mask=0x87 mlen=128: corrupted msg = msg with byte 18 xor 0x87
+ok   B#0 stateful wrong-msg byte=18 mask=0x87 mlen=128: rejected  q 1: WOTS+C sum 1916
+ok   B#1 stateless wrong-msg byte=2 mask=0x36 mlen=128: result field says Fail
+ok   B#1 stateless wrong-msg byte=2 mask=0x36 mlen=128: mlen 128 and siglen 2568 match the data
+ok   B#1 stateless wrong-msg byte=2 mask=0x36 mlen=128: original signature verifies (stateless)  |A| 91
+ok   B#1 stateless wrong-msg byte=2 mask=0x36 mlen=128: corrupted msg = msg with byte 2 xor 0x36
+ok   B#1 stateless wrong-msg byte=2 mask=0x36 mlen=128: rejected  |A| > m_max
+ok   B#2 stateful wrong-pk ci=0 mlen=128: result field says Fail
+ok   B#2 stateful wrong-pk ci=0 mlen=128: mlen 128 and siglen 324 match the data
+ok   B#2 stateful wrong-pk ci=0 mlen=128: original signature verifies (stateful)  q 1
+ok   B#2 stateful wrong-pk ci=0 mlen=128: corrupted pk differs in 32 of 32 bytes (PK.seed changed)
+ok   B#2 stateful wrong-pk ci=0 mlen=128: rejected  q 1: WOTS+C sum 1903
+ok   B#3 stateless wrong-pk ci=0 mlen=128: result field says Fail
+ok   B#3 stateless wrong-pk ci=0 mlen=128: mlen 128 and siglen 2568 match the data
+ok   B#3 stateless wrong-pk ci=0 mlen=128: original signature verifies (stateless)  |A| 91
+ok   B#3 stateless wrong-pk ci=0 mlen=128: corrupted pk differs in 32 of 32 bytes (PK.seed changed)
+ok   B#3 stateless wrong-pk ci=0 mlen=128: rejected  |A| > m_max
+ok   B#4 stateful corrupted-sig byte=213 mask=0xa9 mlen=128: result field says Fail
+ok   B#4 stateful corrupted-sig byte=213 mask=0xa9 mlen=128: mlen 128 and siglen 324 match the data
+ok   B#4 stateful corrupted-sig byte=213 mask=0xa9 mlen=128: original signature verifies (stateful)  q 1
+ok   B#4 stateful corrupted-sig byte=213 mask=0xa9 mlen=128: corrupted sig = sig with byte 213 xor 0xa9; hits WOTS chain 10
+ok   B#4 stateful corrupted-sig byte=213 mask=0xa9 mlen=128: rejected  q 1: final PK.root comparison
+ok   B#5 stateless corrupted-sig byte=525 mask=0x32 mlen=128: result field says Fail
+ok   B#5 stateless corrupted-sig byte=525 mask=0x32 mlen=128: mlen 128 and siglen 2568 match the data
+ok   B#5 stateless corrupted-sig byte=525 mask=0x32 mlen=128: original signature verifies (stateless)  |A| 91
+ok   B#5 stateless corrupted-sig byte=525 mask=0x32 mlen=128: corrupted sig = sig with byte 525 xor 0x32; hits PORS auth node 23 of 91
+ok   B#5 stateless corrupted-sig byte=525 mask=0x32 mlen=128: rejected  layer 0: WOTS+C sum 2390
+ok   B#6 cross-type stateless-sig-as-stateful mlen=128: result field says Fail
+ok   B#6 cross-type stateless-sig-as-stateful mlen=128: mlen 128 and siglen 2568 match the data
+ok   B#6 cross-type stateless-sig-as-stateful mlen=128: original signature verifies (stateless)  |A| 91
+ok   B#6 cross-type stateless-sig-as-stateful mlen=128: stateless signature truncated to MAX_SF_SIZE = 2564 B (n + R + c + l n + hsf n = 2564)
+ok   B#6 cross-type stateless-sig-as-stateful mlen=128: rejected by the stateful verifier  q 141: WOTS+C sum 1798; q 142: WOTS+C sum 2044
+ok   B#7 stateful invalid-state (valid=false) mlen=128: result field says Fail
+  B#7 stateful invalid-state (valid=false) mlen=128: no signature (sign call refused), nothing to verify
+ok   B#8 stateful counter-exhausted q > HSF+1=142: result field says Fail
+  B#8 stateful counter-exhausted q > HSF+1=142: no signature (sign call refused), nothing to verify
+== SHRINCS-L: 9 records
+ok   L#0 stateful wrong-msg byte=1 mask=0x4f mlen=4: result field says Fail
+ok   L#0 stateful wrong-msg byte=1 mask=0x4f mlen=4: mlen 4 and siglen 1092 match the data
+ok   L#0 stateful wrong-msg byte=1 mask=0x4f mlen=4: original signature verifies (stateful)  q 1
+ok   L#0 stateful wrong-msg byte=1 mask=0x4f mlen=4: corrupted msg = msg with byte 1 xor 0x4f
+ok   L#0 stateful wrong-msg byte=1 mask=0x4f mlen=4: rejected  q 1: WOTS+C sum 103
+ok   L#1 stateless wrong-msg byte=1 mask=0xb7 mlen=4: result field says Fail
+ok   L#1 stateless wrong-msg byte=1 mask=0xb7 mlen=4: mlen 4 and siglen 4104 match the data
+ok   L#1 stateless wrong-msg byte=1 mask=0xb7 mlen=4: original signature verifies (stateless)  |A| 91
+ok   L#1 stateless wrong-msg byte=1 mask=0xb7 mlen=4: corrupted msg = msg with byte 1 xor 0xb7
+ok   L#1 stateless wrong-msg byte=1 mask=0xb7 mlen=4: rejected  |A| > m_max
+ok   L#2 stateful wrong-pk ci=0 mlen=4: result field says Fail
+ok   L#2 stateful wrong-pk ci=0 mlen=4: mlen 4 and siglen 1092 match the data
+ok   L#2 stateful wrong-pk ci=0 mlen=4: original signature verifies (stateful)  q 1
+ok   L#2 stateful wrong-pk ci=0 mlen=4: corrupted pk differs in 32 of 32 bytes (PK.seed changed)
+ok   L#2 stateful wrong-pk ci=0 mlen=4: rejected  q 1: WOTS+C sum 100
+ok   L#3 stateless wrong-pk ci=0 mlen=4: result field says Fail
+ok   L#3 stateless wrong-pk ci=0 mlen=4: mlen 4 and siglen 4104 match the data
+ok   L#3 stateless wrong-pk ci=0 mlen=4: original signature verifies (stateless)  |A| 91
+ok   L#3 stateless wrong-pk ci=0 mlen=4: corrupted pk differs in 32 of 32 bytes (PK.seed changed)
+ok   L#3 stateless wrong-pk ci=0 mlen=4: rejected  |A| > m_max
+ok   L#4 stateful corrupted-sig byte=405 mask=0xb8 mlen=4: result field says Fail
+ok   L#4 stateful corrupted-sig byte=405 mask=0xb8 mlen=4: mlen 4 and siglen 1092 match the data
+ok   L#4 stateful corrupted-sig byte=405 mask=0xb8 mlen=4: original signature verifies (stateful)  q 1
+ok   L#4 stateful corrupted-sig byte=405 mask=0xb8 mlen=4: corrupted sig = sig with byte 405 xor 0xb8; hits WOTS chain 22
+ok   L#4 stateful corrupted-sig byte=405 mask=0xb8 mlen=4: rejected  q 1: final PK.root comparison
+ok   L#5 stateless corrupted-sig byte=1188 mask=0xaf mlen=4: result field says Fail
+ok   L#5 stateless corrupted-sig byte=1188 mask=0xaf mlen=4: mlen 4 and siglen 4104 match the data
+ok   L#5 stateless corrupted-sig byte=1188 mask=0xaf mlen=4: original signature verifies (stateless)  |A| 91
+ok   L#5 stateless corrupted-sig byte=1188 mask=0xaf mlen=4: corrupted sig = sig with byte 1188 xor 0xaf; hits PORS auth node 65 of 91
+ok   L#5 stateless corrupted-sig byte=1188 mask=0xaf mlen=4: rejected  layer 0: WOTS+C sum 93
+ok   L#6 cross-type stateless-sig-as-stateful mlen=4: result field says Fail
+ok   L#6 cross-type stateless-sig-as-stateful mlen=4: mlen 4 and siglen 4104 match the data
+ok   L#6 cross-type stateless-sig-as-stateful mlen=4: original signature verifies (stateless)  |A| 91
+ok   L#6 cross-type stateless-sig-as-stateful mlen=4: stateless signature truncated to MAX_SF_SIZE = 4100 B (n + R + c + l n + hsf n = 4100)
+ok   L#6 cross-type stateless-sig-as-stateful mlen=4: rejected by the stateful verifier  q 189: WOTS+C sum 77; q 190: WOTS+C sum 93
+ok   L#7 stateful invalid-state (valid=false) mlen=4: result field says Fail
+  L#7 stateful invalid-state (valid=false) mlen=4: no signature (sign call refused), nothing to verify
+ok   L#8 stateful counter-exhausted q > HSF+1=190: result field says Fail
+  L#8 stateful counter-exhausted q > HSF+1=190: no signature (sign call refused), nothing to verify
+Family-B fail KATs: 74 passed, 0 failed

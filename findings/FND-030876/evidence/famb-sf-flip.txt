@@ -1,0 +1,11 @@
+ok   B: shipped stateless signature (2568 B, count 0) verifies
+ok   B: PK.sf byte 0 xor 0x01 is refused, and only at the final PK.root comparison  final PK.root comparison
+ok   B: without the final comparison the changed signature verifies
+ok   B: top-layer authentication path, byte 2567 xor 0x01 is refused, and only at the final PK.root comparison  final PK.root comparison
+ok   B: without the final comparison the changed signature verifies
+ok   L: shipped stateless signature (4104 B, count 0) verifies
+ok   L: PK.sf byte 0 xor 0x01 is refused, and only at the final PK.root comparison  final PK.root comparison
+ok   L: without the final comparison the changed signature verifies
+ok   L: top-layer authentication path, byte 4103 xor 0x01 is refused, and only at the final PK.root comparison  final PK.root comparison
+ok   L: without the final comparison the changed signature verifies
+PK.sf flip check: 10 passed, 0 failed

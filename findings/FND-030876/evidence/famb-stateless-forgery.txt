@@ -1,0 +1,9 @@
+  B: 2568 B, 861776 R tries, |A| = 90, WOTS+C counters 24, 1884, 18704 ms
+ok   B: forged signature has the stateless length SL_SIZE = 2568
+ok   B: own spec-text verifier rejects it, and only at the last step  final PK.root comparison
+ok   B: the same verifier without the final PK.root comparison accepts it
+  L: 4104 B, 578348 R tries, |A| = 90, WOTS+C counters 2706986, 20545, 23615 ms
+ok   L: forged signature has the stateless length SL_SIZE = 4104
+ok   L: own spec-text verifier rejects it, and only at the last step  final PK.root comparison
+ok   L: the same verifier without the final PK.root comparison accepts it
+Stateless forgery check: 6 passed, 0 failed
