@@ -1,0 +1,29 @@
+pubkey a8ae6188ed802771f77ab1429432812e4510b0b789fbe08285ff85802a39f78d887482ce8325acd51e59b2e1d38a1ee5
+leaf height 254 index 1 grind counters 38 107 same auth path True R differ True
+indexes sig1 [13, 5, 1, 15, 7, 11, 9, 6, 4, 11, 7, 5, 9, 5, 12, 15, 8, 14, 1, 0, 7, 9, 12, 4, 0, 3, 14, 8, 4, 11, 8, 2] sum 240
+indexes sig2 [8, 14, 12, 11, 11, 5, 7, 2, 2, 2, 8, 15, 4, 13, 9, 6, 4, 11, 1, 4, 8, 14, 1, 10, 3, 2, 10, 0, 13, 10, 15, 5] sum 240
+root recomputed from both == sf_root in pubkey: True
+chains where the two signatures differ: 31 of 32; lowest revealed position per chain sums to 159
+pubkey a602e3ff907ca74a47201cda4da9f7aa494cce93c9acbe9869e1fd7effe62a4bcab9c00caffdb2f662029b91bf3a4c75
+leaf height 254 index 1 grind counters 167 34 same auth path True R differ True
+indexes sig1 [14, 12, 11, 8, 12, 2, 10, 6, 9, 0, 2, 10, 11, 10, 13, 8, 12, 1, 3, 1, 11, 9, 12, 0, 12, 4, 12, 5, 4, 7, 1, 8] sum 240
+indexes sig2 [13, 9, 7, 3, 0, 1, 8, 15, 7, 4, 8, 9, 12, 10, 4, 3, 8, 7, 1, 9, 14, 2, 14, 13, 9, 11, 1, 8, 11, 10, 7, 2] sum 240
+root recomputed from both == sf_root in pubkey: True
+chains where the two signatures differ: 31 of 32; lowest revealed position per chain sums to 162
+pubkey 14261d6a6ecca80b17e40ebb832711b30f1184843a299dce42a8c39a46d87a0fa8038712a584f20356f89c0c07768282
+leaf height 252 index 0 grind counters 27 9 same auth path True R differ True
+indexes sig1 [14, 4, 12, 0, 8, 1, 8, 14, 11, 13, 8, 13, 5, 14, 6, 1, 4, 14, 15, 0, 15, 13, 6, 0, 7, 1, 1, 4, 11, 9, 6, 2] sum 240
+indexes sig2 [4, 6, 9, 4, 1, 4, 3, 3, 13, 9, 6, 15, 10, 13, 4, 2, 13, 7, 12, 12, 12, 13, 0, 13, 2, 1, 12, 12, 12, 3, 7, 3] sum 240
+root recomputed from both == sf_root in pubkey: True
+chains where the two signatures differ: 30 of 32; lowest revealed position per chain sums to 165
+pubkey 05e2bc9a013b154eb5d14b5d652d42e7478c40950124ace5d913af053f9b2759249b7a1139b31fdcd1f7deb0fac6efc5
+leaf height 252 index 0 grind counters 19 43 same auth path True R differ True
+indexes sig1 [5, 15, 14, 13, 6, 15, 7, 6, 4, 2, 5, 0, 5, 3, 11, 0, 12, 13, 3, 6, 4, 2, 3, 15, 15, 9, 10, 12, 2, 3, 10, 10] sum 240
+indexes sig2 [3, 3, 15, 5, 8, 2, 4, 4, 1, 5, 13, 8, 14, 0, 13, 8, 6, 14, 14, 10, 4, 10, 0, 7, 5, 4, 14, 11, 6, 6, 12, 11] sum 240
+root recomputed from both == sf_root in pubkey: True
+chains where the two signatures differ: 31 of 32; lowest revealed position per chain sums to 161
+a8ae6188 trials per forgery: after one signature 2^128.0, after both 2^38.9
+a602e3ff trials per forgery: after one signature 2^128.0, after both 2^41.1
+14261d6a trials per forgery: after one signature 2^128.0, after both 2^43.6
+05e2bc9a trials per forgery: after one signature 2^128.0, after both 2^41.2
+
