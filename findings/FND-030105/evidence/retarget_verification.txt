@@ -1,0 +1,41 @@
+[OK] powLimit compact = 0x1e0377ae
+[OK] nPowTargetTimespan = 1,209,600 s
+[OK] Interval(600s) = 2,016, Interval(150s) = 8,064
+
+Height 2016 (real SHRINCSNET t[2015]-t[0] = 198,138,856 s):
+  node (150s, no retarget):   0x1e0377ae
+  kernel (600s, retargets):   0x1e0377ae  (MATCH)
+
+Height 4032 [SHRINCSNET proj (real 2016..3499 + 150s)]:
+  span t[4031]-t[2016] = 302,276 s (clamp floor = 302,400 s)
+  node (150s, no retarget):   0x1e0377ae
+  kernel (600s, retargets):   0x1e00ddeb  (MISMATCH -> bad-diffbits)
+
+Height 4032 [Pure 150s/block (2016..4031)]:
+  span t[4031]-t[2016] = 302,250 s (clamp floor = 302,400 s)
+  node (150s, no retarget):   0x1e0377ae
+  kernel (600s, retargets):   0x1e00ddeb  (MISMATCH -> bad-diffbits)
+
+Exact compact-bits threshold for bad-diffbits at height 4032 (from 0x1e0377ae):
+  span <= 1,209,599 s (600.297 s/blk): kernel expects 0x1e0377ad -> MISMATCH
+  span >= 1,209,600 s (600.298 s/blk): kernel expects 0x1e0377ae -> MATCH
+
+Height 2016 if timestamps started immediately after genesis (2020-09-01, 150s/blk):
+  span = 302,250 s -> kernel expects 0x1e00ddeb vs node 0x1e0377ae -> MISMATCH at 2016!
+
+=== Simulation across valid -signetblocktime values (post-2020 launch, steady S s/block) ===
+  S=  60s (N_node=20160, N_kernel=2016): FIRST MISMATCH at h= 4032: node=0x1e0377ae, kernel=0x1e00ddeb
+  S= 150s (N_node= 8064, N_kernel=2016): FIRST MISMATCH at h= 4032: node=0x1e0377ae, kernel=0x1e00ddeb
+  S= 300s (N_node= 4032, N_kernel=2016): FIRST MISMATCH at h= 4032: node=0x1e0377ae, kernel=0x1e01bb9e
+  S= 600s (N_node= 2016, N_kernel=2016): NO MISMATCH (agree at every height)
+  S=1200s (N_node= 1008, N_kernel=2016): FIRST MISMATCH at h= 2016: node=0x1e0376cc, kernel=0x1e0377ae
+  S=3600s (N_node=  336, N_kernel=2016): FIRST MISMATCH at h=  672: node=0x1e037509, kernel=0x1e0377ae
+
+=== Simulation for S=1200 (N_node=1008) when actual blocks arrive every 900s ===
+  S=1200s, actual=900s: FIRST MISMATCH at h=2016: node=0x1e029919, kernel=0x1e0377ae
+
+[OK] btck_ScriptVerificationFlags_ALL = 0x00020e15
+[OK] SCRIPT_VERIFY_P2MR (1<<21 = 0x00200000) excluded from btck_ALL
+[OK] SCRIPT_VERIFY_P2MR_ECC_DISABLED (1<<22 = 0x00400000) excluded from btck_ALL
+[OK] Consensus::Params::P2MRHeight default = 2,147,483,647; unreachable in DeploymentActiveAt (nHeight >= P2MRHeight)
+[OK] CastToBool(32-byte witness v2 program) is false ONLY for 0x00*32 and 0x00*31||0x80 (2 of 2^256 programs)
