@@ -38,6 +38,8 @@ export function configFromEnv(env: Record<string, string | undefined>): MergeQue
     ciMergeGroupCheck: env.CI_MERGE_GROUP_CHECK ?? "ci-merge-group",
     maxQueueRemovals: int("MAX_QUEUE_REMOVALS", 2),
     ...(env.MAX_SCAN_PAGES ? { maxScanPages: int("MAX_SCAN_PAGES", 20) } : {}),
+    ...(env.DIRECT_MERGE_RECORDS === "true" ? { directMergeRecords: true } : {}),
+    ...(env.DIRECT_MERGE_PACE_MS !== undefined ? { directMergePaceMs: Math.max(0, Number(env.DIRECT_MERGE_PACE_MS) || 0) } : {}),
   };
 }
 
@@ -122,7 +124,12 @@ function ciMergeGroupRuns(n: OpenPullNode): OpenPull["ciMergeGroupRuns"] {
 }
 
 /** MergeQueueGithubPort over the shared GitHubClient. */
-export function githubPort(gh: GitHubClient, repo: string, warn: (msg: string, data?: Record<string, unknown>) => void = () => {}): MergeQueueGithubPort {
+export function githubPort(
+  gh: GitHubClient,
+  repo: string,
+  warn: (msg: string, data?: Record<string, unknown>) => void = () => {},
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): MergeQueueGithubPort {
   const [owner, name] = repo.split("/");
   // Reading checks through GraphQL may need a permission the token lacks. Without them the listing still names
   // every open PR, and the handler reads each gate over REST as before.
@@ -162,7 +169,7 @@ export function githubPort(gh: GitHubClient, repo: string, warn: (msg: string, d
       const p = (await gh.getPr(n)) as unknown as RawPull;
       return { ...summary(p), state: p.state ?? "open", mergeable: p.mergeable ?? null, mergeable_state: p.mergeable_state ?? "unknown", changed_files: p.changed_files };
     },
-    listPullFiles: async (n) => (await gh.listPrFiles(n)).map((f) => ({ filename: f.filename, previous_filename: f.previous_filename })),
+    listPullFiles: async (n) => (await gh.listPrFiles(n)).map((f) => ({ filename: f.filename, previous_filename: f.previous_filename, status: f.status })),
     listCheckRunsForRef: async (ref, q) => {
       const runs: CheckRun[] = [];
       let total = 0;
@@ -219,6 +226,32 @@ export function githubPort(gh: GitHubClient, repo: string, warn: (msg: string, d
       } catch (e) {
         if (e instanceof GitHubError && e.status === 200 && e.graphqlType === "UNPROCESSABLE") return "unprocessable";
         throw e;
+      }
+    },
+    mergePullRequest: async (i) => {
+      const delays = [300, 700, 1400];
+      for (let attempt = 0; ; attempt++) {
+        const res = await gh.request<{ merged?: boolean; message?: string }>(
+          "PUT",
+          `/repos/${repo}/pulls/${i.pullNumber}/merge`,
+          {
+            body: { merge_method: "squash", sha: i.expectedHeadOid },
+            allow: [405, 409, 422],
+          },
+        );
+        if (res.status === 200 && res.data?.merged) return "merged";
+        const msg = typeof res.data?.message === "string" ? res.data.message : "";
+        if (res.status === 409) {
+          // Concurrent merges advancing `main` return 409 "Base branch was modified"; retry briefly with jitter.
+          if (/base branch was modified/i.test(msg) && attempt < delays.length) {
+            await sleep(delays[attempt]! + Math.floor(Math.random() * 150));
+            continue;
+          }
+          warn("merge-queue.direct-merge-rejected", { pr: i.pullNumber, status: res.status, message: msg.slice(0, 200) });
+          return "conflict";
+        }
+        warn("merge-queue.direct-merge-rejected", { pr: i.pullNumber, status: res.status, message: msg.slice(0, 200) });
+        return "unprocessable";
       }
     },
   };
@@ -322,7 +355,7 @@ export function makeMergeQueueHandler(env: Record<string, string | undefined>, p
       if (text !== undefined) cachedPolicy = { at: now, globs };
     }
     const policy = { paths: { platform: globs } } as unknown as Policy;
-    return new MergeQueue({ config, github: githubPort(gh, e.CONTENT_REPO, (m, d) => log.warn(m, d)), isPlatformPath: (p) => isPlatformPath(p, policy), log: (m, d) => log.info(m, d), sleep: ports.sleep, requestGroupGate, requestPrGate, scanCursor }).run(event ?? {});
+    return new MergeQueue({ config, github: githubPort(gh, e.CONTENT_REPO, (m, d) => log.warn(m, d), ports.sleep), isPlatformPath: (p) => isPlatformPath(p, policy), log: (m, d) => log.info(m, d), sleep: ports.sleep, requestGroupGate, requestPrGate, scanCursor }).run(event ?? {});
   };
   // Every admission needs REST reads. Coalesce webhook hints into the existing scheduled
   // scan only on confirmed core exhaustion. Never suppress the scan or its GraphQL gate backstop.
@@ -349,7 +382,7 @@ export function makeMergeQueueHandler(env: Record<string, string | undefined>, p
       }
       throw error;
     }
-    log.info("merge-queue.done", { enqueued: r.enqueued, skipped: r.skipped, calls: r.calls, truncated: r.truncated, github_calls: gh.used });
+    log.info("merge-queue.done", { enqueued: r.enqueued, ...(r.merged?.length ? { merged: r.merged } : {}), skipped: r.skipped, calls: r.calls, truncated: r.truncated, github_calls: gh.used });
     return r;
   };
 }

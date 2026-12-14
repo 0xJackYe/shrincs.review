@@ -80,7 +80,7 @@ export interface MergeQueueGithubPort {
   /** GET /repos/{owner}/{repo}/pulls/{pull_number} */
   getPull(number: number): Promise<PullDetail>;
   /** GET /repos/{owner}/{repo}/pulls/{pull_number}/files (adapter pages up to GitHub's 3000-file limit). */
-  listPullFiles(number: number): Promise<{ filename: string; previous_filename?: string }[]>;
+  listPullFiles(number: number): Promise<{ filename: string; previous_filename?: string; status?: string }[]>;
   /** GET /repos/{owner}/{repo}/commits/{ref}/check-runs, every check on the commit, or only `check_name` when given. */
   listCheckRunsForRef(ref: string, q: { check_name?: string }): Promise<CheckRun[]>;
   /** Current queue membership and the last two removals for this PR, in one GraphQL read. */
@@ -89,6 +89,8 @@ export interface MergeQueueGithubPort {
   listQueueGroups?(q: { base: string; first: number; gateCheckName: string; gateAppSlug: string }): Promise<QueueGroup[] & { totalCount?: number }>;
   /** GraphQL `enqueuePullRequest(input: {pullRequestId, expectedHeadOid})`. The repo's queue is squash-only. */
   enqueuePullRequest(input: { pullRequestId: string; expectedHeadOid: string }): Promise<"enqueued" | "unprocessable">;
+  /** PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge (squash) for AWS-managed direct record-PR merging. */
+  mergePullRequest?(input: { pullNumber: number; expectedHeadOid: string }): Promise<"merged" | "conflict" | "unprocessable">;
 }
 
 export interface MergeQueueConfig {
@@ -113,6 +115,10 @@ export interface MergeQueueConfig {
   maxQueueRemovals?: number;
   /** Maximum GraphQL open-PR pages walked per scheduled scan. Default `MAX_SCAN_PAGES` (20). */
   maxScanPages?: number;
+  /** Squash-merge eligible record-only PRs directly from AWS instead of routing them through GitHub's Merge Queue. */
+  directMergeRecords?: boolean;
+  /** Milliseconds to pause between direct merges during scheduled scans to stay under GitHub secondary mutation limits. */
+  directMergePaceMs?: number;
 }
 
 export interface ScanCursorState {

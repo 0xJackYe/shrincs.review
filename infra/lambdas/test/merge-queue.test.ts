@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BudgetExhaustedError, RateLimitedError } from "../lib/github.ts";
 import { isPlatformPath } from "../../../checker/src/pr.ts";
 import { loadPolicy } from "../../../checker/src/policy.ts";
-import { CALLS_TO_ENQUEUE, CALLS_TO_UNKNOWN, GATE_BACKSTOP_ENTRIES, GATE_BACKSTOP_GRACE_MS, GITHUB_QUEUE_CAPACITY, MAX_SCAN_CONSECUTIVE_UNPROCESSABLE, MAX_SCAN_PAGES, MERGEABLE_WAITS_MS, MergeQueue, PR_GATE_BACKSTOP_MAX, QUEUE_RETRY_COOLDOWN_MS, SCAN_INTERVAL_MS, failedChecks, latestGreenAt, makeHandler, pendingChecks, removalHold, touchesPlatform } from "../merge-queue/handler.ts";
+import { CALLS_TO_ENQUEUE, CALLS_TO_UNKNOWN, GATE_BACKSTOP_ENTRIES, GATE_BACKSTOP_GRACE_MS, GITHUB_QUEUE_CAPACITY, MAX_SCAN_CONSECUTIVE_UNPROCESSABLE, MAX_SCAN_PAGES, MERGEABLE_WAITS_MS, MergeQueue, PR_GATE_BACKSTOP_MAX, QUEUE_RETRY_COOLDOWN_MS, SCAN_INTERVAL_MS, failedChecks, isDirectMergeRecordFiles, latestGreenAt, makeHandler, pendingChecks, removalHold, touchesPlatform } from "../merge-queue/handler.ts";
 import { REQUIRED_ENV, configFromEnv, groupGateEvent } from "../merge-queue/main.ts";
 import type { CheckRun, MergeQueueDeps, PullDetail, QueueGroup } from "../merge-queue/ports.ts";
 
@@ -11,7 +11,7 @@ const policy = loadPolicy(new URL("../../..", import.meta.url).pathname);
 const sha = (n: number) => String(n).padStart(40, "0");
 
 interface FakePr extends PullDetail {
-  files: (string | { filename: string; previous_filename: string })[];
+  files: (string | { filename: string; previous_filename?: string; status?: string })[];
   checks: CheckRun[];
   queued?: boolean;
   removed?: string[];
@@ -55,7 +55,7 @@ function setup(prs: FakePr[], over: Partial<MergeQueueDeps["config"]> = {}) {
         const p = byNum.get(n)!;
         return { ...p, changed_files: "changed_files" in p ? p.changed_files : p.files.length };
       },
-      listPullFiles: async (n) => byNum.get(n)!.files.map((f) => (typeof f === "string" ? { filename: f } : f)),
+      listPullFiles: async (n) => byNum.get(n)!.files.map((f) => (typeof f === "string" ? { filename: f, status: "added" } : f)),
       listCheckRunsForRef: async (ref) => prs.flatMap((p) => p.checks).filter((c) => c.head_sha === ref),
       getQueueHistory: async (id) => {
         const p = prs.find((o) => o.node_id === id);
@@ -988,5 +988,59 @@ describe("merge-queue", () => {
     expect(rUnproc.truncated).toBe(true);
     expect(enqueue).toHaveBeenCalledTimes(MAX_SCAN_CONSECUTIVE_UNPROCESSABLE);
     expect(cursor).toBe("2");
+  });
+
+  it("isDirectMergeRecordFiles allows only added record files on non-platform branches", () => {
+    expect(isDirectMergeRecordFiles([{ filename: "graveyard/GRV-021759.md", status: "added" }], "t/TASK-906015/034993")).toBe(true);
+    expect(isDirectMergeRecordFiles([
+      { filename: "findings/FND-028897/finding.md", status: "added" },
+      { filename: "findings/FND-028897/evidence/poc.txt", status: "added" },
+    ], "t/TASK-905408/034056/FND-028897")).toBe(true);
+    expect(isDirectMergeRecordFiles([{ filename: "graph/code/COD-foo-bar.md", status: "added" }], "t/TASK-1/000001")).toBe(true);
+    expect(isDirectMergeRecordFiles([{ filename: "graveyard/GRV-021759.md", status: "modified" }], "t/TASK-1/000001")).toBe(false);
+    expect(isDirectMergeRecordFiles([{ filename: "graveyard/GRV-021759.md", status: "added" }], "m/platform-fix")).toBe(false);
+    expect(isDirectMergeRecordFiles([{ filename: "baseline/foo.md", status: "added" }], "t/TASK-1/000001")).toBe(false);
+    expect(isDirectMergeRecordFiles([], "t/TASK-1/000001")).toBe(false);
+  });
+
+  it("directMergeRecords squash-merges eligible record PRs directly without touching GitHub's Merge Queue", async () => {
+    const recQueued = pr(1, { queued: true, files: ["graveyard/GRV-021759.md"] });
+    const recConflict = pr(2, { files: ["reviews/REV-004603.md"] });
+    const baseline = pr(3, { files: ["baseline/check.md"] });
+    const { mq, deps, calls } = setup([recQueued, recConflict, baseline], {
+      directMergeRecords: true,
+      directMergePaceMs: 250,
+      pageSize: 10,
+    });
+    const merged: { pullNumber: number; expectedHeadOid: string }[] = [];
+    deps.github.mergePullRequest = async (i) => {
+      if (i.pullNumber === 2) return "conflict";
+      merged.push(i);
+      return "merged";
+    };
+    const historySpy = vi.spyOn(deps.github, "getQueueHistory");
+
+    const r = await mq.run({ source: "aws.events", time: "2026-12-12T12:00:00Z" });
+    expect(r.merged).toEqual([1]);
+    expect(r.enqueued).toEqual([3]);
+    expect(r.skipped).toEqual({ 2: "merge-conflict" });
+    expect(merged).toEqual([{ pullNumber: 1, expectedHeadOid: sha(1) }]);
+    expect(calls.enqueued).toEqual([{ pullRequestId: "PR_3", expectedHeadOid: sha(3) }]);
+    expect(historySpy).not.toHaveBeenCalled();
+    expect(calls.sleeps).toEqual([250]);
+  });
+
+  it("directMergeRecords handles secondary RateLimitedError gracefully during scans without crashing", async () => {
+    const prs = [pr(1), pr(2), pr(3)];
+    const { mq, deps } = setup(prs, { directMergeRecords: true, pageSize: 10 });
+    let count = 0;
+    deps.github.mergePullRequest = async () => {
+      count++;
+      if (count === 2) throw new RateLimitedError(60_000, "secondary");
+      return "merged";
+    };
+    const r = await mq.run({ source: "aws.events", time: "2026-12-12T12:00:00Z" });
+    expect(r.merged).toEqual([1]);
+    expect(r.truncated).toBe(true);
   });
 });

@@ -16,7 +16,7 @@ import type { CheckRun, MergeQueueDeps, OpenPull, PullSummary, QueueRemoval } fr
 
 // Matches merge_queue_schedule in infra/modules/github-app-broker/variables.tf (a test compares the two). It only
 // paces the scan rotation: one turn per scheduled scan.
-export const SCAN_INTERVAL_MS = 5 * 60_000;
+export const SCAN_INTERVAL_MS = 1 * 60_000;
 /** Max GraphQL open-PR pages per scheduled scan (20 × 50 = 1,000 PRs) to stay under GitHub's secondary rate limit. */
 export const MAX_SCAN_PAGES = 20;
 /** Max orphaned open `gate-missing` PRs sent to hygiene per scheduled scan. */
@@ -54,11 +54,13 @@ export const HOLD_LABELS = new Set(["hygiene:lease-unverified", "hygiene:conflic
 
 export type Skip =
   | "draft" | "base" | "held" | "gate-missing" | "gate-pending" | "gate-failed" | "queued" | "mergeable-unknown" | "not-mergeable"
-  | "head-moved" | "platform" | "files-incomplete" | "closed" | "enqueue-unprocessable" | "queue-cooldown" | "queue-retry-limit"
+  | "head-moved" | "platform" | "files-incomplete" | "closed" | "enqueue-unprocessable" | "merge-conflict" | "queue-cooldown" | "queue-retry-limit"
   | "check-failed" | "check-pending" | "queue-failed-checks" | "queue-removed-manually";
 
 export interface MergeQueueResult {
   enqueued: number[];
+  /** PRs squash-merged directly by the AWS merge train when `directMergeRecords` is enabled. */
+  merged?: number[];
   skipped: Record<string, Skip>;
   calls: number;
   /** True when the run stopped at the per-run API or enqueue bound. */
@@ -86,6 +88,19 @@ type QueueCandidate = PullSummary & { requireGateTag?: true };
 /** Platform PRs are merged by humans only (REQ-753); `baseline/**` is CODEOWNERS-gated but queued once approved (REQ-755). */
 export function touchesPlatform(paths: string[], isPlatformPath: (p: string) => boolean): boolean {
   return paths.some((p) => isPlatformPath(p) && !p.startsWith("baseline/"));
+}
+
+/** Exact record-only path allowlist matching `.github/workflows/ci.yml`'s `record-pr` scope. */
+export const RECORD_ONLY_PATH_RE =
+  /^(?:(?:graveyard\/GRV-[0-9]{6,}|reviews\/REV-[0-9]{6,}|findings\/coverage\/COV-(?:LSE-)?[0-9]{6,}|findings\/FND-[0-9]{6,}\/finding|findings\/FND-[0-9]{6,}\/reviews\/REV-[0-9]{6,}|graph\/code\/COD-[a-z0-9-]+)\.md|findings\/FND-[0-9]{6,}\/evidence\/[A-Za-z0-9._/-]+)$/;
+
+/** Only brand-new record additions on non-platform branches qualify for direct AWS squash-merging. */
+export function isDirectMergeRecordFiles(
+  files: readonly { filename: string; previous_filename?: string; status?: string }[],
+  headRef: string,
+): boolean {
+  if (headRef.startsWith("m/") || files.length === 0) return false;
+  return files.every((f) => f.status === "added" && !f.previous_filename && RECORD_ONLY_PATH_RE.test(f.filename));
 }
 
 /** Conclusions of a check run that mean the head commit failed it. Cancelled and skipped runs prove nothing either way. */
@@ -205,24 +220,26 @@ export class MergeQueue {
       // The listing does not say which App posted a run or which is newest. No passing run from anyone: no gate.
       const green = p.gateRuns.filter((r) => r.status === "completed" && r.conclusion === "success");
       if (!green.length) return !p.gateRuns.length ? "gate-missing" : p.gateRuns.some((r) => r.status !== "completed") ? "gate-pending" : "gate-failed";
-      if (p.queued) return "queued";
-      // The real gate is one of the passing runs, so it passed no later than the latest of them.
-      const passedAt = Math.max(...green.map((r) => Date.parse(r.completed_at ?? "") || 0));
-      const hold = removalHold(p.removed, passedAt, passedAt, c.maxQueueRemovals ?? 2);
-      // Do not screen out `queue-failed-checks` here: the listing only carries `gateRuns`, so a non-gate check
-      // (like CI) may have turned green after the eviction — let consider() evaluate `latestGreenAt` against all checks.
-      if (hold && hold !== "queue-failed-checks") {
-        const recent = relevantRemovals(p.removed, passedAt);
-        this.d.log("merge-queue.evicted-green", {
-          pr: p.number, head_sha: p.head.sha, action: hold, screened: true,
-          removal_count: recent.length, reasons: recent.map((r) => r.reason), latest_removal_at: recent.at(-1)?.at,
-        });
-        return hold;
+      if (p.queued && !c.directMergeRecords) return "queued";
+      if (!c.directMergeRecords) {
+        // The real gate is one of the passing runs, so it passed no later than the latest of them.
+        const passedAt = Math.max(...green.map((r) => Date.parse(r.completed_at ?? "") || 0));
+        const hold = removalHold(p.removed, passedAt, passedAt, c.maxQueueRemovals ?? 2);
+        // Do not screen out `queue-failed-checks` here: the listing only carries `gateRuns`, so a non-gate check
+        // (like CI) may have turned green after the eviction — let consider() evaluate `latestGreenAt` against all checks.
+        if (hold && hold !== "queue-failed-checks") {
+          const recent = relevantRemovals(p.removed, passedAt);
+          this.d.log("merge-queue.evicted-green", {
+            pr: p.number, head_sha: p.head.sha, action: hold, screened: true,
+            removal_count: recent.length, reasons: recent.map((r) => r.reason), latest_removal_at: recent.at(-1)?.at,
+          });
+          return hold;
+        }
       }
       if (c.requireCiMergeGroup && p.ciMergeGroupRuns !== undefined && !p.ciMergeGroupRuns.some((r) => r.status === "completed")) {
         return "check-pending";
       }
-    } else if (p.queued) return "queued";
+    } else if (p.queued && !c.directMergeRecords) return "queued";
     if (p.mergeable === false) return "not-mergeable";
     return undefined;
   }
@@ -377,11 +394,12 @@ export class MergeQueue {
       res.truncated = true;
       if (this.isScan && this.hasPendingCursor) this.pendingNextCursor = this.startCursor;
     };
+    const direct = Boolean(this.d.config.directMergeRecords);
     const admission = Effect.gen({ self: this }, function* () {
       // Recover missing head gates before admission can spend the scan's entire call budget.
-      if (!ev.kind && !ev.check && !ev.pr && !ev.review) yield* this.gateBackstop(res);
+      if (!direct && !ev.kind && !ev.check && !ev.pr && !ev.review) yield* this.gateBackstop(res);
       const candidates = yield* this.candidates(ev, res);
-      if (this.isScan && this.queueDepth !== undefined && this.queueDepth >= GITHUB_QUEUE_CAPACITY && candidates.length > 0) {
+      if (!direct && this.isScan && this.queueDepth !== undefined && this.queueDepth >= GITHUB_QUEUE_CAPACITY && candidates.length > 0) {
         this.d.log("merge-queue.queue-at-capacity", { queued: this.queueDepth, candidates: candidates.length });
         stopFullQueue();
         return;
@@ -392,7 +410,7 @@ export class MergeQueue {
           res.truncated = true;
           return;
         }
-        if (this.isScan && ((this.queueDepth !== undefined && this.queueDepth + this.attempts >= GITHUB_QUEUE_CAPACITY) ||
+        if (this.isScan && ((!direct && this.queueDepth !== undefined && this.queueDepth + this.attempts >= GITHUB_QUEUE_CAPACITY) ||
             this.consecutiveUnprocessable >= MAX_SCAN_CONSECUTIVE_UNPROCESSABLE)) {
           this.d.log("merge-queue.queue-at-capacity", {
             queued: this.queueDepth ?? null,
@@ -417,7 +435,7 @@ export class MergeQueue {
           return;
         }
       }
-      if (this.isScan && ((this.queueDepth !== undefined && this.queueDepth + this.attempts >= GITHUB_QUEUE_CAPACITY) ||
+      if (this.isScan && ((!direct && this.queueDepth !== undefined && this.queueDepth + this.attempts >= GITHUB_QUEUE_CAPACITY) ||
           this.consecutiveUnprocessable >= MAX_SCAN_CONSECUTIVE_UNPROCESSABLE)) {
         stopFullQueue();
         return;
@@ -425,10 +443,20 @@ export class MergeQueue {
       if (Date.now() - startedAt < MAX_RUN_DURATION_MS) yield* this.secondLook(res);
       else if (this.unknown.length) res.truncated = true;
     });
-    await Effect.runPromise(admission.pipe(Effect.catchIf(
-      (e) => e instanceof BudgetExhaustedError,
-      () => Effect.sync(() => { res.truncated = true; }),
-    )));
+    await Effect.runPromise(admission.pipe(
+      Effect.catchIf(
+        (e) => e instanceof BudgetExhaustedError,
+        () => Effect.sync(() => { res.truncated = true; }),
+      ),
+      Effect.catchIf(
+        (e): e is RateLimitedError => e instanceof RateLimitedError && (this.isScan || this.attempts > 0),
+        (e) => Effect.sync(() => {
+          this.d.log("merge-queue.rate-limited", { wait_ms: e.waitMs, merged: res.merged?.length ?? 0, enqueued: res.enqueued.length });
+          res.truncated = true;
+          if (this.isScan && this.hasPendingCursor && this.attempts === 0) this.pendingNextCursor = this.startCursor;
+        }),
+      ),
+    ));
     if (this.hasPendingCursor && this.d.scanCursor) {
       this.d.scanCursor.set(this.pendingNextCursor);
       if (this.d.scanCursor.save) {
@@ -489,7 +517,7 @@ export class MergeQueue {
       const again = this.unknown;
       this.unknown = [];
       for (const p of again) {
-        if (this.isScan && ((this.queueDepth !== undefined && this.queueDepth + this.attempts >= GITHUB_QUEUE_CAPACITY) ||
+        if (this.isScan && ((!this.d.config.directMergeRecords && this.queueDepth !== undefined && this.queueDepth + this.attempts >= GITHUB_QUEUE_CAPACITY) ||
             this.consecutiveUnprocessable >= MAX_SCAN_CONSECUTIVE_UNPROCESSABLE)) {
           res.truncated = true;
           if (this.hasPendingCursor) this.pendingNextCursor = this.startCursor;
@@ -557,24 +585,32 @@ export class MergeQueue {
       const hasCi = runs.some((r) => r.head_sha === sha && r.name === ciName && r.status === "completed");
       if (!hasCi) return skip("check-pending");
     }
-    const [history, detail] = yield* Effect.all([
-      this.call(() => gh.getQueueHistory(p.node_id)),
-      this.call(() => gh.getPull(p.number)),
-    ], { concurrency: 2 });
-    if (!history) return skip("closed");
-    if (history.queued) return skip("queued");
-    // A stale green gate must not keep re-enqueuing an ejected PR forever, nor permanently lock out a PR whose
-    // head checks are green after a transient/predecessor queue eviction.
+    let history: { queued: boolean; removed: QueueRemoval[] } | null = null;
+    let detail: Awaited<ReturnType<typeof gh.getPull>>;
+    if (c.directMergeRecords) {
+      detail = yield* this.call(() => gh.getPull(p.number));
+    } else {
+      [history, detail] = yield* Effect.all([
+        this.call(() => gh.getQueueHistory(p.node_id)),
+        this.call(() => gh.getPull(p.number)),
+      ], { concurrency: 2 });
+      if (!history) return skip("closed");
+      if (history.queued) return skip("queued");
+    }
     const gateAt = Date.parse(gate.completed_at ?? "") || 0;
     const greenAt = latestGreenAt(runs, sha, gate, c.gateCheckName, c.ignoredChecks);
-    const recent = relevantRemovals(history.removed, gateAt, greenAt);
-    const hold = removalHold(history.removed, gateAt, greenAt, c.maxQueueRemovals ?? 2);
-    if (hold) {
-      this.d.log("merge-queue.evicted-green", {
-        pr: p.number, head_sha: sha, action: hold,
-        removal_count: recent.length, reasons: recent.map((r) => r.reason), latest_removal_at: recent.at(-1)?.at,
-      });
-      return skip(hold);
+    const recent = history ? relevantRemovals(history.removed, gateAt, greenAt) : [];
+    if (history) {
+      // A stale green gate must not keep re-enqueuing an ejected PR forever, nor permanently lock out a PR whose
+      // head checks are green after a transient/predecessor queue eviction.
+      const hold = removalHold(history.removed, gateAt, greenAt, c.maxQueueRemovals ?? 2);
+      if (hold) {
+        this.d.log("merge-queue.evicted-green", {
+          pr: p.number, head_sha: sha, action: hold,
+          removal_count: recent.length, reasons: recent.map((r) => r.reason), latest_removal_at: recent.at(-1)?.at,
+        });
+        return skip(hold);
+      }
     }
     if (detail.state !== "open") return skip("closed");
     if (detail.head.sha !== sha) return skip("head-moved");
@@ -601,6 +637,26 @@ export class MergeQueue {
     // A rename's old path counts too: moving a file out of a platform path changes that path.
     const paths = files.flatMap((f) => (f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]));
     if (touchesPlatform(paths, this.d.isPlatformPath)) return skip("platform");
+    if (c.directMergeRecords && gh.mergePullRequest && isDirectMergeRecordFiles(files, detail.head.ref)) {
+      const merged = yield* this.call(() => gh.mergePullRequest!({ pullNumber: p.number, expectedHeadOid: sha }));
+      if (merged === "merged") {
+        this.consecutiveUnprocessable = 0;
+        this.attempts++;
+        (res.merged ??= []).push(p.number);
+        const pace = this.isScan ? (c.directMergePaceMs ?? 0) : 0;
+        if (pace > 0 && this.attempts < c.maxEnqueuePerRun) {
+          yield* this.d.sleep ? Effect.tryPromise({ try: () => this.d.sleep!(pace), catch: (e) => e }) : Effect.sleep(pace);
+        }
+        return;
+      }
+      if (merged === "conflict") {
+        this.d.log("merge-queue.direct-merge-conflict", { pr: p.number, head_sha: sha });
+        return skip("merge-conflict");
+      }
+      this.consecutiveUnprocessable++;
+      this.d.log("merge-queue.direct-merge-unprocessable", { pr: p.number, head_sha: sha });
+      return skip("enqueue-unprocessable");
+    }
     const outcome = yield* this.call(() => gh.enqueuePullRequest({ pullRequestId: p.node_id, expectedHeadOid: sha }));
     if (outcome === "unprocessable") {
       this.consecutiveUnprocessable++;
@@ -630,7 +686,7 @@ export class MergeQueue {
 export function makeHandler(deps: MergeQueueDeps) {
   return async (event: MergeQueueEvent) => {
     const r = await new MergeQueue(deps).run(event ?? {});
-    deps.log("merge-queue: done", { enqueued: r.enqueued, skipped: r.skipped, calls: r.calls, truncated: r.truncated });
+    deps.log("merge-queue: done", { enqueued: r.enqueued, ...(r.merged?.length ? { merged: r.merged } : {}), skipped: r.skipped, calls: r.calls, truncated: r.truncated });
     return r;
   };
 }
