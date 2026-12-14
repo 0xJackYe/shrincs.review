@@ -1,0 +1,17 @@
+shrincsnet/rust-miniscript-dev at 5365f5e14b8cd98ed564e226441faf93ed03565c, `cargo test --offline --release` (Cargo.lock
+regenerated offline from the local registry), container with no network. Each change is one hunk of mutations.diff,
+applied alone to src/descriptor/mux.rs.
+
+as pinned, every test of the crate (144 tests):
+  unmodified                                                          passed=144 failed=0
+  MuxLeaf::multi: limit of 999 keys removed (line 264)                passed=144 failed=0
+  MuxLeaf::parse_script: keys without a threshold read as pk_mux (line 461)   passed=144 failed=0
+
+with tests/mux_parse.rs added, that file alone (2 tests):
+  unmodified                                   passed=2 failed=0
+  key limit removed            failed: multi_mux_refuses_more_than_999_keys
+  no threshold accepted        failed: two_keys_without_a_threshold_are_not_a_leaf
+
+For comparison, changes the pinned tests do catch (descriptor::mux::tests::invalid_leaves or
+satisfy_orders_and_selects_signatures fails): k = 0, k > n and duplicate keys in multi_mux, opcodes after OP_NUMEQUAL,
+and satisfying with fewer than k signatures.
