@@ -1,24 +1,31 @@
 // Live freshness updater for the homepage Situation report and Work done counters.
+// Applies any newer cached sitrep synchronously during DOMInteractive before first paint on reloads/navigations,
+// diffs DOM updates in-place so unchanged counters/bars never thrash or shift layout, and polls every 30s.
 // Strict CSP compliance: external script only, credentials: "omit", zero inline style attributes.
 (() => {
   const snapWrap = document.querySelector("section[aria-labelledby='counters'] [data-snapshot-time]");
   if (!snapWrap) return;
 
   const LIVE_URL = "/api/v1/status/live";
+  const CACHE_KEY = "shrincs-home-sitrep-v2";
+  const CACHE_MAX_AGE_MS = 15 * 60_000;
   const POLL_MS = 30_000;
   let inFlight = false;
-  let lastGeneratedAt = Date.parse(snapWrap.getAttribute("data-snapshot-time") || "") || 0;
+  const buildSnapshotAt = Date.parse(snapWrap.getAttribute("data-snapshot-time") || "") || 0;
+  let lastGeneratedAt = buildSnapshotAt;
 
   const fmt = (n) => Number(n).toLocaleString("en-US");
   const noun = (n, one, many) => (n === 1 ? one : many || `${one}s`);
 
+  function setTextIfChanged(el, next) {
+    if (el && el.textContent !== next) el.textContent = next;
+  }
+
   function setCounter(attrName, value, one, many) {
     const cell = document.querySelector(`[data-counter-cell="${attrName}"], [data-done-cell="${attrName}"]`);
     if (!cell || !Number.isSafeInteger(value) || value < 0) return;
-    const nEl = cell.querySelector(".sitrep-n");
-    const lEl = cell.querySelector(".sitrep-l");
-    if (nEl) nEl.textContent = fmt(value);
-    if (lEl) lEl.textContent = noun(value, one, many);
+    setTextIfChanged(cell.querySelector(".sitrep-n"), fmt(value));
+    setTextIfChanged(cell.querySelector(".sitrep-l"), noun(value, one, many));
   }
 
   function shareText(n, total) {
@@ -48,51 +55,108 @@
   function updateFunnelRow(rowKey, total, totalLabel, parts) {
     const row = document.querySelector(`[data-funnel-row="${rowKey}"]`);
     if (!row || total <= 0) return;
+
+    const sig = `${total}|${totalLabel}|${parts.map((p) => `${p.key}:${p.n}:${p.text}:${p.tone}`).join(",")}`;
+    if (row.getAttribute("data-sitrep-sig") === sig) return;
+    row.setAttribute("data-sitrep-sig", sig);
+
     const head = row.querySelector(".funnel-head");
     if (head) {
-      const strong = document.createElement("strong");
-      strong.textContent = fmt(total);
-      head.replaceChildren(strong, ` ${totalLabel}`);
-    }
-    const keyList = row.querySelector(".work-key");
-    if (keyList) {
-      keyList.replaceChildren();
-      for (const p of parts) {
-        const share = shareText(p.n, total);
-        const li = document.createElement("li");
-        li.setAttribute("data-funnel-part", p.key);
-        const sw = document.createElement("span");
-        sw.className = `work-swatch work-seg--${p.tone}`;
-        sw.setAttribute("aria-hidden", "true");
-        const st = document.createElement("strong");
-        st.textContent = fmt(p.n);
-        const sh = document.createElement("span");
-        sh.className = "work-share";
-        sh.textContent = share;
-        li.append(sw, st, ` ${p.text} `, sh);
-        keyList.append(li);
+      const strong = head.querySelector("strong");
+      const nextHeadText = `${fmt(total)} ${totalLabel}`;
+      if (head.textContent?.trim() !== nextHeadText) {
+        if (strong && head.childNodes.length === 2 && head.childNodes[1].nodeType === Node.TEXT_NODE) {
+          setTextIfChanged(strong, fmt(total));
+          head.childNodes[1].nodeValue = ` ${totalLabel}`;
+        } else {
+          const st = document.createElement("strong");
+          st.textContent = fmt(total);
+          head.replaceChildren(st, ` ${totalLabel}`);
+        }
       }
     }
+
+    const keyList = row.querySelector(".work-key");
+    if (keyList) {
+      const existingItems = [...keyList.querySelectorAll(":scope > li[data-funnel-part]")];
+      const sameKeys =
+        existingItems.length === parts.length &&
+        existingItems.every((li, idx) => li.getAttribute("data-funnel-part") === parts[idx].key);
+
+      if (sameKeys) {
+        for (let i = 0; i < parts.length; i++) {
+          const p = parts[i];
+          const li = existingItems[i];
+          const share = shareText(p.n, total);
+          const wantText = `${fmt(p.n)} ${p.text} ${share}`;
+          if (li.textContent?.trim() !== wantText) {
+            const sw = document.createElement("span");
+            sw.className = `work-swatch work-seg--${p.tone}`;
+            sw.setAttribute("aria-hidden", "true");
+            const st = document.createElement("strong");
+            st.textContent = fmt(p.n);
+            const sh = document.createElement("span");
+            sh.className = "work-share";
+            sh.textContent = share;
+            li.replaceChildren(sw, st, ` ${p.text} `, sh);
+          }
+        }
+      } else {
+        keyList.replaceChildren();
+        for (const p of parts) {
+          const share = shareText(p.n, total);
+          const li = document.createElement("li");
+          li.setAttribute("data-funnel-part", p.key);
+          const sw = document.createElement("span");
+          sw.className = `work-swatch work-seg--${p.tone}`;
+          sw.setAttribute("aria-hidden", "true");
+          const st = document.createElement("strong");
+          st.textContent = fmt(p.n);
+          const sh = document.createElement("span");
+          sh.className = "work-share";
+          sh.textContent = share;
+          li.append(sw, st, ` ${p.text} `, sh);
+          keyList.append(li);
+        }
+      }
+    }
+
     const svg = row.querySelector("svg.work-bar");
     if (svg) {
       const drawn = parts.filter((p) => p.n > 0);
       const segs = layoutBar(drawn);
-      svg.setAttribute("aria-label", `${fmt(total)} ${totalLabel}: ${parts.map((p) => `${fmt(p.n)} ${p.text}`).join("; ")}`);
-      svg.replaceChildren();
-      const NS = "http://www.w3.org/2000/svg";
-      for (let i = 0; i < drawn.length; i++) {
-        const p = drawn[i];
-        const seg = segs[i];
-        const rect = document.createElementNS(NS, "rect");
-        rect.setAttribute("class", `work-seg work-seg--${p.tone}`);
-        rect.setAttribute("x", String(seg.x));
-        rect.setAttribute("y", "0");
-        rect.setAttribute("width", String(seg.w));
-        rect.setAttribute("height", "10");
-        const title = document.createElementNS(NS, "title");
-        title.textContent = `${fmt(p.n)} ${p.text} (${shareText(p.n, total)})`;
-        rect.append(title);
-        svg.append(rect);
+      const nextAria = `${fmt(total)} ${totalLabel}: ${parts.map((p) => `${fmt(p.n)} ${p.text}`).join("; ")}`;
+      if (svg.getAttribute("aria-label") !== nextAria) svg.setAttribute("aria-label", nextAria);
+      const rects = [...svg.querySelectorAll(":scope > rect")];
+      if (rects.length === drawn.length) {
+        for (let i = 0; i < drawn.length; i++) {
+          const p = drawn[i];
+          const seg = segs[i];
+          const rect = rects[i];
+          const cls = `work-seg work-seg--${p.tone}`;
+          if (rect.getAttribute("class") !== cls) rect.setAttribute("class", cls);
+          if (rect.getAttribute("x") !== String(seg.x)) rect.setAttribute("x", String(seg.x));
+          if (rect.getAttribute("width") !== String(seg.w)) rect.setAttribute("width", String(seg.w));
+          const title = rect.querySelector("title");
+          setTextIfChanged(title, `${fmt(p.n)} ${p.text} (${shareText(p.n, total)})`);
+        }
+      } else {
+        svg.replaceChildren();
+        const NS = "http://www.w3.org/2000/svg";
+        for (let i = 0; i < drawn.length; i++) {
+          const p = drawn[i];
+          const seg = segs[i];
+          const rect = document.createElementNS(NS, "rect");
+          rect.setAttribute("class", `work-seg work-seg--${p.tone}`);
+          rect.setAttribute("x", String(seg.x));
+          rect.setAttribute("y", "0");
+          rect.setAttribute("width", String(seg.w));
+          rect.setAttribute("height", "10");
+          const title = document.createElementNS(NS, "title");
+          title.textContent = `${fmt(p.n)} ${p.text} (${shareText(p.n, total)})`;
+          rect.append(title);
+          svg.append(rect);
+        }
       }
     }
   }
@@ -147,12 +211,36 @@
     updateFunnelRow("accepted", s.accepted_findings, noun(s.accepted_findings, "accepted finding", "accepted findings"), aParts);
 
     const iso = new Date(generatedAt).toISOString();
-    const tEl = document.createElement("time");
-    tEl.className = "time";
-    tEl.dateTime = iso;
-    tEl.textContent = `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+    const shownTime = `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+    const wantSnapText = `Live task API · ${shownTime}`;
+    if (snapWrap.textContent?.trim() !== wantSnapText) {
+      const tEl = document.createElement("time");
+      tEl.className = "time";
+      tEl.dateTime = iso;
+      tEl.textContent = shownTime;
+      snapWrap.replaceChildren("Live task API · ", tEl);
+    }
     snapWrap.setAttribute("data-snapshot-time", iso);
-    snapWrap.replaceChildren("Live task API · ", tEl);
+  }
+
+  // Synchronous pre-paint hydration from localStorage when newer than the static HTML snapshot
+  try {
+    const raw = window.localStorage?.getItem(CACHE_KEY);
+    if (raw) {
+      const cached = JSON.parse(raw);
+      if (
+        cached &&
+        Number.isFinite(cached.at) &&
+        cached.at > lastGeneratedAt &&
+        Date.now() - (cached.savedAt || cached.at) < CACHE_MAX_AGE_MS &&
+        cached.sitrep
+      ) {
+        lastGeneratedAt = cached.at;
+        applySitrep(cached.at, cached.sitrep);
+      }
+    }
+  } catch {
+    // Storage unavailable or disabled
   }
 
   async function refresh() {
@@ -165,9 +253,14 @@
       if (!ctype.includes("json")) return;
       const body = await res.json();
       const at = Date.parse(body?.generated_at || "");
-      if (!Number.isFinite(at) || at < lastGeneratedAt || !body?.sitrep) return;
+      if (!Number.isFinite(at) || at < buildSnapshotAt || !body?.sitrep) return;
       lastGeneratedAt = at;
       applySitrep(at, body.sitrep);
+      try {
+        window.localStorage?.setItem(CACHE_KEY, JSON.stringify({ at, savedAt: Date.now(), sitrep: body.sitrep }));
+      } catch {
+        // Storage unavailable
+      }
     } catch {
       // Offline / static preview build: keep rendered snapshot figures intact.
     } finally {

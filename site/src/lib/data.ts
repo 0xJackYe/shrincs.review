@@ -517,10 +517,12 @@ export interface TaskRow {
   targets: string[];
   priority: number;
   live: boolean;
+  inBacklog?: boolean;
   data?: TaskFrontMatter;
 }
 
 const liveById = new Map<string, SnapshotTaskLive>(snapshot.tasks.map((t) => [t.id, t]));
+const hasLiveTaskWindow = snapshot.tasks.length > 0 && !!snapshot.status?.task_window;
 function localTaskState(t: TaskFrontMatter): TaskState {
   if (t.retired) return "retired";
   if (t.paused) return "paused";
@@ -531,10 +533,12 @@ export const tasks: TaskRow[] = repo.tasks
   .map((r): TaskRow => {
     const t = r.data;
     const live = liveById.get(t.id);
+    const fallbackState = localTaskState(t);
+    const inBacklog = !live && hasLiveTaskWindow && fallbackState === "open";
     return {
       id: t.id, title: t.title, kind: t.kind, track: t.skill_track, min_tier: t.min_tier, slots: live?.slots ?? t.slots ?? 1,
-      active: live?.active ?? 0, fulfilled: live?.fulfilled ?? 0, state: live?.state ?? localTaskState(t), holders: live?.holders ?? [],
-      targets: t.targets ?? [], priority: t.priority ?? 0, live: !!live, data: t,
+      active: live?.active ?? 0, fulfilled: live?.fulfilled ?? 0, state: live?.state ?? fallbackState, holders: live?.holders ?? [],
+      targets: t.targets ?? [], priority: t.priority ?? 0, live: !!live, inBacklog, data: t,
     };
   })
   .concat(

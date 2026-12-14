@@ -190,4 +190,59 @@ describe("GET /api/v1/status/live", () => {
       expect(rawText).not.toContain(secret);
     }
   });
+
+  it("sitrep aligns with homepage workDone definitions: excludes removed-from-main tasks and counts merged fulfilled leases as done", async () => {
+    const env = makeEnv();
+    await env.signIn(81, "carol-researcher");
+    const nowIso = iso(env.clock.now());
+
+    // 1) A non-synthetic task removed from main (retired, synthetic=0, not in ctx.repo.tasks) must NOT inflate questions_asked or questions_set_aside
+    run(
+      env.ctx.db,
+      `INSERT INTO tasks (id, kind, title, scope, scope_by_maintainer, skill_track, min_tier, slots, points_basis, deliverable, base_state, synthetic, path, available_at, imported_at)
+       VALUES ('TASK-009991', 'area-review', 'Removed task file', 's', 1, 'general', 'T1', 1, 'fixed', 'd', 'retired', 0, 'tasks/TASK-009991.md', ?, ?)`,
+      nowIso,
+      nowIso,
+    );
+
+    // 2) A synthetic question task whose single slot has a fulfilled + merged PR must count as questions_answered (done), not questions_awaiting
+    run(
+      env.ctx.db,
+      `INSERT INTO tasks (id, kind, title, scope, scope_by_maintainer, skill_track, min_tier, slots, points_basis, deliverable, base_state, synthetic, subject, available_at, imported_at)
+       VALUES ('TASK-109992', 'lead-research', 'Follow-up: LEAD-auto-1', 's', 1, 'general', 'T1', 1, 'fixed', 'd', 'open', 1, 'LEAD-auto-1', ?, ?)`,
+      nowIso,
+      nowIso,
+    );
+    run(
+      env.ctx.db,
+      `INSERT INTO leases (id, task, slot, holder, kind, agent, issued_at, last_heartbeat_at, expires_at, hard_deadline, state, ended_at, last_checkpoint_at)
+       VALUES ('LSE-009992', 'TASK-109992', 1, 81, 'lead-research', '{}', ?, ?, ?, ?, 'fulfilled', ?, ?)`,
+      nowIso,
+      nowIso,
+      nowIso,
+      nowIso,
+      nowIso,
+      nowIso,
+    );
+    run(
+      env.ctx.db,
+      "INSERT INTO prs (pr, author, state, lease, updated_at) VALUES (9992, 81, 'merged', 'LSE-009992', ?)",
+      nowIso,
+    );
+    run(
+      env.ctx.db,
+      "INSERT INTO submissions (lease, pr, pr_url, claim_hash, receipt_time, closing, finding_id, at) VALUES ('LSE-009992', 9992, 'https://github.com/shrincsnet/shrincs.review/pull/9992', 'h9', ?, 1, NULL, ?)",
+      nowIso,
+      nowIso,
+    );
+
+    env.clock.advance(3_000);
+    const live = (await (await env.req("GET", "/api/v1/status/live")).json()) as LiveStatus;
+    // If ctx.repo is present and lacks TASK-009991, TASK-009991 is excluded from questions_set_aside; TASK-109992 is answered.
+    expect(live.sitrep.questions_answered).toBeGreaterThanOrEqual(1);
+    expect(live.sitrep.questions_awaiting).toBe(0);
+    if (env.ctx.repo) {
+      expect(live.sitrep.questions_set_aside).toBe(0);
+    }
+  });
 });

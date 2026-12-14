@@ -38,7 +38,7 @@ export function workDone(tasks: readonly WorkTask[]): WorkDone {
     w.asked++;
     if (t.state === "done") w.answered++;
     else if (t.state === "awaiting-outcome") w.awaiting++;
-    else if (t.state === "open" || t.state === "full" || t.state === "proposed") w.open++;
+    else if (t.state === "open" || t.state === "full" || t.state === "proposed" || t.state === "backlog") w.open++;
     else w.setAside++;
   }
   return w;

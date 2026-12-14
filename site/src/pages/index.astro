@@ -23,7 +23,7 @@ const inReview = merged.filter((f) => IN_REVIEW_STATES.includes(f.state));
 const urgent = inReview
   .filter((f) => (f.claimed === "high" || f.claimed === "critical") && f.support >= 1)
   .sort((a, b) => b.created.localeCompare(a.created));
-const openTasks = tasks.filter((t) => t.state === "open");
+const openTasks = tasks.filter((t) => t.state === "open" && !t.inBacklog);
 const singleAnswerKinds = new Set(Array.isArray(policy.dispatch?.single_answer_kinds) ? (policy.dispatch.single_answer_kinds as string[]) : []);
 const freeSlots = openTasks.reduce((s, t) => {
   if (t.slots === 0) return s;

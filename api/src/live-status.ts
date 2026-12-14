@@ -12,9 +12,9 @@ import { stuckState, type LeaseRow } from "./leases.ts";
 import { queuePolicy } from "./questions.ts";
 import { releaseVersion } from "./release.ts";
 import { protocolInfo } from "./snapshot.ts";
-import { allSlotCounts, deriveCtx, liveState, type TaskRow } from "./tasks.ts";
+import { allMergedSlots, allSlotCounts, deriveCtx, liveState, type TaskRow } from "./tasks.ts";
 import { DAY, HOUR, MIN, iso } from "./util.ts";
-import { windowStatus } from "./window.ts";
+import { taskWindow, windowStatus } from "./window.ts";
 
 export const LIVE_STATUS_SCHEMA = "shrincs-live-status/1" as const;
 export const LIVE_STATUS_TTL_MS = 2_000;
@@ -303,6 +303,7 @@ interface RepoSitrepCache {
   reviews_written: number;
   accepted_severities: LiveSitrep["accepted_severities"];
   authorIds: number[];
+  repoTaskIds: Set<string> | null;
 }
 
 const repoSitrepCache = new WeakMap<RepoContent, RepoSitrepCache>();
@@ -319,7 +320,7 @@ function computeRepoSitrep(ctx: Ctx): Omit<RepoSitrepCache, "key"> {
   if (!repo) {
     return {
       accepted_findings: 0, findings_under_review: 0, findings_filed: 0, findings_duplicate: 0, findings_refuted: 0,
-      nothing_found: 0, reviews_written: 0, accepted_severities: emptySev, authorIds: [],
+      nothing_found: 0, reviews_written: 0, accepted_severities: emptySev, authorIds: [], repoTaskIds: null,
     };
   }
   const drow = get<{ n: number; latest: string | null }>(
@@ -369,6 +370,9 @@ function computeRepoSitrep(ctx: Ctx): Omit<RepoSitrepCache, "key"> {
   for (const g of repo.graveyard) collectAuthors(authors, g.data.authors);
   for (const f of deriveFollowUps(repo)) collectAuthors(authors, f.credited);
 
+  const repoTaskIds = new Set<string>();
+  for (const t of repo.tasks) if (typeof t.data?.id === "string") repoTaskIds.add(t.data.id);
+
   const built: RepoSitrepCache = {
     key,
     accepted_findings,
@@ -380,6 +384,7 @@ function computeRepoSitrep(ctx: Ctx): Omit<RepoSitrepCache, "key"> {
     reviews_written,
     accepted_severities: sev,
     authorIds: [...authors],
+    repoTaskIds,
   };
   repoSitrepCache.set(repo, built);
   return built;
@@ -397,20 +402,34 @@ function buildLiveSitrep(ctx: Ctx, openSlots: number, activeLeases: number): Liv
   }
 
   const slotMap = allSlotCounts(ctx);
+  const mergedMap = allMergedSlots(ctx);
+  const winEnabled = taskWindow(ctx).enabled;
   let questions_asked = 0;
   let questions_answered = 0;
   let questions_awaiting = 0;
   let questions_open = 0;
   let questions_set_aside = 0;
-  for (const t of all<TaskRow>(ctx.db, "SELECT * FROM tasks WHERE NOT (base_state = 'retired' AND path IS NULL)")) {
+  for (const t of all<TaskRow>(ctx.db, "SELECT * FROM tasks")) {
     if (!t.kind || CHECK_TASK_KINDS.has(t.kind)) continue;
+    if (t.synthetic === 0) {
+      // Non-synthetic tasks whose file was removed from main (retired with reason removed-from-main) are not part of
+      // the repository's task universe in site/src/lib/data.ts; only count repo tasks still present on main.
+      if (r.repoTaskIds !== null ? !r.repoTaskIds.has(t.id) : (t.base_state === "retired" && t.path === null)) continue;
+    } else {
+      // Match readTaskSummaries(ctx, false) used by /api/v1/snapshot: exclude synthetic tasks without a path that were
+      // retired and synthetic tasks sitting in the active-window backlog.
+      if (t.base_state === "retired" && t.path === null) continue;
+      if (winEnabled && t.base_state === "open" && t.backlog === 1) continue;
+    }
     questions_asked++;
     const raw = slotMap.get(t.id);
-    const counts = raw ? { active: raw.active, fulfilled: raw.fulfilled, merged: 0 } : { active: 0, fulfilled: 0, merged: 0 };
+    const counts = raw
+      ? { active: raw.active, fulfilled: raw.fulfilled, merged: mergedMap.get(t.id) ?? 0 }
+      : { active: 0, fulfilled: 0, merged: 0 };
     const st = liveState(ctx, t, counts);
     if (st === "done") questions_answered++;
     else if (st === "awaiting-outcome") questions_awaiting++;
-    else if (st === "open" || st === "full" || st === "proposed") questions_open++;
+    else if (st === "open" || st === "full" || st === "proposed" || st === "backlog") questions_open++;
     else questions_set_aside++;
   }
 
