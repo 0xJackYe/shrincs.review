@@ -194,6 +194,8 @@ export interface GhPullFile {
   deletions: number;
   changes: number;
   previous_filename?: string;
+  /** Git blob ID of the file at the head (for a removed file: the blob that was removed). */
+  sha?: string | null;
 }
 
 export interface GhCommit {

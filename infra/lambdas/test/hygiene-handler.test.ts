@@ -219,6 +219,17 @@ describe("hygiene handler", () => {
     await handleHygiene({ kind: "merge_group.checks_requested", delivery: "d2", repo: null, sender: { id: null, login: null }, merge_group: { head_sha: "e".repeat(40), head_ref: "gh-readonly-queue/main/pr-5" } }, deps);
     expect(calls.checks).toEqual([expect.objectContaining({ head_sha: "e".repeat(40), conclusion: "success" })]);
   });
+  it("fails the merge group, and only the merge group, when it was built from an older head (issues 13838, 13912)", async () => {
+    const asked: [number, string][] = [];
+    const { deps, calls } = fake({ gh: { queueHeadChanged: async (n, sha) => (asked.push([n, sha]), true) } });
+    await handleHygiene({ kind: "merge_group.checks_requested", delivery: "d2", repo: null, sender: { id: null, login: null }, merge_group: { head_sha: "e".repeat(40), head_ref: "gh-readonly-queue/main/pr-5" } }, deps);
+    expect(calls.checks).toEqual([expect.objectContaining({ head_sha: "e".repeat(40), conclusion: "failure", output: expect.objectContaining({ summary: expect.stringContaining("pr 5: queue-head-changed") }) })]);
+    expect(asked).toEqual([[5, "e".repeat(40)]]);
+    expect(calls.closed).toEqual([]);
+    await handleHygiene(ev(), deps);
+    expect(calls.checks[1]).toMatchObject({ head_sha: "b".repeat(40), conclusion: "success" });
+    expect(asked).toHaveLength(1);
+  });
   it("fails closed when the merge group cannot be resolved to any PR", async () => {
     const { deps, calls } = fake({ gh: { prsForMergeGroup: async () => [] } });
     await handleHygiene({ kind: "merge_group.checks_requested", delivery: "d2", repo: null, sender: { id: null, login: null }, merge_group: { head_sha: "e".repeat(40), head_ref: "unknown" } }, deps);

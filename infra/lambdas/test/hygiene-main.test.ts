@@ -1072,6 +1072,26 @@ None.
       expect((s.gh.checks[0] as { output: { summary: string } }).output.summary).toContain("pr 5: schema");
       expect(f.requests.filter((q) => q.url.pathname.includes("/tarball/")).map((q) => q.url.pathname.split("/").pop()).sort()).toEqual([group, HEAD]);
     });
+    // Issues 13838 and 13912: the pull request was pushed to while queued and the queue merged the older commit.
+    it.each([["an older", "1".repeat(40), "failure"], ["the current", "2".repeat(40), "success"]])("a merge group built from %s head of the pull request gets %s", async (_which, built, conclusion) => {
+      const group = "a".repeat(40), path = "findings/FND-000005/finding.md";
+      const s = setup(true, { files: [{ filename: path, status: "added", sha: "2".repeat(40), additions: 7, deletions: 0, changes: 7 }] });
+      const queue = (r: FakeRequest) => {
+        const p = r.url.pathname;
+        if (p.endsWith("/rules/branches/main")) return jsonResponse([{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "ci-merge-group", integration_id: 15368 }] } }]);
+        if (p.endsWith(`/git/commits/${group}`)) return jsonResponse({ sha: group, parents: [{ sha: MAIN }] });
+        if (p.endsWith(`/compare/${MAIN}...${group}`)) return jsonResponse({ status: "ahead", ahead_by: 1, behind_by: 0, commits: [], files: [{ filename: path, status: "added", sha: built }] });
+        return undefined;
+      };
+      const f = fakeFetch(queue, s.gh.route, s.api.route);
+      const h = makeHygieneHandler(configFromEnv(env), { secrets: new StaticSecrets({ "arn:hmac": HMAC }), invoker: new FakeInvoker(), tokens: new StaticTokenSource("ghs_hygiene"), fetch: f, sleep: async () => {}, scratchDir: s.scratchDir, logger: quiet });
+      await h({ kind: "merge_group.checks_requested", delivery: "d-mg", repo: REPO, sender: { id: null, login: null }, merge_group: { head_sha: group, head_ref: `refs/heads/gh-readonly-queue/main/pr-5-${MAIN}` } } as NormalizedEvent);
+      expect(s.gh.checks).toEqual([expect.objectContaining({ head_sha: group, external_id: "merge-group", conclusion })]);
+      const summary = (s.gh.checks[0] as { output: { summary: string } }).output.summary;
+      if (conclusion === "failure") expect(summary).toContain("pr 5: queue-head-changed");
+      else expect(summary).toContain("failing: none");
+      expect(s.gh.closed).toEqual([]);
+    });
     it.each([[1, 1], [POST_NETWORK_RETRIES + 1, 0]])("after %i dropped connections on the group's check-run post, posts %i run", async (drops, posted) => {
       const group = "a".repeat(40);
       const s = setup(true, { extra: [own], mergeExtra: onMain, mergeable: [{ mergeable: null, merge_commit_sha: null }] });
