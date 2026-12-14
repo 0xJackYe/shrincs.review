@@ -1,0 +1,15 @@
+Part A: n = 16 (specification 4-params.tex L16; constants.rs L43)
+  SHRINCS-B    public_key= 32 max_stateful= 2564 stateless= 2568 spec_stateless= 2568 match=True max_stateful<stateless=True
+  SHRINCS-L    public_key= 32 max_stateful= 4100 stateless= 4104 spec_stateless= 4104 match=True max_stateful<stateless=True
+  SHRINCS-B32  public_key= 32 max_stateful= 3668 stateless= 3680 spec_stateless= 3680 match=True max_stateful<stateless=True
+  SHRINCS-B32 max_stateful matches the printed 3668: True
+Part B: SHRINCS-B32 with n = 32 (the doc line's '32-byte digests')
+  public_key=64 max_stateful=7300 stateless=7184 spec_stateless=3680 match=False max_stateful<stateless=False
+  digest bits: n = 16 -> 128 ; n = 32 -> 256
+  2^hsl for SHRINCS-B32 = 2^32 = 4294967296 (signature count, 4-params.tex L34)
+Part C: src/constants.rs read as text
+  L187: /// The SHRINCS-B32 parameter set (32-byte digests, 256-bit security).
+  L43: const N: usize = 16;
+  impl Params for SHRINCS_B32: L232-L244, overrides N: False
+  lines containing '256-bit' or '32-byte digests': [187]
+RESULT: all checks as stated in the finding
