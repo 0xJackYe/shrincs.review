@@ -196,6 +196,44 @@ describe("sweeper", () => {
   });
 
   it("main parses configuration", async () => {
-    expect(configFromEnv(Object.fromEntries(REQUIRED_ENV.map((k) => [k, "x"])))).toMatchObject({ staleWarnDays: 3, staleCloseDays: 7, checkpointKey: "sweeper/state.json" });
+    const req = Object.fromEntries(REQUIRED_ENV.map((k) => [k, "x"]));
+    expect(configFromEnv(req)).toMatchObject({ staleWarnDays: 3, staleCloseDays: 7, checkpointKey: "sweeper/state.json" });
+    expect(configFromEnv({ ...req, STALE_WARN_DAYS: "0.25", STALE_CLOSE_DAYS: "0.5", CONFLICT_CLOSE_DAYS: "0.25", RESWEEP_INTERVAL_MINUTES: "45" })).toMatchObject({
+      staleWarnDays: 0.25, staleCloseDays: 0.5, conflictCloseDays: 0.25, resweepIntervalMinutes: 45,
+    });
+  });
+
+  it("supports hourly PR re-sweeps within the same UTC day while exempting limit-open-prs, drafts and m/ PRs from close", async () => {
+    const start = Date.parse("2026-12-10T12:00:00Z");
+    const summary = (reasons: string) => ({ summary: "```\nstatus: failure\nreasons: " + reasons + "\nerrors: 1\nflags: 0\n```" });
+    const { deps, w, calls, clock } = setup({
+      discussions: [],
+      pulls: [
+        pull(1, "t/TASK-000001/3/FND-000001", [], { checks: [{ ...gate(1, "failure", 1, start), output: summary("limit-open-prs") }] }),
+        pull(2, "m/platform-change", [], { mergeable: false, checks: [{ ...gate(2, "failure", 1, start), output: summary("schema") }] }),
+        pull(3, "t/TASK-000002/4", [], { draft: true, mergeable: false, checks: [{ ...gate(3, "failure", 1, start), output: summary("schema") }] }),
+        pull(4, "t/TASK-000003/5", [], { checks: [{ ...gate(4, "failure", 1, start), output: summary("schema") }] }),
+      ],
+    }, { staleWarnDays: 0.25, staleCloseDays: 0.5, conflictCloseDays: 0.25, resweepIntervalMinutes: 45, pageSize: 10 });
+
+    const r1 = await new Sweeper(deps).run();
+    expect(r1.done).toBe(true);
+    expect(r1.closed).toEqual([{ pr: 4, reason: "stale" }]);
+    expect(w.pulls[0]!.closed).toBeUndefined();
+    expect(w.pulls[1]!.closed).toBeUndefined();
+    expect(w.pulls[2]!.closed).toBeUndefined();
+    expect(calls.loads).toBe(1);
+
+    // Within 45m cooldown: no-op.
+    clock.advance(20 * 60_000);
+    expect(await new Sweeper(deps).run()).toMatchObject({ done: true, calls: 0 });
+
+    // After 45m cooldown on the same UTC day: runs another PR pass without re-downloading Discussions.
+    w.pulls.push(pull(5, "t/TASK-000004/6", [], { checks: [{ ...gate(5, "failure", 1, start), output: summary("naming") }] }));
+    clock.advance(30 * 60_000);
+    const r2 = await new Sweeper(deps).run();
+    expect(r2.done).toBe(true);
+    expect(r2.closed).toEqual([{ pr: 5, reason: "stale" }]);
+    expect(calls.loads).toBe(1);
   });
 });

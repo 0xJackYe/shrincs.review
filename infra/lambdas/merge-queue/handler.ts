@@ -21,6 +21,10 @@ export const SCAN_INTERVAL_MS = 5 * 60_000;
 export const MAX_SCAN_PAGES = 20;
 /** Max orphaned open `gate-missing` PRs sent to hygiene per scheduled scan. */
 export const PR_GATE_BACKSTOP_MAX = 100;
+/** Hard maximum entries GitHub's native merge queue accepts on a branch before `enqueuePullRequest` returns UNPROCESSABLE. */
+export const GITHUB_QUEUE_CAPACITY = 1000;
+/** Stop scan admission after this many consecutive UNPROCESSABLE enqueue responses so a full queue does not burn the REST budget. */
+export const MAX_SCAN_CONSECUTIVE_UNPROCESSABLE = 5;
 /** Stop starting new work before Lambda's 300 s hard timeout so the scan commits its cursor cleanly. */
 export const MAX_RUN_DURATION_MS = 240_000;
 // Port calls consider() makes for one PR: gate, queue history and the PR when it stops at an uncomputed
@@ -168,6 +172,9 @@ export class MergeQueue {
   private attempts = 0;
   private isScan = false;
   private prGatesRequested = 0;
+  private queueDepth: number | undefined;
+  private consecutiveUnprocessable = 0;
+  private startCursor: string | undefined;
   private pendingNextCursor: string | undefined;
   private hasPendingCursor = false;
   /** PRs whose mergeability GitHub had not computed on the first look. */
@@ -240,9 +247,11 @@ export class MergeQueue {
       }
     }
     let after = this.d.scanCursor?.get();
+    this.startCursor = after;
     let retriedCursor = false;
+    const maxPages = c.maxScanPages ?? MAX_SCAN_PAGES;
     const ciMergeGroupCheck = c.requireCiMergeGroup ? (c.ciMergeGroupCheck ?? "ci-merge-group") : undefined;
-    for (let page = 0; page < MAX_SCAN_PAGES; page++) {
+    for (let page = 0; page < maxPages; page++) {
       const step = yield* Effect.result(
         this.call(() => github.listOpenPulls({
           base: c.baseRef, gateCheckName: c.gateCheckName, first: c.pageSize, after,
@@ -355,20 +364,42 @@ export class MergeQueue {
     this.calls = 0;
     this.attempts = 0;
     this.prGatesRequested = 0;
+    this.queueDepth = undefined;
+    this.consecutiveUnprocessable = 0;
+    this.startCursor = undefined;
     this.pendingNextCursor = undefined;
     this.hasPendingCursor = false;
     this.isScan = !ev.kind && !ev.check && !ev.pr && !ev.review;
     this.unknown = [];
     const startedAt = Date.now();
     const res: MergeQueueResult = { enqueued: [], skipped: {}, calls: 0, truncated: false };
+    const stopFullQueue = () => {
+      res.truncated = true;
+      if (this.isScan && this.hasPendingCursor) this.pendingNextCursor = this.startCursor;
+    };
     const admission = Effect.gen({ self: this }, function* () {
       // Recover missing head gates before admission can spend the scan's entire call budget.
       if (!ev.kind && !ev.check && !ev.pr && !ev.review) yield* this.gateBackstop(res);
       const candidates = yield* this.candidates(ev, res);
+      if (this.isScan && this.queueDepth !== undefined && this.queueDepth >= GITHUB_QUEUE_CAPACITY && candidates.length > 0) {
+        this.d.log("merge-queue.queue-at-capacity", { queued: this.queueDepth, candidates: candidates.length });
+        stopFullQueue();
+        return;
+      }
       // Resolve webhook targets one at a time so hitting the cap never fetches the next PR.
       for (const candidate of new Set(candidates)) {
         if (Date.now() - startedAt >= MAX_RUN_DURATION_MS) {
           res.truncated = true;
+          return;
+        }
+        if (this.isScan && ((this.queueDepth !== undefined && this.queueDepth + this.attempts >= GITHUB_QUEUE_CAPACITY) ||
+            this.consecutiveUnprocessable >= MAX_SCAN_CONSECUTIVE_UNPROCESSABLE)) {
+          this.d.log("merge-queue.queue-at-capacity", {
+            queued: this.queueDepth ?? null,
+            enqueued: this.attempts,
+            consecutive_unprocessable: this.consecutiveUnprocessable,
+          });
+          stopFullQueue();
           return;
         }
         const p = typeof candidate === "number" ? yield* this.call(() => this.d.github.getPull(candidate)) : candidate;
@@ -385,6 +416,11 @@ export class MergeQueue {
           res.truncated = true;
           return;
         }
+      }
+      if (this.isScan && ((this.queueDepth !== undefined && this.queueDepth + this.attempts >= GITHUB_QUEUE_CAPACITY) ||
+          this.consecutiveUnprocessable >= MAX_SCAN_CONSECUTIVE_UNPROCESSABLE)) {
+        stopFullQueue();
+        return;
       }
       if (Date.now() - startedAt < MAX_RUN_DURATION_MS) yield* this.secondLook(res);
       else if (this.unknown.length) res.truncated = true;
@@ -420,6 +456,7 @@ export class MergeQueue {
       return;
     }
     const now = Date.now();
+    if (typeof groups.success.totalCount === "number") this.queueDepth = groups.success.totalCount;
     for (const g of groups.success) {
       const age = now - Date.parse(g.created_at);
       // `gate === undefined`: the checks could not be read in full; asking again is not worth a wrong guess.
@@ -452,6 +489,12 @@ export class MergeQueue {
       const again = this.unknown;
       this.unknown = [];
       for (const p of again) {
+        if (this.isScan && ((this.queueDepth !== undefined && this.queueDepth + this.attempts >= GITHUB_QUEUE_CAPACITY) ||
+            this.consecutiveUnprocessable >= MAX_SCAN_CONSECUTIVE_UNPROCESSABLE)) {
+          res.truncated = true;
+          if (this.hasPendingCursor) this.pendingNextCursor = this.startCursor;
+          return false;
+        }
         delete res.skipped[p.number];
         yield* this.consider(p, res, last).pipe(
           Effect.tapError(() => Effect.sync(() => { res.skipped[p.number] = "mergeable-unknown"; })),
@@ -560,6 +603,7 @@ export class MergeQueue {
     if (touchesPlatform(paths, this.d.isPlatformPath)) return skip("platform");
     const outcome = yield* this.call(() => gh.enqueuePullRequest({ pullRequestId: p.node_id, expectedHeadOid: sha }));
     if (outcome === "unprocessable") {
+      this.consecutiveUnprocessable++;
       this.d.log("merge-queue.enqueue-unprocessable", { pr: p.number, head_sha: sha });
       if (recent.length) {
         this.d.log("merge-queue.evicted-green", {
@@ -570,6 +614,7 @@ export class MergeQueue {
       }
       return skip("enqueue-unprocessable");
     }
+    this.consecutiveUnprocessable = 0;
     this.attempts++;
     if (recent.length) {
       this.d.log("merge-queue.evicted-green", {

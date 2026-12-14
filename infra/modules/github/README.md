@@ -75,8 +75,8 @@ with the reason stated in the PR.
      The ADR 0036 verifier requires the
      whole group workflow to succeed, including `infra`. If the picker only lists checks it has seen, open a
      test PR first so that hygiene posts `shrincs-gate` once, then come back.
-   - **Require merge queue:** merge method **Squash and merge**; build concurrency **12**; minimum group size
-     **1**; maximum group size **15**; wait time to meet minimum group size **15** minutes; **Require all queue
+   - **Require merge queue:** merge method **Squash and merge**; build concurrency **50**; minimum group size
+     **1**; maximum group size **50**; wait time to meet minimum group size **15** minutes; **Require all queue
      entries to pass required checks** on (`ALLGREEN`); status check timeout **20** minutes.
 3. [ ] **Ruleset `B1-orchestrator-branches`** (branch): Active; bypass **team `maintainers` (always)** and **App
    `shrincs-review-orchestrator` (always)**; include `refs/heads/orchestrator/**`; **Restrict creations**,
@@ -101,8 +101,8 @@ with the reason stated in the PR.
    gh api repos/shrincsnet/shrincs.review/rules/branches/main --jq '.[] | select(.type=="required_status_checks") | .parameters.required_status_checks'
    # Through validation expect both contexts, in either order: shrincs-gate (bot App ID), ci-merge-group (GitHub Actions App ID 15368).
    gh api repos/shrincsnet/shrincs.review/rules/branches/main --jq '.[] | select(.type=="merge_queue") | .parameters'
-   # expect: merge_method SQUASH, grouping_strategy ALLGREEN, max_entries_to_build 15, max_entries_to_merge 50,
-   #         min_entries_to_merge 1, min_entries_to_merge_wait_minutes 15, check_response_timeout_minutes 60
+   # expect: merge_method SQUASH, grouping_strategy ALLGREEN, max_entries_to_build 50, max_entries_to_merge 50,
+   #         min_entries_to_merge 1, min_entries_to_merge_wait_minutes 15, check_response_timeout_minutes 20
    ```
 
 **[ADR 0036 canary](../../../docs/adr/0036-verified-merge-group-ci.md).** Confirm the installed bot has

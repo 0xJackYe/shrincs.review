@@ -216,6 +216,13 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
   for (const e of errors) reasons.add(reasonFor(e.rule));
 
   const kind = r.branch?.kind;
+  // GitHub PR head branches cannot be renamed in place: a non-platform PR on an unparseable branch (e.g. `g/GRV-*` or
+  // `patch-1`) can never pass `pr.branch`, so close it immediately with structured branch guidance.
+  if (input.event === "pull_request" && kind === undefined && !r.platform) {
+    reasons.add("naming");
+    close ??= "naming";
+    notes.push("naming: the pull request head branch does not match any allowed §7.2 branch pattern (t/<TASK-id>/<lease>[/<FND-id>], r/<REV-id>, w/<FND-id>, a/<FND-id>, p/<slug>, m/<slug>). Because GitHub pull request head branches cannot be renamed, this pull request was closed; open a new pull request from a matching branch.");
+  }
   const guardrails = inspectGuardrails(input.pr.number, input.pr.body, kind, input.files, input.contents);
   for (const e of guardrails.issues) {
     errors.push(e);

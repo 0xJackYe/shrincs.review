@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BudgetExhaustedError, RateLimitedError } from "../lib/github.ts";
 import { isPlatformPath } from "../../../checker/src/pr.ts";
 import { loadPolicy } from "../../../checker/src/policy.ts";
-import { CALLS_TO_ENQUEUE, CALLS_TO_UNKNOWN, GATE_BACKSTOP_ENTRIES, GATE_BACKSTOP_GRACE_MS, MAX_SCAN_PAGES, MERGEABLE_WAITS_MS, MergeQueue, PR_GATE_BACKSTOP_MAX, QUEUE_RETRY_COOLDOWN_MS, SCAN_INTERVAL_MS, failedChecks, latestGreenAt, makeHandler, pendingChecks, removalHold, touchesPlatform } from "../merge-queue/handler.ts";
+import { CALLS_TO_ENQUEUE, CALLS_TO_UNKNOWN, GATE_BACKSTOP_ENTRIES, GATE_BACKSTOP_GRACE_MS, GITHUB_QUEUE_CAPACITY, MAX_SCAN_CONSECUTIVE_UNPROCESSABLE, MAX_SCAN_PAGES, MERGEABLE_WAITS_MS, MergeQueue, PR_GATE_BACKSTOP_MAX, QUEUE_RETRY_COOLDOWN_MS, SCAN_INTERVAL_MS, failedChecks, latestGreenAt, makeHandler, pendingChecks, removalHold, touchesPlatform } from "../merge-queue/handler.ts";
 import { REQUIRED_ENV, configFromEnv, groupGateEvent } from "../merge-queue/main.ts";
 import type { CheckRun, MergeQueueDeps, PullDetail, QueueGroup } from "../merge-queue/ports.ts";
 
@@ -962,5 +962,31 @@ describe("merge-queue", () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it("stops scan admission and preserves scanCursor when GitHub's 1,000-entry merge queue is full", async () => {
+    const prs = Array.from({ length: 16 }, (_, i) => pr(i + 1));
+    let cursor: string | undefined = "2";
+    const { mq, deps } = setup(prs, { pageSize: 2, maxScanPages: 4, maxApiCalls: 200 });
+    deps.scanCursor = { get: () => cursor, set: (c) => { cursor = c; } };
+    deps.requestGroupGate = async () => {};
+    deps.github.listQueueGroups = async () => Object.assign([] as QueueGroup[], { totalCount: GITHUB_QUEUE_CAPACITY });
+    const restChecks = vi.spyOn(deps.github, "listCheckRunsForRef");
+
+    const rFull = await mq.run({ source: "aws.events", time: "2026-12-12T12:00:00Z" });
+    expect(rFull.enqueued).toEqual([]);
+    expect(rFull.truncated).toBe(true);
+    expect(restChecks).not.toHaveBeenCalled();
+    // Cursor is preserved at "2" rather than skipping past PRs 3..6 while the queue has 0 free slots.
+    expect(cursor).toBe("2");
+
+    // Also stops and preserves cursor after MAX_SCAN_CONSECUTIVE_UNPROCESSABLE consecutive unprocessable refusals.
+    deps.github.listQueueGroups = async () => Object.assign([] as QueueGroup[], { totalCount: undefined });
+    const enqueue = vi.spyOn(deps.github, "enqueuePullRequest").mockResolvedValue("unprocessable");
+    const rUnproc = await mq.run({ source: "aws.events", time: "2026-12-12T12:05:00Z" });
+    expect(rUnproc.enqueued).toEqual([]);
+    expect(rUnproc.truncated).toBe(true);
+    expect(enqueue).toHaveBeenCalledTimes(MAX_SCAN_CONSECUTIVE_UNPROCESSABLE);
+    expect(cursor).toBe("2");
   });
 });

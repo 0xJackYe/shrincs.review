@@ -37,6 +37,7 @@ export function configFromEnv(env: Record<string, string | undefined>): MergeQue
     requireCiMergeGroup: env.REQUIRE_CI_MERGE_GROUP === "true",
     ciMergeGroupCheck: env.CI_MERGE_GROUP_CHECK ?? "ci-merge-group",
     maxQueueRemovals: int("MAX_QUEUE_REMOVALS", 2),
+    ...(env.MAX_SCAN_PAGES ? { maxScanPages: int("MAX_SCAN_PAGES", 20) } : {}),
   };
 }
 
@@ -63,8 +64,10 @@ interface OpenPullNode {
 
 // The gate's runs on the head commit, whichever App posted them: the scan only uses them to leave out PRs with
 // no passing run at all. Which App, which run is newest and whose `external_id` it carries is read over REST.
+// When `ciGate` adds a second `checkRuns` alias per suite, tighten inner connection limits and cap `first` at 20 so
+// GitHub's GraphQL complexity/resource ceiling never trips `RESOURCE_LIMITS_EXCEEDED`.
 const gateRunsFragment = (ciGate: boolean) => `commits(last: 1) { nodes { commit { oid checkSuites(first: 10) { pageInfo { hasNextPage } nodes {
-  checkRuns(first: 10, filterBy: {checkName: $gate}) { pageInfo { hasNextPage } nodes { status conclusion completedAt } }${ciGate ? "\n  ciRuns: checkRuns(first: 10, filterBy: {checkName: $ciGate}) { pageInfo { hasNextPage } nodes { status conclusion } }" : ""}
+  checkRuns(first: ${ciGate ? 5 : 10}, filterBy: {checkName: $gate}) { pageInfo { hasNextPage } nodes { status conclusion completedAt } }${ciGate ? "\n  ciRuns: checkRuns(first: 3, filterBy: {checkName: $ciGate}) { pageInfo { hasNextPage } nodes { status conclusion } }" : ""}
 } } } } }`;
 export const openPullsQuery = (gate: boolean, ciGate = false) => `query($owner: String!, $name: String!, $base: String!, ${gate ? "$gate: String!, " : ""}${gate && ciGate ? "$ciGate: String!, " : ""}$first: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
@@ -72,9 +75,9 @@ export const openPullsQuery = (gate: boolean, ciGate = false) => `query($owner: 
       pageInfo { hasNextPage endCursor }
       nodes {
         number id isDraft baseRefName headRefName headRefOid mergeable updatedAt
-        labels(first: 50) { nodes { name } }
+        labels(first: ${ciGate ? 20 : 50}) { nodes { name } }
         mergeQueueEntry { state }
-        timelineItems(last: 10, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } } }
+        timelineItems(last: ${ciGate ? 5 : 10}, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } } }
         ${gate ? gateRunsFragment(ciGate) : ""}
       }
     }
@@ -86,6 +89,7 @@ export const QUEUE_GROUPS_QUERY = `query($owner: String!, $name: String!, $base:
   repository(owner: $owner, name: $name) {
     mergeQueue(branch: $base) {
       entries(first: $first) {
+        totalCount
         nodes {
           pullRequest { number }
           baseCommit { oid }
@@ -127,15 +131,18 @@ export function githubPort(gh: GitHubClient, repo: string, warn: (msg: string, d
     listOpenPulls: async (q) => {
       type Page = { repository: { pullRequests: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: OpenPullNode[] } } | null };
       const ciGate = Boolean(q.ciMergeGroupCheck);
-      const read = () => gh.graphql<Page>(openPullsQuery(withGate, ciGate), {
-        owner, name, base: q.base, first: withGate ? Math.min(q.first, 50) : q.first, after: q.after ?? null,
-        ...(withGate ? { gate: q.gateCheckName, ...(ciGate ? { ciGate: q.ciMergeGroupCheck } : {}) } : {}),
+      const maxWithChecks = ciGate ? 20 : 50;
+      const read = (gateEnabled = withGate) => gh.graphql<Page>(openPullsQuery(gateEnabled, ciGate), {
+        owner, name, base: q.base, first: gateEnabled ? Math.min(q.first, maxWithChecks) : q.first, after: q.after ?? null,
+        ...(gateEnabled ? { gate: q.gateCheckName, ...(ciGate ? { ciGate: q.ciMergeGroupCheck } : {}) } : {}),
       });
       const page = await read().catch((e: unknown) => {
         if (!withGate || !(e instanceof GitHubError) || e.status !== 200) throw e;
-        withGate = false;
+        // A transient GraphQL resource ceiling falls back for this page only; permission refusals latch `withGate = false`.
+        const resourceLimit = typeof e.detail === "string" && e.detail.includes("RESOURCE_LIMITS_EXCEEDED");
+        if (!resourceLimit) withGate = false;
         warn("merge-queue.listing-without-gate", { detail: e.detail });
-        return read();
+        return read(false);
       });
       if (!page.repository) throw new Error(`merge-queue: repository ${repo} not found`);
       const { pageInfo, nodes } = page.repository.pullRequests;
@@ -185,9 +192,11 @@ export function githubPort(gh: GitHubClient, repo: string, warn: (msg: string, d
       return node && { queued: !!node.mergeQueueEntry, removed: node.timelineItems.nodes.map((e) => ({ at: e.createdAt, reason: e.reason ?? null })) };
     },
     listQueueGroups: async (q) => {
-      type Page = { repository: { mergeQueue: { entries: { nodes: QueueGroupNode[] } } | null } | null };
+      type Page = { repository: { mergeQueue: { entries: { totalCount?: number; nodes: QueueGroupNode[] } } | null } | null };
       const page = await gh.graphql<Page>(QUEUE_GROUPS_QUERY, { owner, name, base: q.base, gate: q.gateCheckName, first: q.first });
-      const groups: QueueGroup[] = [];
+      const groups: QueueGroup[] & { totalCount?: number } = [];
+      const totalCount = page.repository?.mergeQueue?.entries.totalCount;
+      if (typeof totalCount === "number" && Number.isInteger(totalCount) && totalCount >= 0) groups.totalCount = totalCount;
       for (const n of page.repository?.mergeQueue?.entries.nodes ?? []) {
         if (!n.pullRequest || !n.headCommit || !n.baseCommit) continue;
         const suites = n.headCommit.checkSuites;

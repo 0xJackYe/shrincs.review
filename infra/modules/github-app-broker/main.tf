@@ -112,8 +112,9 @@ locals {
       WAIT_FOR_CHECKS        = "true"
       REQUIRE_CI_MERGE_GROUP = "true"
       MAX_QUEUE_REMOVALS     = "5"
-      MAX_ENQUEUE_PER_RUN    = "150"
-      MAX_API_CALLS_PER_RUN  = "800"
+      MAX_SCAN_PAGES         = "50"
+      MAX_ENQUEUE_PER_RUN    = "250"
+      MAX_API_CALLS_PER_RUN  = "1200"
     }
     reconciler = {
       BROKER_FUNCTION_NAME  = "${var.name_prefix}-broker-reconciler"
@@ -121,8 +122,13 @@ locals {
       CHECKPOINT_BUCKET     = aws_s3_bucket.audit.bucket
     }
     sweeper = {
-      BROKER_FUNCTION_NAME = "${var.name_prefix}-broker-sweeper"
-      CHECKPOINT_BUCKET    = aws_s3_bucket.audit.bucket
+      BROKER_FUNCTION_NAME     = "${var.name_prefix}-broker-sweeper"
+      CHECKPOINT_BUCKET        = aws_s3_bucket.audit.bucket
+      MAX_API_CALLS_PER_RUN    = "2500"
+      RESWEEP_INTERVAL_MINUTES = "45"
+      CONFLICT_CLOSE_DAYS      = "0.25"
+      STALE_WARN_DAYS          = "0.25"
+      STALE_CLOSE_DAYS         = "0.5"
     }
   }
   fn_settings = {

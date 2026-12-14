@@ -86,7 +86,7 @@ export interface MergeQueueGithubPort {
   /** Current queue membership and the last two removals for this PR, in one GraphQL read. */
   getQueueHistory(pullRequestId: string): Promise<{ queued: boolean; removed: QueueRemoval[] } | null>;
   /** GraphQL `repository.mergeQueue(branch:).entries(first:)`, in queue order. Optional: without it there is no gate backstop. */
-  listQueueGroups?(q: { base: string; first: number; gateCheckName: string; gateAppSlug: string }): Promise<QueueGroup[]>;
+  listQueueGroups?(q: { base: string; first: number; gateCheckName: string; gateAppSlug: string }): Promise<QueueGroup[] & { totalCount?: number }>;
   /** GraphQL `enqueuePullRequest(input: {pullRequestId, expectedHeadOid})`. The repo's queue is squash-only. */
   enqueuePullRequest(input: { pullRequestId: string; expectedHeadOid: string }): Promise<"enqueued" | "unprocessable">;
 }
@@ -111,6 +111,8 @@ export interface MergeQueueConfig {
   ciMergeGroupCheck?: string;
   /** Removals since the latest green check at or above which re-enqueue stops (`queue-failed-checks` / `queue-retry-limit`). Default 2. */
   maxQueueRemovals?: number;
+  /** Maximum GraphQL open-PR pages walked per scheduled scan. Default `MAX_SCAN_PAGES` (20). */
+  maxScanPages?: number;
 }
 
 export interface ScanCursorState {

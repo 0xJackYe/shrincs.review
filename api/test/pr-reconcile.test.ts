@@ -151,4 +151,30 @@ describe("the GitHub pull request reader", () => {
     await expect(reader(new Response("{}", { status: 403 })).pull(1)).rejects.toBeInstanceOf(PullReadUnavailable);
     await expect(reader(Response.json({ state: "draft" })).pull(1)).rejects.toBeInstanceOf(PullReadUnavailable);
   });
+
+  it("skips per-PR REST lookups for still-open PRs when bulk openPullNumbers succeeds (>25 candidates)", async () => {
+    const env = makeEnv({ policy: LEGACY_POLICY });
+    await contributor(env, 4399, "bulk");
+    for (let pr = 1; pr <= 30; pr++) {
+      await post(env, { type: "pr.opened", pr, author: 4399, checks: "passing" });
+    }
+    env.clock.advance(PR_RECONCILE.settleMs + MIN);
+    // PRs 1..28 are still open on GitHub; PR 29 merged and PR 30 closed.
+    const gh = {
+      ...github({
+        29: { state: "closed", merged: true, merged_at: "2026-12-14T18:00:00Z" },
+        30: { state: "closed", merged: false, merged_at: null },
+      }),
+      async openPullNumbers() {
+        return new Set(Array.from({ length: 28 }, (_, i) => i + 1));
+      },
+    };
+    const checked: CheckedAt = new Map();
+    const res = await reconcilePrs(env.ctx, gh, checked, undefined, silent);
+    expect(res).toEqual({ asked: 2, merged: [29], closed: [30], failed: 0 });
+    expect(gh.asked).toEqual([29, 30]);
+    expect(checked.size).toBe(28);
+    expect(prRow(env, 29).state).toBe("merged");
+    expect(prRow(env, 30).state).toBe("closed");
+  });
 });

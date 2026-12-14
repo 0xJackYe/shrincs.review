@@ -71,6 +71,13 @@ describe("shrincs-gate", () => {
     expect(d.close).toBe("tier-t0");
     expect(d.intake).toBeNull();
   });
+  it("closes non-platform PRs opened on an invalid head branch that cannot be renamed in place", () => {
+    const d = evaluateGate(base({ pr: { ...base().pr, branch: "g/GRV-020704" } }), policy);
+    expect(d.conclusion).toBe("failure");
+    expect(d.reasons).toContain("naming");
+    expect(d.close).toBe("naming");
+    expect(d.intake).toBeNull();
+  });
   it("closes PRs without a lease, and when the lease does not own the ID", () => {
     expect(evaluateGate(base({ lease: { status: "none" } }), policy).close).toBe("no-lease");
     expect(evaluateGate(base({ lease: { status: "active", owns_finding_id: false, task_kind: "area-review" } }), policy).close).toBe("no-lease");

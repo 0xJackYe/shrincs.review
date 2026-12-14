@@ -74,7 +74,7 @@ export class Sweeper {
     return yield* Effect.tryPromise(f);
   }
 
-  private loadState(raw: string | undefined, day: string): SweeperState {
+  private loadState(raw: string | undefined, day: string, nowMs: number): SweeperState {
     let s: SweeperState | undefined;
     try {
       s = raw ? (JSON.parse(raw) as SweeperState) : undefined;
@@ -83,6 +83,13 @@ export class Sweeper {
     }
     const conflict_since = s?.version === 1 && s.conflict_since ? s.conflict_since : {};
     if (!s || s.version !== 1 || s.day !== day) return { version: 1, day, phase: "discussions", conflict_since };
+    const resweepMs = this.d.config.resweepIntervalMinutes !== undefined ? this.d.config.resweepIntervalMinutes * 60_000 : undefined;
+    if (s.phase === "done" && resweepMs !== undefined) {
+      const doneAt = s.completed_at ? Date.parse(s.completed_at) : 0;
+      if (!Number.isFinite(doneAt) || nowMs - doneAt >= resweepMs) {
+        return { version: 1, day, phase: "prs", cursor: "1", conflict_since, ...(s.main_sha ? { main_sha: s.main_sha } : {}) };
+      }
+    }
     return s;
   }
 
@@ -95,7 +102,7 @@ export class Sweeper {
     const now = this.d.now();
     const day = now.toISOString().slice(0, 10);
     const raw = yield* Effect.tryPromise(() => this.d.state.getObject());
-    const st = this.loadState(raw, day);
+    const st = this.loadState(raw, day, now.getTime());
     const res: SweepResult = { phase: st.phase, done: st.phase === "done", relabelled: 0, warned: [], closed: [], calls: 0 };
     if (res.done) return res;
     const save = Effect.tryPromise(() => this.d.state.putObject(JSON.stringify(st)));
@@ -130,6 +137,7 @@ export class Sweeper {
         }
         st.phase = "done";
         st.cursor = undefined;
+        if (this.d.config.resweepIntervalMinutes !== undefined) st.completed_at = now.toISOString();
       }
     });
     yield* scan.pipe(
@@ -161,21 +169,24 @@ export class Sweeper {
     const current = p.labels.map((l) => l.name);
     const desired: string[] = [];
     const owned = new Set<string>([STALE, CONFLICT]);
-    const kind = KIND_LABEL[parseBranch(p.head.ref)?.kind ?? "deliverable"];
+    const branchInfo = parseBranch(p.head.ref);
+    const isMaintainerOrDraft = p.draft || branchInfo?.kind === "maintainer";
+    const kind = KIND_LABEL[branchInfo?.kind ?? "deliverable"];
     if (kind) desired.push(kind);
 
     // Staleness (§7.5): failing binding check and no push since the first gate run on this head.
     const runs = (yield* this.gh(() => this.d.github.listCheckRunsForRef(p.head.sha, { check_name: c.gateCheckName })))
       .filter((r) => r.head_sha === p.head.sha && r.app?.slug === c.gateAppSlug);
     const newest = [...runs].sort((a, b) => b.id - a.id)[0];
-    // A gate that fails only while it waits on approvals is not the author's to fix: never stale (issue 1131).
+    // A gate that fails only while it waits on approvals or open-PR quota is not broken work: never close as stale (issue 1131, tiers-5).
     const reasons = /^reasons: (.*)$/m.exec(newest?.output?.summary ?? "")?.[1]?.split(", ").filter(Boolean) ?? [];
-    const failing = newest?.status === "completed" && newest.conclusion === "failure" && !waitsOnOthers(reasons);
+    const onlyWaitingOrCap = reasons.length > 0 && reasons.every((r) => waitsOnOthers([r]) || r === "limit-open-prs");
+    const failing = newest?.status === "completed" && newest.conclusion === "failure" && !onlyWaitingOrCap;
     const since = Math.min(...runs.map((r) => Date.parse(r.started_at)).filter(Number.isFinite));
     const age = failing && Number.isFinite(since) ? now - since : 0;
     let close: string | undefined;
-    if (failing && age >= c.staleCloseDays * DAY_MS) close = "stale";
-    else if (failing && age >= c.staleWarnDays * DAY_MS) desired.push(STALE);
+    if (!isMaintainerOrDraft && failing && age >= c.staleCloseDays * DAY_MS) close = "stale";
+    else if (!isMaintainerOrDraft && failing && age >= c.staleWarnDays * DAY_MS) desired.push(STALE);
 
     // Merge conflicts (§7.5): attention, then close after N days.
     const m = yield* this.gh(() => this.d.github.getPull(p.number));
@@ -183,7 +194,7 @@ export class Sweeper {
     if (m.mergeable === false || m.mergeable_state === "dirty") {
       st.conflict_since[key] ??= new Date(now).toISOString();
       desired.push(CONFLICT);
-      if (!close && now - Date.parse(st.conflict_since[key]!) >= c.conflictCloseDays * DAY_MS) close = "conflict-unresolved";
+      if (!isMaintainerOrDraft && !close && now - Date.parse(st.conflict_since[key]!) >= c.conflictCloseDays * DAY_MS) close = "conflict-unresolved";
     } else if (m.mergeable === true) delete st.conflict_since[key];
     else if (current.includes(CONFLICT)) desired.push(CONFLICT); // unknown: keep what is there
 

@@ -8,7 +8,7 @@ import type { Ctx } from "./context.ts";
 import { all } from "./db.ts";
 import { GITHUB_TIMEOUT_MS, type ReadCredential } from "./github.ts";
 import { handleEvent } from "./ops.ts";
-import { HOUR, MIN, iso } from "./util.ts";
+import { MIN, iso } from "./util.ts";
 
 export interface PullState {
   state: "open" | "closed";
@@ -19,6 +19,11 @@ export interface PullState {
 /** Read-only access to pull request state. Injectable for tests. `null`: GitHub has no such pull request. */
 export interface PullReader {
   pull(pr: number, signal?: AbortSignal): Promise<PullState | null>;
+  /**
+   * Optional bulk listing of all currently open PR numbers on GitHub. When available, recorded-open rows still in this
+   * set are marked checked without spending one REST call per open PR, reserving per-PR lookups for rows that closed.
+   */
+  openPullNumbers?(signal?: AbortSignal): Promise<ReadonlySet<number> | null>;
 }
 
 /** Thrown by a reader when GitHub refuses for now (rate limit, outage): the pass stops and the next one retries. */
@@ -27,15 +32,18 @@ export class PullReadUnavailable extends Error {
 }
 
 export const PR_RECONCILE = {
-  /** Pull requests looked up per pass. With the five-minute timer: at most 960 GitHub reads an hour. */
-  batch: 80,
+  /** Pull requests looked up individually per pass when no bulk open-PR set rules them out. */
+  batch: 200,
   /** A row is left alone this long after its last event, so a webhook on its way is not raced. */
   settleMs: 3 * MIN,
   /** A pull request GitHub reported as still open is not asked about again for this long. */
-  recheckMs: 6 * HOUR,
+  recheckMs: 20 * MIN,
   /** Seconds between passes. */
-  intervalSeconds: 300,
+  intervalSeconds: 180,
 } as const;
+
+/** Maximum 100-row REST pages walked by `GitHubPullReader.openPullNumbers` (4,000 open PRs). */
+export const MAX_OPEN_PULL_PAGES = 40;
 
 /** When each pull request was last seen open on GitHub, by this process. Lost on restart: the order starts over. */
 export type CheckedAt = Map<number, number>;
@@ -77,7 +85,23 @@ export interface ReconcileResult {
  */
 export async function reconcilePrs(ctx: Ctx, reader: PullReader, checked: CheckedAt, signal?: AbortSignal, log: (line: string) => void = console.log): Promise<ReconcileResult> {
   const res: ReconcileResult = { asked: 0, merged: [], closed: [], failed: 0 };
-  for (const pr of reconcileCandidates(ctx, checked)) {
+  const allCandidates = reconcileCandidates(ctx, checked, Number.MAX_SAFE_INTEGER);
+  if (!allCandidates.length || signal?.aborted) return res;
+  let toAsk = allCandidates.slice(0, PR_RECONCILE.batch);
+  if (reader.openPullNumbers && allCandidates.length > 25) {
+    const openSet = await reader.openPullNumbers(signal).catch(() => null);
+    if (signal?.aborted) return res;
+    if (openSet) {
+      const checkedAt = ctx.now().getTime();
+      const missing: number[] = [];
+      for (const pr of allCandidates) {
+        if (openSet.has(pr)) checked.set(pr, checkedAt);
+        else missing.push(pr);
+      }
+      toAsk = missing.slice(0, PR_RECONCILE.batch);
+    }
+  }
+  for (const pr of toAsk) {
     if (signal?.aborted) break;
     let live: PullState | null;
     try {
@@ -119,6 +143,33 @@ export async function reconcilePrs(ctx: Ctx, reader: PullReader, checked: Checke
 /** GitHub REST with the API's read credential. */
 export class GitHubPullReader implements PullReader {
   constructor(private readonly repo: string, private readonly credential: ReadCredential, private readonly fetchFn: typeof fetch = fetch, private readonly timeoutMs = GITHUB_TIMEOUT_MS) {}
+
+  async openPullNumbers(signal?: AbortSignal): Promise<ReadonlySet<number> | null> {
+    const open = new Set<number>();
+    for (let page = 1; page <= MAX_OPEN_PULL_PAGES; page++) {
+      if (signal?.aborted) return null;
+      const timeout = AbortSignal.timeout(this.timeoutMs);
+      const bounded = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      const token = typeof this.credential === "function" ? await this.credential(bounded) : this.credential;
+      const res = await this.fetchFn(`https://api.github.com/repos/${this.repo}/pulls?state=open&sort=created&direction=asc&per_page=100&page=${page}`, {
+        headers: { Accept: "application/vnd.github+json", "User-Agent": "shrincs-review-api", Authorization: `Bearer ${token}` },
+        signal: bounded,
+      });
+      if (!res.ok) {
+        await res.body?.cancel();
+        return null;
+      }
+      const rows = (await res.json()) as unknown;
+      if (!Array.isArray(rows)) return null;
+      for (const row of rows) {
+        const num = (row as { number?: unknown })?.number;
+        if (typeof num === "number" && Number.isInteger(num) && num > 0) open.add(num);
+      }
+      if (rows.length < 100) return open;
+    }
+    // More than MAX_OPEN_PULL_PAGES * 100 open PRs: fall back to per-PR lookups rather than assume missing = closed.
+    return null;
+  }
 
   async pull(pr: number, signal?: AbortSignal): Promise<PullState | null> {
     const timeout = AbortSignal.timeout(this.timeoutMs);

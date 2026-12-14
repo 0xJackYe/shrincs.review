@@ -39,15 +39,21 @@ export function configFromEnv(env: Record<string, string | undefined>): SweeperC
     if (!Number.isInteger(n) || n < 1) throw new Error(`sweeper: ${k} must be a positive integer`);
     return n;
   };
+  const pos = (k: string, d: number) => {
+    const n = Number(env[k] ?? d);
+    if (!Number.isFinite(n) || n <= 0) throw new Error(`sweeper: ${k} must be a positive number`);
+    return n;
+  };
   return {
     gateCheckName: env.GATE_CHECK_NAME ?? "shrincs-gate",
     gateAppSlug: env.GATE_APP_SLUG ?? "shrincs-review-bot",
     findingsCategory: env.FINDINGS_CATEGORY ?? "findings",
-    staleWarnDays: int("STALE_WARN_DAYS", 3),
-    staleCloseDays: int("STALE_CLOSE_DAYS", 7),
-    conflictCloseDays: int("CONFLICT_CLOSE_DAYS", 3),
+    staleWarnDays: pos("STALE_WARN_DAYS", 3),
+    staleCloseDays: pos("STALE_CLOSE_DAYS", 7),
+    conflictCloseDays: pos("CONFLICT_CLOSE_DAYS", 3),
     pageSize: int("PAGE_SIZE", 50),
     maxApiCalls: int("MAX_API_CALLS_PER_RUN", 400),
+    ...(env.RESWEEP_INTERVAL_MINUTES ? { resweepIntervalMinutes: pos("RESWEEP_INTERVAL_MINUTES", 45) } : {}),
     checkpointKey: env.CHECKPOINT_KEY ?? "sweeper/state.json",
   };
 }

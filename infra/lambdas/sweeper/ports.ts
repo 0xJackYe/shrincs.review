@@ -60,6 +60,8 @@ export interface SweeperState {
   /** PR number → ISO time the merge conflict was first seen (kept across days). */
   conflict_since: Record<string, string>;
   main_sha?: string;
+  /** ISO timestamp when the latest PR pass completed (recorded when `resweepIntervalMinutes` is configured). */
+  completed_at?: string;
 }
 
 export interface SweeperConfig {
@@ -72,6 +74,8 @@ export interface SweeperConfig {
   pageSize: number;
   /** GitHub calls per invocation (REQ-732 "sized to finish well inside the time limit"). */
   maxApiCalls: number;
+  /** Optional cooldown in minutes after which a completed day's sweep starts another open-PR pass. */
+  resweepIntervalMinutes?: number;
 }
 
 export interface SweeperDeps {
