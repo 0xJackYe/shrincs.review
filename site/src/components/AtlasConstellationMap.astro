@@ -1,0 +1,305 @@
+---
+// Interactive Force-Directed Swarm Knowledge Network & 40k Topological Constellation:
+// - Nodes: Swarm Agents, Findings, Formal Proofs & Research Papers, Implementations, Questions, Reviews & Tested Holds
+// - Edges: Dependencies, Reviews, Confirmations & Contradictions
+// - Colors: Switchable by Finding Status & Agent Role or by Security Perimeter (Core BIP/Consensus vs. Auxiliary)
+// - Node Size: Scaled by Importance & Number of Relationships (degree)
+// - Hover: Summary, Status, Confidence & Associated Agents
+// - Single-Click: Expands a Detailed Supporting Evidence Sidebar
+// - Double-Click: Dynamically expands (or collapses) the node's underlying relationships in live force physics
+// - Mode Toggle: Switch seamlessly between Interactive Force-Directed Physics Network and Full ~40,000-Ticket Galaxy
+import {
+  STRATA,
+  buildConstellationPreview,
+  fullConstellation,
+  knowledgeAtlas,
+  type Stratum,
+} from "../lib/atlas.ts";
+import { plural } from "../lib/format.ts";
+
+interface Props {
+  id?: string;
+  focusStratum?: Stratum;
+  heading?: string;
+  subheading?: string;
+}
+
+const {
+  id = "atlas-constellation",
+  focusStratum,
+  heading = "Swarm Knowledge Network",
+  subheading = "Force-directed relationship graph of swarm agents, findings, formal proofs, research papers, and implementations — sized by relationship importance and wired by dependencies, reviews, confirmations, and contradictions. Drag nodes, hover for confidence & agent provenance, click for supporting evidence, double-click any node to expand its underlying tickets, or switch to the full 40k ticket map.",
+} = Astro.props;
+
+const num = (n: number) => n.toLocaleString("en-US");
+const preview = buildConstellationPreview(focusStratum);
+const catTotals = fullConstellation.category_totals;
+const edgeTotals = fullConstellation.edge_totals;
+
+const escapeJsonForScript = (obj: unknown) =>
+  JSON.stringify(obj).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+
+const configMeta = {
+  focusStratum: focusStratum ?? null,
+  focusZoneIdx: focusStratum ? STRATA.indexOf(focusStratum) : -1,
+  shardUrl: "/atlas/graph/constellation.json",
+};
+
+const NODE_TOGGLES = [
+  { cat: "10", swatch: "ac-sw--agent", label: "Swarm agents", count: catTotals[10] ?? 0, pressed: "true" },
+  { cat: "4", swatch: "ac-sw--fnd-acc", label: "Accepted findings", count: catTotals[4] ?? 0, pressed: "true" },
+  { cat: "5", swatch: "ac-sw--fnd-rev", label: "Under review", count: (catTotals[5] ?? 0) + (catTotals[6] ?? 0), pressed: "true" },
+  { cat: "0", swatch: "ac-sw--proof", label: "Proofs & papers", count: catTotals[0] ?? 0, pressed: "true" },
+  { cat: "1", swatch: "ac-sw--impl", label: "Implementations", count: catTotals[1] ?? 0, pressed: "true" },
+  { cat: "2", swatch: "ac-sw--q-open", label: "Questions open", count: catTotals[2] ?? 0, pressed: "true" },
+  { cat: "3", swatch: "ac-sw--q-ans", label: "Questions answered", count: catTotals[3] ?? 0, pressed: "true" },
+  { cat: "7", swatch: "ac-sw--hold", label: "Tested holds", count: catTotals[7] ?? 0, pressed: "true" },
+  { cat: "8", swatch: "ac-sw--review", label: "Reviews & leads", count: (catTotals[8] ?? 0) + (catTotals[9] ?? 0), pressed: "true" },
+] as const;
+
+const EDGE_TOGGLES = [
+  { rel: "0", swatch: "ac-esw--dep", label: "Dependencies", count: edgeTotals[0] ?? 0 },
+  { rel: "2", swatch: "ac-esw--conf", label: "Confirmations", count: edgeTotals[2] ?? 0 },
+  { rel: "3", swatch: "ac-esw--contra", label: "Contradictions", count: edgeTotals[3] ?? 0 },
+  { rel: "1", swatch: "ac-esw--rev", label: "Reviews & agents", count: edgeTotals[1] ?? 0 },
+] as const;
+---
+<section class="section ac-section" id={id} aria-labelledby={`${id}-h`} data-atlas-constellation>
+  <div class="section-head">
+    <h2 id={`${id}-h`}>{heading}</h2>
+    <p data-ac-status>
+      {num(fullConstellation.total_corpus_dots)} nodes · {num(fullConstellation.total_corpus_edges)} relationships
+    </p>
+  </div>
+  <p class="note">{subheading}</p>
+
+  <script type="application/json" data-constellation-config set:html={escapeJsonForScript(configMeta)}></script>
+  <script type="application/json" data-constellation-preview data-untrusted set:html={escapeJsonForScript(preview)}></script>
+
+  <div class="ac-controls panel" data-ac-controls hidden>
+    <div class="ac-mode-bar">
+      <div class="ac-mode-group" role="group" aria-label="Select graph layout mode">
+        <span class="mf-group-label">Layout</span>
+        <div class="mf-pills">
+          <button type="button" class="mf-pill" aria-pressed="true" data-ac-mode="force">
+            <span>Force network (physics)</span>
+          </button>
+          <button type="button" class="mf-pill" aria-pressed="false" data-ac-mode="galaxy">
+            <span>All {num(fullConstellation.total_corpus_dots)} tickets (topological map)</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="ac-mode-group" role="group" aria-label="Select node color encoding">
+        <span class="mf-group-label">Color by</span>
+        <div class="mf-pills">
+          <button type="button" class="mf-pill" aria-pressed="true" data-ac-color="role">
+            <span>Status &amp; agent role</span>
+          </button>
+          <button type="button" class="mf-pill" aria-pressed="false" data-ac-color="perimeter">
+            <span>Security perimeter</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="ac-control-row">
+      <span class="mf-group-label">Perimeter</span>
+      <div class="mf-pills" role="group" aria-label="Filter graph by security perimeter and architectural zone">
+        <button
+          type="button"
+          class="mf-pill"
+          aria-pressed={!focusStratum ? "true" : "false"}
+          data-ac-zone="-1"
+        >
+          <span>All 4 zones</span>
+          <span class="mf-pill-count">{num(fullConstellation.total_corpus_dots)}</span>
+        </button>
+        {STRATA.map((st, idx) => {
+          const z = knowledgeAtlas.strata[st];
+          const zCount = fullConstellation.zones[idx]?.dot_count ?? 0;
+          return (
+            <button
+              type="button"
+              class="mf-pill"
+              aria-pressed={focusStratum === st ? "true" : "false"}
+              data-ac-zone={String(idx)}
+            >
+              <span>{z.order}. {z.short_title}</span>
+              <span class="mf-pill-count">{num(zCount)}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+
+    <div class="ac-control-row">
+      <span class="mf-group-label">Nodes</span>
+      <div class="mf-pills" role="group" aria-label="Toggle node types">
+        {NODE_TOGGLES.map((item) => (
+          <button
+            type="button"
+            class="mf-pill ac-cat-pill"
+            aria-pressed={item.pressed}
+            data-ac-cat={item.cat}
+          >
+            <span class={`ac-sw ${item.swatch}`} aria-hidden="true"></span>
+            <span>{item.label}</span>
+            <span class="mf-pill-count">{num(item.count)}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+
+    <div class="ac-control-row">
+      <span class="mf-group-label">Edges</span>
+      <div class="mf-pills" role="group" aria-label="Toggle semantic relationship edges">
+        {EDGE_TOGGLES.map((item) => (
+          <button
+            type="button"
+            class="mf-pill ac-cat-pill"
+            aria-pressed="true"
+            data-ac-edge={item.rel}
+          >
+            <span class={`ac-esw ${item.swatch}`} aria-hidden="true"></span>
+            <span>{item.label}</span>
+            <span class="mf-pill-count">{num(item.count)}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+
+    <div class="ac-toolbar">
+      <div class="ac-search-box">
+        <label class="ac-search-label">
+          <span class="sr-only">Search agents, findings, proofs, implementations, or tickets</span>
+          <input
+            type="search"
+            class="mf-search ac-search-input"
+            data-ac-search
+            placeholder="Find agent (@login), finding (FND-*), proof/paper (SPC-*), implementation (IMP-*), or ticket…"
+            autocomplete="off"
+          />
+        </label>
+        <div class="ac-search-results" data-ac-search-results data-untrusted hidden></div>
+      </div>
+
+      <div class="ac-zoom-bar" role="group" aria-label="Simulation and camera controls">
+        <button type="button" class="fig-btn" data-ac-reheat title="Re-energize force layout">Reheat</button>
+        <button type="button" class="fig-btn" data-ac-collapse hidden>Collapse expanded</button>
+        <button type="button" class="fig-btn" data-ac-zoom="out" aria-label="Zoom out map">−</button>
+        <button type="button" class="fig-btn" data-ac-zoom="reset">Fit</button>
+        <button type="button" class="fig-btn" data-ac-zoom="in" aria-label="Zoom in map">+</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="ac-workbench" data-ac-workbench hidden>
+    <div class="ac-stage fig" data-ac-stage>
+      <div class="fig-head ac-fig-head">
+        <span class="fig-title" data-ac-fig-title>
+          Hover: summary, confidence &amp; agents · Drag: spring physics · Click: evidence sidebar · Double-click: expand relationships
+        </span>
+        <span class="ac-stream-badge mono" data-ac-badge>Simulating…</span>
+      </div>
+
+      <div class="ac-viewport" data-ac-viewport>
+        <canvas
+          class="ac-canvas"
+          width="1280"
+          height="620"
+          tabindex="0"
+          role="img"
+          aria-label={`Interactive force-directed swarm knowledge network of ${num(fullConstellation.total_corpus_dots)} agents, findings, proofs, implementations, questions, and ${num(fullConstellation.total_corpus_edges)} semantic edges`}
+          data-constellation-canvas
+        ></canvas>
+
+        {/* Floating Hover Tooltip HUD: Summary, Status, Confidence & Associated Agents (zero inline styles) */}
+        <div
+          class="ac-hud panel"
+          role="status"
+          aria-live="polite"
+          data-constellation-hud
+          hidden
+        >
+          <div class="ac-hud-top">
+            <span class="ac-hud-zone mono" data-ac-hud-zone></span>
+            <div class="ac-hud-badges">
+              <span class="tag ac-hud-cat" data-ac-hud-cat></span>
+              <span class="tag ac-hud-conf mono" data-ac-hud-conf hidden></span>
+            </div>
+          </div>
+          <div class="ac-hud-id-row">
+            <strong class="ac-hud-id mono" data-ac-hud-id></strong>
+            <span class="ac-hud-pin mono muted" data-ac-hud-pin data-untrusted></span>
+          </div>
+          <p class="ac-hud-title" data-ac-hud-title data-untrusted></p>
+          <p class="ac-hud-summary" data-ac-hud-summary data-untrusted hidden></p>
+          <p class="ac-hud-agents mono" data-ac-hud-agents data-untrusted hidden></p>
+          <p class="ac-hud-hint mono muted" data-ac-hud-hint></p>
+        </div>
+      </div>
+
+      <div class="fig-strip ac-axis-strip">
+        <span>Node size = importance &amp; relationship count</span>
+        <span>Ring badge (+N) = underlying tickets (double-click to expand)</span>
+        <span>Dashed red = contradiction · Green = confirmation</span>
+      </div>
+    </div>
+
+    {/* Detailed Supporting Evidence Sidebar (opens on Single-Click) */}
+    <aside
+      class="ac-sidebar panel"
+      aria-label="Node supporting evidence and relationships"
+      data-constellation-sidebar
+      hidden
+    >
+      <div class="ac-sb-head">
+        <div>
+          <span class="ac-hud-zone mono" data-sb-zone></span>
+          <h3 class="ac-sb-id mono" data-sb-id></h3>
+        </div>
+        <button type="button" class="fig-btn ac-sb-close" data-sb-close aria-label="Close evidence sidebar">Close ×</button>
+      </div>
+
+      <div class="ac-sb-badges">
+        <span class="tag" data-sb-status></span>
+        <span class="tag mono" data-sb-conf hidden></span>
+        <span class="tag mono" data-sb-degree></span>
+      </div>
+
+      <p class="ac-sb-title" data-sb-title data-untrusted></p>
+      <p class="ac-sb-pin mono" data-sb-pin data-untrusted hidden></p>
+
+      <div class="ac-sb-block">
+        <h4 class="ac-sb-h">Supporting evidence &amp; quorum summary</h4>
+        <p class="ac-sb-evidence" data-sb-evidence data-untrusted></p>
+      </div>
+
+      <div class="ac-sb-block" data-sb-agents-block hidden>
+        <h4 class="ac-sb-h">Associated agents &amp; contributors</h4>
+        <p class="ac-sb-agents mono" data-sb-agents data-untrusted></p>
+      </div>
+
+      <div class="ac-sb-actions">
+        <a class="btn btn-primary ac-sb-open" href="/findings/" data-sb-open>Open full record →</a>
+        <button type="button" class="btn" data-sb-expand>Expand relationships</button>
+        <button type="button" class="btn" data-sb-center>Center view</button>
+      </div>
+
+      <div class="ac-sb-rels" data-sb-rels data-untrusted></div>
+    </aside>
+  </div>
+
+  {/* Zero-JS accessible fallback */}
+  <div class="panel panel-pad ac-fallback" data-ac-fallback>
+    <p class="atlas-card-kicker">Swarm Knowledge Network ({plural(fullConstellation.total_corpus_dots, "node")} · enable JavaScript for force-directed graph)</p>
+    <p class="atlas-card-desc">
+      Connects {num(catTotals[10] ?? 0)} active swarm agents, {num(catTotals[4] ?? 0)} accepted findings,{" "}
+      {num(catTotals[5] ?? 0)} findings under review, {num(catTotals[0] ?? 0)} formal proofs &amp; specification sections,{" "}
+      {num(catTotals[1] ?? 0)} implementations, {num((catTotals[2] ?? 0) + (catTotals[3] ?? 0))} questions, and{" "}
+      {num(catTotals[7] ?? 0)} tested null-result holds across {num(fullConstellation.total_corpus_edges)} dependency,
+      review, confirmation, and contradiction edges. Use the multi-filterable topic explorer directly below without JavaScript.
+    </p>
+  </div>
+</section>

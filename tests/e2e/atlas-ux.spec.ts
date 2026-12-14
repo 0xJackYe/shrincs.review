@@ -30,11 +30,92 @@ test("atlas topographical map segregates Core Perimeter (Spec, Consensus, Node) 
   expect(html).not.toMatch(/\sstyle="/);
 });
 
-test("zero-JS atlas keeps static Q&A fallback visible and clickable", async ({ page, javaScriptEnabled }) => {
+test("zero-JS atlas keeps static Q&A and constellation fallbacks visible and clickable", async ({ page, javaScriptEnabled }) => {
   test.skip(javaScriptEnabled, "zero-JS progressive enhancement check");
   await page.goto("/atlas/");
+  await expect(page.locator("[data-ac-fallback]")).toBeVisible();
+  await expect(page.locator("[data-ac-controls]")).toBeHidden();
   await expect(page.locator("[data-graph-fallback]")).toBeVisible();
   await expect(page.locator("[data-graph-controls]")).toBeHidden();
+});
+
+test("force-directed swarm knowledge network renders agents, proofs, implementations & findings, opens evidence sidebar, previews confidence on hover, and precedes text list", async ({ page, request, javaScriptEnabled }) => {
+  test.skip(!javaScriptEnabled, "interactive canvas force network requires JS");
+
+  // Verify static /atlas/graph/constellation.json shard serves enriched entities, semantic edge types, importance, and confidence
+  const shardRes = await request.get("/atlas/graph/constellation.json");
+  expect(shardRes.status()).toBe(200);
+  const shard = await shardRes.json();
+  expect(Array.isArray(shard.dots)).toBe(true);
+  expect(shard.dots.length).toBeGreaterThan(10);
+  expect(Array.isArray(shard.edge_totals)).toBe(true);
+  expect(shard.edge_totals).toHaveLength(4);
+  // Confirm Swarm Agent nodes (`cat === 10`) and Proof/Implementation nodes (`cat === 0 | 1`) exist
+  expect(shard.dots.some((d: unknown[]) => d[1] === 10)).toBe(true);
+  expect(shard.dots.some((d: unknown[]) => d[1] === 0 || d[1] === 1)).toBe(true);
+
+  await page.goto("/atlas/");
+
+  // Verify vertical layout order:
+  // 1. Force-directed Swarm Knowledge Network (#atlas-constellation)
+  // 2. Normal multi-filterable text table (#atlas-all-topics-region)
+  // 3. 5-lane provenance diagram (#atlas-workbench) BELOW the normal multi-filterable text table
+  const constellationBox = await page.locator("#atlas-constellation").boundingBox();
+  const topicsBox = await page.locator("#atlas-all-topics-region").boundingBox();
+  const workbenchBox = await page.locator("#atlas-workbench").boundingBox();
+  expect(constellationBox).not.toBeNull();
+  expect(topicsBox).not.toBeNull();
+  expect(workbenchBox).not.toBeNull();
+  expect(constellationBox!.y).toBeLessThan(topicsBox!.y);
+  expect(topicsBox!.y).toBeLessThan(workbenchBox!.y);
+
+  const constellation = page.locator("#atlas-constellation");
+  const canvas = constellation.locator("canvas[data-constellation-canvas]");
+  await expect(canvas).toBeVisible();
+
+  // Search for FND-000002 (carries automatic AI review confidence 72% in fixture!) or FND-000001 and verify Evidence Sidebar
+  const searchInput = constellation.locator("input[data-ac-search]");
+  await searchInput.fill("FND-000002");
+  const firstHit = constellation.locator("[data-ac-search-results] button.ag-search-hit").first();
+  await expect(firstHit).toBeVisible();
+  await firstHit.click();
+
+  const sidebar = constellation.locator("[data-constellation-sidebar]");
+  await expect(sidebar).toBeVisible();
+  await expect(sidebar.locator("[data-sb-id]")).toHaveText("FND-000002");
+  await expect(sidebar.locator("[data-sb-conf]")).toContainText("72% confidence");
+  await expect(sidebar.locator("[data-sb-evidence]")).not.toHaveText("");
+
+  // Switch color mode & layout mode (Force Network <-> All Tickets Topological Map) cleanly
+  await constellation.locator("[data-ac-color='perimeter']").click();
+  await expect(constellation.locator("[data-ac-color='perimeter']")).toHaveAttribute("aria-pressed", "true");
+  await constellation.locator("[data-ac-mode='galaxy']").click();
+  await expect(constellation.locator("[data-ac-mode='galaxy']")).toHaveAttribute("aria-pressed", "true");
+
+  // Re-center on FND-000002 in galaxy mode (no physics drift), close sidebar, and verify cursor hover shows HUD with confidence & summary
+  await sidebar.locator("[data-sb-center]").click();
+  await page.waitForTimeout(360);
+  await sidebar.locator("[data-sb-close]").click();
+  await expect(sidebar).toBeHidden();
+  await page.waitForTimeout(80);
+
+  await canvas.scrollIntoViewIfNeeded();
+  const cBox = await canvas.boundingBox();
+  expect(cBox).not.toBeNull();
+  const centerPos = { x: Math.round(cBox!.width * 0.5), y: Math.round(cBox!.height * 0.5) };
+  await canvas.hover({ position: centerPos });
+  const hud = constellation.locator("[data-constellation-hud]");
+  await expect(hud).toBeVisible();
+  await expect(hud.locator("[data-ac-hud-id]")).not.toHaveText("");
+
+  // Click centered node to reopen Supporting Evidence Sidebar and follow "Open <ID> ->" link to verify 200 OK page
+  await canvas.click({ position: centerPos });
+  await expect(sidebar).toBeVisible();
+  const href = await sidebar.locator("[data-sb-open]").getAttribute("href");
+  expect(href).toBeTruthy();
+  const issueRes = await page.goto(href!);
+  expect(issueRes?.status()).toBe(200);
+  await expect(page.locator("h1")).toHaveCount(1);
 });
 
 test("interactive Q&A and related-ticket DAG supports node inspection, neighborhood pivot, search, and click-through to issues", async ({ page, javaScriptEnabled }) => {

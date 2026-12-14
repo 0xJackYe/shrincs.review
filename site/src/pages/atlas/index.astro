@@ -3,6 +3,7 @@ import "../../styles/pages-b.css";
 import "../../styles/figure.css";
 import "../../styles/atlas.css";
 import Base from "../../layouts/Base.astro";
+import AtlasConstellationMap from "../../components/AtlasConstellationMap.astro";
 import AtlasGraphWorkbench from "../../components/AtlasGraphWorkbench.astro";
 import AtlasTopicExplorer from "../../components/AtlasTopicExplorer.astro";
 import AtlasTopologyMap from "../../components/AtlasTopologyMap.astro";
@@ -32,8 +33,8 @@ const initialGraph = buildInitialOverviewGraph(defaultGraphStratum);
 ---
 <Base
   title="Knowledge Atlas"
-  description="Topographical architecture map and interactive Task, Question, Answer, and Related-Ticket connectivity graph across SHRINCS Spec & Formal Proofs, Core Consensus, Core Node Implementation, and Auxiliary Applications."
-  scripts={["/js/multi-filter.js", "/js/atlas-graph.js"]}
+  description="Full-swarm topological ticket map, multi-filterable topic index, topographical architecture breakdown, and subsystem Q&A DAG across SHRINCS Spec & Formal Proofs, Core Consensus, Core Node Implementation, and Auxiliary Applications."
+  scripts={["/js/multi-filter.js", "/js/atlas-constellation.js", "/js/atlas-graph.js"]}
 >
   <header class="page-head">
     <p class="eyebrow">Distributed Knowledge Web · Baseline {knowledgeAtlas.baseline}</p>
@@ -54,16 +55,10 @@ const initialGraph = buildInitialOverviewGraph(defaultGraphStratum);
     <SnapshotNote />
   </header>
 
-  <AtlasTopologyMap workbenchId="atlas-workbench" />
+  {/* 1. Full-Swarm Topological Ticket Dot Map (~40,000 tickets + ~82,000 links) */}
+  <AtlasConstellationMap id="atlas-constellation" />
 
-  <AtlasGraphWorkbench
-    id="atlas-workbench"
-    mode="hub"
-    initialPayload={initialGraph}
-    heading="Task, Question, Answer & Ticket Connectivity Web"
-    subheading="Explore left-to-right Q&A provenance (Anchor → Question/Task → Break/Hold Answer → Review → Follow-Up) and cross-ticket citations across any zone or sub-layer. Click any node to inspect connected tickets or jump straight into the issue."
-  />
-
+  {/* 2. Normal Multi-Filterable Ranked Text Table so developers can read & filter directly as text */}
   <section class="section" aria-labelledby="all-topics-h" data-section="atlas-all-topics">
     <AtlasTopicExplorer
       topics={allTopics}
@@ -74,4 +69,15 @@ const initialGraph = buildInitialOverviewGraph(defaultGraphStratum);
       regionId="atlas-all-topics-region"
     />
   </section>
+
+  {/* 3. Topographical 4-Zone Architecture & Isolation Breakdown + Detailed Subsystem 5-Lane Q&A Box DAG below the text list */}
+  <AtlasTopologyMap workbenchId="atlas-workbench" />
+
+  <AtlasGraphWorkbench
+    id="atlas-workbench"
+    mode="hub"
+    initialPayload={initialGraph}
+    heading="Subsystem Q&A & Related-Ticket Provenance Diagram"
+    subheading="Drill into a single subsystem's 5-lane provenance flow (Anchor → Question/Task → Break/Hold Answer → Review → Follow-Up) and cross-ticket citations. Click any card to inspect connected tickets or open the issue."
+  />
 </Base>

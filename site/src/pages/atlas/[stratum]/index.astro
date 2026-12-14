@@ -4,6 +4,7 @@ import "../../../styles/pages-b.css";
 import "../../../styles/figure.css";
 import "../../../styles/atlas.css";
 import Base from "../../../layouts/Base.astro";
+import AtlasConstellationMap from "../../../components/AtlasConstellationMap.astro";
 import AtlasGraphWorkbench from "../../../components/AtlasGraphWorkbench.astro";
 import AtlasTopicExplorer from "../../../components/AtlasTopicExplorer.astro";
 import AtlasTopologyMap from "../../../components/AtlasTopologyMap.astro";
@@ -26,8 +27,8 @@ const initialGraph = buildInitialOverviewGraph(stratum);
 ---
 <Base
   title={`${s.title} — Knowledge Atlas`}
-  description={`Topographical sub-layers, interactive Q&A and related-ticket connectivity web, accepted findings ('What Breaks'), and tested null-result invariants ('What Holds') for ${s.title}.`}
-  scripts={["/js/multi-filter.js", "/js/atlas-graph.js"]}
+  description={`Topological ticket web, multi-filterable topic list, sub-layer breakdown, accepted findings ('What Breaks'), and tested null-result invariants ('What Holds') for ${s.title}.`}
+  scripts={["/js/multi-filter.js", "/js/atlas-constellation.js", "/js/atlas-graph.js"]}
 >
   <header class="page-head">
     <p class="atlas-card-kicker">
@@ -65,17 +66,15 @@ const initialGraph = buildInitialOverviewGraph(stratum);
     </ul>
   </header>
 
-  <AtlasTopologyMap focusStratum={stratum} workbenchId="stratum-workbench" />
-
-  <AtlasGraphWorkbench
-    id="stratum-workbench"
-    mode="stratum"
-    fixedStratum={stratum}
-    initialPayload={initialGraph}
-    heading={`${s.short_title}: Q&A & Related-Ticket Connectivity Web`}
-    subheading={`Interactive topological DAG scoped strictly to ${s.title}. Filter by sub-layer or subsystem, expand bundled holds, and click any node to inspect related tickets or open the issue.`}
+  {/* 1. Topological Ticket Dot Map focused on this zone (expandable to all 4 zones) */}
+  <AtlasConstellationMap
+    id="stratum-constellation"
+    focusStratum={stratum}
+    heading={`${s.short_title}: Topological Ticket Web`}
+    subheading={`Every ticket in ${s.title} plotted as a color-coded dot in topological order (Anchor → Question → Finding/Hold → Review → Follow-Up). Hover any dot to preview the issue and illuminate connected tickets, or click to inspect and open.`}
   />
 
+  {/* 2. Normal Multi-Filterable Ranked Text Table */}
   <section class="section" aria-labelledby="topics-h" data-stratum-topics={stratum}>
     <AtlasTopicExplorer
       topics={topics}
@@ -86,4 +85,16 @@ const initialGraph = buildInitialOverviewGraph(stratum);
       regionId="stratum-topics-region"
     />
   </section>
+
+  {/* 3. Sub-layer Breakdown & Subsystem 5-Lane Q&A Box DAG below the text table */}
+  <AtlasTopologyMap focusStratum={stratum} workbenchId="stratum-workbench" />
+
+  <AtlasGraphWorkbench
+    id="stratum-workbench"
+    mode="stratum"
+    fixedStratum={stratum}
+    initialPayload={initialGraph}
+    heading={`${s.short_title}: Subsystem Q&A Provenance Diagram`}
+    subheading={`Detailed 5-lane provenance diagram scoped to ${s.title}. Filter by sub-layer or subsystem, expand bundled holds, and click any card to inspect related tickets or open the issue.`}
+  />
 </Base>

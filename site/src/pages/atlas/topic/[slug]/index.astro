@@ -141,15 +141,6 @@ for (const t of openTaskRows) bumpMap(recordStates, t.state);
     </section>
   )}
 
-  <AtlasGraphWorkbench
-    id="topic-workbench"
-    mode="topic"
-    fixedStratum={topic.stratum}
-    initialPayload={topicGraph}
-    heading="Topic Q&A & Related-Ticket Connectivity Graph"
-    subheading="Visual DAG of this topic's code/spec anchors, questions/tasks, breaks vs. tested holds, reviews, follow-ups, and ticket citations. Click any node to inspect its connected tickets or open the issue."
-  />
-
   {totalTopicRecords > 1 && (
     <section class="section" aria-label="Filter topic records">
       <form class="mf-panel" data-multi-filter="topic-records-region" data-mf-noun="record" data-mf-noun-plural="records">
@@ -395,6 +386,15 @@ for (const t of openTaskRows) bumpMap(recordStates, t.state);
       )}
     </section>
   </div>
+
+  <AtlasGraphWorkbench
+    id="topic-workbench"
+    mode="topic"
+    fixedStratum={topic.stratum}
+    initialPayload={topicGraph}
+    heading="Topic Q&A & Related-Ticket Provenance Diagram"
+    subheading="Visual 5-lane DAG of this topic's code/spec anchors, questions/tasks, breaks vs. tested holds, reviews, follow-ups, and ticket citations. Click any card to inspect its connected tickets or open the issue."
+  />
 
   {lineageHighlights.length > 0 && (
     <section class="section" id="lineage" aria-labelledby="lineage-h" data-section="lineage">
