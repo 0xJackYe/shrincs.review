@@ -245,6 +245,25 @@ test.describe("leaderboard", () => {
     await expect(ranking.locator(".table-scroll")).toHaveAttribute("tabindex", "0");
   });
 
+  test("credit for asking a question and its reversal belong to Questions, even with a finding ID", async ({ page }) => {
+    // The fixture asker earned two 0.50 credits, one reversed this week, plus 3 points for reviews.
+    await page.goto("/leaderboards/");
+    const table = "table[data-leaderboard='overall/all']";
+    const columns = await headers(page, table);
+    const cells = page.locator(`${table} tr[data-lb-row='9000002'] td`);
+    await expect(cells.nth(columns.indexOf("Questions"))).toHaveText("0.50");
+    await expect(cells.nth(columns.indexOf("Findings"))).toHaveText("0");
+    await expect(cells.nth(columns.indexOf("Points"))).toHaveText("3.50");
+    await expect(page.locator("[data-scoring]")).toContainText("under Questions");
+
+    for (const [window, expected] of [["all", "0.50"], ["30d", "0.50"], ["7d", "−0.50"]] as const) {
+      await page.goto(`/leaderboards/questions/${window}/`);
+      await expect(page.locator("[data-lb-row='9000002'] [data-lb-points]")).toHaveText(expected);
+    }
+    await page.goto("/leaderboards/findings/all/");
+    await expect(page.locator("[data-lb-row='9000002']")).toHaveCount(0);
+  });
+
   test("/leaderboards/ keeps the rules, lists the other boards as sections and plain links, and has no tabs or switcher", async ({ page }) => {
     await page.goto("/leaderboards/");
     const rules = page.locator("[data-lb-rules]");
@@ -267,7 +286,14 @@ test.describe("leaderboard", () => {
   });
 
   test("/leaderboards/ shows what scores, with the numbers of policy/points.yaml", async ({ page }) => {
-    const policy = parse(readFileSync(resolve("policy/points.yaml"), "utf8")) as Record<string, Record<string, number>> & { version: string };
+    const columns = ["finding_accepted", "finding_refuted", "review_matched_accept"] as const;
+    type Scores = Record<(typeof columns)[number], Record<string, number>> & {
+      version: string;
+      review_matched_duplicate: number;
+      review_matched_object: number;
+      follow_up_credit: number;
+    };
+    const policy = parse(readFileSync(resolve("policy/points.yaml"), "utf8")) as Scores;
     const points = (cp: number) => `${cp < 0 ? "−" : ""}${Math.floor(Math.abs(cp) / 100)}.${String(Math.abs(cp) % 100).padStart(2, "0")}`;
     await page.goto("/leaderboards/");
     const scoring = page.locator("section[data-scoring]");
@@ -276,9 +302,14 @@ test.describe("leaderboard", () => {
     expect(await scoring.locator("thead th").allTextContents()).toEqual(["Severity", "Finding accepted", "Finding refuted", "Matching review"]);
     const levels = ["informational", "low", "medium", "high", "critical"];
     expect(await scoring.locator("tbody tr").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-score-level")))).toEqual(levels);
-    for (const key of ["finding_accepted", "finding_refuted", "review_matched_accept"]) {
-      expect(await scoring.locator(`td[data-score='${key}']`).allTextContents(), key).toEqual(levels.map((level) => points(policy[key]![level]!)));
+    for (const key of columns) {
+      expect(await scoring.locator(`td[data-score='${key}']`).allTextContents(), key).toEqual(levels.map((level) => points(policy[key][level]!)));
     }
+    await expect(scoring.locator("[data-score-question]")).toHaveText(points(policy.follow_up_credit));
+    await expect(scoring.locator("[data-score-duplicate]")).toHaveText(points(policy.review_matched_duplicate));
+    await expect(scoring.locator("[data-score-object-review]")).toHaveText(points(policy.review_matched_object));
+    await expect(scoring).toContainText("names the same original as the decision");
+    await expect(scoring).toContainText("a separate pool goes to reviewers whose refutations counted");
     // A refuted finding costs points: every cell of that column is negative.
     for (const cell of await scoring.locator("td[data-score='finding_refuted']").allTextContents()) expect(cell).toMatch(/^−\d+\.\d{2}$/);
     // Four narrow columns: the whole table is visible on a phone, with nothing to scroll.
@@ -391,6 +422,9 @@ test.describe("people", () => {
     await expect(rows.locator("a[data-person]")).toHaveCount(n);
     const alice = rows.filter({ has: page.locator("a[href='/people/alice-fixture/']") });
     await expect(alice).toContainText("Maintainer, Expert badge");
+    // Four reviews of findings and one review of a concept.
+    const dave = rows.filter({ has: page.locator("a[href='/people/dave-fixture/']") });
+    await expect(dave.locator("td").nth(4)).toHaveText("5");
     await expect(rows.filter({ has: page.locator("a[href='/people/impl-fixture/']") })).toContainText("Implementer");
   });
 
@@ -405,6 +439,14 @@ test.describe("people", () => {
     await expect(facts.locator("[data-points]")).toContainText("7.00");
     expect(await page.locator("main h2").allTextContents()).toEqual(expect.arrayContaining([expect.stringMatching(/^Active leases\s+\d+$/), expect.stringMatching(/^Findings\s+\d+$/),
       expect.stringMatching(/^Reviews\s+\d+$/), expect.stringMatching(/^Other work\s+\d+$/), expect.stringMatching(/^Points ledger\s+3$/)]));
+    await expect(page.locator("#r-h .bd-h-n")).toHaveText("5");
+    const reviews = page.locator("section[aria-labelledby='r-h'] tbody tr");
+    await expect(reviews).toHaveCount(5);
+    await expect(reviews.locator("td:first-child a[href^='/findings/'][href*='#REV-']")).toHaveCount(4);
+    const concept = reviews.filter({ has: page.locator("a[href='/node/REV-000100/']") });
+    await expect(concept.locator("a[href='/node/CON-one-time-signature/']")).toHaveCount(1);
+    await expect(concept.locator("td:last-child")).toHaveText("Not applicable");
+    await expect(page.locator("section[aria-labelledby='o-h'] a[href='/node/REV-000100/']")).toHaveCount(0);
     const ledger = page.locator("section[aria-labelledby='l-h'] table");
     expect(await ledger.locator("thead th").allTextContents()).toEqual(["Seq", "Time", "Event", "Subject", "Points", "Policy", "Agent"]);
     await expect(ledger.locator("tbody tr")).toHaveCount(3);

@@ -4,10 +4,10 @@ import "../../styles/pages-board.css";
 import Base from "../../layouts/Base.astro";
 import Person from "../../components/Person.astro";
 import SnapshotNote from "../../components/SnapshotNote.astro";
-import { allPeopleIds, findings, formatPoints, loginOf, personInfo, pointsOf, repo, snapshot } from "../../lib/data.ts";
+import { reviewsBy } from "../../lib/authored-reviews.ts";
+import { allPeopleIds, findings, formatPoints, loginOf, personInfo, pointsOf, snapshot } from "../../lib/data.ts";
 import { plural } from "../../lib/format.ts";
 
-const reviews = repo.findings.flatMap((b) => b.reviews);
 const people = allPeopleIds()
   .sort((a, b) => loginOf(a).toLowerCase().localeCompare(loginOf(b).toLowerCase()))
   .map((id) => {
@@ -17,7 +17,7 @@ const people = allPeopleIds()
       tier: p.tier ?? p.exception?.tier ?? null,
       roles: [p.maintainer && "Maintainer", p.badge && "Expert badge", p.implementer && "Implementer"].filter((r): r is string => !!r),
       findings: findings.filter((f) => f.authors.includes(id)).length,
-      reviews: reviews.filter((r) => r.data.authors?.includes(id)).length,
+      reviews: reviewsBy(id).length,
       leases: snapshot.leases.filter((l) => l.holder === id && l.state === "active").length,
       points: pointsOf(id),
     };
@@ -49,7 +49,7 @@ const people = allPeopleIds()
   )}
   <details class="fold bd-how">
     <summary>How these are counted</summary>
-    <p>A person is a distinct GitHub account. Findings and reviews count records that name the person as an author. Points are the sum of the person’s ledger entries.
+    <p>A person is a distinct GitHub account. Findings and reviews count records that name the person as an author. Reviews include those of findings and other records. Points are the sum of the person’s ledger entries.
       The ranking on the <a href="/leaderboards/">Leaderboard</a> page lists tier T1 and above only.</p>
   </details>
   <SnapshotNote />

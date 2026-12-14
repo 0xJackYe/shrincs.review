@@ -1,5 +1,5 @@
 import { FINDING_STATES, FINDING_TYPES, SEVERITIES } from "@shrincs/checker";
-import { findings, loginOf, subjectsOfFinding, type FindingRow } from "./data.ts";
+import { findings, personKey, subjectsOfFinding, type FindingRow } from "./data.ts";
 import { SUBJECTS, SUBJECT_KEYS, type SubjectKey } from "./subject.ts";
 
 // Severities are listed worst first (critical ... informational), the order a reader scans them in.
@@ -30,8 +30,8 @@ export const FACETS = {
   },
   finder: {
     label: "Finder",
-    values: () => [...new Set(findings.map((f) => f.authors[0]).filter((x): x is number => x !== undefined).map(loginOf))].sort(),
-    match: (f: FindingRow, v: string) => f.authors[0] !== undefined && loginOf(f.authors[0]) === v,
+    values: () => [...new Set(findings.map((f) => f.authors[0]).filter((x): x is number => x !== undefined).map(personKey))].sort(),
+    match: (f: FindingRow, v: string) => f.authors[0] !== undefined && personKey(f.authors[0]) === v,
   },
 } as const satisfies Record<string, Facet>;
 export type FacetKey = keyof typeof FACETS;

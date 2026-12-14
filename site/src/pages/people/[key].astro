@@ -1,10 +1,13 @@
 ---
+import { profileKeys } from "../../lib/profile-urls.ts";
 import "../../styles/pages-board.css";
 // /people/<login>/ person pages and /people/u<id>/ stable redirects (static meta-refresh, no JS).
 import type { GetStaticPaths } from "astro";
+import { reviewsBy } from "../../lib/authored-reviews.ts";
 import Base from "../../layouts/Base.astro";
 import Ref from "../../components/Ref.astro";
 import Md from "../../components/Md.astro";
+import QuestionsAsked from "../../components/QuestionsAsked.astro";
 import StateLabel from "../../components/StateLabel.astro";
 import SnapshotNote from "../../components/SnapshotNote.astro";
 import Time from "../../components/Time.astro";
@@ -16,15 +19,10 @@ const issueUrl = (n: number) => `${repoUrl()}/issues/${n}`;
 
 export const getStaticPaths = (() => {
   const out: { params: { key: string }; props: { id: number; redirect: string | null } }[] = [];
-  const used = new Set<string>();
-  for (const id of allPeopleIds()) {
-    const login = personInfo(id).login;
-    if (login && !/^u\d+$/.test(login) && !used.has(login.toLowerCase())) {
-      used.add(login.toLowerCase());
-      out.push({ params: { key: login }, props: { id, redirect: null } });
-      out.push({ params: { key: `u${id}` }, props: { id, redirect: `/people/${login}/` } });
-    } else {
-      out.push({ params: { key: `u${id}` }, props: { id, redirect: null } });
+  for (const [id, key] of profileKeys(allPeopleIds().map(personInfo))) {
+    out.push({ params: { key }, props: { id, redirect: null } });
+    if (key !== `u${id}`) {
+      out.push({ params: { key: `u${id}` }, props: { id, redirect: `/people/${key}/` } });
     }
   }
   return out;
@@ -38,11 +36,10 @@ const badges = repo.governance.badges.filter((b) => b.id === id);
 const maint = repo.governance.maintainers.find((m) => m.id === id);
 const conflicts = repo.governance.conflicts.filter((c) => c.id === id);
 const myFindings = findings.filter((f) => f.authors.includes(id));
-const myReviews = repo.findings.flatMap((b) => b.reviews.filter((r) => r.data.authors?.includes(id)).map((r) => ({ r, fid: b.finding.data.id })));
+const myReviews = reviewsBy(id);
 const otherWork = [...nodeIndex.values()].filter((n) => n.authors.includes(id) && !/^(FND|REV)-/.test(n.id));
 const ledger = snapshot.ledger.filter((e) => e.person === id).sort((a, b) => b.seq - a.seq);
 const leases = snapshot.leases.filter((l) => l.holder === id && l.state === "active");
-const asked = [...nodeIndex.values()].filter((n) => n.data.asker === id);
 // ADR 0041: questions this person put to the swarm, with the findings written under each question's task.
 const askedSwarm = askedQuestions.filter((x) => x.q.asker === id).map((x) => ({ x, answers: findingsOfQuestion(x.q.task) }));
 // Throughput profile (ADR 0020): the API's view when the snapshot has one, else the governance file at snapshot time.
@@ -125,8 +122,15 @@ const tp = tpLive
     {myReviews.length === 0 ? <p class="empty">No reviews.</p> : (
       <div class="table-scroll" tabindex="0" role="region" aria-label={`Reviews by ${login}`}>
         <table class="bd-table">
-          <thead><tr><th scope="col">Review</th><th scope="col">Of</th><th scope="col">Verdict</th><th scope="col">Match result</th></tr></thead>
-          <tbody>{myReviews.map(({ r, fid }) => <tr><td><a href={`/findings/${fid}/#${r.data.id}`} class="mono">{r.data.id}</a></td><td><Ref id={fid} /></td><td class="nowrap">{r.data.verdict}</td><td class="nowrap">{reviewMatch(fid, r.data.id)}</td></tr>)}</tbody>
+          <thead><tr><th scope="col">Review</th><th scope="col">Of</th><th scope="col">Verdict</th><th scope="col">Finding match</th></tr></thead>
+          <tbody>{myReviews.map(({ review, finding }) => (
+            <tr>
+              <td>{finding ? <a href={`/findings/${finding}/#${review.id}`} class="mono">{review.id}</a> : <Ref id={review.id} />}</td>
+              <td><Ref id={finding ?? review.subject} /></td>
+              <td class="nowrap">{review.verdict}</td>
+              <td class="nowrap">{finding ? reviewMatch(finding, review.id) : "Not applicable"}</td>
+            </tr>
+          ))}</tbody>
         </table>
       </div>
     )}
@@ -142,7 +146,7 @@ const tp = tpLive
         </table>
       </div>
     )}
-    {asked.length > 0 && <p class="note">Questions asked: {asked.map((n, i) => <>{i > 0 && ", "}<Ref id={n.id} /></>)}</p>}
+    <QuestionsAsked id={id} />
     {askedSwarm.length > 0 && (
       <p class="note" data-asked-swarm>Questions put to the swarm: {askedSwarm.map(({ x, answers }, i) => <>{i > 0 && "; "}<a class="mono" href={`/questions/#${x.q.id}`}>{x.q.id}</a> ({x.q.state}{answers.length > 0 && <>, findings: {answers.map((a, k) => <>{k > 0 && ", "}<Ref id={a} /></>)}</>})</>)}</p>
     )}

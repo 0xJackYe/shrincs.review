@@ -10,7 +10,7 @@ import { SUBJECTS } from "../lib/subject.ts";
 import { readingNotes } from "../lib/reading-notes.ts";
 import { plural } from "../lib/format.ts";
 import { dateOnly, facetCounts } from "../lib/work.ts";
-import { findings, loginOf, subjectsOfFinding, type FindingRow } from "../lib/data.ts";
+import { findings, personKey, subjectsOfFinding, type FindingRow } from "../lib/data.ts";
 
 interface Props { rows: FindingRow[]; active?: { facet: FacetKey; value: string } }
 const { rows, active } = Astro.props;
@@ -155,7 +155,7 @@ const isActive = (k: FacetKey, v: string) => active?.facet === k && active.value
       <tbody role="rowgroup">
         {rows.map((f) => (
           <tr role="row" data-row data-type={f.finding_type} data-state={f.state} data-claimed={f.claimed} data-verified={f.verified ?? "unverified"}
-              data-about={subjectsOfFinding(f).join(" ")} data-target={f.targets.join(" ")} data-finder={f.authors[0] !== undefined ? loginOf(f.authors[0]) : ""} data-source={f.source}>
+              data-about={subjectsOfFinding(f).join(" ")} data-target={f.targets.join(" ")} data-finder={f.authors[0] !== undefined ? personKey(f.authors[0]) : ""} data-source={f.source}>
             <td role="cell"><a href={`/findings/${f.id}/`} class="mono">{f.id}</a></td>
             <td role="cell" class="col-title">{f.title}{f.source === "intake" && <span class="muted"> (open pull request)</span>}
               {readingNotes.has(f.id) && <span class="row-plain" data-row-plain>In plain words: {readingNotes.get(f.id)!.plainTitle}</span>}

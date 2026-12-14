@@ -1,5 +1,6 @@
 // Loads repo content, policy and the API snapshot once per build and derives everything pages need.
 // Derived status always comes from @shrincs/checker (REQ-311, REQ-5101); this module only joins and indexes.
+import { profileKeys } from "./profile-urls.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -114,10 +115,12 @@ export function personInfo(id: number): PersonInfo {
 export function loginOf(id: number): string {
   return person(id).login ?? `u${id}`;
 }
-/** Stable person URL: /people/<login>/ when the login is known, else /people/u<id>/ (which is then the page itself). */
+/** Keep profile links and finder filters on the same unique key for each account. */
+export function personKey(id: number): string {
+  return profileKeyById.get(id) ?? `u${id}`;
+}
 export function personHref(id: number): string {
-  const p = person(id);
-  return p.login ? `/people/${p.login}/` : `/people/u${id}/`;
+  return `/people/${personKey(id)}/`;
 }
 
 // ---------------------------------------------------------------- derive context
@@ -268,6 +271,14 @@ export interface NodeEntry {
   created: string;
 }
 
+// Register the people linked from record fields before static profile paths are generated.
+const personFields = new Set(["asker", "answerer", "asker_credit", "holder"]);
+export function isPersonField(key: string, value: unknown): value is number | number[] {
+  if (!personFields.has(key)) return false;
+  if (typeof value === "number") return true;
+  return Array.isArray(value) && value.length > 0 && value.every((id) => typeof id === "number");
+}
+
 export const nodeIndex = new Map<string, NodeEntry>();
 function addNode(rec: RecordFile<object>, type: string, extra: Link[] = []) {
   const d = rec.data as Record<string, unknown>;
@@ -278,6 +289,10 @@ function addNode(rec: RecordFile<object>, type: string, extra: Link[] = []) {
   for (const e of extra) if (!links.some((l) => l.type === e.type && l.target === e.target)) links.push(e);
   const authors = Array.isArray(d.authors) ? (d.authors as unknown[]).filter((x): x is number => typeof x === "number") : [];
   touchAuthors(authors);
+  for (const key of personFields) {
+    const value = d[key];
+    if (isPersonField(key, value)) touchAuthors(Array.isArray(value) ? value : [value]);
+  }
   nodeIndex.set(id, {
     id, type: String(d.type ?? type), title: String(d.title ?? id), summary: String(d.summary ?? ""), path: rec.path, data: d, body: rec.body,
     links, authors, agent: d.agent as CommonFrontMatter["agent"], created: String(d.created ?? d.date_pinned ?? ""),
@@ -596,7 +611,8 @@ export const TRACKS = {
   proofs: { label: "Proofs", events: ["proof-accepted", "proof-recheck-accepted"] },
   crosstest: { label: "Cross-testing", events: ["vectors-accepted", "adapter-accepted", "model-accepted"] },
   knowledge: { label: "Knowledge and explainer", events: ["graph-accepted", "explainer-approved", "null-result-accepted", "guardrail-release"] },
-  questions: { label: "Questions", events: ["answer-accepted", "question-promoted", "question-batch"] },
+  // ADRs 0033 and 0039 give the asker credit. Its ledger subject is the resulting finding.
+  questions: { label: "Questions", events: ["answer-accepted", "question-promoted", "question-batch", "follow-up-credit"] },
 } as const;
 export type TrackKey = keyof typeof TRACKS;
 export const WINDOWS = { all: { label: "All time", days: null }, "30d": { label: "Last 30 days", days: 30 }, "7d": { label: "Last 7 days", days: 7 } } as const;
@@ -857,6 +873,7 @@ export const activity: ActivityItem[] = (() => {
 // ---------------------------------------------------------------- misc helpers
 
 export const allPeopleIds = (): number[] => [...peopleById.keys()].sort((a, b) => a - b);
+const profileKeyById = profileKeys(allPeopleIds().map(personInfo));
 export const activeBaselinePins = () => repo.pins.filter((p) => (p.data.baseline ?? p.path.split("/")[1]) === repo.baselineCurrent);
 export const allDecisions = () => [
   ...repo.findings.flatMap((b) => b.decisions.map((d) => ({ rec: d, finding: b.finding.data.id }))),

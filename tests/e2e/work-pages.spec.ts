@@ -404,6 +404,24 @@ test("timestamps are time elements in the site's one format; no raw ISO text", a
   expect(await count(page, "[data-entry] .entry-meta time")).toBe(await count(page, "[data-entry]"));
 });
 
+test("profiles link both open and closed API questions and captured questions", async ({ page }) => {
+  for (const [login, question] of [["bob-fixture", "ASK-000001"], ["carol-fixture", "ASK-000002"]] as const) {
+    await page.goto(`/people/${login}/`);
+    const link = page.locator("[data-asked-swarm] a[href^='/questions/#']");
+    await expect(link).toHaveText(question);
+    await expect(link).toHaveAttribute("href", `/questions/#${question}`);
+    await link.click();
+    await expect(page.locator(`[data-asked-question="${question}"] a[href="/people/${login}/"]`)).toHaveCount(1);
+  }
+
+  await page.goto("/people/frank-fixture/");
+  const captured = page.locator("[data-questions-asked] a");
+  await expect(captured).toHaveText(["QST-000001", "QST-000002"]);
+  await expect(captured.first()).toHaveAttribute("href", "/questions/QST-000001/");
+  await captured.first().click();
+  await expect(page.locator("main a[href='/people/frank-fixture/']").first()).toBeVisible();
+});
+
 test("counts use the right plural", async ({ page }) => {
   await page.goto("/findings/");
   await expect(page.locator("a[data-all='leads']")).toHaveText("All 1 lead →");

@@ -1,0 +1,12 @@
+---
+import { nodeIndex } from "../lib/data.ts";
+
+interface Props { id: number }
+const { id } = Astro.props;
+const captured = [...nodeIndex.values()].filter((n) => n.id.startsWith("QST-") && n.data.asker === id);
+---
+{captured.length > 0 && (
+  <p class="note" data-questions-asked>
+    Questions asked {captured.map((n, i) => <>{i > 0 && ", "}<a class="mono" href={`/questions/${n.id}/`}>{n.id}</a></>)}
+  </p>
+)}
