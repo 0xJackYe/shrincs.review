@@ -1,0 +1,33 @@
+N=16 H=4 D=2 PORS={'N': 16, 'K': 3, 'ALog2': 3, 'RBits': 16, 'MMax': 5}
+WOTS+C: len1=32 Ell=32 sig=515 bytes; XMSS layer sig=547; hypertree sig=1094
+RSize=2N=32; PORS+FP embedded body=128 bytes at [32, 160); total SigSize=1254
+layout:
+  [   0,   32)  R (randomness)
+  [  32,   48)  PORS+FP revealed secret 0
+  [  48,   64)  PORS+FP revealed secret 1
+  [  64,   80)  PORS+FP revealed secret 2
+  [  80,   96)  PORS+FP auth set value 0
+  [  96,  112)  PORS+FP auth set value 1
+  [ 112,  128)  PORS+FP auth set value 2
+  [ 128,  144)  PORS+FP auth set value 3
+  [ 144,  160)  PORS+FP auth set value 4
+  [ 160,  675)  hypertree layer 0 WOTS+C signature
+  [ 675,  707)  hypertree layer 0 auth path
+  [ 707, 1222)  hypertree layer 1 WOTS+C signature
+  [1222, 1254)  hypertree layer 1 auth path
+
+tampered byte in each go/sphincs SPHINCS+ test (sphincs_test.go):
+  TestSPHINCSTamperedRFails     L129 bad[0]          -> byte    0: R (randomness) [0, 32)
+  TestSPHINCSTamperedPORSFails  L150 bad[sp.N+2]     -> byte   18: R (randomness) [0, 32)
+  TestSPHINCSTamperedHTFails    L171 bad[len(bad)-1] -> byte 1253: hypertree layer 1 auth path [1222, 1254)
+
+the test comment (L149) says the first revealed PORS+FP secret sits at offset N = 16 -> R (randomness) [0, 32)
+where the first revealed secret actually sits: 32 -> PORS+FP revealed secret 0 [32, 48)
+an index that would land in it, as the test intends: RSize()+2 = 34 -> PORS+FP revealed secret 0 [32, 48)
+bytes of the PORS+FP body touched by any go/sphincs test: none
+
+fallback (go/shrincs, fallbackSPHINCS):
+  WOTS+C sig=260; XMSS layer sig=388; hypertree sig=1940; R=32; PORS+FP body=2064
+  SPHINCS+ sig=4036; fallback Body=4052
+  R [0, 32), revealed sks [32, 208), auth set [208, 2096), hypertree [2096, 4036), stateful root [4036, 4052)
+  fallback_test.go L91 flips byte 2026: inside the embedded PORS+FP body, auth set entry 113 (0-based) of 118, byte 10 of it
