@@ -92,8 +92,8 @@ function makeGraveyard(id: string, extra: Partial<GraveyardFrontMatter> = {}) {
   } as GraveyardFrontMatter);
 }
 
-describe("4-stratum Locus-of-Defect attribution", () => {
-  it("separates Core BIP, Consensus, bitcoin-dev RPC/policy, Wallet/Libraries, and Accessory Apps even when SPC-* is cited", () => {
+describe("4-stratum Locus-of-Defect attribution & Q&A connectivity", () => {
+  it("separates Spec & Proofs, Core Consensus, Core Node Implementation, and Auxiliary Apps even when SPC-* is cited", () => {
     const fCore = makeBundle("FND-000001", { finding_type: "math", targets: ["SPC-fxmss"] });
     const fConsensus = makeBundle("FND-000002", {
       finding_type: "impl-bug",
@@ -118,20 +118,58 @@ describe("4-stratum Locus-of-Defect attribution", () => {
         { pin: "PIN-R1-bip", path: "SHRINCS.md", blob: BLOB, lines: "1-5" },
       ],
     });
+    const fNodePinOnly = makeBundle("FND-000006", {
+      finding_type: "impl-bug",
+      targets: ["PIN-R1-net-node"],
+      pins: [{ pin: "PIN-R1-net-node", path: "src/policy/policy.cpp", blob: BLOB, lines: "80-98" }],
+      links: [{ type: "cites", target: "FND-000003" }],
+    });
 
-    const repo = minimalRepo({ findings: [fCore, fConsensus, fNodeRpc, fLib, fAccessory] });
+    const repo = minimalRepo({ findings: [fCore, fConsensus, fNodeRpc, fLib, fAccessory, fNodePinOnly] });
     const atlas = buildKnowledgeAtlas(repo, { policy });
 
     expect(atlas.records.get("FND-000001")?.stratum).toBe("core-protocol");
-    expect(atlas.records.get("FND-000002")?.stratum).toBe("consensus");
-    expect(atlas.records.get("FND-000003")?.stratum).toBe("implementations-wallets");
-    expect(atlas.records.get("FND-000004")?.stratum).toBe("implementations-wallets");
-    expect(atlas.records.get("FND-000005")?.stratum).toBe("accessory-apps");
+    expect(atlas.records.get("FND-000002")?.stratum).toBe("core-consensus");
+    expect(atlas.records.get("FND-000003")?.stratum).toBe("core-node");
+    expect(atlas.records.get("FND-000004")?.stratum).toBe("auxiliary-apps");
+    expect(atlas.records.get("FND-000005")?.stratum).toBe("auxiliary-apps");
+    expect(atlas.records.get("FND-000006")?.stratum).toBe("core-node");
 
     expect(atlas.strata["core-protocol"].counts.findings).toBe(1);
-    expect(atlas.strata.consensus.counts.findings).toBe(1);
-    expect(atlas.strata["implementations-wallets"].counts.findings).toBe(2);
-    expect(atlas.strata["accessory-apps"].counts.findings).toBe(1);
+    expect(atlas.strata["core-consensus"].counts.findings).toBe(1);
+    expect(atlas.strata["core-node"].counts.findings).toBe(2);
+    expect(atlas.strata["auxiliary-apps"].counts.findings).toBe(2);
+
+    // Explicit ticket-to-ticket cites edge is indexed
+    expect(atlas.edgesOut.get("FND-000006")?.some((e) => e.to === "FND-000003" && e.relation === "cites-ticket")).toBe(true);
+  });
+
+  it("backfills TASK-* -> GRV-* Q&A edges from summary text and links", () => {
+    const task1 = rec("tasks/TASK-026276.md", {
+      ...(common("TASK-026276", "task") as unknown as CommonFrontMatter),
+      type: "task",
+      kind: "lead-research",
+      targets: ["COD-flockroot-signer"],
+      skill_track: "engineering",
+      min_tier: "T1",
+      tools_needed: ["none"],
+      slots: 1,
+      priority: 50,
+      points_basis: "by-outcome",
+      scope: "Check FORS indices.",
+      deliverable: "PR",
+      source: "maintainer",
+      created_by_pr: "seed",
+      scope_author_maintainer: false,
+    });
+    const grv1 = makeGraveyard("GRV-020004", {
+      subject: "COD-flockroot-signer",
+      summary: "Answer to TASK-026276. FORS indices stay in 32-bit words.",
+    });
+    const repo = minimalRepo({ tasks: [task1 as never], graveyard: [grv1] });
+    const atlas = buildKnowledgeAtlas(repo, { policy });
+    expect(atlas.records.get("GRV-020004")?.parent_task).toBe("TASK-026276");
+    expect(atlas.edgesOut.get("TASK-026276")?.some((e) => e.to === "GRV-020004" && e.relation === "spawned-null-result")).toBe(true);
   });
 });
 

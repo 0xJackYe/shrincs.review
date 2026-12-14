@@ -52,7 +52,7 @@ const CALLS: [string, Record<string, unknown>][] = [
   ["context_pack", { question: "two signatures from one counter after a backup restore" }],
   ["context_pack", { target: "PIN-R1-net-node" }],
   ["atlas_map", {}],
-  ["atlas_map", { stratum: "consensus", topics_per_stratum: 5 }],
+  ["atlas_map", { stratum: "core-consensus", topics_per_stratum: 5 }],
   ["topic_synthesis", { target: "SPC-budget" }],
   ["lineage_tree", { id: "FND-000004", depth: 2 }],
   ["duplicate_check", { title: "One seed under two FXMSS structures yields keys that share the stateless key" }],

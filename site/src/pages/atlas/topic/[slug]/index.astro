@@ -1,14 +1,23 @@
 ---
 import type { GetStaticPaths } from "astro";
 import "../../../../styles/pages-b.css";
+import "../../../../styles/figure.css";
 import "../../../../styles/atlas.css";
 import Base from "../../../../layouts/Base.astro";
+import AtlasGraphWorkbench from "../../../../components/AtlasGraphWorkbench.astro";
 import Ref from "../../../../components/Ref.astro";
 import Severity from "../../../../components/Severity.astro";
 import StateLabel from "../../../../components/StateLabel.astro";
 import UntrustedText from "../../../../components/UntrustedText.astro";
 import WrapId from "../../../../components/WrapId.astro";
-import { knowledgeAtlas, lineageTree, recordHref, type TopicCluster } from "../../../../lib/atlas.ts";
+import {
+  buildTopicGraphPayload,
+  knowledgeAtlas,
+  lineageTree,
+  recordHref,
+  topologyOverview,
+  type TopicCluster,
+} from "../../../../lib/atlas.ts";
 import { findings } from "../../../../lib/data.ts";
 import { plural } from "../../../../lib/format.ts";
 
@@ -20,8 +29,10 @@ export const getStaticPaths = (() =>
 
 const { topic } = Astro.props as { topic: TopicCluster };
 const stratum = knowledgeAtlas.strata[topic.stratum];
+const sublayerDef = topologyOverview.sublayer_lookup.get(topic.sublayer);
 const findingById = new Map(findings.map((f) => [f.id, f]));
 const freshnessDetail = knowledgeAtlas.webFreshness.get(topic.id);
+const topicGraph = buildTopicGraphPayload(topic);
 
 const breakRows = topic.finding_ids.slice(0, 60).map((id) => ({
   fact: knowledgeAtlas.records.get(id)!,
@@ -65,12 +76,14 @@ for (const t of openTaskRows) bumpMap(recordStates, t.state);
 ---
 <Base
   title={`${topic.title} — ${stratum.short_title} Atlas`}
-  description={`Synthesized breaks, tested null-result invariants, open frontier, and investigation lineage for ${topic.title} in ${stratum.title}.`}
-  scripts={["/js/multi-filter.js"]}
+  description={`Topological Q&A graph, synthesized breaks, tested null-result invariants, open frontier, and related tickets for ${topic.title} in ${stratum.title}.`}
+  scripts={["/js/multi-filter.js", "/js/atlas-graph.js"]}
 >
   <header class="page-head">
     <p class="atlas-card-kicker">
-      <a href="/atlas/">Knowledge Atlas</a> · <a href={`/atlas/${stratum.id}/`}>Stratum {stratum.order}: {stratum.short_title}</a>
+      <a href="/atlas/">Knowledge Atlas</a> ·{" "}
+      <a href={`/atlas/${stratum.id}/`}>Zone {stratum.order}: {stratum.short_title}</a>
+      {sublayerDef && <> · {sublayerDef.short_title}</>}
     </p>
     <h1><UntrustedText inline text={topic.title} objectId={topic.anchors[0] ?? topic.id} authorId={null} /></h1>
     <p class="lede">
@@ -78,12 +91,14 @@ for (const t of openTaskRows) bumpMap(recordStates, t.state);
     </p>
 
     <ul class="atlas-metrics">
+      <li>Perimeter: <strong>{stratum.perimeter === "core" ? "Core" : "Auxiliary"}</strong></li>
       <li>Risk Score: <strong>{topic.risk_score}</strong></li>
       <li>Invariant Score: <strong>{topic.invariant_score}</strong></li>
       <li>Accepted Breaks: <strong>{topic.counts.breaks_accepted}</strong></li>
       <li>Under Review: <strong>{topic.counts.breaks_in_review}</strong></li>
       <li>Active Holds: <strong>{topic.counts.holds_active}</strong></li>
-      <li>Open Tasks &amp; Follow-ups: <strong>{topic.counts.tasks_open + topic.counts.follow_ups}</strong></li>
+      <li>Tasks &amp; Questions: <strong>{topic.counts.tasks}</strong> ({topic.counts.tasks_open} open)</li>
+      <li>Follow-ups: <strong>{topic.counts.follow_ups}</strong></li>
       <li>Rollup: <StateLabel state={topic.freshness} prefix="Freshness" /></li>
     </ul>
 
@@ -101,7 +116,7 @@ for (const t of openTaskRows) bumpMap(recordStates, t.state);
             {" · "}
           </>
         )}
-        Themes: {topic.themes.join(", ")}
+        Themes: <span data-untrusted>{topic.themes.join(", ")}</span>
       </p>
     )}
   </header>
@@ -111,7 +126,7 @@ for (const t of openTaskRows) bumpMap(recordStates, t.state);
       <p>
         <strong>Merkle staleness detected:</strong> {plural(freshnessDetail.dirty_records.length, "child record")} changed
         since this synthesis was written ({freshnessDetail.dirty_records.slice(0, 6).map((d) => `${d.id}: ${d.reason}`).join(", ")}).
-        All tables and counts below reflect live repository state immediately.
+        All tables, graphs, and counts below reflect live repository state immediately.
       </p>
     </section>
   )}
@@ -125,6 +140,15 @@ for (const t of openTaskRows) bumpMap(recordStates, t.state);
       <UntrustedText text={topic.body} objectId={topic.id} authorId={null} />
     </section>
   )}
+
+  <AtlasGraphWorkbench
+    id="topic-workbench"
+    mode="topic"
+    fixedStratum={topic.stratum}
+    initialPayload={topicGraph}
+    heading="Topic Q&A & Related-Ticket Connectivity Graph"
+    subheading="Visual DAG of this topic's code/spec anchors, questions/tasks, breaks vs. tested holds, reviews, follow-ups, and ticket citations. Click any node to inspect its connected tickets or open the issue."
+  />
 
   {totalTopicRecords > 1 && (
     <section class="section" aria-label="Filter topic records">
@@ -249,6 +273,7 @@ for (const t of openTaskRows) bumpMap(recordStates, t.state);
                     data-state={fact.state}
                     data-severity={sevTokens}
                     data-search={`${fact.id} ${fact.title} ${fact.state} ${sevTokens}`}
+                    data-untrusted
                   >
                     <td><WrapId id={fact.id} href={recordHref(fact.id)} /></td>
                     <td>
@@ -290,6 +315,7 @@ for (const t of openTaskRows) bumpMap(recordStates, t.state);
               data-section="holds"
               data-state={g.state}
               data-search={`${g.id} ${g.title} ${g.state}`}
+              data-untrusted
             >
               <span class="row-id"><WrapId id={g.id} href={recordHref(g.id)} /></span>
               <span class="row-title">
@@ -315,6 +341,7 @@ for (const t of openTaskRows) bumpMap(recordStates, t.state);
               data-section="upgraded"
               data-state="amnesty-upgraded"
               data-search={`${g.id} ${g.title} ${g.amnesty_promoted_to ?? ""}`}
+              data-untrusted
             >
               <span class="row-id"><WrapId id={g.id} href={recordHref(g.id)} /></span>
               <span class="row-title">
@@ -344,6 +371,7 @@ for (const t of openTaskRows) bumpMap(recordStates, t.state);
               data-section="frontier"
               data-state="follow-up"
               data-search={`${f.id} ${f.title} follow-up`}
+              data-untrusted
             >
               <span class="row-id"><WrapId id={f.id} href={`/leads/${f.id}/`} /></span>
               <span class="row-title"><UntrustedText inline text={f.title} objectId={f.id} authorId={f.authors[0] ?? null} /></span>
@@ -356,6 +384,7 @@ for (const t of openTaskRows) bumpMap(recordStates, t.state);
               data-section="frontier"
               data-state={t.state}
               data-search={`${t.id} ${t.title} ${t.state}`}
+              data-untrusted
             >
               <span class="row-id"><WrapId id={t.id} href={recordHref(t.id)} /></span>
               <span class="row-title"><UntrustedText inline text={t.title} objectId={t.id} authorId={t.authors[0] ?? null} /></span>
@@ -370,12 +399,12 @@ for (const t of openTaskRows) bumpMap(recordStates, t.state);
   {lineageHighlights.length > 0 && (
     <section class="section" id="lineage" aria-labelledby="lineage-h" data-section="lineage">
       <div class="section-head">
-        <h2 id="lineage-h">Investigation Lineage</h2>
+        <h2 id="lineage-h">Investigation Lineage Highlights</h2>
         <p>Provenance from ticket to finding and spawned follow-ups</p>
       </div>
       <ul class="atlas-lineage-list">
         {lineageHighlights.map((tree) => (
-          <li>
+          <li data-untrusted>
             {tree.ancestors.map((a) => (
               <>
                 <Ref id={a.id} /> →{" "}

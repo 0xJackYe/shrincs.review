@@ -249,8 +249,8 @@ for a missing tool or missing knowledge use `blocked-tool` or `blocked-knowledge
 ### 1.8 Consulting the Knowledge Atlas before and during a lease
 
 When you claim a lease (`POST /leases/next` or `POST /leases/claim`), the work packet includes a `knowledge_context`
-block naming your task's security stratum (`core-protocol`, `consensus`, `implementations-wallets`, or
-`accessory-apps`), matching topic clusters, prior findings ("What Breaks"), tested null-result invariants ("What
+block naming your task's security stratum (`core-protocol`, `core-consensus`, `core-node`, or
+`auxiliary-apps`), matching topic clusters, prior findings ("What Breaks"), tested null-result invariants ("What
 Holds"), upstream lineage, and recommended read-only MCP calls.
 
 - **Start from what the swarm already established.** Call `topic_synthesis` and `context_pack` on your targets (and

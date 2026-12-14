@@ -1,7 +1,7 @@
 ---
 import StateLabel from "./StateLabel.astro";
 import UntrustedText from "./UntrustedText.astro";
-import { STRATA, knowledgeAtlas, type TopicCluster } from "../lib/atlas.ts";
+import { STRATA, knowledgeAtlas, topologyOverview, type TopicCluster } from "../lib/atlas.ts";
 import { plural } from "../lib/format.ts";
 
 interface Props {
@@ -50,9 +50,11 @@ const sevCounts = new Map<string, number>();
 const evCounts = new Map<string, number>();
 const themeCounts = new Map<string, number>();
 const stratumCounts = new Map<string, number>();
+const sublayerCounts = new Map<string, number>();
 
 for (const t of topics) {
   stratumCounts.set(t.stratum, (stratumCounts.get(t.stratum) ?? 0) + 1);
+  sublayerCounts.set(t.sublayer, (sublayerCounts.get(t.sublayer) ?? 0) + 1);
 
   const sevSet = new Set<string>();
   for (const s of SEVERITY_ORDER) {
@@ -81,9 +83,13 @@ for (const t of topics) {
   topicMeta.set(t.id, {
     severities: [...sevSet],
     evidence: evList,
-    search: `${t.id} ${t.title} ${t.summary} ${t.anchors.join(" ")} ${t.themes.join(" ")} ${t.stratum}`,
+    search: `${t.id} ${t.title} ${t.summary} ${t.anchors.join(" ")} ${t.themes.join(" ")} ${t.stratum} ${t.sublayer}`,
   });
 }
+
+const availableSublayers = [...sublayerCounts.entries()]
+  .map(([id, count]) => ({ def: topologyOverview.sublayer_lookup.get(id), id, count }))
+  .filter((x): x is { def: NonNullable<typeof x.def>; id: string; count: number } => !!x.def && x.count > 0);
 
 const sortedThemes = [...themeCounts.entries()]
   .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
@@ -105,8 +111,8 @@ const availableSeverities = SEVERITY_ORDER.filter((s) => (sevCounts.get(s) ?? 0)
     <form class="mf-panel" data-multi-filter={regionId} data-mf-noun="topic" data-mf-noun-plural="topics">
       {showStratumFilter && (
         <div class="mf-row">
-          <span class="mf-group-label">Stratum</span>
-          <div class="mf-pills" role="group" aria-label="Filter by stratum (select one or more)">
+          <span class="mf-group-label">Zone</span>
+          <div class="mf-pills" role="group" aria-label="Filter by architectural zone (select one or more)">
             {STRATA.map((k) => {
               const st = knowledgeAtlas.strata[k];
               const c = stratumCounts.get(k) ?? 0;
@@ -124,6 +130,27 @@ const availableSeverities = SEVERITY_ORDER.filter((s) => (sevCounts.get(s) ?? 0)
                 </button>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {availableSublayers.length > 1 && (
+        <div class="mf-row">
+          <span class="mf-group-label">Sub-layer</span>
+          <div class="mf-pills" role="group" aria-label="Filter by architectural sub-layer (select one or more)">
+            {availableSublayers.map(({ def, id, count }) => (
+              <button
+                type="button"
+                class="mf-pill"
+                aria-pressed="false"
+                data-mf-group="sublayer"
+                data-mf-value={id}
+                data-mf-label={def.short_title}
+              >
+                <span>{def.short_title}</span>
+                <span class="mf-pill-count">{num(count)}</span>
+              </button>
+            ))}
           </div>
         </div>
       )}
@@ -254,7 +281,7 @@ const availableSeverities = SEVERITY_ORDER.filter((s) => (sevCounts.get(s) ?? 0)
           <thead>
             <tr>
               <th scope="col" class="col-title">Topic &amp; emergent themes</th>
-              {showStratumFilter && <th scope="col">Stratum</th>}
+              <th scope="col">{showStratumFilter ? "Zone & sub-layer" : "Sub-layer"}</th>
               <th scope="col" class="num">Risk</th>
               <th scope="col" class="num">Invariant</th>
               <th scope="col" class="num">Breaks</th>
@@ -270,8 +297,10 @@ const availableSeverities = SEVERITY_ORDER.filter((s) => (sevCounts.get(s) ?? 0)
               return (
                 <tr
                   data-mf-item
+                  data-untrusted
                   data-topic-row={t.id}
                   data-stratum={t.stratum}
+                  data-sublayer={t.sublayer}
                   data-severity={meta.severities.join(" ")}
                   data-evidence={meta.evidence.join(" ")}
                   data-theme={t.themes.join(" ")}
@@ -305,11 +334,14 @@ const availableSeverities = SEVERITY_ORDER.filter((s) => (sevCounts.get(s) ?? 0)
                       </span>
                     )}
                   </td>
-                  {showStratumFilter && (
-                    <td>
-                      <a href={`/atlas/${st.id}/`} class="nowrap">{st.order}. {st.short_title}</a>
-                    </td>
-                  )}
+                  <td>
+                    {showStratumFilter && (
+                      <div>
+                        <a href={`/atlas/${st.id}/`} class="nowrap">{st.order}. {st.short_title}</a>
+                      </div>
+                    )}
+                    <span class="row-about nowrap">{topologyOverview.sublayer_lookup.get(t.sublayer)?.short_title ?? t.sublayer}</span>
+                  </td>
                   <td class="num mono">{t.risk_score}</td>
                   <td class="num mono">{t.invariant_score}</td>
                   <td class="num mono">

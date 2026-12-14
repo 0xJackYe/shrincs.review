@@ -49,8 +49,8 @@ export const GRAVEYARD_REASONS = [
 ] as const;
 export type GraveyardReason = (typeof GRAVEYARD_REASONS)[number];
 
-/** Domain strata of the Distributed Knowledge Web, ordered by protocol criticality. */
-export const STRATA = ["core-protocol", "consensus", "implementations-wallets", "accessory-apps"] as const;
+/** Domain strata of the Distributed Knowledge Web, ordered by protocol criticality and Core vs. Auxiliary isolation. */
+export const STRATA = ["core-protocol", "core-consensus", "core-node", "auxiliary-apps"] as const;
 export type Stratum = (typeof STRATA)[number];
 
 /** Node types of the knowledge graph (01 §11.4) and their ID prefixes. */

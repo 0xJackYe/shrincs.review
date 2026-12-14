@@ -6,6 +6,7 @@ import { BUG_CREDIT_SEVERITIES, type BugCreditSeverity, type PointsPolicy, type 
 
 export interface StratumRule {
   order: number;
+  perimeter?: "core" | "auxiliary";
   title: string;
   short_title: string;
   summary: string;
@@ -34,46 +35,58 @@ export interface StrataPolicy {
 }
 
 export const DEFAULT_STRATA_POLICY: StrataPolicy = {
-  version: "strata-1",
+  version: "strata-2",
   strata: {
     "core-protocol": {
       order: 1,
-      title: "Core Protocol, Reference & Formal Proofs",
-      short_title: "Core BIP & Proofs",
-      summary: "The SHRINCS specification (SHRINCS.md, BIP PR 2407), normative Python reference (impl/shrincs.py), official vector generator, Security Analysis papers, and Rocq/Lean formalizations.",
+      perimeter: "core",
+      title: "SHRINCS Specification, Reference & Formal Proofs",
+      short_title: "Spec & Formal Proofs",
+      summary: "The normative SHRINCS specification (SHRINCS.md, BIP PR 2407), Python reference implementation (impl/shrincs.py), official vector generator, Security Analysis papers, and Rocq/Lean formalizations.",
       pin_keys: ["bip", "bip-pr", "bip-impl", "bip-vectors", "bip-snapshot", "libshrincs", "sa", "sa-lean-1", "sa-lean-2"],
     },
-    consensus: {
+    "core-consensus": {
       order: 2,
-      title: "Bitcoin Consensus & Script Verification",
-      short_title: "Consensus & Verifiers",
-      summary: "Block, transaction, witness, sighash, and script validity rules where a discrepancy risks a chain split or invalid spend: bitcoin-dev consensus verifiers, CHECKSIGMUX, GSR, and Simplicity verifiers.",
-      pin_keys: ["csm", "impl-gsr", "famB-simplicity", "net-node"],
+      perimeter: "core",
+      title: "Core Consensus-Touching Code",
+      short_title: "Core Consensus",
+      summary: "Bitcoin Core (bitcoin-dev) consensus-critical validation and tapscript integration where any discrepancy risks a chain split or invalid spend: script interpreter, P2MR witness and sighash, C++ SHRINCS and P-521 verifiers, block validation, and CHECKSIGMUX (leaf 0xc2).",
+      pin_keys: ["csm", "net-node"],
     },
-    "implementations-wallets": {
+    "core-node": {
       order: 3,
-      title: "Libraries, Wallets, Stateful Signers & Node Policy",
-      short_title: "Libraries, Wallets & Policy",
-      summary: "Independent cryptographic crates, stateful/MPC signing services, BDK wallet, Miniscript/PSBT descriptors, and non-consensus bitcoin-dev mempool, relay policy, RPC, and test code.",
-      pin_keys: [
-        "net-wallet", "net-miniscript", "impl-appliedpqc", "impl-yuvadm", "impl-flockroot", "impl-mpc",
-        "impl-chialisp", "impl-rue", "famB-spec", "famB-c", "famB-cpp", "famB-rs", "famB-ledger", "famB-lock",
-        "famC-hashsig", "famC-quip",
-      ],
+      perimeter: "core",
+      title: "Core Node Implementation",
+      short_title: "Core Node Impl",
+      summary: "Non-consensus Bitcoin Core (bitcoin-dev) node implementation: mempool acceptance, witness and relay standardness policy, Tripwire mempool eviction, RPC endpoints, node address/wallet plumbing, and unit/functional test harnesses.",
+      pin_keys: [],
     },
-    "accessory-apps": {
+    "auxiliary-apps": {
       order: 4,
-      title: "Accessory, Contest, Sandbox & Explorer Applications",
-      short_title: "Accessory Apps",
-      summary: "Supporting applications, contest harnesses, macOS/Linux sandboxes, block explorers, benchmarks, and related-work research kits outside protocol and wallet/library security.",
-      pin_keys: ["rel-golf", "rel-camus", "rel-ff", "net-explorer", "impl-bench"],
+      perimeter: "auxiliary",
+      title: "Auxiliary Applications & Ecosystem",
+      short_title: "Auxiliary Apps",
+      summary: "Companion wallets, descriptor libraries, alternative script verifiers, independent cryptographic crates, explorers, benchmarks, and contest kits outside the Core specification and Core node perimeter.",
+      pin_keys: [
+        "net-wallet", "net-miniscript", "net-explorer", "impl-gsr", "famB-simplicity",
+        "impl-appliedpqc", "impl-yuvadm", "impl-flockroot", "impl-mpc",
+        "impl-chialisp", "impl-rue", "famB-spec", "famB-c", "famB-cpp", "famB-rs", "famB-ledger", "famB-lock",
+        "famC-hashsig", "famC-quip", "impl-bench", "rel-golf", "rel-camus", "rel-ff",
+      ],
     },
   },
   overrides: {
-    concept_strata: { "CON-p2mr": "consensus" },
+    concept_strata: { "CON-p2mr": "core-consensus" },
     net_node_non_consensus_cod_patterns: ["-rpc-", "-mempool-", "-policy", "-eviction", "-tests", "-vectors"],
-    net_node_non_consensus_path_prefixes: ["src/rpc/", "src/wallet/", "src/policy/", "src/txmempool", "src/test/", "test/", "qa/", "bench/"],
-    net_node_consensus_path_prefixes: ["src/script/interpreter", "src/crypto/shrincs/", "src/crypto/p521/", "src/consensus/"],
+    net_node_non_consensus_path_prefixes: [
+      "src/rpc/", "src/wallet/", "src/policy/", "src/txmempool", "src/node/", "src/net", "src/p2p",
+      "src/init", "src/index/", "src/rest", "src/torcontrol", "src/zmq/", "src/addresstype",
+      "contrib/", "src/test/", "test/", "qa/", "bench/",
+    ],
+    net_node_consensus_path_prefixes: [
+      "src/script/interpreter", "src/script/p2mr", "src/crypto/shrincs", "src/crypto/p521",
+      "src/consensus/", "src/kernel/chainparams", "src/chainparams",
+    ],
   },
   synthesis: {
     target_records_per_digest: 40,

@@ -695,6 +695,7 @@ function atlasMapTool(ctx: Ctx, a: Record<string, unknown>, boundary: string) {
       return {
         id: st.id,
         order: st.order,
+        perimeter: st.perimeter,
         title: st.title,
         short_title: st.short_title,
         description: st.summary,
@@ -705,6 +706,7 @@ function atlasMapTool(ctx: Ctx, a: Record<string, unknown>, boundary: string) {
           return {
             id: t.id,
             slug: t.slug,
+            sublayer: t.sublayer,
             authored: t.authored,
             freshness: t.freshness,
             needs_refresh: t.needs_refresh,
@@ -957,7 +959,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "atlas_map", title: "Knowledge Atlas map",
-    description: "Top-level map of the 4 segregated security strata (core-protocol, consensus, implementations-wallets, accessory-apps) with deterministic counts, severity breakdowns, freshness stats, and top-ranked topics per stratum.",
+    description: "Top-level map of the 4 segregated security strata (core-protocol, core-consensus, core-node, auxiliary-apps) separating Core specification/consensus/node implementation from Auxiliary applications, with deterministic counts, severity breakdowns, freshness stats, and top-ranked topics per stratum.",
     inputSchema: obj({
       stratum: { type: "string", description: "Optional stratum filter.", enum: STRATA },
       topics_per_stratum: { type: "integer", description: "Top topics returned per stratum (default 8, at most 30).", minimum: 1, maximum: 30 },

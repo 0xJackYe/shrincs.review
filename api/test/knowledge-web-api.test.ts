@@ -40,7 +40,7 @@ describe("Knowledge Web in lease work packets, MCP, and ledger settlement", () =
       strata: { id: string; counts: { findings: number; graveyard_active_holds: number }; top_topics: { id: string; title: unknown }[] }[];
     };
     expect(map.baseline).toBe("R1");
-    expect(map.strata.map((s) => s.id)).toEqual(["core-protocol", "consensus", "implementations-wallets", "accessory-apps"]);
+    expect(map.strata.map((s) => s.id)).toEqual(["core-protocol", "core-consensus", "core-node", "auxiliary-apps"]);
     for (const s of map.strata) {
       expect(s.counts.findings).toBeGreaterThan(0);
       expect(s.counts.graveyard_active_holds).toBeGreaterThan(0);
@@ -52,7 +52,7 @@ describe("Knowledge Web in lease work packets, MCP, and ledger settlement", () =
       what_breaks: { total: number };
       what_holds: { total: number };
     };
-    expect(topic.stratum).toBe("consensus");
+    expect(topic.stratum).toBe("core-consensus");
     expect(topic.what_breaks.total).toBeGreaterThan(0);
     expect(topic.what_holds.total).toBeGreaterThan(0);
 
