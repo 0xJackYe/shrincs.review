@@ -1,0 +1,10 @@
+current qStar: 250858914120213131334775798725757551888
+current qStar lower-bound check: True
+current qOne: 249101272995733428353121985496276903120
+current qOne bound check: True
+qOne after paper q_1 = 127.57: 250833909369247629483730317421319844149
+its lower-bound check: True
+its mainBound check (ok1): False
+log2(mainBound) at that qOne: 0.018989374247274655
+qStar lower-bound check after paper q* = 127.58 (okq): False
+log2(qStar): 127.560143810031
