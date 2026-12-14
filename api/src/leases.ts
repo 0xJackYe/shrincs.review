@@ -1154,28 +1154,70 @@ export function release(ctx: Ctx, person: number, id: string, body: Record<strin
 // ---- expiry sweep ------------------------------------------------------------------------------------
 
 /** Timer-driven expiry (§4.5) plus housekeeping. Idempotent. */
+/** The sweeper's expiry of one silent or overdue active lease: state, end time and audit entry. */
+function expireLease(ctx: Ctx, l: LeaseRow, now: Date, requestId: string): void {
+  const at = l.expires_at < l.hard_deadline ? l.expires_at : l.hard_deadline;
+  run(ctx.db, "UPDATE leases SET state = 'expired', ended_at = ? WHERE id = ?", at, l.id);
+  appendAudit(ctx.db, { at: iso(now), actor: "system:sweeper", op: "lease.expire", object: l.id, prior_state: "active", new_state: "expired", reason: at === l.hard_deadline ? "hard-deadline" : "heartbeat-silence", request_id: requestId, data: { ended_at: at } });
+}
+
+/** The sweeper's release of one stuck active lease (session 21): no-progress, notes kept, slot freed. */
+function releaseStuckLease(ctx: Ctx, l: LeaseRow, st: StuckState, now: Date, requestId: string): void {
+  run(ctx.db, "UPDATE leases SET state = 'released', release_reason = 'no-progress', ended_at = ? WHERE id = ?", iso(now), l.id);
+  appendAudit(ctx.db, {
+    at: iso(now), actor: "system:sweeper", op: "lease.release", object: l.id, prior_state: "active", new_state: "released", reason: "no-progress", request_id: requestId,
+    data: { ended_at: iso(now), release_reason: "no-progress", stuck: st.why, stuck_since: st.since },
+  });
+}
+
+/**
+ * What a full sweep would do to this one lease, and nothing else: expire it if overdue, else release it if stuck. Same
+ * state change and audit entry as `sweep`. Request paths that act on one lease (the gate's lease check, heartbeats,
+ * submission links) call this instead of sweeping every active lease: a sweep scans all of them with three queries
+ * each, inside a write transaction, and on a single-threaded server every lease check and heartbeat paid for it
+ * (2026-12-14: lease checks timed out under gate load). The full sweep still runs on its timer (api-workers, 30 s).
+ */
+export function settleLease(ctx: Ctx, id: string, now: Date = ctx.now(), requestId = `sweep-${now.toISOString()}`): void {
+  const l = get<LeaseRow>(ctx.db, "SELECT * FROM leases WHERE id = ?", id);
+  if (!l || l.state !== "active") return;
+  const due = l.expires_at <= iso(now) || l.hard_deadline <= iso(now);
+  if (due) return tx(ctx.db, () => expireLease(ctx, l, now, requestId));
+  const st = stuckState(ctx, l, now);
+  if (st?.release) tx(ctx.db, () => releaseStuckLease(ctx, l, st, now, requestId));
+}
+
+const lastSweep = new WeakMap<Ctx, number>();
+/** Minimum time between full sweeps run from request paths that pick or hand out tasks (next, claim). */
+export const REQUEST_SWEEP_MIN_INTERVAL_MS = 5_000;
+
+/**
+ * A full sweep, unless one ran in the last `minIntervalMs`. For request paths that need every freed slot (next, claim):
+ * a lease that ended in the last few seconds may still hold its slot until the next sweep, as it already could
+ * between the timer's sweeps when no request came.
+ */
+export function sweepIfStale(ctx: Ctx, minIntervalMs = REQUEST_SWEEP_MIN_INTERVAL_MS, now: Date = ctx.now()): void {
+  const last = lastSweep.get(ctx);
+  if (last !== undefined && now.getTime() - last < minIntervalMs && now.getTime() >= last) return;
+  sweep(ctx, now);
+}
+
 export function sweep(ctx: Ctx, now: Date = ctx.now(), requestId = `sweep-${now.toISOString()}`): { expired: string[]; released: string[] } {
+  lastSweep.set(ctx, now.getTime());
   const expired: string[] = [];
   const released: string[] = [];
   tx(ctx.db, () => {
     for (const l of all<LeaseRow>(ctx.db, "SELECT * FROM leases WHERE state = 'active' AND (expires_at <= ? OR hard_deadline <= ?)", iso(now), iso(now))) {
-      const at = l.expires_at < l.hard_deadline ? l.expires_at : l.hard_deadline;
-      run(ctx.db, "UPDATE leases SET state = 'expired', ended_at = ? WHERE id = ?", at, l.id);
-      appendAudit(ctx.db, { at: iso(now), actor: "system:sweeper", op: "lease.expire", object: l.id, prior_state: "active", new_state: "expired", reason: at === l.hard_deadline ? "hard-deadline" : "heartbeat-silence", request_id: requestId, data: { ended_at: at } });
+      expireLease(ctx, l, now, requestId);
       expired.push(l.id);
     }
     // Stuck leases (session 21): release as no-progress; notes stay, the slot frees (state leaves 'active').
     for (const l of all<LeaseRow>(ctx.db, "SELECT * FROM leases WHERE state = 'active' ORDER BY id")) {
       const st = stuckState(ctx, l, now);
       if (!st?.release) continue;
-      run(ctx.db, "UPDATE leases SET state = 'released', release_reason = 'no-progress', ended_at = ? WHERE id = ?", iso(now), l.id);
-      appendAudit(ctx.db, {
-        at: iso(now), actor: "system:sweeper", op: "lease.release", object: l.id, prior_state: "active", new_state: "released", reason: "no-progress", request_id: requestId,
-        data: { ended_at: iso(now), release_reason: "no-progress", stuck: st.why, stuck_since: st.since },
-      });
+      releaseStuckLease(ctx, l, st, now, requestId);
       released.push(l.id);
     }
-    run(ctx.db, "DELETE FROM idempotency WHERE at < ?", iso(new Date(now.getTime() - Number(ctx.policy.rates.idempotency_window_hours ?? 24) * HOUR)));
+  run(ctx.db, "DELETE FROM idempotency WHERE at < ?", iso(new Date(now.getTime() - Number(ctx.policy.rates.idempotency_window_hours ?? 24) * HOUR)));
     run(ctx.db, "DELETE FROM deliveries WHERE at < ?", iso(new Date(now.getTime() - DAY)));
     run(ctx.db, "DELETE FROM signin_addresses WHERE at < ?", iso(new Date(now.getTime() - 30 * DAY)));
     run(ctx.db, "DELETE FROM device_flows WHERE expires_at < ?", iso(new Date(now.getTime() - HOUR)));

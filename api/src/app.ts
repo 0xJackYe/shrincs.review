@@ -21,7 +21,7 @@ import {
 import { makeCtx, type Ctx, type Deps } from "./context.ts";
 import { get, run } from "./db.ts";
 import {
-  claimTask, extend, heartbeat, leaseRow, linkSubmission, nextTask, postNote, release, reserveIds, sweep, type LeaseRow,
+  claimTask, extend, heartbeat, leaseRow, linkSubmission, nextTask, postNote, release, reserveIds, settleLease, sweep, sweepIfStale, type LeaseRow,
 } from "./leases.ts";
 import {
   acceptAnswer, approveRunner, confirmHuman, consumeQuota, control, listControls, handleEvent, reassign, recordDelivery, report, revoke, updateProfile,
@@ -521,15 +521,15 @@ export function createApp(deps: Deps): App {
 
     HttpRouter.route("POST", "/api/v1/leases/next", mutation((a, b, rid) => {
       limiter.interval(`next:${a.person}`, personLimit(a.person, "next_task_min_interval_seconds", getRates().next_task_min_interval_seconds ?? 10) * 1000, nowMs(), "next-task-interval");
-      sweep(ctx);
+      sweepIfStale(ctx);
       return nextTask(ctx, a.person, b, rid);
     })),
     HttpRouter.route("POST", "/api/v1/leases/claim", mutation((a, b, rid) => {
-      sweep(ctx);
+      sweepIfStale(ctx);
       return claimTask(ctx, a.person, b, rid);
     })),
     HttpRouter.route("POST", "/api/v1/leases/:id/heartbeat", mutation((a, b, rid, { id }) => {
-      sweep(ctx);
+      settleLease(ctx, id!);
       return heartbeat(ctx, a.person, id!, b, rid);
     })),
     HttpRouter.route("POST", "/api/v1/leases/:id/extend", mutation((a, b, rid, { id }) => extend(ctx, a.person, id!, b, rid))),
@@ -537,7 +537,7 @@ export function createApp(deps: Deps): App {
     HttpRouter.route("POST", "/api/v1/leases/:id/release", mutation((a, b, rid, { id }) => release(ctx, a.person, id!, b, rid))),
     HttpRouter.route("POST", "/api/v1/leases/:id/sourcing-done", mutation((a, _, rid, { id }) => sourcingDone(ctx, a.person, id!, rid))),
     HttpRouter.route("POST", "/api/v1/leases/:id/submissions", mutation((a, b, rid, { id }) => {
-      sweep(ctx);
+      settleLease(ctx, id!);
       const l = leaseRow(ctx, id!);
       if (!l || l.holder !== a.person) throw new ApiError("invalid-input", "not-found: lease", undefined, 404);
       return linkSubmission(ctx, `u${a.person}`, l, b, rid);
@@ -597,7 +597,9 @@ export function createApp(deps: Deps): App {
   });
   const verify = taskHandler((c) => {
     verifyHmac(ctx, hmacHeaders(c), "", { dedupe: false });
-    sweep(ctx);
+    // The gate checks one lease per PR: settle that lease only (as a sweep would), not every active lease.
+    const lease = c.query.get("lease");
+    if (lease) settleLease(ctx, lease);
     return jsonResponse(verifyLease(ctx, {
       lease: c.query.get("lease") ?? undefined, holder: c.query.get("holder") ?? undefined, finding: c.query.get("finding") ?? undefined,
     }));
