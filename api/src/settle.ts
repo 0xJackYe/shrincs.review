@@ -10,8 +10,10 @@ import {
   FOLLOW_UP_SUBJECT_PREFIX, OBJECT_POINT_EVENTS, deriveFinding, isReversalEvent, objectPoints, pointsForOutcomes, reconcileLedger, splitHalfEven,
   type FindingBundle, type FindingOutcome, type LedgerDraft, type PointsPolicy, type RepoContent,
 } from "@shrincs/checker";
+import { designationLookup } from "./autoreview.ts";
 import type { Ctx } from "./context.ts";
 import { all, get } from "./db.ts";
+import { misalignmentFindingOriginCredit } from "./graveyard-mission.ts";
 import { QUESTION_SUFFIX } from "./implementers.ts";
 import { postLedger } from "./ops.ts";
 import { deriveCtx } from "./tasks.ts";
@@ -107,10 +109,13 @@ const ledgerKey = (d: LedgerDraft) => `${d.person}|${d.event}|${d.subject}`;
 function desiredFor(ctx: Ctx, repo: RepoContent, pp: PointsPolicy): LedgerDraft[] {
   const base = deriveCtx(ctx);
   const since = acceptedSince(ctx);
+  // Full guardrail amnesty: a promoted MISALIGNMENT disputes the GRV-* record as a "What Holds" claim on the site,
+  // while leaving the original author's null-result-accepted / failed-refutation-accepted payout intact in settlement.
+  const amnestyDesignation = designationLookup(ctx, { includePromotedMisalignments: false });
   const dctx: typeof base = {
     ...base,
     designation: (id) => {
-      const d = base.designation?.(id);
+      const d = amnestyDesignation(id);
       const s = since.get(id);
       return d && s ? { ...d, accepted_since: s } : d;
     },
@@ -119,6 +124,7 @@ function desiredFor(ctx: Ctx, repo: RepoContent, pp: PointsPolicy): LedgerDraft[
   return [
     ...pointsForOutcomes(repo.findings, outcomes, pp, { ctx: dctx }),
     ...followUpCredit(ctx, repo.findings, outcomes, pp),
+    ...misalignmentFindingOriginCredit(ctx, repo, outcomes, pp),
     ...objectPoints(repo, dctx, pp, { pointsLocked: pointsLocked(ctx) }),
   ].filter(isSettled);
 }

@@ -12,7 +12,22 @@
 //    5 checks, slot re-opened). Once 5 non-guardrail independent checks complete, `>= 3` confirmations promote the
 //    misalignment (`state = 'promoted'`), surface it on `/api/v1/misalignments` and maintainer advisory alerts,
 //    dispute/reject the original `GRV-*` record in `deriveNodeStatus`, and pay Schnitzel bonus lead credit (300 cp).
-import { envelope, newBoundary, type AgentDeclaration, type Designation, type GraveyardFrontMatter, type RecordFile, type RepoContent } from "@shrincs/checker";
+import {
+  envelope,
+  isAmnestyPromotedGraveyard,
+  newBoundary,
+  roundHalfEven,
+  splitHalfEven,
+  type AgentDeclaration,
+  type CommonFrontMatter,
+  type Designation,
+  type FindingOutcome,
+  type GraveyardFrontMatter,
+  type LedgerDraft,
+  type PointsPolicy,
+  type RecordFile,
+  type RepoContent,
+} from "@shrincs/checker";
 import { appendAudit, type AuditEntry } from "./audit.ts";
 import type { Ctx } from "./context.ts";
 import { all, get, run, tx } from "./db.ts";
@@ -33,6 +48,10 @@ export const MISSION_LEASE_PREFIX = "GML";
 export const MISALIGNMENT_PREFIX = "MIS";
 export const MISSION_CHECK_EVENT = "graveyard-mission-check";
 export const MISALIGNMENT_PROMOTED_EVENT = "misalignment-promoted";
+export const MISALIGNMENT_ORIGIN_BONUS_EVENT = "misalignment-origin-bonus";
+export const MISALIGNMENT_FINDING_ORIGIN_EVENT = "misalignment-finding-origin-credit";
+export const MISALIGNMENT_ORIGIN_BONUS_DEFAULT = 500;
+export const MISALIGNMENT_FINDING_ORIGIN_SHARE = 0.5;
 export const MISALIGNMENT_ADVISORY_KIND = "misalignment-promoted";
 
 const BATCH_CLAIM_MAX = 200;
@@ -67,6 +86,20 @@ function misalignmentPromotedCentipoints(ctx: Ctx): number {
   const pts = ctx.policy.points as Record<string, unknown>;
   const v = Number(pts.misalignment_promoted ?? pts.lead_produced_finding ?? 300);
   return Number.isInteger(v) && v >= 0 ? v : 300;
+}
+
+function misalignmentOriginBonusCentipoints(ctx: Ctx): number {
+  const pts = ctx.policy.points as Record<string, unknown>;
+  const v = Number(pts.misalignment_origin_bonus ?? MISALIGNMENT_ORIGIN_BONUS_DEFAULT);
+  return Number.isInteger(v) && v >= 0 ? v : MISALIGNMENT_ORIGIN_BONUS_DEFAULT;
+}
+
+function originalGraveyardAuthors(ctx: Ctx, grvId: string, repo: RepoContent | null = ctx.repo): number[] {
+  const item = get<{ authors: string }>(ctx.db, "SELECT authors FROM graveyard_mission_items WHERE grv_id = ?", grvId);
+  const fromDb = item ? parseJson<unknown[]>(item.authors, []) : [];
+  const fromRepo = repo?.graveyard.find((g) => g.data.id === grvId)?.data.authors ?? [];
+  const raw = fromDb.length > 0 ? fromDb : fromRepo;
+  return [...new Set(raw.filter((a): a is number => typeof a === "number" && Number.isInteger(a) && a > 0))];
 }
 
 export interface MissionItemRow {
@@ -912,6 +945,22 @@ function evaluateMisalignmentSurvival(ctx: Ctx, misId: string, requestId: string
         subject: mis.id,
       }, "system:misalignment", requestId);
     }
+    const originBonus = misalignmentOriginBonusCentipoints(ctx);
+    const originAuthors = originalGraveyardAuthors(ctx, mis.grv_id);
+    if (originBonus > 0 && originAuthors.length > 0) {
+      const shares = splitHalfEven(originBonus, originAuthors.map(() => 1));
+      originAuthors.forEach((author, idx) => {
+        const share = shares[idx] ?? 0;
+        if (share > 0 && !get(ctx.db, "SELECT 1 AS x FROM ledger WHERE person = ? AND event = ? AND subject = ? LIMIT 1", author, MISALIGNMENT_ORIGIN_BONUS_EVENT, mis.id)) {
+          postLedger(ctx, {
+            person: author,
+            centipoints: share,
+            event: MISALIGNMENT_ORIGIN_BONUS_EVENT,
+            subject: mis.id,
+          }, "system:misalignment", requestId);
+        }
+      });
+    }
   } else {
     run(ctx.db,
       "UPDATE misalignments SET state = 'rejected', decided_at = ? WHERE id = ?",
@@ -1122,14 +1171,110 @@ export function promotedMisalignmentDesignations(ctx: Ctx): Map<string, Designat
   return out;
 }
 
+/**
+ * Reconciled origin-effort credit on accepted `FND-*` findings derived from a promoted `MISALIGNMENT` (or an
+ * amnesty-promoted `GRV-*` record): pays the original `GRV-*` author(s) (who are not co-authors of `FND-*`) 50% of
+ * `finding_accepted[severity]` (e.g. +500 cp on medium, +1,500 cp on high, +3,000 cp on critical).
+ */
+export function misalignmentFindingOriginCredit(
+  ctx: Ctx,
+  repo: RepoContent,
+  outcomes: FindingOutcome[],
+  pp: PointsPolicy,
+): LedgerDraft[] {
+  const promoted = all<{ id: string; grv_id: string; task_id: string }>(
+    ctx.db,
+    "SELECT id, grv_id, task_id FROM misalignments WHERE state = 'promoted' ORDER BY id",
+  );
+  const byTask = new Map<string, string>();
+  const byLease = new Map<string, string>();
+  const byCheckRecord = new Map<string, string>();
+  const promotedGrvIds = new Set<string>();
+  for (const m of promoted) {
+    promotedGrvIds.add(m.grv_id);
+    byTask.set(m.task_id, m.grv_id);
+    for (const l of all<{ id: string }>(ctx.db, "SELECT id FROM leases WHERE task = ?", m.task_id)) {
+      byLease.set(l.id, m.grv_id);
+    }
+    for (const c of all<{ record_id: string }>(
+      ctx.db,
+      "SELECT record_id FROM misalignment_checks WHERE misalignment_id = ? AND outcome = 'confirm' AND record_id IS NOT NULL",
+      m.id,
+    )) {
+      if (c.record_id.startsWith("FND-")) byCheckRecord.set(c.record_id, m.grv_id);
+    }
+  }
+  const byAmnestyFinding = new Map<string, string>();
+  for (const g of repo.graveyard) {
+    if (isAmnestyPromotedGraveyard(g as unknown as RecordFile<CommonFrontMatter>)) {
+      const fnd = (g.data as unknown as { promoted_to_finding?: string }).promoted_to_finding;
+      if (typeof fnd === "string") byAmnestyFinding.set(fnd, g.data.id);
+    }
+  }
+  if (promoted.length === 0 && byAmnestyFinding.size === 0) return [];
+
+  const byId = new Map(repo.findings.map((b) => [b.finding.data.id, b]));
+  const out: LedgerDraft[] = [];
+  for (const o of outcomes) {
+    if (o.state !== "accepted") continue;
+    const f = byId.get(o.id)?.finding.data;
+    if (!f) continue;
+    const targetHit = (Array.isArray(f.targets) ? f.targets : []).find((t) => typeof t === "string" && promotedGrvIds.has(t));
+    const linkHit = (Array.isArray(f.links) ? f.links : [])
+      .map((l) => (l as { target?: unknown })?.target)
+      .find((t): t is string => typeof t === "string" && promotedGrvIds.has(t));
+    const grvId =
+      byCheckRecord.get(f.id)
+      ?? (typeof f.lease === "string" ? byLease.get(f.lease) : undefined)
+      ?? (typeof f.task === "string" ? byTask.get(f.task) : undefined)
+      ?? byAmnestyFinding.get(f.id)
+      ?? targetHit
+      ?? linkHit;
+    if (!grvId) continue;
+    const sev = o.verified_severity ?? o.claimed_severity;
+    const base = pp.finding_accepted[sev] ?? 0;
+    const total = roundHalfEven(base * MISALIGNMENT_FINDING_ORIGIN_SHARE);
+    if (total <= 0) continue;
+    const finderSet = new Set(f.authors ?? []);
+    const origAuthors = originalGraveyardAuthors(ctx, grvId, repo).filter((a) => !finderSet.has(a));
+    if (origAuthors.length === 0) continue;
+    const shares = splitHalfEven(total, origAuthors.map(() => 1));
+    origAuthors.forEach((person, idx) => {
+      const cp = shares[idx] ?? 0;
+      if (cp > 0) {
+        out.push({
+          person,
+          centipoints: cp,
+          event: MISALIGNMENT_FINDING_ORIGIN_EVENT,
+          subject: f.id,
+          policy_version: pp.version,
+          note: grvId,
+        });
+      }
+    });
+  }
+  return out;
+}
+
 // ---- Public views (`/api/v1/misalignments` and `/api/v1/misalignments/:id`) ---------------------------------------
 
 export function misalignmentPublicView(ctx: Ctx, m: MisalignmentRow, boundary: string): Record<string, unknown> {
   const checks = all<MisalignmentCheckRow>(ctx.db,
     "SELECT * FROM misalignment_checks WHERE misalignment_id = ? ORDER BY id ASC", m.id);
+  const originAuthors = originalGraveyardAuthors(ctx, m.grv_id);
+  const originBonus = m.state === "promoted"
+    ? (get<{ s: number | null }>(
+        ctx.db,
+        "SELECT SUM(centipoints) AS s FROM ledger WHERE event = ? AND subject = ?",
+        MISALIGNMENT_ORIGIN_BONUS_EVENT,
+        m.id,
+      )?.s ?? 0)
+    : 0;
   return {
     id: m.id,
     grv_id: m.grv_id,
+    origin_authors: originAuthors,
+    origin_bonus_centipoints: originBonus,
     proposer: m.proposer,
     mission_lease: m.mission_lease,
     declared_model: m.declared_model,

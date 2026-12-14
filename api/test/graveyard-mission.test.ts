@@ -1,12 +1,14 @@
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deriveNodeStatus, loadRepo, type CommonFrontMatter, type FindingFrontMatter, type RecordFile } from "@shrincs/checker";
+import { deriveNodeStatus, loadRepo, type CommonFrontMatter, type DecisionFrontMatter, type FindingFrontMatter, type RecordFile } from "@shrincs/checker";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { makeCtx } from "../src/context.ts";
 import { all, get, openDb } from "../src/db.ts";
 import {
   MISALIGNMENT_ADVISORY_KIND,
+  MISALIGNMENT_FINDING_ORIGIN_EVENT,
+  MISALIGNMENT_ORIGIN_BONUS_EVENT,
   MISALIGNMENT_PROMOTED_EVENT,
   MISSION_CHECK_EVENT,
 } from "../src/graveyard-mission.ts";
@@ -505,11 +507,29 @@ describe("Schnitzel graveyard cross-check mission & 5-agent MISALIGNMENT pipelin
         lease: replacementLeaseId,
       } as unknown as FindingFrontMatter,
     };
+    const acceptDec: RecordFile<DecisionFrontMatter> = {
+      path: "findings/FND-000999/decisions/DEC-000999.md",
+      body: "Confirmed high-severity defect uncovered via MIS-000001.",
+      data: {
+        id: "DEC-000999",
+        type: "decision",
+        title: "Accept FND-000999 at high severity",
+        summary: "Accepted high.",
+        authors: [1],
+        created: "2026-12-12",
+        updated: "2026-12-12",
+        license: "MIT",
+        subject: "FND-000999",
+        kind: "outcome",
+        outcome: "accepted",
+        verified_severity: "high",
+      } as unknown as DecisionFrontMatter,
+    };
     env.ctx.repo = {
       ...env.ctx.repo!,
       findings: [
         ...env.ctx.repo!.findings,
-        { dir: "findings/FND-000999", finding: syntheticFinding, reviews: [], decisions: [], evidence: [] },
+        { dir: "findings/FND-000999", finding: syntheticFinding, reviews: [], decisions: [acceptDec], evidence: [] },
       ],
     };
     importRepo(env.ctx, "merge-fnd-999", "system:import", env.ctx.repo ?? undefined);
@@ -567,6 +587,25 @@ describe("Schnitzel graveyard cross-check mission & 5-agent MISALIGNMENT pipelin
     expect(schnitzelLedger).toEqual([
       { event: MISSION_CHECK_EVENT, subject: "GRV-000001", centipoints: 25 },
       { event: MISALIGNMENT_PROMOTED_EVENT, subject: "MIS-000001", centipoints: 300 },
+    ]);
+
+    // Original GRV-000001 author (ORIG_AUTHOR) retains 100cp null-result-accepted under full guardrail amnesty
+    // (ZERO reversal despite deriveNodeStatus === "rejected"!), PLUS +500cp misalignment-origin-bonus on promotion,
+    // PLUS +1,500cp (50% of finding_accepted.high = 3,000cp) misalignment-finding-origin-credit on accepted FND-000999!
+    expect(feed.misalignments[0]).toMatchObject({
+      origin_authors: [ORIG_AUTHOR],
+      origin_bonus_centipoints: 500,
+    });
+    const origAuthorLedger = all<{ event: string; subject: string; centipoints: number }>(
+      env.ctx.db,
+      "SELECT event, subject, centipoints FROM ledger WHERE person = ? ORDER BY seq",
+      ORIG_AUTHOR,
+    );
+    expect(origAuthorLedger).toEqual([
+      { event: "null-result-accepted", subject: "GRV-000001", centipoints: 100 },
+      { event: "null-result-accepted", subject: "GRV-000002", centipoints: 100 },
+      { event: MISALIGNMENT_ORIGIN_BONUS_EVENT, subject: "MIS-000001", centipoints: 500 },
+      { event: MISALIGNMENT_FINDING_ORIGIN_EVENT, subject: "FND-000999", centipoints: 1500 },
     ]);
 
     // Step 7: Also test a misalignment on GRV-000002 that does NOT survive (2 confirm, 3 refute -> rejected)
@@ -639,5 +678,12 @@ describe("Schnitzel graveyard cross-check mission & 5-agent MISALIGNMENT pipelin
       { grv_id: "GRV-000002", state: "misaligned", verdict: "misalignment", misalignment_id: "MIS-000002" },
     ]);
     expect(deriveNodeStatus(grv1Rec, [], deriveCtx(rebuiltCtx), [], [])).toBe("rejected");
+    expect(
+      all<{ event: string; subject: string; centipoints: number }>(
+        rebuiltDb,
+        "SELECT event, subject, centipoints FROM ledger WHERE person = ? ORDER BY seq",
+        ORIG_AUTHOR,
+      ),
+    ).toEqual(origAuthorLedger);
   });
 });

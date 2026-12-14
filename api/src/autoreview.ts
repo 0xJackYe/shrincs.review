@@ -116,13 +116,13 @@ export function designationRow(ctx: Ctx, object: string): DesignationRow | undef
   return get<DesignationRow>(ctx.db, "SELECT * FROM designations WHERE object = ?", object);
 }
 
-/** For DeriveContext.designation. */
-export function designationLookup(ctx: Ctx): (id: string) => Designation | undefined {
+/** For DeriveContext.designation. Pass `{ includePromotedMisalignments: false }` for ledger settlement guardrail amnesty. */
+export function designationLookup(ctx: Ctx, opts: { includePromotedMisalignments?: boolean } = {}): (id: string) => Designation | undefined {
   const rows = new Map(all<DesignationRow>(ctx.db, "SELECT * FROM designations").map((r) => [r.object, r]));
-  const promotedMis = promotedMisalignmentDesignations(ctx);
+  const promotedMis = opts.includePromotedMisalignments === false ? null : promotedMisalignmentDesignations(ctx);
   return (id) => {
     const r = rows.get(id);
-    if (!r) return promotedMis.get(id);
+    if (!r) return promotedMis?.get(id);
     return { object: r.object, verdict: r.verdict, severity: r.severity, duplicate_of: r.duplicate_of, effect: r.effect, confirmed: r.confirmed_by !== null, at: r.at,
       proof_related: r.proof_related === 1, prover_verified: r.prover_verified_by !== null };
   };
