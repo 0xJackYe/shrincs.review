@@ -1,0 +1,41 @@
+empty removal is a no-op:
+  script=5152 sig=(empty)
+  Python helper: (empty)
+  C++ consensus: 5152 (expected 5152)
+  differ: True
+two-opcode removal:
+  script=00005151 sig=0051
+  Python helper: 005151
+  C++ consensus: 0051 (expected 0051)
+  differ: True
+two removals:
+  script=000051005151 sig=0051
+  Python helper: 00515151
+  C++ consensus: 0051 (expected 0051)
+  differ: True
+push-prefix removal:
+  script=0302ff030302ff03 sig=03
+  Python helper: (empty)
+  C++ consensus: 02ff0302ff03 (expected 02ff0302ff03)
+  differ: True
+sequence spans opcodes:
+  script=02feed5169 sig=02feed51
+  Python helper: 5169
+  C++ consensus: 69 (expected 69)
+  differ: True
+sequence spans opcodes after prefix:
+  script=516902feed5169 sig=02feed51
+  Python helper: 51695169
+  C++ consensus: 516969 (expected 516969)
+  differ: True
+single non-push opcode:
+  script=515253 sig=52
+  Python helper: 5153
+  C++ consensus: 5153 (expected 5153)
+  differ: False
+single push opcode:
+  script=0302ff030302ff03 sig=0302ff03
+  Python helper: (empty)
+  C++ consensus: (empty) (expected (empty))
+  differ: False
+Python-helper mismatches: 6 of 8
