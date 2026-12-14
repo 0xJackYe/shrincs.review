@@ -1,0 +1,6 @@
+P2MR target, unrelated input has no UTXO
+  result: ('MissingUtxo', 1)
+0xc2 mux target, unrelated input has no UTXO
+  result: ('MissingUtxo', 1)
+P2MR target, every input has a UTXO
+  result: ('Ok', 'mr_spend_commitment_check')
