@@ -2,7 +2,8 @@
 //   1. redeliver webhook deliveries that never got a 2xx inside the lookback window, each guid at most once
 //      (checkpointed), bounded per run;
 //   2. when the Task API is reachable again, re-run `hygiene` on open PRs labelled `hygiene:lease-unverified` so
-//      the lease is verified and the PR linked (REQ-564).
+//      the lease is verified and the PR linked (REQ-564). At most `maxResyncPerRun` per run: the PRs never asked
+//      first, then the ones asked longest ago, each at most once per cooldown.
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -17,7 +18,7 @@ import { RedeliveryRefusedError, type HookDelivery, type ReconcilerCheckpoint, t
 export const UNVERIFIED_LABEL = "hygiene:lease-unverified";
 /** Maximum GitHub issues pages walked in a resync pass (matches broker's page clamp). */
 export const MAX_ISSUE_PAGES = 10;
-/** Default cooldown before re-triggering hygiene for the same lease-unverified PR (prevents starving later PRs). */
+/** Default cooldown before re-triggering hygiene for the same lease-unverified PR. */
 export const DEFAULT_RESYNC_COOLDOWN_MS = 30 * 60_000;
 /** GitHub statuses after which redelivering the same delivery again cannot succeed. */
 export const PERMANENT_REFUSAL = new Set([404, 410, 422]);
@@ -208,8 +209,12 @@ const reconcileRun = Effect.fnUntraced(function* (d: ReconcilerDeps) {
       const maxIssuePages = c.maxIssuePages ?? MAX_ISSUE_PAGES;
       const cooldownMs = c.resyncCooldownMs ?? DEFAULT_RESYNC_COOLDOWN_MS;
       const seenPrs = new Set<number>();
+      // Read the whole bounded listing before choosing. Taking PRs in listing order let the first `maxResyncPerRun`
+      // come out of cooldown and fill the next run again, so PRs further down the listing never had a turn
+      // (issue 13252).
+      const eligible: { pr: number; prevAt: number }[] = [];
       const pages = yield* Effect.exit(Effect.gen(function* () {
-        for (let page = 1; page <= maxIssuePages && res.resynced.length < c.maxResyncPerRun; page++) {
+        for (let page = 1; page <= maxIssuePages; page++) {
           if (d.remainingMs && d.remainingMs() < 35_000) {
             res.truncated = true;
             break;
@@ -218,33 +223,38 @@ const reconcileRun = Effect.fnUntraced(function* (d: ReconcilerDeps) {
           for (const i of items) {
             if (!i.pull_request || seenPrs.has(i.number)) continue;
             seenPrs.add(i.number);
-            const prevAt = Date.parse(resyncedMap[String(i.number)] ?? "");
-            if (cooldownMs > 0 && Number.isFinite(prevAt) && now.getTime() - prevAt < cooldownMs) continue;
-            if (res.resynced.length >= c.maxResyncPerRun || (d.remainingMs && d.remainingMs() < 10_000)) {
-              res.truncated = true;
-              break;
-            }
-            const invoked = yield* Effect.result(port(() => d.invokeHygiene(resyncEvent(i.number, now))));
-            if (Result.isSuccess(invoked)) {
-              resyncedMap[String(i.number)] = now.toISOString();
-              res.resynced.push(i.number);
-            } else {
-              const e = invoked.failure;
-              res.errors.push(`resync pr ${i.number}: ${msg(e)}`);
-              error("reconciler.resync-pr-failed", { pr: i.number, error: msg(e) });
-            }
+            const at = Date.parse(resyncedMap[String(i.number)] ?? "");
+            const prevAt = Number.isFinite(at) ? at : 0; // 0: never asked
+            if (cooldownMs > 0 && now.getTime() - prevAt < cooldownMs) continue;
+            eligible.push({ pr: i.number, prevAt });
           }
           if (items.length < c.pageSize) break;
-          if (page === maxIssuePages || res.resynced.length >= c.maxResyncPerRun) {
+          if (page === maxIssuePages) {
             res.truncated = true;
-            if (page === maxIssuePages) warn("reconciler.resync-pages-capped", { max_issue_pages: maxIssuePages });
-            break;
+            warn("reconciler.resync-pages-capped", { max_issue_pages: maxIssuePages });
           }
         }
       }));
-      // A malformed page also fails this pass, without losing earlier successful invocations.
+      if (Exit.isFailure(pages) && Cause.hasInterrupts(pages.cause)) return yield* pages;
+      // PRs never asked first, then the ones asked longest ago; the listing order breaks ties (the sort is stable).
+      eligible.sort((x, y) => x.prevAt - y.prevAt);
+      for (const { pr } of eligible) {
+        if (res.resynced.length >= c.maxResyncPerRun || (d.remainingMs && d.remainingMs() < 10_000)) {
+          res.truncated = true;
+          break;
+        }
+        const invoked = yield* Effect.result(port(() => d.invokeHygiene(resyncEvent(pr, now))));
+        if (Result.isSuccess(invoked)) {
+          resyncedMap[String(pr)] = now.toISOString();
+          res.resynced.push(pr);
+        } else {
+          const e = invoked.failure;
+          res.errors.push(`resync pr ${pr}: ${msg(e)}`);
+          error("reconciler.resync-pr-failed", { pr, error: msg(e) });
+        }
+      }
+      // A failed page fails this pass after the PRs listed before it had their turn.
       if (Exit.isFailure(pages)) {
-        if (Cause.hasInterrupts(pages.cause)) return yield* pages;
         const e = Cause.squash(pages.cause);
         res.errors.push(`resync: ${msg(e)}`);
         error("reconciler.resync-failed", { error: msg(e) });
