@@ -1,0 +1,11 @@
+--- a/shrincs/src/wots_c.rs
++++ b/shrincs/src/wots_c.rs
+@@ -83,7 +83,7 @@
+ }
+ 
+ pub fn wots_c_pubkey_from_sig(sig: &[u8], digest: &[u8; 32], pk_seed: &[u8; 16], leaf: &Leaf) -> Option<[u8; 16]> {
+-    if sig.len() != WOTS_C_SIG_SIZE {
++    if sig.len() > WOTS_C_SIG_SIZE {
+         return None;
+     }
+     let ctr = u16::from_be_bytes([sig[0], sig[1]]);

@@ -1,0 +1,31 @@
+Probe: shrincs/tests/probe_short.rs, added by the finder to a copy of each tree.
+It calls the crate-root wots_c_pubkey_from_sig directly, inside catch_unwind, with a
+0-byte and a 1-byte signature, a zeroed Leaf, digest [0u8; 32] and pk_seed [0u8; 16].
+
+Run command inside the container (per tree):
+docker run --rm --network none -v <tree>:/w -v <registry>:/usr/local/cargo/registry:ro -w /w -e CARGO_NET_OFFLINE=true -e RUSTUP_TOOLCHAIN=1.100.0-x86_64-unknown-linux-gnu rust:1.100.0-slim cargo test -p shrincs --release --test probe_short -- --nocapture
+
+=== PIN 431a01456b2376fb9bb0082ba7da2b19af1822e0 (wots_c.rs L86: sig.len() != WOTS_C_SIG_SIZE)
+
+running 1 test
+len=0 outcome=None
+len=1 outcome=None
+test short_slices ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+=== MUTANT (only change: wots_c.rs L86: sig.len() > WOTS_C_SIG_SIZE)
+
+running 1 test
+
+thread 'short_slices' (80) panicked at shrincs/src/wots_c.rs:89:35:
+index out of bounds: the len is 0 but the index is 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+len=0 outcome=PANIC
+
+thread 'short_slices' (80) panicked at shrincs/src/wots_c.rs:89:43:
+index out of bounds: the len is 1 but the index is 1
+len=1 outcome=PANIC
+test short_slices ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
