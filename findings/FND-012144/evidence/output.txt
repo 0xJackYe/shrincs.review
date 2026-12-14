@@ -1,0 +1,4 @@
+keys=1000 even_y(0x02)=537 odd_y(0x03)=463
+even-y: raw SEC1 key == 0x02||x-only; genuine sig verifies; corrupted and 1-byte junk sigs rejected (cost 50)
+odd-y : raw SEC1 key == 0x03||x-only (reserved flag); genuine, corrupted and 1-byte junk sigs ALL accepted (cost 0)
+ALL ASSERTIONS PASSED
