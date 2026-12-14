@@ -430,27 +430,29 @@ export function validateFollowUps(repo: RepoContent, policy: Policy, repoIndex?:
 
   // Dedupe: against open work created on or before the carrying record, and against earlier still-open follow-ups.
   // The first match in each list's order is reported, as a loop over the lists would find it.
-  const work = openWork(repo);
-  const workTexts = new SimilarTexts(p);
-  work.forEach((w, i) => w.texts.forEach((t) => workTexts.add(i, t)));
-  const earlier: DerivedLead[] = [];
-  const earlierTitles = new SimilarTexts(p);
-  const earlierQuestions = new SimilarTexts(p);
-  const first = <T>(list: T[], candidates: Iterable<number>, ok: (x: T) => boolean): T | undefined => {
-    let best = -1;
-    for (const i of candidates) if ((best < 0 || i < best) && ok(list[i] as T)) best = i;
-    return best < 0 ? undefined : list[best];
-  };
-  for (const d of derived) {
-    const excluded = new Set<string>([d.source, ...(promoting.get(d.id) ?? [])]);
-    for (const l of promoting.get(d.id) ?? []) for (const t of resultingTasks.get(l) ?? []) excluded.add(t);
-    const hit =
-      first(work, new Set([...workTexts.ownersOfSimilar(d.title), ...workTexts.ownersOfSimilar(d.question)]), (w) => !excluded.has(w.id) && w.created <= d.created) ??
-      first(earlier, new Set([...earlierTitles.ownersOfSimilar(d.title), ...earlierQuestions.ownersOfSimilar(d.question)]), (e) => e.state === "proposed" && e.source !== d.source);
-    if (hit) out.push(err(d.source_path, "follow-up.duplicate", `follow_ups[${d.index - 1}] (${d.id}) duplicates ${hit.id}; link to it in your notes instead`));
-    earlierTitles.add(earlier.length, d.title);
-    earlierQuestions.add(earlier.length, d.question);
-    earlier.push(d);
+  if (derived.length > 0) {
+    const work = openWork(repo);
+    const workTexts = new SimilarTexts(p);
+    work.forEach((w, i) => w.texts.forEach((t) => workTexts.add(i, t)));
+    const earlier: DerivedLead[] = [];
+    const earlierTitles = new SimilarTexts(p);
+    const earlierQuestions = new SimilarTexts(p);
+    const first = <T>(list: T[], candidates: Iterable<number>, ok: (x: T) => boolean): T | undefined => {
+      let best = -1;
+      for (const i of candidates) if ((best < 0 || i < best) && ok(list[i] as T)) best = i;
+      return best < 0 ? undefined : list[best];
+    };
+    for (const d of derived) {
+      const excluded = new Set<string>([d.source, ...(promoting.get(d.id) ?? [])]);
+      for (const l of promoting.get(d.id) ?? []) for (const t of resultingTasks.get(l) ?? []) excluded.add(t);
+      const hit =
+        first(work, new Set([...workTexts.ownersOfSimilar(d.title), ...workTexts.ownersOfSimilar(d.question)]), (w) => !excluded.has(w.id) && w.created <= d.created) ??
+        first(earlier, new Set([...earlierTitles.ownersOfSimilar(d.title), ...earlierQuestions.ownersOfSimilar(d.question)]), (e) => e.state === "proposed" && e.source !== d.source);
+      if (hit) out.push(err(d.source_path, "follow-up.duplicate", `follow_ups[${d.index - 1}] (${d.id}) duplicates ${hit.id}; link to it in your notes instead`));
+      earlierTitles.add(earlier.length, d.title);
+      earlierQuestions.add(earlier.length, d.question);
+      earlier.push(d);
+    }
   }
 
   // Rate limit: per first author, at most `per_person_window` follow-ups in any rolling `window_days`.
