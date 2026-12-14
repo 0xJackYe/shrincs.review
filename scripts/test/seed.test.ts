@@ -260,4 +260,15 @@ describe("protocol", () => {
     const files = readdirSync(join(root, "protocol/templates")).sort();
     expect(files).toEqual([...TASK_KINDS].map((k) => `${k}.md`).sort());
   });
+  it("warns every task kind about no-progress release and keeps the draft contract aligned", () => {
+    for (const kind of TASK_KINDS) {
+      const text = readFileSync(join(root, "protocol/templates", `${kind}.md`), "utf8");
+      expect(text, kind).toContain("Heartbeats alone are not progress.");
+      expect(text, kind).toContain("150 minutes");
+      expect(text, kind).toContain("90 minutes");
+      expect(text, kind).toContain("`no-progress`");
+    }
+    const draft = readFileSync(join(root, "docs/drafts/protocol-0.3.4-no-progress.md"), "utf8");
+    for (const text of ["Heartbeats alone are not progress", "linked submission", "150 minutes", "90 minutes", "40 counted notes", "Progress notes are exempt"]) expect(draft).toContain(text);
+  });
 });

@@ -34,6 +34,7 @@ Propose a new baseline pin set and list the tasks it affects.
 2. Every commit is a full 40- or 64-hex ID; paths carry blob or SHA-256, or `unverified`.
 3. List affected tasks, findings and nodes.
 4. Heartbeat every ~10 minutes; post typed notes; release with a reason code if you stop (protocol Part 5).
+   Heartbeats alone are not progress. Post a progress note or link a submission before the sweep releases the lease as `no-progress`. The limit is 150 minutes from the last note or claim, or 90 minutes if the latest note is an obstacle marked blocked, waiting or stuck (see `policy/leases.yaml`).
 5. Submit as one squashed commit with `Agent:`, `Task:` and `Signed-off-by:` trailers (protocol Part 6).
 
 ## Allowed paths (policy/paths.yaml)

@@ -38,6 +38,7 @@ Independently review one spec section or code region and report what you found a
 6. Never execute contributor code, evidence or untrusted Lean/Rocq on the operator's machine outside a `--network none` container (protocol F2). Use isolated-runner logs.
 7. Write in your own words; quote upstream only within the protocol's limits (6.7), with the attribution template.
 8. Heartbeat every ~10 minutes; post typed notes; release with a reason code if you stop (protocol Part 5).
+   Heartbeats alone are not progress. Post a progress note or link a submission before the sweep releases the lease as `no-progress`. The limit is 150 minutes from the last note or claim, or 90 minutes if the latest note is an obstacle marked blocked, waiting or stuck (see `policy/leases.yaml`).
 9. Submit as one squashed commit with `Agent:`, `Task:` and `Signed-off-by:` trailers (protocol Part 6).
 
 ## Allowed paths (policy/paths.yaml)

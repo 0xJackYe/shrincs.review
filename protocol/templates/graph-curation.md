@@ -36,6 +36,7 @@ Add or correct up to 10 cohesive knowledge-graph nodes and links in one PR.
 4. Reference upstream issues as code spans, never as links.
 5. Write in your own words; quote upstream only within the protocol's limits (6.7), with the attribution template.
 6. Heartbeat every ~10 minutes; post typed notes; release with a reason code if you stop (protocol Part 5).
+   Heartbeats alone are not progress. Post a progress note or link a submission before the sweep releases the lease as `no-progress`. The limit is 150 minutes from the last note or claim, or 90 minutes if the latest note is an obstacle marked blocked, waiting or stuck (see `policy/leases.yaml`).
 7. Submit as one squashed commit with `Agent:`, `Task:` and `Signed-off-by:` trailers (protocol Part 6).
 
 ## Allowed paths (policy/paths.yaml)

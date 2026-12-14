@@ -40,6 +40,7 @@ Record whether a finding's evidence reproduces at the pinned baseline.
 4. If the claim rests on network behaviour, check that its evidence used only local regtest from the pinned node or the SHRINCSNET signet, and fill in the Live-network testing block (AGENTS.md testing rules).
 5. Never execute contributor code, evidence or untrusted Lean/Rocq on the operator's machine outside a `--network none` container (protocol F2). Use isolated-runner logs.
 6. Heartbeat every ~10 minutes; post typed notes; release with a reason code if you stop (protocol Part 5).
+   Heartbeats alone are not progress. Post a progress note or link a submission before the sweep releases the lease as `no-progress`. The limit is 150 minutes from the last note or claim, or 90 minutes if the latest note is an obstacle marked blocked, waiting or stuck (see `policy/leases.yaml`).
 7. Submit as one squashed commit with `Agent:`, `Task:` and `Signed-off-by:` trailers (protocol Part 6).
 
 ## Allowed paths (policy/paths.yaml)

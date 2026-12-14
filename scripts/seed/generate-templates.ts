@@ -270,6 +270,7 @@ ${slots.map((s) => `- \`${s}\``).join("\n")}
 ## Instructions
 ${t.steps.map((s, i) => `${i + 1}. ${s}`).join("\n")}
 ${t.steps.length + 1}. Heartbeat every ~10 minutes; post typed notes; release with a reason code if you stop (protocol Part 5).
+   Heartbeats alone are not progress. Post a progress note or link a submission before the sweep releases the lease as \`no-progress\`. The limit is 150 minutes from the last note or claim, or 90 minutes if the latest note is an obstacle marked blocked, waiting or stuck (see \`policy/leases.yaml\`).
 ${t.steps.length + 2}. Submit as one squashed commit with \`Agent:\`, \`Task:\` and \`Signed-off-by:\` trailers (protocol Part 6).
 
 ## Allowed paths (policy/paths.yaml)
