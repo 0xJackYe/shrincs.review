@@ -35,6 +35,13 @@ describe("shrincs-gate", () => {
     }
   });
 
+  it("fails a merge group built from an older head of the pull request (issues 13838, 13912)", () => {
+    expect(evaluateGate(base({ event: "merge_group", queueHeadChanged: true }), policy)).toMatchObject({ conclusion: "failure", reasons: ["queue-head-changed"], close: null });
+    expect(evaluateGate(base({ event: "merge_group", queueHeadChanged: false }), policy).reasons).toEqual(["ok"]);
+    // The pull request's own check never carries it: there the head is by definition the one being read.
+    expect(evaluateGate(base({ queueHeadChanged: true }), policy).reasons).toEqual(["ok"]);
+  });
+
   it("passes a well-formed leased finding PR and emits an intake record", () => {
     const d = evaluateGate(base(), policy);
     expect(d.issues).toEqual([]);

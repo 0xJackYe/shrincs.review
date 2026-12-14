@@ -41,6 +41,11 @@ export interface GithubPort {
   listApprovals(number: number): Promise<{ user_id: number }[]>;
   /** PRs for a head SHA in a merge_group batch. */
   prsForMergeGroup(headSha: string): Promise<number[]>;
+  /**
+   * True only when the merge group commit `groupSha` is this PR's own group and was certainly built from an older
+   * head than the PR has now (queue-head.ts). False when it was not, or when that cannot be told.
+   */
+  queueHeadChanged?(number: number, groupSha: string): Promise<boolean>;
   isMaintainer(userId: number): Promise<boolean>;
   postCheckRun(run: { name: string; head_sha: string; external_id: string; conclusion: "success" | "failure"; output: { title: string; summary: string } }): Promise<void>;
   setLabels(number: number, change: { add: string[]; remove: string[] }): Promise<void>;
@@ -211,6 +216,8 @@ const evaluatePrEffect = Effect.fnUntraced(function* (deps: HygieneDeps, event: 
   ], { concurrency: 2 });
   if (Result.isFailure(tree)) return yield* Effect.fail(tree.failure);
   const treeIssues = tree.success;
+  const queueHeadChanged = event === "merge_group" && mergeGroupSha !== undefined && gh.queueHeadChanged !== undefined
+    ? yield* port(() => gh.queueHeadChanged!(number, mergeGroupSha)) : false;
   const body = pr.body ?? "";
   const decision = evaluateGate({
     event,
@@ -219,6 +226,7 @@ const evaluatePrEffect = Effect.fnUntraced(function* (deps: HygieneDeps, event: 
     contents, form: parsePrForm(body), author: { ...author, maintainer, unverified: authorUnverified }, lease, approvals, treeIssues,
     sameRepository: pr.sameRepository,
     orchestratorBotUserId: deps.orchestratorBotUserId,
+    queueHeadChanged,
   }, deps.policy);
   return { pr, decision };
 });

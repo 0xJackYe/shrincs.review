@@ -26,6 +26,7 @@ import { extractTarGz, safeRelative, type TarLimits } from "../lib/tar.ts";
 import type { NormalizedEvent } from "../webhook-ingest/core.ts";
 import type { GithubPort, PrDetails, TaskApiPort } from "./handler.ts";
 import { ArchiveCheckout } from "./archive-checkout.ts";
+import { queuedHead } from "./queue-head.ts";
 
 /** Label namespaces the App may add or remove (01 §7.4). `triage:` is the orchestrator's, `gate:` maintainers'. */
 export const APP_LABEL_NAMESPACES = ["kind:", "state:", "sev:", "hygiene:"];
@@ -501,6 +502,22 @@ export function makeGithubPort(gh: GitHubClient, trees: HeadTrees, trusted: Trus
         }
       }
       return [...nums].sort((a, b) => a - b);
+    },
+    async queueHeadChanged(n, groupSha) {
+      // Only the group's own pull request: the pull requests ahead of it in a batch are judged by their own groups.
+      const own = /(?:^|\/)pr-([1-9]\d*)-[0-9a-f]{40}$/.exec(event.merge_group?.head_ref ?? event.workflow_run?.head_branch ?? "");
+      if (!own || Number(own[1]) !== n) return false;
+      try {
+        const p = await pull(n);
+        const files = await gh.listPrFiles(n);
+        if (p.changed_files === undefined || files.length < p.changed_files) return false;
+        return await queuedHead(gh, groupSha, files) === "changed";
+      } catch (e) {
+        if (e instanceof BudgetExhaustedError) throw e;
+        // Any other failed read leaves the question open. The gate's other rules still decide; this one never
+        // blocks the queue on its own failure.
+        return false;
+      }
     },
     async isMaintainer(userId) {
       return maintainers.has(userId);

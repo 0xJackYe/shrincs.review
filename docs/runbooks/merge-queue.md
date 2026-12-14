@@ -95,6 +95,23 @@ What to do:
    push, or a maintainer can add it with the `enqueuePullRequest` call in creating-main.md section C.
    `queue-health.sh` lists these under "held outside the queue".
 
+### 3.2a A PR pushed to while it waits in the queue
+
+GitHub builds a merge group from the head the PR had when it entered the queue. On 2026-12-13 PRs 11591 and
+13174, both from forks, were pushed to while queued (18 minutes and 51 seconds after they entered). GitHub
+recorded the pushes on the PR, started no `ci` run and sent hygiene nothing for the new heads, kept the entries,
+and merged the commits from before the pushes (issues 13838 and 13912). Whether GitHub does this for every push
+to a queued PR was not established; it did for all four pushes on those two.
+
+- The gate on a merge group now compares the group commit with the PR's current head
+  (`infra/lambdas/hygiene/queue-head.ts`). When the group holds an older version of a file the PR adds, lacks a
+  file it adds, or changes a path it no longer changes, the gate fails with `queue-head-changed`. GitHub removes
+  the PR (`failed_checks`); the scan asks hygiene for a gate on the new head, and the PR is queued again with it.
+- Not covered: a later push that only edits files that already exist on `main`. The merged text of such a file
+  can differ from the PR's for good reasons, so the check leaves it alone.
+- **This only holds once the hygiene Lambda is redeployed.**
+- A record that already merged in an older version needs a correction PR; the queue cannot repair it.
+
 ### 3.3 The bot stops posting gates
 
 `shrincs-gate` is required on every merge group and on every PR head, and only hygiene posts it. Hygiene posts

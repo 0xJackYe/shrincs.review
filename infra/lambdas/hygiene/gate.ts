@@ -13,7 +13,7 @@ import type { TaskKind, Tier } from "../../../checker/src/model.ts";
 export type ReasonCode =
   | "ok" | "no-form" | "tier-t0" | "no-lease" | "limit-open-prs" | "lease-unverified" | "schema" | "naming" | "trailers"
   | "paths" | "file-size" | "notification-lint" | "approval-required" | "platform-approval-required" | "superseded"
-  | "id-not-reserved" | "orchestrator-identity";
+  | "id-not-reserved" | "orchestrator-identity" | "queue-head-changed";
 
 export interface LeaseVerification {
   /**
@@ -58,6 +58,11 @@ export interface GateInput {
   sameRepository?: boolean;
   /** GitHub bot user ID, distinct from the App and installation IDs. */
   orchestratorBotUserId?: string;
+  /**
+   * Merge groups only: the group commit was built from an older head of the pull request (queue-head.ts). The
+   * pull request was pushed to after it entered the queue, so what would merge is not what this gate reads.
+   */
+  queueHeadChanged?: boolean;
   /** Gate clock (ISO 8601), for the follow-up `created` bound (ADR 0016); defaults to the current time. */
   now?: string;
 }
@@ -233,6 +238,10 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
     if (!ok) reasons.add("approval-required");
   }
   if (r.platform && !input.approvals.some((a) => a.maintainer && a.user_id !== input.pr.author_id)) reasons.add("platform-approval-required");
+
+  // Issues 13838 and 13912: a merge group built before the pull request's last push would merge the older text.
+  // Failing the group takes the pull request out of the queue; it is queued again once its new head passes.
+  if (input.event === "merge_group" && input.queueHeadChanged) reasons.add("queue-head-changed");
 
   // Content lint flags (REQ-576): label, never reject.
   let flags = 0;
