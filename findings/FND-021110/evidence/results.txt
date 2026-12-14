@@ -1,0 +1,13 @@
+n = 2147483647 (0x7fffffff)
+  CScriptNum bytes    : ffffff7f (4 bytes)
+  after(n) script     : 04ffffff7fb1 (6 bytes)
+  n:after(n) script   : 04ffffff7fb192 (7 bytes)
+  OP_CLTV (max=5)     : OK (2147483647)
+  lex/0NOTEQUAL/BOOL* : OK (2147483647)
+n = 2147483648 (0x80000000)
+  CScriptNum bytes    : 0000008000 (5 bytes)
+  after(n) script     : 050000008000b1 (7 bytes)
+  n:after(n) script   : 050000008000b192 (8 bytes)
+  OP_CLTV (max=5)     : OK (2147483648)
+  lex/0NOTEQUAL/BOOL* : ERROR: NumericOverflow / script number overflow (len=5 > max_num_size=4)
+ALL CHECKS PASSED
