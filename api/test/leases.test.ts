@@ -345,6 +345,43 @@ describe("leasing", () => {
     expect(await r.json()).toMatchObject({ error: "attention-required" });
   });
 
+  it("closed and merged PRs never stay or come back on the failing-pr attention list (issues 4539, 16785, 17658)", async () => {
+    const env = makeEnv({ policy: LEGACY_POLICY });
+    const a = await contributor(env, 291, "att2");
+    const failingPrs = async () => ((await (await env.req("GET", "/api/v1/me/attention", { token: a })).json()) as any).blocking_obligations.filter((o: any) => o.kind === "failing-pr").map((o: any) => o.object);
+    const row = (pr: number) => env.ctx.db.prepare("SELECT author, state, failing_since FROM prs WHERE pr = ?").get(pr);
+    const post = async (body: Record<string, unknown>) => expect((await env.internal("/internal/events", body)).status).toBe(200);
+    // pr.closed arrives before hygiene's pr.opened: a tombstone is recorded and the late pr.opened does not reopen it.
+    await post({ type: "pr.closed", pr: 56 });
+    expect(row(56)).toMatchObject({ author: 0, state: "closed", failing_since: null });
+    await post({ type: "pr.opened", pr: 56, author: 291, checks: "failing" });
+    expect(row(56)).toMatchObject({ author: 291, state: "closed", failing_since: null });
+    await post({ type: "pr.synchronized", pr: 56, author: 291, checks: "failing" });
+    await post({ type: "pr.checks", pr: 56, conclusion: "failure" });
+    expect(row(56)).toMatchObject({ state: "closed", failing_since: null });
+    expect(await failingPrs()).toEqual([]);
+    // In order: open and failing, then closed; a late synchronize does not bring it back.
+    await post({ type: "pr.opened", pr: 57, author: 291, checks: "failing" });
+    expect(await failingPrs()).toEqual(["PR#57"]);
+    await post({ type: "pr.closed", pr: 57 });
+    await post({ type: "pr.synchronized", pr: 57, author: 291, checks: "failing" });
+    expect(await failingPrs()).toEqual([]);
+    // An explicit reopen flips a closed PR back to open; a passing check then clears it.
+    await post({ type: "pr.opened", pr: 57, author: 291, checks: "failing", reopened: true });
+    expect(row(57)).toMatchObject({ state: "open" });
+    expect(await failingPrs()).toEqual(["PR#57"]);
+    await post({ type: "pr.checks", pr: 57, conclusion: "success" });
+    expect(await failingPrs()).toEqual([]);
+    // pr.merged arrives before hygiene's pr.opened, or a late reopen/close arrives after merge: stays merged with no failing_since.
+    await post({ type: "pr.merged", pr: 58 });
+    expect(row(58)).toMatchObject({ author: 0, state: "merged", failing_since: null });
+    await post({ type: "pr.opened", pr: 58, author: 291, checks: "failing", reopened: true });
+    await post({ type: "pr.closed", pr: 58 });
+    await post({ type: "pr.checks", pr: 58, conclusion: "failure" });
+    expect(row(58)).toMatchObject({ author: 291, state: "merged", failing_since: null });
+    expect(await failingPrs()).toEqual([]);
+  });
+
   it("pause and degraded-no-leases modes (REQ-533, REQ-1312)", async () => {
     const env = makeEnv({ policy: LEGACY_POLICY });
     env.clock.advance(16 * MIN);

@@ -413,9 +413,12 @@ const handlePrGate = Effect.fnUntraced(function* (deps: HygieneDeps, number: num
     res.closed.push(pr.number);
   }
   // Record the PR with the Task API (REQ-1211 intake only once submission-gate passed; never for closed PRs).
-  if (!close && /^pull_request\.(?:opened|reopened|synchronize|edited)$/.test(kind)) {
+  // Skip when the live PR is no longer open, so a delayed webhook never brings it back as failing-pr (issue 4539).
+  if (!close && (pr.state === undefined || pr.state === "open") && /^pull_request\.(?:opened|reopened|synchronize|edited)$/.test(kind)) {
     const ev = yield* intakeEvent(deps, pr, decision);
     if (kind === "pull_request.synchronize") ev.type = "pr.synchronized";
+    // Only an explicit reopen may flip a PR the Task API has recorded as closed back to open.
+    if (kind === "pull_request.reopened") ev.reopened = true;
     // The reconciler sweeper retries from GitHub state (REQ-741); never fail the check for this.
     const posted = yield* Effect.isSuccess(port(() => deps.api.postEvent(ev)));
     if (posted && ev.submission_gate === "passed") res.intake.push(decision.intake!.finding_id);

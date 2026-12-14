@@ -621,6 +621,22 @@ describe("hygiene passes the reserved IDs to the gate (issue 1166)", () => {
   });
 });
 
+describe("closed pull requests and the attention list (issue 4539)", () => {
+  it("skips posting pr.opened when the live PR is already closed and marks pull_request.reopened explicitly (issue 4539)", async () => {
+    const closed = fake({ pr: { state: "closed" } });
+    await handleHygiene(ev("pull_request.opened"), closed.deps);
+    expect(closed.calls.events).toEqual([]);
+
+    const reopened = fake({ pr: { state: "open" } });
+    await handleHygiene(ev("pull_request.reopened"), reopened.deps);
+    expect(reopened.calls.events[0]).toMatchObject({ type: "pr.opened", pr: 5, reopened: true });
+
+    const opened = fake({ pr: { state: "open" } });
+    await handleHygiene(ev("pull_request.opened"), opened.deps);
+    expect(opened.calls.events[0]).not.toHaveProperty("reopened");
+  });
+});
+
 describe("security hardening: fork orchestrator/* rejection & unknown-person T0 fail-closed", () => {
   const summaryOf = (calls: { checks: unknown[] }) => (calls.checks[0] as { output: { summary: string } }).output.summary;
   it("fails a fork PR on an orchestrator/* branch even with 2xT3 approvals, on an allowed path and on a decision path", async () => {
