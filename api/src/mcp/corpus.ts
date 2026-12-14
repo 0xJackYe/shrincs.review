@@ -1,7 +1,8 @@
 // Read-only index over the API's last import of main (ctx.repo) for the MCP server (ADR 0029).
 // No second data path: records come from the same RepoContent the API imported at start/after each merge, and tasks
 // from the same DB rows the public /tasks route serves. Built once per imported repo object and cached.
-import { designationLookup, designationRow, publicDesignation } from "../autoreview.ts";
+import { createHash } from "node:crypto";
+import { designationLookup, publicDesignation, type DesignationRow } from "../autoreview.ts";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -72,10 +73,18 @@ interface StaticCorpus {
   lastUpdated: string;
 }
 
+interface CachedTokens {
+  hash: string;
+  tok: Set<string>;
+  titleTok: Set<string>;
+}
 const staticCache = new WeakMap<RepoContent, StaticCorpus>();
 const cache = new WeakMap<RepoContent, { c: Corpus; dver: string }>();
-const tokCache = new WeakMap<RepoContent, Map<string, { all: string; title: string; tok: Set<string>; titleTok: Set<string> }>>();
-let activeTokCache: Map<string, { all: string; title: string; tok: Set<string>; titleTok: Set<string> }> | undefined;
+// Keyed by long-lived Ctx (not RepoContent) so unchanged records reuse tokens across contentsync repo swaps;
+// stores a 28-byte SHA-1 hash instead of retaining full record bodies in memory.
+const tokCache = new WeakMap<Ctx, Map<string, CachedTokens>>();
+let activeTokCache: Map<string, CachedTokens> | undefined;
+let activeSeenIds: Set<string> | undefined;
 function designationVersion(ctx: Ctx): string {
   const r = get<{ n: number; m: string | null; c: string | null }>(ctx.db, "SELECT COUNT(*) AS n, MAX(at) AS m, MAX(confirmed_at) AS c FROM designations");
   return `${r?.n ?? 0}:${r?.m ?? ""}:${r?.c ?? ""}`;
@@ -93,14 +102,21 @@ function mk(p: Partial<Entry> & Pick<Entry, "id" | "kind">): Entry {
   const title = text.title ?? "";
   let tok: Set<string>;
   let titleTok: Set<string>;
-  const cached = activeTokCache?.get(p.id);
-  if (cached && cached.all === all && cached.title === title) {
-    tok = cached.tok;
-    titleTok = cached.titleTok;
+  if (activeTokCache) {
+    activeSeenIds?.add(p.id);
+    const hash = createHash("sha1").update(title).update("\0").update(all).digest("base64");
+    const cached = activeTokCache.get(p.id);
+    if (cached && cached.hash === hash) {
+      tok = cached.tok;
+      titleTok = cached.titleTok;
+    } else {
+      tok = tokens(`${p.id} ${all}`);
+      titleTok = tokens(title);
+      activeTokCache.set(p.id, { hash, tok, titleTok });
+    }
   } else {
     tok = tokens(`${p.id} ${all}`);
     titleTok = tokens(title);
-    activeTokCache?.set(p.id, { all, title, tok, titleTok });
   }
   return {
     type: p.kind, path: null, baseline: null, state: null, severity: null, created: "", updated: "", authors: [], targets: [], links: [], pins: [],
@@ -127,14 +143,20 @@ export function corpus(ctx: Ctx): Corpus {
   const dver = designationVersion(ctx);
   const hit = cache.get(repo);
   if (hit && hit.dver === dver) return hit.c;
-  let tc = tokCache.get(repo);
-  if (!tc) { tc = new Map(); tokCache.set(repo, tc); }
+  let tc = tokCache.get(ctx);
+  if (!tc) { tc = new Map(); tokCache.set(ctx, tc); }
+  const seen = new Set<string>();
   activeTokCache = tc;
+  activeSeenIds = seen;
   let c: Corpus;
   try {
     c = build(ctx, repo);
+    if (seen.size > 0) {
+      for (const id of tc.keys()) if (!seen.has(id)) tc.delete(id);
+    }
   } finally {
     activeTokCache = undefined;
+    activeSeenIds = undefined;
   }
   cache.set(repo, { c, dver });
   return c;
@@ -312,6 +334,15 @@ function build(ctx: Ctx, repo: RepoContent): Corpus {
     // empty/uninitialized db fallback
   }
 
+  const designationByObject = new Map<string, DesignationRow>();
+  try {
+    for (const row of all<DesignationRow>(ctx.db, "SELECT * FROM designations")) {
+      designationByObject.set(row.object, row);
+    }
+  } catch {
+    // empty/uninitialized db fallback
+  }
+
   for (const b of repo.findings) {
     const id = String(b.finding.data.id);
     const prev = entries.get(id);
@@ -326,7 +357,7 @@ function build(ctx: Ctx, repo: RepoContent): Corpus {
         verified_severity: o?.verified_severity ?? null,
         review_round: o?.review_round ?? 1,
         duplicate_of: o?.duplicate_of ?? null,
-        designation: publicDesignation(designationRow(ctx, id)),
+        designation: publicDesignation(designationByObject.get(id)),
       },
     });
   }
@@ -343,7 +374,7 @@ function build(ctx: Ctx, repo: RepoContent): Corpus {
     entries.set(id, {
       ...prev,
       state: derived.nodes[id] ?? null,
-      facts: { ...prev.facts, designation: publicDesignation(designationRow(ctx, id)) },
+      facts: { ...prev.facts, designation: publicDesignation(designationByObject.get(id)) },
     });
   }
   for (const g of derived.graveyard.filter((x) => x.derived)) {
