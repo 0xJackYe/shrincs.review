@@ -1,0 +1,25 @@
+== pinned
+rue test: exit 0 (18 tests)
+test_chialisp_compat.py: OK (skipped=1)
+cargo test: 76 passed, 0 failed
+test_gates.py: OK
+== C1 line 142, sum conjunct to true
+rue test: exit 0 (18 tests)
+test_chialisp_compat.py: OK (skipped=1)
+cargo test: 76 passed, 0 failed
+test_gates.py: FAILED (failures=1)
+== C2 line 141, range conjunct to true
+rue test: exit 0 (18 tests)
+test_chialisp_compat.py: OK (skipped=1)
+cargo test: 76 passed, 0 failed
+test_gates.py: FAILED (failures=2)
+== C3 line 141, > to >=
+rue test: exit 0 (18 tests)
+test_chialisp_compat.py: OK (skipped=1)
+cargo test: 76 passed, 0 failed
+test_gates.py: FAILED (failures=1)
+== C4 line 141, 1 << bits to 2 << bits
+rue test: exit 0 (18 tests)
+test_chialisp_compat.py: OK (skipped=1)
+cargo test: 76 passed, 0 failed
+test_gates.py: FAILED (failures=2)

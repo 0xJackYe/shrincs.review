@@ -1,0 +1,19 @@
+Changes to puzzles/shrincs.rue of Rigidity/rue-shrincs at fd73234. run.sh applies each to a fresh
+copy, after checking the line holds the text it changes, and rebuilds the puzzles as CI does.
+
+C1  line 142: the conjunct (checksum(digits) == 240) of stateful()'s result becomes true, so
+    the WOTS+C digits no longer have to sum to 240.
+C2  line 141: the conjunct ((1 << bits) > index) becomes true, so the leaf index no longer
+    has to be below 2^min(depth, 64).
+C3  line 141: > becomes >=, so index 2^depth is accepted.
+C4  line 141: 1 << bits becomes 2 << bits, so indexes up to 2^(depth+1) - 1 are accepted.
+
+From a sweep of 162 one-token changes to puzzles/shrincs.rue (numeric constants +-1, ==/!=,
+> to >=, >>> to >>, each conjunct of the final checks replaced by true), run against rue test
+and tests/test_chialisp_compat.py: 148 caught, 14 survived. Of the survivors, these four and
+the message-length conjunct (line 216) change what is accepted; the cargo suite catches the
+message-length one (non_32_byte_messages_are_rejected_on_chain), so it is not claimed. The other
+nine are equivalent (>>> and >> agree on the non-negative values involved; masked digest
+fields keep the same bits; a 36th WOTS-TW nibble that no chain reads; index width 8 bytes at
+depth 64 either way; the stateful length conjunct, whose removal leaves inputs of the wrong
+length failing the root comparison or a slice). None of them is claimed.
