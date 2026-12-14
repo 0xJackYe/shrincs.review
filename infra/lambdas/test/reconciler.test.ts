@@ -283,6 +283,39 @@ describe("reconciler", () => {
     expect(r3.resynced).toEqual([1, 2]);
   });
 
+  it("gives every held PR a turn before any PR is asked a second time (issue 13252)", async () => {
+    // Five PRs stay labelled, the cap is two, and a run starts every 15 minutes: the reported case.
+    const issues = [1, 2, 3, 4, 5].map((number) => ({ number, pull_request: {} }));
+    const { deps, clock } = setup([], { reachable: true, issues });
+    deps.config.maxResyncPerRun = 2;
+    const lastAt = new Map<number, number>();
+    const batches: number[][] = [];
+    for (let run = 0; run < 8; run++) {
+      const r = await reconcile(deps);
+      expect(r.resynced.length).toBeLessThanOrEqual(2);
+      for (const pr of r.resynced) {
+        const prev = lastAt.get(pr);
+        if (prev !== undefined) expect(clock.now().getTime() - prev).toBeGreaterThanOrEqual(DEFAULT_RESYNC_COOLDOWN_MS);
+        lastAt.set(pr, clock.now().getTime());
+      }
+      batches.push(r.resynced);
+      clock.advance(15 * 60_000);
+    }
+    // PR 5 runs at minute 30, before PRs 1 and 2 run again; after that the PR asked longest ago goes first.
+    expect(batches.slice(0, 5)).toEqual([[1, 2], [3, 4], [5, 1], [2, 3], [4, 1]]);
+    expect(new Set(batches.slice(0, 3).flat())).toEqual(new Set([1, 2, 3, 4, 5]));
+  });
+
+  it("chooses across pages: a PR on a later page that was never asked goes before one asked earlier", async () => {
+    const { deps, clock } = setup([], { reachable: true, pageSize: 2 });
+    deps.config.maxResyncPerRun = 2;
+    const all = [1, 2, 3].map((number) => ({ number, pull_request: {} }));
+    deps.broker.listIssues = async ({ page }) => all.slice((page - 1) * 2, page * 2);
+    expect((await reconcile(deps)).resynced).toEqual([1, 2]);
+    clock.advance(DEFAULT_RESYNC_COOLDOWN_MS);
+    expect((await reconcile(deps)).resynced).toEqual([3, 1]);
+  });
+
   it("main parses configuration with default maxResyncPerRun of 25", async () => {
     expect(configFromEnv(Object.fromEntries(REQUIRED_ENV.map((k) => [k, "x"])))).toMatchObject({ lookbackHours: 24, maxResyncPerRun: 25, checkpointKey: "reconciler/checkpoint.json" });
   });
