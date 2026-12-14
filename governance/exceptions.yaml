@@ -197,3 +197,11 @@ exceptions:
     granted_by: "Rob1Ham"
     granted_at: "2026-12-13"
     expires: "2027-03-13"
+  - id: 333188773
+    login: "Beiwatch"
+    tier: T1
+    reason: "Below the account age requirement (account created 2026-09-24); authorised by the owner to contribute."
+    issue: 12205
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-13"
+    expires: "2027-03-13"
