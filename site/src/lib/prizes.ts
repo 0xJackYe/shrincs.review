@@ -265,6 +265,23 @@ export function formatBtc(sats: number): string {
   return `${trimmed} BTC`;
 }
 
+export const BTC_PRICE_POLL_MS = 12_000;
+
+const USD_CENTS_FMT = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+/** Format a satoshi amount in USD at `btcUsd` per 1 BTC (`10_000_000` sats at `95_432.10` -> `"$9,543.21"`), or `null` for invalid inputs. */
+export function formatUsdFromSats(sats: number, btcUsd: number): string | null {
+  if (!Number.isFinite(sats) || !Number.isFinite(btcUsd) || sats < 0 || btcUsd <= 0 || btcUsd >= 100_000_000) {
+    return null;
+  }
+  return USD_CENTS_FMT.format((sats / SATS_PER_BTC) * btcUsd);
+}
+
 /**
  * Compute the next cycle's discretionary proposal pool in satoshis when `awardedSats` (0..availablePoolSats)
  * are awarded in the current cycle and any remaining satoshis roll over to the following week.

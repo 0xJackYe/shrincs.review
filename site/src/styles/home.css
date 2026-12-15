@@ -54,9 +54,20 @@
     font-variant-numeric: tabular-nums;
     font-weight: 600;
   }
+  .hp-usd {
+    color: var(--color-accent-text);
+    white-space: nowrap;
+  }
   .hp-meta {
     color: var(--color-muted);
     white-space: nowrap;
+  }
+  .hp-exclusion {
+    display: block;
+    margin-top: 4px;
+    font-size: 13.5px;
+    line-height: 1.45;
+    color: var(--color-muted);
   }
   .hp-cta {
     white-space: nowrap;

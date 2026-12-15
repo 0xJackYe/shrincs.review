@@ -449,9 +449,74 @@ test("compact weekly Bitcoin prize blurb sits right below the hero with a direct
   await page.goto("/");
   const strip = page.locator("[data-home-prizes]");
   await expect(strip).toBeVisible();
-  await expect(strip).toContainText("0.10 BTC (10M sats) weekly prizes:");
+  await expect(strip).toContainText(/0\.10 BTC(?: · \$[\d,]+\.\d{2})? \(10M sats\) weekly prizes:/);
   await expect(strip).toContainText("Rolling Tuesday 9:00 AM ET timer");
+  await expect(strip.locator("[data-prize-exclusion]")).toContainText("The project maintainers, at their sole discretion, reserve the right to withhold any and all prizes.");
   const cta = strip.locator("a[href='/prizes/']");
   await expect(cta).toHaveText("View weekly prizes →");
   expect((await cta.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+});
+
+const PROD_SITE_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.coinbase.com https://mempool.space; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+
+test("homepage Bitcoin prize strip displays live USD value, updates every 12s under production CSP, and falls back to mempool.space", async ({ page, javaScriptEnabled }) => {
+  test.skip(!javaScriptEnabled, "Live BTC/USD ticker requires client-side JavaScript");
+  const errors: string[] = [];
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  page.on("pageerror", (e) => errors.push(String(e)));
+
+  await page.clock.install({ time: Date.parse("2026-12-15T15:00:00Z") });
+  await page.addInitScript(() => {
+    (window as unknown as { __SHRINCS_ENABLE_BTC_PRICE__?: boolean }).__SHRINCS_ENABLE_BTC_PRICE__ = true;
+  });
+
+  let coinbaseCalls = 0;
+  await page.route("**/*", async (route) => {
+    const url = route.request().url();
+    if (url === "https://api.coinbase.com/v2/prices/BTC-USD/spot") {
+      coinbaseCalls++;
+      if (coinbaseCalls === 1) {
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: { amount: "95432.10", base: "BTC", currency: "USD" } }) });
+        return;
+      }
+      if (coinbaseCalls === 2) {
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: { amount: "96105.00", base: "BTC", currency: "USD" } }) });
+        return;
+      }
+      await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "unavailable" }) });
+      return;
+    }
+    if (url === "https://mempool.space/api/v1/prices") {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ time: 1797336608, USD: 45483 }) });
+      return;
+    }
+    const res = await route.fetch();
+    const headers = { ...res.headers() };
+    if ((headers["content-type"] ?? "").includes("text/html")) {
+      headers["content-security-policy"] = PROD_SITE_CSP;
+    }
+    await route.fulfill({ response: res, headers });
+  });
+
+  await page.goto("/");
+  const strip = page.locator("[data-home-prizes]");
+  const usdSpan = strip.locator("[data-prize-usd]");
+
+  await expect(usdSpan).toBeVisible();
+  await expect(usdSpan).toHaveText(" · $9,543.21");
+  await expect(usdSpan).toHaveAttribute("title", "Live BTC/USD spot: $95,432.10");
+  await expect(strip).toContainText("0.10 BTC · $9,543.21 (10M sats) weekly prizes:");
+
+  // 12 seconds later: live poll updates the USD amount in place
+  await page.clock.fastForward(12_000);
+  await expect(usdSpan).toHaveText(" · $9,610.50");
+  await expect(usdSpan).toHaveAttribute("title", "Live BTC/USD spot: $96,105.00");
+  await expect(strip).toContainText("0.10 BTC · $9,610.50 (10M sats) weekly prizes:");
+  expect(errors).toEqual([]);
+
+  // Next 12-second tick: Coinbase fails (503), seamlessly falls back to mempool.space under production CSP
+  await page.clock.fastForward(12_000);
+  await expect(usdSpan).toHaveText(" · $4,548.30");
+  await expect(usdSpan).toHaveAttribute("title", "Live BTC/USD spot: $45,483.00");
+  expect(errors.filter((e) => !e.includes("503 (Service Unavailable)"))).toEqual([]);
 });

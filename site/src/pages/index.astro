@@ -224,9 +224,10 @@ const prizeCycle = prizeCycleFor(buildNow.getTime());
     {/* Compact weekly Bitcoin prizes blurb + CTA right below hero */}
     <aside class="home-prize-strip" aria-label="Weekly Bitcoin prizes" data-home-prizes data-prize-cycle data-cycle-start={prizeCycle.startMs} data-cycle-end={prizeCycle.endMs}>
       <p class="hp-copy">
-        <strong class="hp-lead">{formatBtc(WEEKLY_PRIZE_POOL_SATS)} ({formatSats(WEEKLY_PRIZE_POOL_SATS)}) weekly prizes:</strong>{" "}
+        <strong class="hp-lead">{formatBtc(WEEKLY_PRIZE_POOL_SATS)}<span class="hp-usd" data-prize-usd data-sats={WEEKLY_PRIZE_POOL_SATS} hidden></span> ({formatSats(WEEKLY_PRIZE_POOL_SATS)}) weekly prizes:</strong>{" "}
         {formatSats(LEADERBOARD_POOL_SATS)} ({formatBtc(LEADERBOARD_POOL_SATS)}) to the Top 5 on the weekly leaderboard ({formatSats(TOP_FIVE_PRIZES_SATS[0])} for 1st) plus {formatBtc(PROPOSAL_POOL_SATS)} for strong proposal contributions.
         {" "}<span class="hp-meta">Rolling Tuesday 9:00 AM ET timer · <span class="mono" data-prize-remaining>{prizeCycle.remainingLabel}</span></span>
+        <span class="hp-exclusion" data-prize-exclusion>General exclusion: The project maintainers, at their sole discretion, reserve the right to withhold any and all prizes.</span>
       </p>
       <a class="btn hp-cta" href="/prizes/">View weekly prizes →</a>
     </aside>

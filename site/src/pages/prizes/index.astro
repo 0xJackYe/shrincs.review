@@ -336,6 +336,7 @@ function fmtConfirmed(r: PrizeStandingRow): string {
       <li><strong>Top 5 automatic points awards ({formatSats(LEADERBOARD_POOL_SATS)} / {formatBtc(LEADERBOARD_POOL_SATS)}):</strong> Ranks 1 through 5 earn {TOP_FIVE_PRIZES_SATS.map(formatSats).join(" / ")}. Ties break by substantive points (findings, reviews, and deliverables excluding null results), then points-per-day velocity, then earlier account ID.</li>
       <li><strong>Proposal contribution pool ({formatBtc(PROPOSAL_POOL_SATS)} / {formatSats(PROPOSAL_POOL_SATS)}):</strong> Awarded at the project maintainer’s discretion to contributors who make strong contributions to the ongoing proposal efforts. Any amount not awarded from this pool rolls over to the following week.</li>
       <li><strong>Team exclusion &amp; anti-gaming:</strong> Project team accounts listed in <a href={blobUrl("governance/unranked.yaml")}><span class="mono">governance/unranked.yaml</span></a> are excluded from all prize rankings. Multi-account rings, rubber-stamp voting, or fabricated evidence forfeit prize eligibility under <a href={blobUrl("policy/points.yaml")}><span class="mono">policy/points.yaml</span></a> (<span class="mono">{policy.points.version}</span>).</li>
+      <li data-prize-exclusion><strong>General exclusion:</strong> The project maintainers, at their sole discretion, reserve the right to withhold any and all prizes.</li>
     </ul>
   </section>
 </Base>
