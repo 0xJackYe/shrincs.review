@@ -1,0 +1,19 @@
+PURE-HASH SANITY:
+  a=570536 b=4 S=3993767 W=4000000 hashes=1711612 compressions=160891528
+
+MIXED (budget-saturating): n*=79996 (budget 3999804, left 4)
+  script S=3987936 = 9 + 7*546847 + 3*2 + 2*79996
+  tx weight W=4000000
+  sig: 79996 x 2792 = 223,348,832
+  hashes: 1,640,543 x 94 = 154,211,042
+  TOTAL: 377,559,874 per 4,000,000 WU = 94.3900/WU
+  vs pure 160,891,528 (40.2229/WU): ratio 2.3467
+  -1 check: 377,557,176 (delta -2,698)
+  +1 check needs budget 3,999,850 > 3,999,804 -> error
+  marginal/script-byte: sig 1396.0 vs cycle 40.29 vs single 31.3
+  relayed-tx nuance: first check cache-hit; 79995 verify -> 377,557,082
+
+REFINEMENTS:
+  HASH160 instead of RIPEMD160 (95/exec): hash component 155,851,585, total 379,200,417 (+0.4345%); mix structure unchanged
+  1,000 WU coinbase: n*=79976, hashes=1,640,131, total 377,465,306 (delta -94,568)
+  relayed tx (entry pre-stored by mempool): first check free, 79995 verify -> 377,557,082
