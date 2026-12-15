@@ -11,11 +11,12 @@ const ALL_INCLUDES = [
   "infra/train/test/**/*.test.ts",
 ];
 
-// Suites that stub globals or mutate process.env run in their own isolated worker context.
+// Suites that mock modules, stub globals, or mutate process.env run in their own isolated worker context.
 const ISOLATED_SUITES = [
   "api/test/hono-golden.test.ts",
   "api/test/http-diagnostics.test.ts",
   "api/test/github.test.ts",
+  "infra/lambdas/test/hygiene-file-reads.test.ts",
   "site/test/prizes.test.ts",
   "scripts/test/upstream-drift.test.ts",
 ];

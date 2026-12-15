@@ -1,8 +1,40 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
 import { expect, test, type Page } from "@playwright/test";
+
+const SITE_ROOT = resolve("site");
+const ASTRO_BIN = join(SITE_ROOT, "node_modules", ".bin", "astro");
+const SITE_COPY_ENTRIES = ["astro.config.mjs", "package.json", "tsconfig.json", "brand", "public", "reading-notes", "src"];
+
+/**
+ * Run a one-off fixture Astro build inside an isolated temporary site directory so concurrent Playwright workers
+ * (fullyParallel: true across 16+ vCPUs) never race on site/.astro, .astro-cache, or .vite-cache.
+ */
+function buildIsolatedFixtureSite(workDir: string, outDir: string, extraEnv: NodeJS.ProcessEnv): void {
+  rmSync(workDir, { recursive: true, force: true });
+  mkdirSync(workDir, { recursive: true });
+  try {
+    for (const entry of SITE_COPY_ENTRIES) {
+      const src = join(SITE_ROOT, entry);
+      if (existsSync(src)) cpSync(src, join(workDir, entry), { recursive: true });
+    }
+    symlinkSync(join(SITE_ROOT, "node_modules"), join(workDir, "node_modules"), "dir");
+    execFileSync("node", [ASTRO_BIN, "build", "--outDir", outDir], {
+      cwd: workDir,
+      env: {
+        ...process.env,
+        CONTENT_ROOT: resolve("tests/fixtures/content"),
+        API_SNAPSHOT: resolve("tests/fixtures/api-snapshot.json"),
+        ...extraEnv,
+      },
+      stdio: "pipe",
+    });
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
+  }
+}
 
 // The Board and Leaderboard sections (owner amendment 6; UX audit; KICKOFF19 sections 1, 2, 4 and 5):
 // /board/ with its facet pages, /activity/, /leaderboards/ with its per-board pages, /people/ and a person's page.
@@ -120,11 +152,7 @@ test.describe("column cap", () => {
     if (testInfo.project.name !== "chromium" || browserName !== "chromium") return;
     test.setTimeout(240_000);
     const out = testInfo.outputPath("dist-cap");
-    execFileSync("npx", ["astro", "build", "--outDir", out], {
-      cwd: resolve("site"),
-      env: { ...process.env, CONTENT_ROOT: resolve("tests/fixtures/content"), API_SNAPSHOT: resolve("tests/fixtures/api-snapshot.json"), BOARD_COLUMN_CAP: "1" },
-      stdio: "pipe",
-    });
+    buildIsolatedFixtureSite(testInfo.outputPath("site-cap"), out, { BOARD_COLUMN_CAP: "1" });
     html = readFileSync(join(out, "board", "index.html"), "utf8");
   });
 
@@ -215,7 +243,6 @@ test.describe("activity", () => {
   test("older activity pages preserve event order and the selected type", async ({ page }) => {
     test.skip(test.info().project.name !== "chromium", "one fixture build with a long event list");
     test.setTimeout(240_000);
-    const { writeFileSync } = await import("node:fs");
     const snapshot = JSON.parse(readFileSync(resolve("tests/fixtures/api-snapshot.json"), "utf8"));
     const sample = snapshot.audit[0];
     snapshot.audit = Array.from({ length: 1001 }, (_, i) => ({
@@ -225,11 +252,7 @@ test.describe("activity", () => {
     const input = test.info().outputPath("long-activity.json");
     const out = test.info().outputPath("dist-activity");
     writeFileSync(input, JSON.stringify(snapshot));
-    execFileSync("npx", ["--no-install", "astro", "build", "--outDir", out], {
-      cwd: resolve("site"),
-      env: { ...process.env, CONTENT_ROOT: resolve("tests/fixtures/content"), API_SNAPSHOT: input },
-      stdio: "pipe",
-    });
+    buildIsolatedFixtureSite(test.info().outputPath("site-activity"), out, { API_SNAPSHOT: input });
 
     for (const base of ["/activity/", "/activity/leases/"]) {
       const next = `${base}page/2/`;

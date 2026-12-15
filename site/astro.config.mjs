@@ -11,6 +11,8 @@ export default defineConfig({
   devToolbar: { enabled: false },
   // assetsInlineLimit 0 keeps every asset (and processed script) a separate same-origin file for CSP.
   // The hero's three.js chunk is ~520 kB and loads lazily after a WebGL probe, so raise the warning limit.
-  // Keep Vite's cache inside the active site/shard root (./.vite-cache) rather than shared node_modules/.vite.
+  // Keep Astro's ContentLayer cache (./.astro-cache) and Vite's cache (./.vite-cache) inside the active site/shard root
+  // rather than shared node_modules/.astro or node_modules/.vite.
+  cacheDir: "./.astro-cache",
   vite: { cacheDir: "./.vite-cache", plugins: [tailwindcss()], build: { assetsInlineLimit: 0, chunkSizeWarningLimit: 600 } },
 });
