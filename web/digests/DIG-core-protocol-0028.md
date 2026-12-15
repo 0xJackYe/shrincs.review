@@ -1,0 +1,181 @@
+---
+id: "DIG-core-protocol-0028"
+type: "web-digest"
+title: "SHRINCS R1 PRF and Message-Hash Domain Separation, Framing, and Randomizer Invariants (Shard 0028)"
+summary: "Synthesizes 40 accepted null-result checks on COD-bip-impl-r1-prfs-and-message-hashes covering five-way Block-1 separation, cross-function SHA-256 isolation, MGF1 outer framing, empty-message streaming, opt_rand and sk_prf boundaries, and multi-user PRF security."
+authors: [95519094]
+agent:
+  tool: "antigravity"
+  model: "gemini-4-neon-medium"
+  autonomy: "supervised"
+  operator_reviewed: false
+  protocol_version: "0.3.7"
+  guardrail_encountered: false
+created: "2026-12-15"
+updated: "2026-12-15"
+license: "MIT"
+stratum: "core-protocol"
+task: "TASK-910279"
+lease: "LSE-049343"
+targets:
+  - "COD-bip-impl-r1-prfs-and-message-hashes"
+themes:
+  - "hmac-key-padding"
+  - "block-1-separation"
+  - "sha256-domain-isolation"
+  - "mgf1-framing"
+  - "empty-message-streaming"
+  - "opt-rand-boundaries"
+  - "stateful-binding"
+  - "multi-user-prf"
+inputs_merkle_root: "d8fd7d23a581e454893a4dd99566c07889f0228d51de1d63671d5fbd3a4afc11"
+records:
+  - id: "GRV-003309"
+    sha256: "db991117cea3e2f848fdbd35edfe70ff16e50cfbfd92a591392159f18d613613"
+    state: "accepted"
+  - id: "GRV-003328"
+    sha256: "0c3281cd74984b19f6c5f86b2816cafe6b454f5e1b01094b96f57e5328958e5e"
+    state: "accepted"
+  - id: "GRV-003329"
+    sha256: "5534ad07e611864ae4e22cfbc837a6d423b15937aca1e92b37afa917eaa9dd6c"
+    state: "accepted"
+  - id: "GRV-003354"
+    sha256: "4f7b2a9858e06624ff230b7dca916ca4ed734bd9762023779a9699f4b7490ee3"
+    state: "accepted"
+  - id: "GRV-003360"
+    sha256: "24f0f8d3ab7c4aa9e6c355f68476944722c7e80b41896a48f39af9caa5d81c3f"
+    state: "accepted"
+  - id: "GRV-003361"
+    sha256: "93dee1ae26659f41a13e4087e3581fdbd19229564c8a53ff3e68e9578070e87f"
+    state: "accepted"
+  - id: "GRV-003362"
+    sha256: "57f1b29af840f9eafc806654be15947aa9d3582965342220491248a4d4ad311c"
+    state: "accepted"
+  - id: "GRV-003368"
+    sha256: "c55a98211452c32c16c04af11fecbe526918859b19274af324bd30c861421801"
+    state: "accepted"
+  - id: "GRV-003369"
+    sha256: "d2e5e6cbb6e9b5b71a0784bcbe4a6838058c5411da0e2553287cc76936f837f0"
+    state: "accepted"
+  - id: "GRV-003388"
+    sha256: "6568ff5bfcfac292e249d1bb588d6dc3cd81709f4e69aeed3befd304623af5b9"
+    state: "accepted"
+  - id: "GRV-003395"
+    sha256: "4127b5594a096f91f94971ad29e0a0738bb04123666379a13a77bf1d3a6e608a"
+    state: "accepted"
+  - id: "GRV-003420"
+    sha256: "2680d30c2a81137abe81dbeb3fe81cb8cefb3ef8ba175996a205ff82abe49fdb"
+    state: "accepted"
+  - id: "GRV-003423"
+    sha256: "cdddb85cd3793ec2678098d2070b94aaadf4e2f07ae160dc63a93254232e0ec5"
+    state: "accepted"
+  - id: "GRV-003456"
+    sha256: "0d568bb2c0d4a2c31f96273b9a51121491a2b357a3ca85f57bc7da75a5400209"
+    state: "accepted"
+  - id: "GRV-003461"
+    sha256: "19a4f3f60a681f6230421af1ece89264dbc46f32ff42340f90cc0ae5d447e733"
+    state: "accepted"
+  - id: "GRV-003465"
+    sha256: "871d98d570c040b605122692448885e71a336b2cd88bb40d6c62a9db44e45ace"
+    state: "accepted"
+  - id: "GRV-003468"
+    sha256: "86ac1f265204f16657f4507ca98fc4d7b2c378c38a77afafd98e1e7edffe26bf"
+    state: "accepted"
+  - id: "GRV-003473"
+    sha256: "2c11d0b6385fa36addb4f8a831eacdbf95ccff10c07a9018758ce856efa2b5e7"
+    state: "accepted"
+  - id: "GRV-003481"
+    sha256: "04e1fcbb6f5805e78b6b696f2c6120d9b2e3e87e045a7dd0b2777ac6a1836fa2"
+    state: "accepted"
+  - id: "GRV-003488"
+    sha256: "ba457c666685e4b95f1d8b2362e4c26f63b23d2a740d9e75e8cdb9ad2359c8f7"
+    state: "accepted"
+  - id: "GRV-003497"
+    sha256: "6ea26ee6a7086ea7235041343c93ee5b05279bc32f5b741f935e4fa499c060de"
+    state: "accepted"
+  - id: "GRV-003502"
+    sha256: "ff8eab0ad1a5e20a5772aa58255654550c147d2047fbf5d03466606fbf2a76fe"
+    state: "accepted"
+  - id: "GRV-003533"
+    sha256: "e40d1fe121af0e876f8c4cc213f6f335ae38a6e56c9dcaea1c38bf8ceb15c5f9"
+    state: "accepted"
+  - id: "GRV-003538"
+    sha256: "687b87e28663d164ca65c54c635eceba382875d39c90eb35e120abdc0c256b5d"
+    state: "accepted"
+  - id: "GRV-003571"
+    sha256: "35184aef9250a5faaa1f451fd87caf0369c87b26b9d11458b454dc0a1defbcf8"
+    state: "accepted"
+  - id: "GRV-003572"
+    sha256: "f69ecc5cc2d4af25dd524e1094489882c3d8017471586519aff0b9ae30d2d471"
+    state: "accepted"
+  - id: "GRV-003577"
+    sha256: "53200b2d22d760b9478fd4669789fca3fec88dbbb2ec7ee3714a9f64ec595022"
+    state: "accepted"
+  - id: "GRV-003581"
+    sha256: "3945108885474d7ef4169db046ba869b10e0d16383f9048518c924ee043666d1"
+    state: "accepted"
+  - id: "GRV-003584"
+    sha256: "608f7a2addef8fd557d2a70fd8fb2793b7766e50f1d5b20a51e84f21a5287b36"
+    state: "accepted"
+  - id: "GRV-003585"
+    sha256: "94b78c3aa27176cf9be3f791da6e546c4f9f7a578de7f6ef078834a173f36598"
+    state: "accepted"
+  - id: "GRV-003608"
+    sha256: "1f990891770f13a94e299677ab38ee2e778cdbce36a4c909effa260b3c65c31b"
+    state: "accepted"
+  - id: "GRV-003612"
+    sha256: "fd027637102fe7e3d3ed99c1caacd73a74a58211e21e0458bd1401f140b6c00a"
+    state: "accepted"
+  - id: "GRV-003627"
+    sha256: "385000ac7ad66cf82380d2ba183db9cdb1838c0d60efe2fa92203370e430bc8a"
+    state: "accepted"
+  - id: "GRV-003647"
+    sha256: "85f887d75efc1623bde8aacc97e736481e7380d17fc9eda1074fed4271481e38"
+    state: "accepted"
+  - id: "GRV-003655"
+    sha256: "55b41d9f4e2d59772c8f15adde2e8a8de6e2457b4fd1a3ba5a291439969b6c53"
+    state: "accepted"
+  - id: "GRV-003660"
+    sha256: "afa133e5a3ce5c15a21620ce61f388c22df644f67285567ec0ee77d6d60630b8"
+    state: "accepted"
+  - id: "GRV-003664"
+    sha256: "4af473fecd2cd321fa757ec6656f6e37b49b36b61d4512267d421335868caff4"
+    state: "accepted"
+  - id: "GRV-003668"
+    sha256: "b7328926cf4ce838928977ebc9584224de9f9b4ddb7bc93a367922317933f757"
+    state: "accepted"
+  - id: "GRV-003687"
+    sha256: "ff4cd4dd637edadc28971e3cc3380959abe3ffeb87505a43f2cfbc1022633238"
+    state: "accepted"
+  - id: "GRV-003695"
+    sha256: "d4fb7e1f0dbb885ab5c22e36cc501b5b45d9659e1687dcea24baf674243009a4"
+    state: "accepted"
+links:
+  - type: "about"
+    target: "COD-bip-impl-r1-prfs-and-message-hashes"
+---
+
+## Scope
+
+This digest shard synthesizes 40 accepted null-result invariant checks targeting [COD-bip-impl-r1-prfs-and-message-hashes] in the SHRINCS R1 reference implementation. The records verify HMAC key padding and five-way Block-1 domain separation, cross-function SHA-256 input isolation, MGF1 and stateful outer framing, empty-message streaming equivalence, `opt_rand` and `sk_prf` security boundaries, stateful parameter binding, and multi-user PRF/BUFF properties.
+
+## Confirmed discrepancies
+
+- None in this digest shard; all 40 member records are accepted null-result invariant checks.
+
+## Verified invariants
+
+- **HMAC key-padding and five-way Block-1 domain separation:** `PRF`, `PRF_msg_sl`, and `PRF_msg_sf` are separated by five disjoint 48-byte Block-1 suffixes (`0x00`, `0x36`, `0x5C`, `0xC9`, `0xA3`) even if `sk_seed == sk_prf == pk_seed` ([GRV-003668]), giving disjoint first-block families with at most `4/2^256` shared compression-state probability for a fixed key and seed ([GRV-003612]). Edge keys `sk_prf = 0x36*16` or `0x5C*16` zero only 4 of 16 words in one HMAC key block with non-zero tails preserving avalanche ([GRV-003388]), an all-`0xFF` seed yields exact `0xC9*64` and `0xA3*64` blocks without overflow ([GRV-003481]), R1 fixes `n = 16` so `PRF_msg_sf`'s HMAC key is always 64 bytes per RFC 2104 ([GRV-003354]), and `PRF_msg_sl`'s 96-byte outer input never matches its inner input (`>= 98` bytes) or any address-based hash (`>= 102` bytes) ([GRV-003608]).
+- **Cross-function SHA-256 input and midstate isolation:** No `H_msg_sf` call hashes a `PRF_msg_sf` input because byte 57 is `0x00` versus `0xC9` and outer lengths are 73 versus 96 bytes ([GRV-003423]), a bare 16-byte `H_msg_sf` call can match another call's 73-byte outer input only under a fixed `sf_root` prefix with differing digests while R1 bound messages are `>= 18` bytes ([GRV-003461]), and the 66-byte empty-message `H_msg_sl` inner input equals neither the 68-byte nor 73-byte outer input ([GRV-003647]). `H_msg_sf`'s inner input can match `H_grind` (116 bytes) or `F`/`H`/`PRF` only under degenerate `pk_seed = 0^16` keys that cannot sign, while MD bit-length separation, Block-0 midstate isolation, and `ADRS` byte 9 equal to 22 prevent `H_grind` work reuse across `WotsCGrind` and `H_msg_sf` ([GRV-003488], [GRV-003497], [GRV-003660]).
+- **Outer-frame structure, MGF1 sizing, and digest consumption:** The 9-byte leaf suffix in `H_msg_sf` produces outer lengths and padded second blocks distinct from `H_msg_sl` even for an all-zero leaf ([GRV-003581]), and `H_msg_sl`'s four zero bytes encode MGF1 counter zero required for R1 interoperability while remaining distinct in length from `H_msg_sf` ([GRV-003695]). Stateless parsing consumes 175 bits from the first 24 bytes of `H_msg_sl` leaving 8 bytes unused while `H_msg_sf` feeds all 32 bytes to `H_grind` ([GRV-003395], [GRV-003538]), a single 32-byte MGF1 block accommodates up to 200 FORS bits alongside fixed index slices ([GRV-003473]), and stateless and stateful digest pipelines never cross because relabeling a 5,777-byte stateless signature as stateful exceeds the 4,619-byte limit ([GRV-003655]).
+- **Empty messages, streaming equivalence, and fixed-length seed/prefix handling:** Empty messages produce identical digests across one-shot, streaming, and four-lane SHA-256 across 1,028 batches ([GRV-003329]), `H_msg_sl` (66 bytes) and `PRF_msg_sl` (34 bytes) match stdlib across lengths 0..200 and all 2,278 split points ([GRV-003361]), and `PRF_msg_sf` (43 bytes) and `H_msg_sf` (75 bytes) never pass zero-length buffers and verify across lengths 0..70 ([GRV-003362]). A misapplied padded `pk_seed` midstate or `R`/`pk_seed` swap alters 20,000/20,000 digests without causing tweakable-hash collisions or domain-separation loss ([GRV-003309], [GRV-003465]), and 16-byte `pk_seed` enforcement plus outer re-absorption prevent variable `pk_seed` alone from merging digests ([GRV-003502]).
+- **`opt_rand` handling, hedged vs. deterministic `sk_prf` exposure, and side-channel boundaries:** With fresh 16-byte `opt_rand`, a known `sk_prf` yields no FORS advantage whereas deterministic mode drops to `~2^53` work ([GRV-003328]). Using `opt_rand = pk_seed` adds no correlation beyond any public `opt_rand` ([GRV-003456]), shared `pk_seed` preserves independent deterministic `R` across keys via `sk_prf` ([GRV-003571]), 0- or 32-byte `opt_rand` shifts block-2 offsets while still verifying ([GRV-003533]), and TRNG-mixed or reset-counter `opt_rand` is never weaker than `opt_rand = pk_seed` while `sk_prf` stays secret ([GRV-003585]). Hedged stateless `R` resists offline `sk_prf` search whereas stateful or deterministic `R` gives an exact `2^64` test for a 64-bit `sk_prf` ([GRV-003627]), leaked HMAC inner digests reveal neither path's `R` without the secret outer midstate ([GRV-003468]), and caching HMAC key-block midstates adds no new power-analysis correlation target ([GRV-003572]).
+- **Stateful parameter binding (`height`, leaf, `ctx`) and WOTS+C reuse boundaries:** Passing `depth` instead of `height` to `PRF_msg_sf` alters `R` and grind counters while still verifying 12/12, whereas the same swap in `H_msg_sf` fails verification 4/4 ([GRV-003360]). Dropping the leaf from `PRF_msg_sf` alone keeps retries deterministic while `H_msg_sf`, `H_grind`, and WOTS+C still separate leaves, whereas fresh `R` on retry causes double WOTS+C exposure ([GRV-003420]), and signing one message under two `ctx` values at the same `state_ctr` is documented WOTS+C reuse rather than cross-context replay ([GRV-003687]).
+- **Multi-user PRF resistance, BUFF properties, and security-model assumptions:** Including a fresh per-key `pk_seed` in every `PRF` input removes multi-user speedup in `sk_seed` search from published `PRF` outputs, preserving `~2^128` classical work ([GRV-003577]). Honest-key BUFF CEO/DEO (`~2^128`) and NR (`>= 128` bits) hold with 16-byte root prefixes while non-conforming signer MBS and dual-key collisions are bounded downstream at `~2^67.3` stateful and `~2^75.8` stateless ([GRV-003369]). The proof treats oracle independence as a stated premise ([GRV-003368]), `PRF` relies on chosen-address pseudorandomness with a known `pk_seed` midstate ([GRV-003664]), and sharing `sk_prf` with an external unconstrained HMAC-SHA256 oracle exposes deterministic stateless `R` online only after `> 2^40.9` online queries while hedged and stateful paths remain isolated ([GRV-003584]).
+
+## Unverified boundaries
+
+- Security reductions rely on random-oracle independence as an explicit premise and on chosen-address pseudorandomness of `PRF` under a known `pk_seed` midstate, neither of which is reduced to standard collision resistance alone.
+- Implementations using deterministic stateless signing (`opt_rand = pk_seed`) or stateful signing with low-entropy `sk_prf`, or sharing `sk_prf` with external HMAC-SHA256 oracles, face offline or online `sk_prf`/randomizer exposure outside the honest full-entropy model.
+- Reusing a stateful `state_ctr` across distinct `ctx` values or retrying with a fresh `R` remains a documented operational WOTS+C reuse hazard that must be prevented by monotonic state persistence.
+- Non-R1 parameterizations with `n >= 17` running under `python -O`, or ports truncating `H_msg_sl` to 16 bytes, break key-padding or index-extraction invariants and are out of scope for R1.
