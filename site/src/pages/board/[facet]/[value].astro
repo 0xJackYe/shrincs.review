@@ -9,8 +9,9 @@ import BoardView from "../../../components/BoardView.astro";
 import BoardFreshness from "../../../components/board/BoardFreshness.astro";
 import { tasks } from "../../../lib/data.ts";
 import { boardTotals, facetRows, totalsText, type BoardFacet } from "../../../lib/board.ts";
+import { isPrimaryShard } from "../../../lib/route-partition.ts";
 
-export const getStaticPaths = (() => [
+export const getStaticPaths = (() => !isPrimaryShard() ? [] : [
   ...TASK_KINDS.map((value) => ({ params: { facet: "kind", value } })),
   ...SKILL_TRACKS.map((value) => ({ params: { facet: "track", value } })),
   ...TASK_STATES.map((value) => ({ params: { facet: "state", value } })),

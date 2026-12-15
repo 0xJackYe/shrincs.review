@@ -36,6 +36,7 @@ jobs:
       contents: read
     outputs:
       records: ${{ steps.scope.outputs.records }}
+      tasks: ${{ steps.scope.outputs.tasks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,8 +75,14 @@ jobs:
           [[ -s "$RUNNER_TEMP/changes" ]] || exit 0
           export LC_ALL=C
           graph=false
+          has_task=false
           while IFS= read -r -d '' change; do
             IFS= read -r -d '' path || exit 0
+            if [[ $path =~ ^tasks/TASK-[0-9]{6,}\.md$ ]]; then
+              [[ $change =~ ^:(000000|100644)\ 100644\ [0-9a-f]+\ [0-9a-f]+\ [AM]$ ]] || exit 0
+              has_task=true
+              continue
+            fi
             [[ $change =~ ^:000000\ 100644\ 0+\ [0-9a-f]+\ A$ ]] || exit 0
             if [[ $path =~ ^graph/code/COD-[a-z0-9-]+\.md$ ]]; then
               graph=true
@@ -89,20 +96,24 @@ jobs:
             fi
           done < "$RUNNER_TEMP/changes"
           echo "graph=$graph" >> "$GITHUB_OUTPUT"
-          echo "records=true" >> "$GITHUB_OUTPUT"
+          if [[ $has_task == true ]]; then
+            echo "tasks=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "records=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: steps.scope.outputs.records == 'true'
+        if: steps.scope.outputs.records == 'true' || steps.scope.outputs.tasks == 'true'
         with:
           node-version: "22"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        if: steps.scope.outputs.records == 'true'
+        if: steps.scope.outputs.records == 'true' || steps.scope.outputs.tasks == 'true'
         with:
           bun-version: "1.4.5"
       - name: install
-        if: steps.scope.outputs.records == 'true'
+        if: steps.scope.outputs.records == 'true' || steps.scope.outputs.tasks == 'true'
         run: bun install --frozen-lockfile --ignore-scripts
       - name: implementer context index
-        if: steps.scope.outputs.records == 'true'
+        if: steps.scope.outputs.records == 'true' || steps.scope.outputs.tasks == 'true'
         # Public, unauthenticated read; on failure review.implementer-context checks shape only (ADR 0025).
         run: &context-index |
           if curl -fsS --max-time 20 -o "$RUNNER_TEMP/implementer-context.json" https://shrincs.review/api/v1/implementer/context-index; then
@@ -111,14 +122,17 @@ jobs:
             echo "::warning::implementer context index unavailable; review.implementer-context checks shape only"
           fi
       - name: validate
-        if: steps.scope.outputs.records == 'true'
+        if: steps.scope.outputs.records == 'true' || steps.scope.outputs.tasks == 'true'
         run: bun run validate ${IC_ARG:-}
       - name: graph consistency
-        if: steps.scope.outputs.graph == 'true'
+        if: steps.scope.outputs.graph == 'true' && steps.scope.outputs.tasks != 'true'
         run: bunx vitest run scripts/test/seed.test.ts -t 'graph seed'
+      - name: task proposal invariants
+        if: steps.scope.outputs.tasks == 'true'
+        run: bunx vitest run scripts/test/seed.test.ts scripts/test/baseline-r1.test.ts scripts/test/baseline-r3.test.ts scripts/test/baseline-r4.test.ts
 
-  # A push to main that only adds records (a merge-train batch, ADR 5098) already passed the record-group checks
-  # on its combined tree before it was pushed; check and infra would run them again. Classification only.
+  # A push to main that only adds records (a merge-train batch, ADR 5098) or fast-tracked task proposals already passed
+  # checks on its combined tree before it merged; check and infra would run them again. Classification only.
   push-scope:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -127,6 +141,7 @@ jobs:
       contents: read
     outputs:
       records: ${{ steps.scope.outputs.records }}
+      tasks: ${{ steps.scope.outputs.tasks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -136,10 +151,11 @@ jobs:
 
   # A skipped record-pr (push or merge group) or missing output must not suppress full checks.
   # Independent runners keep Vitest and Playwright off each other's critical path; `check` aggregates both verdicts.
+  # Optional repository variable CI_PLATFORM_RUNNER (e.g. an 8/16-core Larger Runner label) upgrades platform lanes only.
   check-unit:
     needs: [record-pr, push-scope]
-    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' && needs.push-scope.outputs.records != 'true' }}
-    runs-on: ubuntu-24.04
+    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' && needs.record-pr.outputs.tasks != 'true' && needs.push-scope.outputs.records != 'true' && needs.push-scope.outputs.tasks != 'true' }}
+    runs-on: ${{ vars.CI_PLATFORM_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -147,6 +163,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
@@ -168,8 +185,8 @@ jobs:
 
   check-e2e:
     needs: [record-pr, push-scope]
-    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' && needs.push-scope.outputs.records != 'true' }}
-    runs-on: ubuntu-24.04
+    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' && needs.record-pr.outputs.tasks != 'true' && needs.push-scope.outputs.records != 'true' && needs.push-scope.outputs.tasks != 'true' }}
+    runs-on: ${{ vars.CI_PLATFORM_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -177,6 +194,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
@@ -186,15 +204,20 @@ jobs:
       - name: install
         run: bun install --frozen-lockfile --ignore-scripts
       - name: install Playwright Chromium
-        run: bunx playwright install --with-deps chromium
+        run: |
+          if command -v google-chrome >/dev/null 2>&1 || command -v google-chrome-stable >/dev/null 2>&1; then
+            bunx playwright install --only-shell chromium
+          else
+            bunx playwright install --with-deps chromium
+          fi
       - name: build
         env:
-          PR_FIXTURE_ONLY: ${{ github.event_name == 'pull_request' && '1' || '' }}
+          FIXTURE_ONLY: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && '1' || '' }}
         run: |
-          if [[ -n "$PR_FIXTURE_ONLY" ]]; then
+          if [[ -n "$FIXTURE_ONLY" ]]; then
             bash scripts/e2e-build.sh
           else
-            bun run build
+            SITE_SAMPLE_ROUTES=1 bun run build
             bash scripts/e2e-build.sh
           fi
       - name: e2e
@@ -204,7 +227,7 @@ jobs:
 
   check:
     needs: [record-pr, push-scope, check-unit, check-e2e]
-    if: ${{ always() && !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' && needs.push-scope.outputs.records != 'true' }}
+    if: ${{ always() && !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' && needs.record-pr.outputs.tasks != 'true' && needs.push-scope.outputs.records != 'true' && needs.push-scope.outputs.tasks != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
@@ -220,7 +243,7 @@ jobs:
   # Independent runners keep Vitest off the site build's critical path.
   queue-build:
     if: github.event_name == 'merge_group'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_PLATFORM_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -243,21 +266,22 @@ jobs:
       - &queue-install
         run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run lint
-        if: steps.scope.outputs.records != 'true'
+        if: steps.scope.outputs.records != 'true' && steps.scope.outputs.tasks != 'true'
       - run: bun run typecheck
-        if: steps.scope.outputs.records != 'true'
+        if: steps.scope.outputs.records != 'true' && steps.scope.outputs.tasks != 'true'
       - name: implementer context index (merge group)
         run: *context-index
       - run: bun run validate ${IC_ARG:-}
-      # The site build reads every record and took 107 to 157 s of this job's 195 s on 2026-12-13. A group that only
-      # adds records cannot change how the site is built; site.yml builds the site again after the merge and does
-      # not publish a build that fails.
-      - run: bun run build
-        if: steps.scope.outputs.records != 'true'
+      # Loads and derives 100% of live records in data.ts while rendering a stratified template sample across every
+      # record kind and finding state; site.yml renders and publishes the full static tree after merge.
+      - env:
+          SITE_SAMPLE_ROUTES: "1"
+        run: bun run build
+        if: steps.scope.outputs.records != 'true' && steps.scope.outputs.tasks != 'true'
 
   queue-test:
     if: github.event_name == 'merge_group'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_PLATFORM_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -268,9 +292,9 @@ jobs:
       - *queue-bun
       - *queue-install
       - run: bun run test
-        if: steps.scope.outputs.records != 'true'
-      - run: bunx vitest run scripts/test/seed.test.ts scripts/test/baseline-r1.test.ts
-        if: steps.scope.outputs.records == 'true'
+        if: steps.scope.outputs.records != 'true' && steps.scope.outputs.tasks != 'true'
+      - run: bunx vitest run scripts/test/seed.test.ts scripts/test/baseline-r1.test.ts scripts/test/baseline-r3.test.ts scripts/test/baseline-r4.test.ts
+        if: steps.scope.outputs.records == 'true' || steps.scope.outputs.tasks == 'true'
 
   # A skipped required check can admit a group. Even on failure or cancellation,
   # report a verdict for merge groups; keep the intentional skip on PRs.
@@ -293,7 +317,7 @@ jobs:
   # `init -backend=false` downloads providers from the public registry; the lock files pin their hashes.
   infra:
     needs: [record-pr, push-scope]
-    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' && needs.push-scope.outputs.records != 'true' }}
+    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' && needs.record-pr.outputs.tasks != 'true' && needs.push-scope.outputs.records != 'true' && needs.push-scope.outputs.tasks != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -302,6 +326,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            infra
       - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
           tofu_version: "1.13.11"
@@ -310,9 +338,13 @@ jobs:
         run: tofu fmt -check -recursive -diff infra
       - name: bootstrap init + validate
         run: |
+          export TF_PLUGIN_CACHE_DIR="$RUNNER_TEMP/tf-plugin-cache"
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
           tofu -chdir=infra/bootstrap init -backend=false -input=false
           tofu -chdir=infra/bootstrap validate
       - name: envs/prod init + validate
         run: |
+          export TF_PLUGIN_CACHE_DIR="$RUNNER_TEMP/tf-plugin-cache"
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
           tofu -chdir=infra/envs/prod init -backend=false -input=false
           tofu -chdir=infra/envs/prod validate

@@ -1,12 +1,50 @@
+import { availableParallelism } from "node:os";
 import { defineConfig } from "vitest/config";
+
+const ALL_INCLUDES = [
+  "checker/test/**/*.test.ts",
+  "api/test/**/*.test.ts",
+  "site/test/**/*.test.ts",
+  "scripts/test/**/*.test.ts",
+  "infra/lambdas/test/**/*.test.ts",
+  "infra/tests/**/*.test.ts",
+  "infra/train/test/**/*.test.ts",
+];
+
+// Suites that stub globals or mutate process.env run in their own isolated worker context.
+const ISOLATED_SUITES = [
+  "api/test/hono-golden.test.ts",
+  "api/test/http-diagnostics.test.ts",
+  "api/test/github.test.ts",
+  "site/test/prizes.test.ts",
+  "scripts/test/upstream-drift.test.ts",
+];
 
 export default defineConfig({
   test: {
     globalSetup: ["scripts/test/vitest-global-setup.ts"],
-    include: ["checker/test/**/*.test.ts", "api/test/**/*.test.ts", "site/test/**/*.test.ts", "scripts/test/**/*.test.ts", "infra/lambdas/test/**/*.test.ts", "infra/tests/**/*.test.ts", "infra/train/test/**/*.test.ts"],
-    // Several tests load the repository's own content, so they slow down as it grows: on CI the slowest took 22.7 s
-    // on 2026-12-13 (2,300 tasks), and the whole unit step went from 57 s to 128 s in eight hours. A test that hits
-    // the limit fails every PR and merge group it runs in, whatever they change. 120 s still catches a hang.
+    maxWorkers: process.env.CI ? Math.min(8, Math.max(4, availableParallelism())) : 8,
     testTimeout: 120_000,
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "fast",
+          pool: "forks",
+          isolate: false,
+          include: ALL_INCLUDES,
+          exclude: ISOLATED_SUITES,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "isolated",
+          pool: "forks",
+          isolate: true,
+          include: ISOLATED_SUITES,
+        },
+      },
+    ],
   },
 });

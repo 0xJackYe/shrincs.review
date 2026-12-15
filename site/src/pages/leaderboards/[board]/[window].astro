@@ -11,9 +11,10 @@ import {
   MISSION_BOARDS, REVIEWER_MIN, TRACKS, VELOCITY_MIN_HOURS, VELOCITY_MIN_ITEMS, WINDOWS, missionBoardMultiplier,
   type MissionBoardKey, type TrackKey, type WindowKey,
 } from "../../../lib/data.ts";
+import { isPrimaryShard } from "../../../lib/route-partition.ts";
 
 export const getStaticPaths = (() =>
-  ["overall", "rising", "velocity", ...Object.keys(TRACKS), ...Object.keys(MISSION_BOARDS), "reviewers"].flatMap((board) =>
+  !isPrimaryShard() ? [] : ["overall", "rising", "velocity", ...Object.keys(TRACKS), ...Object.keys(MISSION_BOARDS), "reviewers"].flatMap((board) =>
     Object.keys(WINDOWS).map((window) => ({ params: { board, window } })))) satisfies GetStaticPaths;
 const board = Astro.params.board as TrackKey | MissionBoardKey | "overall" | "rising" | "velocity" | "reviewers";
 const window = Astro.params.window as WindowKey;

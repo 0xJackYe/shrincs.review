@@ -7,9 +7,10 @@ import Base from "../../../layouts/Base.astro";
 import FindingsList from "../../../components/FindingsList.astro";
 import { FACETS, facetValueLabel, type FacetKey } from "../../../lib/facets.ts";
 import { findings } from "../../../lib/data.ts";
+import { isPrimaryShard } from "../../../lib/route-partition.ts";
 
 export const getStaticPaths = (() =>
-  (Object.keys(FACETS) as FacetKey[]).flatMap((facet) => FACETS[facet].values().map((value) => ({ params: { facet, value } })))) satisfies GetStaticPaths;
+  !isPrimaryShard() ? [] : (Object.keys(FACETS) as FacetKey[]).flatMap((facet) => FACETS[facet].values().map((value) => ({ params: { facet, value } })))) satisfies GetStaticPaths;
 
 const facet = Astro.params.facet as FacetKey;
 const value = decodeURIComponent(String(Astro.params.value));

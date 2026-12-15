@@ -12,12 +12,17 @@ import StateLabel from "../../components/StateLabel.astro";
 import Time from "../../components/Time.astro";
 import UntrustedText from "../../components/UntrustedText.astro";
 import { followUps, nodeIndex, repo, type NodeEntry } from "../../lib/data.ts";
+import { isPrimaryShard, isSampledBuild, samplePages } from "../../lib/route-partition.ts";
 
 type Props = { node: NodeEntry; followUp?: undefined } | { node?: undefined; followUp: DerivedLead };
-export const getStaticPaths = (() => [
-  ...repo.leads.map((l) => nodeIndex.get(l.data.id)).filter((n): n is NodeEntry => !!n).map((node) => ({ params: { id: node.id }, props: { node } })),
-  ...followUps.map((followUp) => ({ params: { id: followUp.id }, props: { followUp } })),
-]) satisfies GetStaticPaths;
+export const getStaticPaths = (() => {
+  if (!isPrimaryShard()) return [];
+  const all = [
+    ...repo.leads.map((l) => nodeIndex.get(l.data.id)).filter((n): n is NodeEntry => !!n).map((node) => ({ params: { id: node.id }, props: { node } })),
+    ...followUps.map((followUp) => ({ params: { id: followUp.id }, props: { followUp } })),
+  ];
+  return isSampledBuild ? samplePages(all) : all;
+}) satisfies GetStaticPaths;
 const { node, followUp } = Astro.props as Props;
 const lead = node ? repo.leads.find((l) => l.data.id === node.id)!.data : undefined;
 const promotes = lead?.from_follow_ups ?? [];

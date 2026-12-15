@@ -4,12 +4,17 @@ import Base from "../../../../layouts/Base.astro";
 import ActivityPage from "../../../../components/board/ActivityPage.astro";
 import { OBJECT_TYPES, activity } from "../../../../lib/data.ts";
 import { olderActivityPages } from "../../../../lib/activity-pages.ts";
+import { isPrimaryShard, isSampledBuild, samplePages } from "../../../../lib/route-partition.ts";
 
-export const getStaticPaths = (() => Object.keys(OBJECT_TYPES).flatMap((type) =>
-  olderActivityPages(activity.filter((item) => item.objectType === type)).map((props) => ({
-    params: { type, page: String(props.page) }, props,
-  }))
-)) satisfies GetStaticPaths;
+export const getStaticPaths = (() => {
+  if (!isPrimaryShard()) return [];
+  const all = Object.keys(OBJECT_TYPES).flatMap((type) =>
+    olderActivityPages(activity.filter((item) => item.objectType === type)).map((props) => ({
+      params: { type, page: String(props.page) }, props,
+    }))
+  );
+  return isSampledBuild ? samplePages(all) : all;
+}) satisfies GetStaticPaths;
 const type = String(Astro.params.type);
 ---
 <Base title={`Activity: ${OBJECT_TYPES[type]}, page ${Astro.props.page}`} feed={{ href: `/activity/${type}.xml`, title: `${OBJECT_TYPES[type]} activity` }}>

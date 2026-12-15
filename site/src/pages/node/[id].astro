@@ -3,10 +3,12 @@ import type { GetStaticPaths } from "astro";
 import Base from "../../layouts/Base.astro";
 import NodeView from "../../components/NodeView.astro";
 import { NOINDEX_STATES, findingRowById, nodeIndex, type NodeEntry } from "../../lib/data.ts";
+import { partitionShardedRoute, sampleNodeEntries } from "../../lib/route-partition.ts";
 
 // Every indexed record, including coverage notes cited by follow-ups, has a stable URL here (REQ-1203).
 // The layout picks the back link from the id prefix (lib/nav.ts).
-export const getStaticPaths = (() => [...nodeIndex.values()].map((node) => ({ params: { id: node.id }, props: { node } }))) satisfies GetStaticPaths;
+export const getStaticPaths = (() =>
+  partitionShardedRoute([...nodeIndex.values()], sampleNodeEntries).map((node) => ({ params: { id: node.id }, props: { node } }))) satisfies GetStaticPaths;
 const { node } = Astro.props as { node: NodeEntry };
 const f = findingRowById.get(node.id);
 ---

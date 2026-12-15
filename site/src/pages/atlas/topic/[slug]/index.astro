@@ -18,12 +18,16 @@ import {
 } from "../../../../lib/atlas.ts";
 import { findings } from "../../../../lib/data.ts";
 import { plural } from "../../../../lib/format.ts";
+import { isPrimaryShard, isSampledBuild, samplePages } from "../../../../lib/route-partition.ts";
 
-export const getStaticPaths = (() =>
-  [...knowledgeAtlas.topics.values()].map((topic) => ({
+export const getStaticPaths = (() => {
+  if (!isPrimaryShard()) return [];
+  const all = [...knowledgeAtlas.topics.values()].map((topic) => ({
     params: { slug: topic.slug },
     props: { topic },
-  }))) satisfies GetStaticPaths;
+  }));
+  return isSampledBuild ? samplePages(all) : all;
+}) satisfies GetStaticPaths;
 
 const { topic } = Astro.props as { topic: TopicCluster };
 const stratum = knowledgeAtlas.strata[topic.stratum];

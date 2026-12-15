@@ -138,7 +138,9 @@ need owner identity data such as a billing email. They also feed the read-only d
 - Require 2FA for members, and set the base permission to Read.
 - Default `GITHUB_TOKEN` permissions: restricted. Actions may not create or approve PRs.
 - Require actions pinned to a full-length commit SHA.
-- **No self-hosted runners** registered at all.
+- **No self-hosted runners** registered at all. (A **GitHub-hosted Larger Runner** pool such as `shrincs-platform`,
+  referenced by the repository variable `CI_PLATFORM_RUNNER`, is permitted and isolates platform `ci.yml` / `site.yml`
+  jobs from the shared 4-core runner pool while keeping ephemeral GitHub-managed VM isolation.)
 - No Actions secrets at repo, org or environment level.
 - Secret Scanning and Push Protection on, and Private Vulnerability Reporting on.
 

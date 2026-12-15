@@ -21,13 +21,16 @@ const ROUTES = [
   "/atlas/", "/atlas/graph/", "/atlas/core-protocol/", "/atlas/core-consensus/", "/atlas/core-node/", "/atlas/auxiliary-apps/",
 ];
 
-for (const route of ROUTES) {
-  test(`route ${route} renders with one h1`, async ({ page }) => {
-    const res = await page.goto(route);
-    expect(res?.status()).toBe(200);
-    await expect(page.locator("h1")).toHaveCount(1);
-    await expect(page.locator("main#main")).toHaveCount(1);
-    await expect(page.locator("a.skip-link")).toHaveAttribute("href", "#main");
+for (let batchIdx = 0; batchIdx < 4; batchIdx++) {
+  const batch = ROUTES.filter((_, idx) => idx % 4 === batchIdx);
+  test(`routes render with one h1, main#main and skip-link (batch ${batchIdx + 1}/4)`, async ({ page }) => {
+    for (const route of batch) {
+      const res = await page.goto(route);
+      expect(res?.status(), route).toBe(200);
+      await expect(page.locator("h1"), route).toHaveCount(1);
+      await expect(page.locator("main#main"), route).toHaveCount(1);
+      await expect(page.locator("a.skip-link"), route).toHaveAttribute("href", "#main");
+    }
   });
 }
 

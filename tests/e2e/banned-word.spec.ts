@@ -54,27 +54,36 @@ test("the check itself works: it finds the word and the abbreviation, and passes
   for (const id of PINNED_IDENTIFIERS) expect(firstMatch(`pin ${id} at a commit`)).toBeNull();
 });
 
-for (const route of PAGES) {
-  test(`the site's own text does not use the banned word: ${route}`, async ({ page }) => {
-    const res = await page.goto(route);
-    expect(res?.status()).toBe(route === "/no-such-page/" ? 404 : 200);
-    // The whole document as served (head, attributes and text), without the record text.
-    const own = await page.evaluate((recordText) => {
-      const copy = document.documentElement.cloneNode(true) as HTMLElement;
-      copy.querySelectorAll(recordText).forEach((e) => e.remove());
-      return copy.outerHTML;
-    }, RECORD_TEXT);
-    expect(own.length).toBeGreaterThan(500);
+test("the site's own HTML pages do not use the banned word", async ({ page }) => {
+  await page.goto("/");
+  const results = await page.evaluate(
+    async ({ routes, recordText }) => {
+      const parser = new DOMParser();
+      return Promise.all(
+        routes.map(async (route) => {
+          const res = await fetch(route);
+          const html = await res.text();
+          const doc = parser.parseFromString(html, "text/html");
+          doc.querySelectorAll(recordText).forEach((e) => e.remove());
+          return { route, status: res.status, own: doc.documentElement.outerHTML };
+        }),
+      );
+    },
+    { routes: PAGES, recordText: RECORD_TEXT },
+  );
+  for (const { route, status, own } of results) {
+    expect(status, route).toBe(route === "/no-such-page/" ? 404 : 200);
+    expect(own.length, route).toBeGreaterThan(500);
     expect(firstMatch(own), route).toBeNull();
-  });
-}
+  }
+});
 
-for (const file of TEXT_OUTPUTS) {
-  test(`the site's own text does not use the banned word: ${file}`, async ({ request }) => {
+test("the site's own plain-text and feed outputs do not use the banned word", async ({ request }) => {
+  for (const file of TEXT_OUTPUTS) {
     const res = await request.get(file);
-    expect(res.status()).toBe(200);
+    expect(res.status(), file).toBe(200);
     const text = await res.text();
-    expect(text.length).toBeGreaterThan(200);
+    expect(text.length, file).toBeGreaterThan(200);
     expect(firstMatch(text), file).toBeNull();
-  });
-}
+  }
+});

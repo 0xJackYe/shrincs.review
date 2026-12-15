@@ -21,13 +21,15 @@ import FindingTerms from "../../components/FindingTerms.astro";
 import ReadingNote from "../../components/ReadingNote.astro";
 import { readingNotes } from "../../lib/reading-notes.ts";
 import { NOINDEX_STATES, askedByTask, designationFor, findings, graveyardOf, implementerEntriesFor, nodeIndex, personInfo, policy, reviewMatch, subjectsOfFinding, type FindingRow } from "../../lib/data.ts";
+import { partitionShardedRoute, sampleFindingRows } from "../../lib/route-partition.ts";
 import { SUBJECTS, aboutSentence, isCore } from "../../lib/subject.ts";
 import { blobUrl, discussionSearchUrl, historyUrl } from "../../lib/config.ts";
 import { fitHeadings } from "../../lib/work.ts";
 // The finding schema accepts `assumptions` as a list of strings or a single string (checker/src/schema.ts).
 const assumptionList = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : typeof v === "string" && v.trim() !== "" ? [v] : []);
 
-export const getStaticPaths = (() => findings.map((f) => ({ params: { id: f.id }, props: { f } }))) satisfies GetStaticPaths;
+export const getStaticPaths = (() =>
+  partitionShardedRoute(findings, sampleFindingRows).map((f) => ({ params: { id: f.id }, props: { f } }))) satisfies GetStaticPaths;
 
 const { f } = Astro.props as { f: FindingRow };
 const noindex = NOINDEX_STATES.includes(f.state);

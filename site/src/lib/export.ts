@@ -3,6 +3,7 @@ import {
   activity, findings, graveyard, nodeIndex, outcomes, policy, protocol, repo, sha256, snapshotTime, tasks, allPeopleIds, personInfo,
 } from "./data.ts";
 import { STRATA, digestShards, knowledgeAtlas, topicFingerprint } from "./atlas.ts";
+import { isPrimaryShard, isSampledBuild, sampleNodeEntries } from "./route-partition.ts";
 
 export interface ExportFile {
   name: string;
@@ -22,12 +23,12 @@ function file(name: string, description: string, data: unknown[]): ExportFile {
 
 const strip = <T extends { body?: string }>(x: T) => x;
 
-export const exportFiles: ExportFile[] = [
+export const exportFiles: ExportFile[] = !isPrimaryShard() ? [] : [
   file("findings", "Every finding record with its reviews, decisions, withdrawal and evidence list, plus the derived outcome.",
     repo.findings.map((b) => ({ finding: strip(b.finding), reviews: b.reviews, decisions: b.decisions, withdrawal: b.withdrawal ?? null, evidence: b.evidence, outcome: outcomes.get(b.finding.data.id) ?? null }))),
   file("findings-index", "Index rows shown on /findings, including intake records without a merged finding.",
     findings.map((f) => ({ id: f.id, title: f.title, finding_type: f.finding_type, state: f.state, claimed: f.claimed, verified: f.verified, targets: f.targets, authors: f.authors, source: f.source }))),
-  file("nodes", "All indexed records, including graph nodes, tasks, pins, findings, reviews, coverage notes, decisions, leads and graveyard files (front matter and body).", [...nodeIndex.values()].map((n) => ({ id: n.id, type: n.type, path: n.path, data: n.data, body: n.body }))),
+  file("nodes", "All indexed records, including graph nodes, tasks, pins, findings, reviews, coverage notes, decisions, leads and graveyard files (front matter and body).", (isSampledBuild ? sampleNodeEntries([...nodeIndex.values()]) : [...nodeIndex.values()]).map((n) => ({ id: n.id, type: n.type, path: n.path, data: n.data, body: n.body }))),
   file("tasks", "Task board rows: definitions joined with live slot state.", tasks.map(({ data: _d, ...t }) => t)),
   file("pins", "Baseline pin files.", repo.pins),
   file("graveyard", "Derived and submitted graveyard entries.", graveyard),

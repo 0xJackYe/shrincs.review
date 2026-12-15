@@ -6,8 +6,10 @@ import type { SnapshotAuditEntry } from "@shrincs/checker";
 import Base from "../../layouts/Base.astro";
 import AuditTable from "../../components/AuditTable.astro";
 import { auditEntries, auditOps, pages } from "../../lib/audit.ts";
+import { isPrimaryShard } from "../../lib/route-partition.ts";
 
 export const getStaticPaths = (() => {
+  if (!isPrimaryShard()) return [];
   const out: { params: { slug: string | undefined }; props: { entries: SnapshotAuditEntry[]; page: number; pageCount: number; base: string; total: number; op?: string } }[] = [];
   const add = (list: SnapshotAuditEntry[], base: string, prefix: string, op?: string) => {
     const ps = pages(list);

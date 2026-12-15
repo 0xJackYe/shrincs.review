@@ -235,7 +235,7 @@ export function makeEnv(opts: { root?: string; dbPath?: string; random?: () => n
     config: defaultConfig({ adminHttpControls: true, ...opts.config }),
     secrets: { internalHmacKey: hmacKey, addressHashKey: randomBytes(16).toString("hex"), botRequestKey: randomBytes(16).toString("hex") },
     random: opts.random ?? (() => 0),
-    policy: opts.policy ?? POLICY,
+    policy: opts.policy ?? structuredClone(POLICY),
     ...(repoRoot === REAL_ROOT ? { repo: getRealRepo(), skipStartupImport } : {}),
     ...(opts.autoReview ? { autoReview: opts.autoReview } : {}),
     ...(opts.console ? { console: opts.console } : {}),

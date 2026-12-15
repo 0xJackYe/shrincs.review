@@ -55,8 +55,11 @@ permissions:
 jobs:
   build:
     if: github.ref == 'refs/heads/main' && (github.event_name != 'schedule' || vars.SITE_SCHEDULE_ENABLED == 'true')
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_PLATFORM_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
+    concurrency:
+      group: site-build-${{ github.event_name }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
     permissions:
       contents: read
     env:

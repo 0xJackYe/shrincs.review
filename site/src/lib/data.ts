@@ -34,7 +34,10 @@ export const snapshot: ApiSnapshot = loadSnapshot();
 /** True when the build ran without a real API snapshot (pages say so instead of showing zeros as facts). */
 export const snapshotMissing = !API_SNAPSHOT;
 export const snapshotTime = snapshot.generated_at;
-export const repo: RepoContent = loadRepo(CONTENT_ROOT);
+export const repo: RepoContent =
+  process.env.SHRINCS_PRELOADED_REPO_JSON && existsSync(process.env.SHRINCS_PRELOADED_REPO_JSON)
+    ? (JSON.parse(readFileSync(process.env.SHRINCS_PRELOADED_REPO_JSON, "utf8")) as RepoContent)
+    : loadRepo(CONTENT_ROOT);
 export const policy: Policy = loadPolicy(REPO_ROOT);
 const NOW = new Date(snapshotMissing ? Date.now() : Date.parse(snapshot.generated_at) || Date.now());
 export const buildNow = NOW;
