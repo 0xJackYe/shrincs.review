@@ -69,7 +69,7 @@ function walk(v: unknown, f: (key: string, value: unknown, parent: Record<string
 
 describe("MCP transport and handshake", () => {
   it("initialize returns server info, capabilities and instructions; tools/list has every tool with a strict schema", async () => {
-    const env = makeEnv({ root: REAL_ROOT });
+    const env = makeEnv();
     const init = await rpcRaw(env, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
     expect(init.status).toBe(200);
     const r = init.json.result as { protocolVersion: string; serverInfo: { name: string; title: string }; capabilities: Record<string, unknown>; instructions: string };
@@ -111,7 +111,7 @@ describe("MCP transport and handshake", () => {
   });
 
   it("errors are JSON-RPC errors without stack traces", async () => {
-    const env = makeEnv({ root: REAL_ROOT });
+    const env = makeEnv();
     for (const [name, args] of [["get", { id: "FND-999999" }], ["search", { query: "x", bogus: 1 }], ["search", { query: 5 }], ["nope", {}], ["list_findings", { limit: 101 }], ["get", { id: "../etc/passwd" }]] as const) {
       const r = await call(env, name, args as Record<string, unknown>);
       expect(r.error?.code).toBe(-32602);

@@ -186,10 +186,14 @@ describe("workflow files", () => {
     expect(jobs["record-pr"]!.if).toBe("github.event_name == 'pull_request'");
     expect(jobs["record-pr"]!.outputs).toEqual({ records: "${{ steps.scope.outputs.records }}" });
     // !cancelled() overrides the implicit success() when record-pr is skipped on pushes and merge groups.
-    expect(jobs.check!.needs).toEqual(["record-pr", "push-scope"]);
+    expect(jobs["check-unit"]!.needs).toEqual(["record-pr", "push-scope"]);
+    expect(jobs["check-e2e"]!.needs).toEqual(["record-pr", "push-scope"]);
+    expect(jobs.check!.needs).toEqual(["record-pr", "push-scope", "check-unit", "check-e2e"]);
     expect(jobs.infra!.needs).toEqual(["record-pr", "push-scope"]);
     const skipRecords = "${{ !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' && needs.push-scope.outputs.records != 'true' }}";
-    expect(jobs.check!.if).toBe(skipRecords);
+    expect(jobs["check-unit"]!.if).toBe(skipRecords);
+    expect(jobs["check-e2e"]!.if).toBe(skipRecords);
+    expect(jobs.check!.if).toBe("${{ always() && !cancelled() && github.event_name != 'merge_group' && needs.record-pr.outputs.records != 'true' && needs.push-scope.outputs.records != 'true' }}");
     expect(jobs.infra!.if).toBe(skipRecords);
     // ADR 5098: a push to main that only adds records (a merge-train batch) is classified, not re-checked.
     expect(jobs["push-scope"]!.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
@@ -197,25 +201,35 @@ describe("workflow files", () => {
     expect(jobs["push-scope"]!.steps![1]).toEqual(jobs["record-pr"]!.steps![1]);
     expect(jobs["push-scope"]!.steps!.length).toBe(2);
     // The ruleset checklist names these jobs; keep the set stable.
-    expect(Object.keys(jobs).sort()).toEqual(["check", "ci-merge-group", "infra", "push-scope", "queue-build", "queue-test", "record-pr"]);
+    expect(Object.keys(jobs).sort()).toEqual(["check", "check-e2e", "check-unit", "ci-merge-group", "infra", "push-scope", "queue-build", "queue-test", "record-pr"]);
     expect(on, "ci.yml has no manual trigger").not.toHaveProperty("workflow_dispatch");
-    const check = (jobs.check?.steps ?? []).map((s) => s.run ?? "").join("\n");
-    for (const step of ["bun install --frozen-lockfile --ignore-scripts", "bunx playwright install --with-deps chromium", "bun run lint", "bun run typecheck", "bun run validate", "bun run test", "bun run build", "bun run e2e"]) {
-      expect(check, step).toContain(step);
+    const checkUnit = (jobs["check-unit"]?.steps ?? []).map((s) => s.run ?? "").join("\n");
+    for (const step of ["bun install --frozen-lockfile --ignore-scripts", "bun run lint", "bun run typecheck", "bun run validate", "bun run test"]) {
+      expect(checkUnit, step).toContain(step);
+    }
+    const checkE2e = (jobs["check-e2e"]?.steps ?? []).map((s) => s.run ?? "").join("\n");
+    for (const step of ["bun install --frozen-lockfile --ignore-scripts", "bunx playwright install --with-deps chromium", "bun run build", "scripts/e2e-build.sh", "bun run e2e"]) {
+      expect(checkE2e, step).toContain(step);
     }
     const infra = JSON.stringify(jobs.infra);
     for (const s of ["tofu fmt -check", "infra/bootstrap", "infra/envs/prod", "-backend=false", "validate", '"1.13.11"']) expect(infra, s).toContain(s);
   });
 
-  it("rejects a failed, cancelled, skipped or missing result in either queue job", () => {
+  it("rejects a failed, cancelled, skipped or missing result in either queue job or check lane", () => {
     const gate = parsed.get("ci.yml")!.jobs!["ci-merge-group"]!.steps![0]!;
     expect(gate.env).toEqual({ BUILD_RESULT: "${{ needs.queue-build.result }}", TEST_RESULT: "${{ needs.queue-test.result }}" });
+    const checkGate = parsed.get("ci.yml")!.jobs!.check!.steps![0]!;
+    expect(checkGate.env).toEqual({ UNIT_RESULT: "${{ needs.check-unit.result }}", E2E_RESULT: "${{ needs.check-e2e.result }}" });
     const results = ["success", "failure", "cancelled", "skipped", ""];
     for (const build of results) for (const test of results) {
       const { status } = spawnSync("bash", ["-e", "-c", gate.run!], {
         env: { BUILD_RESULT: build, TEST_RESULT: test },
       });
       expect(status, `build=${build} test=${test}`).toBe(build === "success" && test === "success" ? 0 : 1);
+      const { status: checkStatus } = spawnSync("bash", ["-e", "-c", checkGate.run!], {
+        env: { UNIT_RESULT: build, E2E_RESULT: test },
+      });
+      expect(checkStatus, `unit=${build} e2e=${test}`).toBe(build === "success" && test === "success" ? 0 : 1);
     }
   });
 
@@ -447,7 +461,7 @@ describe("ci.yml: record PR routing", () => {
   const jobs = parsed.get("ci.yml")!.jobs!;
   const steps = jobs["record-pr"]!.steps!;
 
-  it.each(["record-pr", "check", "queue-build"])("%s validates with the implementer context index", (job) => {
+  it.each(["record-pr", "check-unit", "queue-build"])("%s validates with the implementer context index", (job) => {
     const runs = jobs[job]!.steps!.map(s => s.run ?? "");
     const context = runs.findIndex(run => run.includes("https://shrincs.review/api/v1/implementer/context-index"));
     expect(runs[context]).toContain("IC_ARG=--implementer-context=$RUNNER_TEMP/implementer-context.json");

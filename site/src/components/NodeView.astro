@@ -14,7 +14,7 @@ import Time from "./Time.astro";
 import FollowUpList from "./FollowUpList.astro";
 import PinTable, { type PinRow } from "./PinTable.astro";
 import AutoReviewSection from "./AutoReviewSection.astro";
-import { designationFor, followUps, hrefFor, isPersonField, nodeStatus, taskById, type NodeEntry } from "../lib/data.ts";
+import { designationFor, followUpsOf, hrefFor, isPersonField, nodeStatus, taskById, type NodeEntry } from "../lib/data.ts";
 import { blobUrl, discussionSearchUrl, historyUrl } from "../lib/config.ts";
 import { plural } from "../lib/format.ts";
 import { fieldLabel, fitHeadings, isTimestamp } from "../lib/work.ts";
@@ -38,7 +38,7 @@ const designation = designationFor(node.id);
 // Fields shown elsewhere on the page or structural.
 const SKIP = new Set(["id", "type", "title", "summary", "authors", "agent", "links", "license", "pins", "follow_ups", "created", "updated", "discussion_url", ...headline.map((h) => h.key), ...skip]);
 // Follow-up text is contributor data: shown only through FollowUpList (untrusted container, ADR 0016), never as a raw fact.
-const ownFollowUps = followUps.filter((f) => f.source === node.id);
+const ownFollowUps = followUpsOf(node.id);
 const facts = Object.entries(node.data).filter(([k, v]) => !SKIP.has(k) && v !== null && v !== undefined && v !== "");
 const pins = (Array.isArray(node.data.pins) ? node.data.pins : []) as PinRow[];
 const ID = /^[A-Z]+-[A-Za-z0-9-]+$/;

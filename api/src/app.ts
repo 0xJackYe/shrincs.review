@@ -183,9 +183,13 @@ function isSupersededBootSha(db: Db, bootSha: string | null | undefined): boolea
 
 export function createApp(deps: Deps): App {
   const ctx = makeCtx(deps);
-  importRepo(ctx, "startup", "system:import", deps.repo ?? undefined, {
-    settle: !isSupersededBootSha(ctx.db, deps.bootSha),
-  });
+  if (deps.skipStartupImport && deps.repo) {
+    ctx.repo = deps.repo;
+  } else {
+    importRepo(ctx, "startup", "system:import", deps.repo ?? undefined, {
+      settle: !isSupersededBootSha(ctx.db, deps.bootSha),
+    });
+  }
   const limiter = new RateLimiter();
   const cache = new SnapshotCache();
   const getRates = () => ctx.policy.rates as unknown as Record<string, number>;

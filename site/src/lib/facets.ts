@@ -1,9 +1,12 @@
 import { FINDING_STATES, FINDING_TYPES, SEVERITIES } from "@shrincs/checker";
 import { findings, personKey, subjectsOfFinding, type FindingRow } from "./data.ts";
 import { SUBJECTS, SUBJECT_KEYS, type SubjectKey } from "./subject.ts";
+import { facetCounts, type FacetCount } from "./work.ts";
 
 // Severities are listed worst first (critical ... informational), the order a reader scans them in.
 const WORST_FIRST: string[] = [...SEVERITIES].reverse();
+const TARGET_VALUES: string[] = [...new Set(findings.flatMap((f) => f.targets))].sort();
+const FINDER_VALUES: string[] = [...new Set(findings.map((f) => f.authors[0]).filter((x): x is number => x !== undefined).map(personKey))].sort();
 
 // `display` gives a value its reader-facing words where the stored value is a key.
 interface Facet { label: string; values: () => string[]; match: (f: FindingRow, v: string) => boolean; display?: (v: string) => string }
@@ -25,16 +28,28 @@ export const FACETS = {
   },
   target: {
     label: "Target",
-    values: () => [...new Set(findings.flatMap((f) => f.targets))].sort(),
+    values: () => TARGET_VALUES,
     match: (f: FindingRow, v: string) => f.targets.includes(v),
   },
   finder: {
     label: "Finder",
-    values: () => [...new Set(findings.map((f) => f.authors[0]).filter((x): x is number => x !== undefined).map(personKey))].sort(),
+    values: () => FINDER_VALUES,
     match: (f: FindingRow, v: string) => f.authors[0] !== undefined && personKey(f.authors[0]) === v,
   },
 } as const satisfies Record<string, Facet>;
 export type FacetKey = keyof typeof FACETS;
+
+const baseGlobalCounts = new Map<FacetKey, FacetCount[]>();
+/** Memoized global facet counts across `findings` so all 500+ facet filter pages share one pass per facet. */
+export function globalFacetCounts(k: FacetKey, keep?: string): FacetCount[] {
+  let base = baseGlobalCounts.get(k);
+  if (!base) {
+    base = facetCounts(FACETS[k].values(), findings, FACETS[k].match);
+    baseGlobalCounts.set(k, base);
+  }
+  if (!keep || base.some((c) => c.value === keep)) return base;
+  return facetCounts(FACETS[k].values(), findings, FACETS[k].match, keep);
+}
 
 /** A facet value in the words a reader sees. */
 export function facetValueLabel(k: FacetKey, v: string): string {

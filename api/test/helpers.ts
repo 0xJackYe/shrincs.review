@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { loadPolicy, loadRepo, type Policy, type RepoContent } from "@shrincs/checker";
 import { afterAll, onTestFinished, TestRunner } from "vitest";
@@ -128,24 +130,85 @@ function registerFixtureCleanup(cleanup: () => Promise<void>): void {
 
 /** Vitest releases the fixture automatically. Standalone callers await env.app.dispose() before closing env.ctx.db. */
 let cachedRealRepo: RepoContent | undefined;
+
+function ensureRealRepoCache(): { jsonPath: string; sqlitePath: string } | null {
+  const cacheDir = process.env.SHRINCS_VITEST_CACHE_DIR;
+  if (!cacheDir || !existsSync(cacheDir)) return null;
+  const jsonPath = join(cacheDir, "real-repo.json");
+  const sqlitePath = join(cacheDir, "real-repo.sqlite");
+  if (existsSync(jsonPath) && existsSync(sqlitePath)) return { jsonPath, sqlitePath };
+
+  const lockDir = join(cacheDir, "build.lock");
+  let acquired = false;
+  try {
+    mkdirSync(lockDir);
+    acquired = true;
+  } catch {
+    acquired = false;
+  }
+
+  if (acquired) {
+    try {
+      if (!existsSync(jsonPath) || !existsSync(sqlitePath)) {
+        const res = spawnSync("bun", [resolve(REAL_ROOT, "scripts/test/build-real-repo-cache.ts"), cacheDir], {
+          cwd: REAL_ROOT,
+          stdio: "inherit",
+        });
+        if (res.status !== 0) return null;
+      }
+    } finally {
+      rmSync(lockDir, { recursive: true, force: true });
+    }
+  } else {
+    const waitBuf = new Int32Array(new SharedArrayBuffer(4));
+    const deadline = Date.now() + 120_000;
+    while (existsSync(lockDir) && Date.now() < deadline) {
+      Atomics.wait(waitBuf, 0, 0, 100);
+    }
+  }
+
+  return existsSync(jsonPath) && existsSync(sqlitePath) ? { jsonPath, sqlitePath } : null;
+}
+
 function getRealRepo(): RepoContent {
-  return (cachedRealRepo ??= loadRepo(REAL_ROOT));
+  if (cachedRealRepo) return cachedRealRepo;
+  const cache = ensureRealRepoCache();
+  if (cache) {
+    cachedRealRepo = JSON.parse(readFileSync(cache.jsonPath, "utf8")) as RepoContent;
+    return cachedRealRepo;
+  }
+  return (cachedRealRepo = loadRepo(REAL_ROOT));
 }
 
 export function makeEnv(opts: { root?: string; dbPath?: string; random?: () => number; config?: Partial<ApiConfig>; policy?: Policy; autoReview?: AutoReviewRuntime } = {}): TestEnv {
   const clock = new FakeClock();
   const gh = new FakeGitHub();
   const hmacKey = randomBytes(32).toString("hex");
-  const db = openDb(opts.dbPath ?? ":memory:");
+  const repoRoot = opts.root ?? FIXTURE;
+  let clonedSqlitePath: string | undefined;
+  let skipStartupImport = false;
+  if (repoRoot === REAL_ROOT && !opts.dbPath && !opts.policy && !opts.autoReview) {
+    const cache = ensureRealRepoCache();
+    if (cache && process.env.SHRINCS_VITEST_CACHE_DIR) {
+      clonedSqlitePath = join(process.env.SHRINCS_VITEST_CACHE_DIR, `clone-${process.pid}-${randomUUID()}.sqlite`);
+      copyFileSync(cache.sqlitePath, clonedSqlitePath);
+      skipStartupImport = true;
+    }
+  }
+  const db = openDb(clonedSqlitePath ?? opts.dbPath ?? ":memory:");
   let app: App | undefined;
   registerFixtureCleanup(async () => {
     try {
       await app?.app.dispose();
     } finally {
       if (db.isOpen) db.close();
+      if (clonedSqlitePath) {
+        rmSync(clonedSqlitePath, { force: true });
+        rmSync(`${clonedSqlitePath}-wal`, { force: true });
+        rmSync(`${clonedSqlitePath}-shm`, { force: true });
+      }
     }
   });
-  const repoRoot = opts.root ?? FIXTURE;
   app = createApp({
     db,
     clock,
@@ -156,7 +219,7 @@ export function makeEnv(opts: { root?: string; dbPath?: string; random?: () => n
     secrets: { internalHmacKey: hmacKey, addressHashKey: randomBytes(16).toString("hex"), botRequestKey: randomBytes(16).toString("hex") },
     random: opts.random ?? (() => 0),
     policy: opts.policy ?? POLICY,
-    ...(repoRoot === REAL_ROOT ? { repo: getRealRepo() } : {}),
+    ...(repoRoot === REAL_ROOT ? { repo: getRealRepo(), skipStartupImport } : {}),
     ...(opts.autoReview ? { autoReview: opts.autoReview } : {}),
   });
   const env: TestEnv = {

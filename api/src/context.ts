@@ -49,6 +49,8 @@ export interface Deps {
   policy?: Policy;
   /** Preloaded repository content (tests) to avoid re-reading every file on startup. */
   repo?: RepoContent | null;
+  /** Skip startup importRepo when db is already pre-seeded with `repo` (tests). */
+  skipStartupImport?: boolean;
   /** GitHub App issue filer for bug reports (broker path); absent -> manual-filing fallback. */
   issueFiler?: IssueFiler;
   /** Why issueFiler is absent: ISSUE_FILER=0 -> "disabled", no broker named -> "unconfigured" (the default). */

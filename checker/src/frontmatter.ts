@@ -46,6 +46,42 @@ function isBlockScalarIndicator(s: string, start: number, end: number): boolean 
   return c1 === 45 || c1 === 43; // - or +
 }
 
+function isSafeValueSpan(s: string, start: number, end: number): boolean {
+  if (start >= end) return true;
+  const vc = s.charCodeAt(start);
+  if (vc === 38 || vc === 42 || vc === 33 || vc === 123) return false; // &, *, !, {
+  let bracketDepth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  for (let k = start; k < end; k++) {
+    const ch = s.charCodeAt(k);
+    if (inDouble) {
+      if (ch === 92) { k++; continue; }
+      if (ch === 34) inDouble = false;
+      continue;
+    }
+    if (inSingle) {
+      if (ch === 39) {
+        if (k + 1 < end && s.charCodeAt(k + 1) === 39) { k++; continue; }
+        inSingle = false;
+      }
+      continue;
+    }
+    if (ch === 34) { inDouble = true; continue; }
+    if (ch === 39) { inSingle = true; continue; }
+    if (ch === 35 && k > start && (s.charCodeAt(k - 1) === 32 || s.charCodeAt(k - 1) === 9)) break;
+    if (ch === 123 || ch === 125 || ch === 38 || ch === 42 || ch === 33) return false; // {, }, &, *, !
+    if (ch === 91) { bracketDepth++; continue; } // [
+    if (ch === 93) {
+      if (bracketDepth <= 0) return false;
+      bracketDepth--;
+      continue;
+    }
+    if (bracketDepth > 0 && ch === 58) return false; // ':' inside [...] could be a flow mapping [a: 1]
+  }
+  return !inSingle && !inDouble && bracketDepth === 0;
+}
+
 /**
  * Guard for Bun's native YAML 1.2 parser: Bun.YAML.parse is ~8x faster and builds flat strings with zero JS AST
  * garbage, but unlike `yaml` with `{ uniqueKeys: true, maxAliasCount: 0 }` it silently overwrites duplicate keys
@@ -85,17 +121,13 @@ function isSafeForBunYaml(yamlText: string): boolean {
       let q = p + 2;
       while (q < lineEnd && (yamlText.charCodeAt(q) === 32 || yamlText.charCodeAt(q) === 9)) q++;
       if (q < lineEnd) {
-        for (let k = q; k < lineEnd; k++) {
-          const ch = yamlText.charCodeAt(k);
-          if (ch === 91 || ch === 123 || ch === 38 || ch === 42) return false; // [ { & *
-        }
         const c0 = yamlText.charCodeAt(q);
-        if (c0 === 33) return false; // !
+        if (c0 === 33 || c0 === 91 || c0 === 123 || c0 === 38 || c0 === 42) return false; // ! [ { & *
         const colon = yamlText.indexOf(":", q);
         if (colon > q && colon < lineEnd && (colon + 1 === lineEnd || yamlText.charCodeAt(colon + 1) === 32)) {
           for (let k = q; k < colon; k++) {
             const ch = yamlText.charCodeAt(k);
-            if (ch === 34 || ch === 39) return false; // quoted key
+            if (ch === 34 || ch === 39 || ch === 91 || ch === 123 || ch === 38 || ch === 42) return false;
           }
           const itemIndent = q - curLineStart;
           let v0 = colon + 1;
@@ -103,8 +135,7 @@ function isSafeForBunYaml(yamlText: string): boolean {
           let v1 = lineEnd;
           while (v1 > v0 && (yamlText.charCodeAt(v1 - 1) === 32 || yamlText.charCodeAt(v1 - 1) === 9)) v1--;
           if (v0 < v1) {
-            const vc = yamlText.charCodeAt(v0);
-            if (vc === 33) return false;
+            if (!isSafeValueSpan(yamlText, v0, v1)) return false;
             if (isBlockScalarIndicator(yamlText, v0, v1)) blockScalarIndent = itemIndent;
           }
           ensureKeySlots((slotCount + 1) * 3);
@@ -112,6 +143,8 @@ function isSafeForBunYaml(yamlText: string): boolean {
           keySlots[slotCount * 3 + 1] = q;
           keySlots[slotCount * 3 + 2] = colon;
           slotCount++;
+        } else if (!isSafeValueSpan(yamlText, q, lineEnd)) {
+          return false;
         }
       }
       continue;
@@ -143,12 +176,7 @@ function isSafeForBunYaml(yamlText: string): boolean {
     let v1 = lineEnd;
     while (v1 > v0 && (yamlText.charCodeAt(v1 - 1) === 32 || yamlText.charCodeAt(v1 - 1) === 9)) v1--;
     if (v0 < v1) {
-      const vc = yamlText.charCodeAt(v0);
-      if (vc === 38 || vc === 42 || vc === 33 || vc === 123 || vc === 91) return false;
-      for (let k = v0; k < v1; k++) {
-        const ch = yamlText.charCodeAt(k);
-        if (ch === 91 || ch === 123 || ch === 38 || ch === 42) return false;
-      }
+      if (!isSafeValueSpan(yamlText, v0, v1)) return false;
       if (isBlockScalarIndicator(yamlText, v0, v1)) blockScalarIndent = indent;
     }
   }

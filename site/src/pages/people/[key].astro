@@ -12,7 +12,7 @@ import StateLabel from "../../components/StateLabel.astro";
 import SnapshotNote from "../../components/SnapshotNote.astro";
 import Time from "../../components/Time.astro";
 import {
-  agentsOf, allPeopleIds, askedQuestions, findings, findingsOfQuestion, formatPoints, nodeIndex, personInfo, pointsOf, repo, reviewMatch, snapshot, snapshotTime,
+  agentsOf, allPeopleIds, askedQuestions, findingsByPerson, findingsOfQuestion, formatPoints, ledgerEntriesOf, otherWorkOf, personInfo, pointsOf, repo, reviewMatch, snapshot, snapshotTime,
 } from "../../lib/data.ts";
 import { githubUser, repoUrl } from "../../lib/config.ts";
 const issueUrl = (n: number) => `${repoUrl()}/issues/${n}`;
@@ -31,17 +31,17 @@ export const getStaticPaths = (() => {
 const { id, redirect } = Astro.props as { id: number; redirect: string | null };
 const p = personInfo(id);
 const login = p.login ?? `u${id}`;
-const file = repo.people.find((f) => f.path.endsWith(`/u${id}.md`));
-const badges = repo.governance.badges.filter((b) => b.id === id);
-const maint = repo.governance.maintainers.find((m) => m.id === id);
-const conflicts = repo.governance.conflicts.filter((c) => c.id === id);
-const myFindings = findings.filter((f) => f.authors.includes(id));
-const myReviews = reviewsBy(id);
-const otherWork = [...nodeIndex.values()].filter((n) => n.authors.includes(id) && !/^(FND|REV)-/.test(n.id));
-const ledger = snapshot.ledger.filter((e) => e.person === id).sort((a, b) => b.seq - a.seq);
-const leases = snapshot.leases.filter((l) => l.holder === id && l.state === "active");
+const file = redirect ? undefined : repo.people.find((f) => f.path.endsWith(`/u${id}.md`));
+const badges = redirect ? [] : repo.governance.badges.filter((b) => b.id === id);
+const maint = redirect ? undefined : repo.governance.maintainers.find((m) => m.id === id);
+const conflicts = redirect ? [] : repo.governance.conflicts.filter((c) => c.id === id);
+const myFindings = redirect ? [] : findingsByPerson(id);
+const myReviews = redirect ? [] : reviewsBy(id);
+const otherWork = redirect ? [] : otherWorkOf(id);
+const ledger = redirect ? [] : [...ledgerEntriesOf(id)].sort((a, b) => b.seq - a.seq);
+const leases = redirect ? [] : snapshot.leases.filter((l) => l.holder === id && l.state === "active");
 // ADR 0041: questions this person put to the swarm, with the findings written under each question's task.
-const askedSwarm = askedQuestions.filter((x) => x.q.asker === id).map((x) => ({ x, answers: findingsOfQuestion(x.q.task) }));
+const askedSwarm = redirect ? [] : askedQuestions.filter((x) => x.q.asker === id).map((x) => ({ x, answers: findingsOfQuestion(x.q.task) }));
 // Throughput profile (ADR 0020): the API's view when the snapshot has one, else the governance file at snapshot time.
 const tpLive = snapshot.people.find((x) => x.id === id)?.throughput ?? null;
 const tpGrant = (repo.governance.throughput ?? []).find((t) => t.id === id);

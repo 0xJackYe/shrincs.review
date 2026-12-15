@@ -30,6 +30,12 @@ describe("security hardening (checker)", () => {
     const flowAlias = "---\na: [&x 1, *x]\n---\nbody\n";
     expect(() => parseFrontMatter(flowAlias, "test.md")).toThrow(FrontMatterError);
 
+    const flowDup = "---\na: [{x: 1, x: 2}]\n---\nbody\n";
+    expect(() => parseFrontMatter(flowDup, "test.md")).toThrow(FrontMatterError);
+
+    const multilineFlowAlias = "---\na: [\n  &x 1,\n  *x\n]\n---\nbody\n";
+    expect(() => parseFrontMatter(multilineFlowAlias, "test.md")).toThrow(FrontMatterError);
+
     const dupAfterSeq = "---\nid: FND-000001\nlinks:\n- type: about\n  target: SPC-root\nid: FND-999999\n---\nbody\n";
     expect(() => parseFrontMatter(dupAfterSeq, "test.md")).toThrow(FrontMatterError);
 
