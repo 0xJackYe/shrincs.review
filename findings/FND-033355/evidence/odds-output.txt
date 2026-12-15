@@ -1,0 +1,36 @@
+== odds ==
+32 base-16 digits with sum 240: 5181241160064611531897369560287267312 of 16^32
+p = 0.0152262993
+chance that the first valid counter is 256 or more: (1-p)^256 = 0.019685
+chance that at least one of two leaves has it: 0.038982
+chance that neither of two leaves has it: 0.961018
+chance that all 65536 counters fail: (1-p)^65536 = 2^-1450.7
+chance of at least one counter of 256 or more among 3 independent signings: 0.0579
+chance of at least one counter of 256 or more among 10 independent signings: 0.1803
+
+== the generator's two leaves, re-derived from their labels ==
+low: pk_seed 9995817a529c9fc99fbfec73da30500e digest 3575e31e45761f8e5b3f76dc1df1efb5d5652b7565bc2ee42ee98e526cdaa5fa
+   pad 4: first valid counter 280 (0x0118)
+   pad 8: first valid counter 31 (0x001f)
+high: pk_seed beddb8051aa9cf4a8ae23a26b197022a digest 87569d0ad3bb1f9ac715a80d5fb975a5f915cd134febbb8aa35158132e9d45ce
+   pad 4: first valid counter 30 (0x001e)
+   pad 8: first valid counter 112 (0x0070)
+
+== further labels by the same rule, 8 pad bytes ==
+labels tried: wide0 .. wide188 (two positions each)
+   label wide22   height 255 index 18446744073709551615: first valid counter   509 = 0x01fd
+   label wide28   height 255 index 18446744073709551615: first valid counter   273 = 0x0111
+   label wide124  height   0 index                    0: first valid counter   489 = 0x01e9
+   label wide143  height   0 index                    0: first valid counter   264 = 0x0108
+   label wide166  height 255 index 18446744073709551615: first valid counter   317 = 0x013d
+   label wide188  height 255 index 18446744073709551615: first valid counter   285 = 0x011d
+   word label wide  : counters   222 at (0, 0) and    14 at (255, 2^64-1)
+   word label carry : counters    27 at (0, 0) and    81 at (255, 2^64-1)
+   word label mid   : counters   118 at (0, 0) and    51 at (255, 2^64-1)
+   word label far   : counters    49 at (0, 0) and   237 at (255, 2^64-1)
+   word label late  : counters    10 at (0, 0) and    15 at (255, 2^64-1)
+   word label byte  : counters    31 at (0, 0) and    28 at (255, 2^64-1)
+   word label two   : counters    93 at (0, 0) and    70 at (255, 2^64-1)
+   word label edge  : counters   168 at (0, 0) and    60 at (255, 2^64-1)
+   word label top   : counters   132 at (0, 0) and     4 at (255, 2^64-1)
+   word label deep  : counters    21 at (0, 0) and    74 at (255, 2^64-1)

@@ -1,0 +1,95 @@
+== files ==
+main: 37 cases, pad 4, sha256 4e4ecac7800ca14789d174ddc180f02a32430a0a406e0a378f4b5a477f21afa7
+   base_2b x5, F x2, PRF x2, T_sf x2, H_grind x6, wots_c_chain_iter x6, wots_c_grind_to_constant_sum x2, wots_c_map_digest x4, wots_c_pubkey_gen x2, wots_c_sign x2, wots_c_pubkey_from_sig x4
+branch: 37 cases, pad 8, sha256 1ac1e4ed2821e1c83ea0b20ef1e7d445198ba1ca963b1314f3f5cc96be410368
+   base_2b x5, F x2, PRF x2, T_sf x2, H_grind x6, wots_c_chain_iter x6, wots_c_grind_to_constant_sum x2, wots_c_map_digest x4, wots_c_pubkey_gen x2, wots_c_sign x2, wots_c_pubkey_from_sig x4
+
+== faithful model against each file, at both paddings ==
+main with pad 4: 37 of 37 agree; disagree: none
+main with pad 8: 23 of 37 agree; disagree: #9 H_grind (line 69), #10 H_grind (line 77), #11 H_grind (line 85), #15 wots_c_grind_to_constant_sum (line 123), #16 wots_c_map_digest (line 130), #19 wots_c_sign (line 155), #20 wots_c_pubkey_from_sig (line 165), #25 H_grind (line 207), #26 H_grind (line 215), #27 H_grind (line 223), #31 wots_c_grind_to_constant_sum (line 261), #32 wots_c_map_digest (line 268), #35 wots_c_sign (line 293), #36 wots_c_pubkey_from_sig (line 303)
+branch with pad 4: 23 of 37 agree; disagree: #9 H_grind (line 69), #10 H_grind (line 77), #11 H_grind (line 85), #15 wots_c_grind_to_constant_sum (line 123), #16 wots_c_map_digest (line 130), #19 wots_c_sign (line 155), #20 wots_c_pubkey_from_sig (line 165), #25 H_grind (line 207), #26 H_grind (line 215), #27 H_grind (line 223), #31 wots_c_grind_to_constant_sum (line 261), #32 wots_c_map_digest (line 268), #35 wots_c_sign (line 293), #36 wots_c_pubkey_from_sig (line 303)
+branch with pad 8: 37 of 37 agree; disagree: none
+
+== every counter carried by a case ==
+main
+   #9  line 69  H_grind                       height 0   argument        counter     0 = 0x0000  high byte   0
+   #10 line 77  H_grind                       height 0   argument        counter   258 = 0x0102  high byte   1
+   #11 line 85  H_grind                       height 0   argument        counter 65535 = 0xffff  high byte 255
+   #15 line 123 wots_c_grind_to_constant_sum  height 0   result          counter   280 = 0x0118  high byte   1
+   #16 line 130 wots_c_map_digest             height 0   argument        counter   280 = 0x0118  high byte   1
+   #17 line 138 wots_c_map_digest             height 0   argument        counter     0 = 0x0000  high byte   0  (expects none)
+   #19 line 155 wots_c_sign                   height 0   output[0:2]     counter   280 = 0x0118  high byte   1
+   #20 line 165 wots_c_pubkey_from_sig        height 0   signature[0:2]  counter   280 = 0x0118  high byte   1
+   #21 line 173 wots_c_pubkey_from_sig        height 0   signature[0:2]  counter     0 = 0x0000  high byte   0  (expects none)
+   #25 line 207 H_grind                       height 255 argument        counter     0 = 0x0000  high byte   0
+   #26 line 215 H_grind                       height 255 argument        counter   258 = 0x0102  high byte   1
+   #27 line 223 H_grind                       height 255 argument        counter 65535 = 0xffff  high byte 255
+   #31 line 261 wots_c_grind_to_constant_sum  height 255 result          counter    30 = 0x001e  high byte   0
+   #32 line 268 wots_c_map_digest             height 255 argument        counter    30 = 0x001e  high byte   0
+   #33 line 276 wots_c_map_digest             height 255 argument        counter     0 = 0x0000  high byte   0  (expects none)
+   #35 line 293 wots_c_sign                   height 255 output[0:2]     counter    30 = 0x001e  high byte   0
+   #36 line 303 wots_c_pubkey_from_sig        height 255 signature[0:2]  counter    30 = 0x001e  high byte   0
+   #37 line 311 wots_c_pubkey_from_sig        height 255 signature[0:2]  counter     0 = 0x0000  high byte   0  (expects none)
+branch
+   #9  line 69  H_grind                       height 0   argument        counter     0 = 0x0000  high byte   0
+   #10 line 77  H_grind                       height 0   argument        counter   258 = 0x0102  high byte   1
+   #11 line 85  H_grind                       height 0   argument        counter 65535 = 0xffff  high byte 255
+   #15 line 123 wots_c_grind_to_constant_sum  height 0   result          counter    31 = 0x001f  high byte   0
+   #16 line 130 wots_c_map_digest             height 0   argument        counter    31 = 0x001f  high byte   0
+   #17 line 138 wots_c_map_digest             height 0   argument        counter     0 = 0x0000  high byte   0  (expects none)
+   #19 line 155 wots_c_sign                   height 0   output[0:2]     counter    31 = 0x001f  high byte   0
+   #20 line 165 wots_c_pubkey_from_sig        height 0   signature[0:2]  counter    31 = 0x001f  high byte   0
+   #21 line 173 wots_c_pubkey_from_sig        height 0   signature[0:2]  counter     0 = 0x0000  high byte   0  (expects none)
+   #25 line 207 H_grind                       height 255 argument        counter     0 = 0x0000  high byte   0
+   #26 line 215 H_grind                       height 255 argument        counter   258 = 0x0102  high byte   1
+   #27 line 223 H_grind                       height 255 argument        counter 65535 = 0xffff  high byte 255
+   #31 line 261 wots_c_grind_to_constant_sum  height 255 result          counter   112 = 0x0070  high byte   0
+   #32 line 268 wots_c_map_digest             height 255 argument        counter   112 = 0x0070  high byte   0
+   #33 line 276 wots_c_map_digest             height 255 argument        counter     0 = 0x0000  high byte   0  (expects none)
+   #35 line 293 wots_c_sign                   height 255 output[0:2]     counter   112 = 0x0070  high byte   0
+   #36 line 303 wots_c_pubkey_from_sig        height 255 signature[0:2]  counter   112 = 0x0070  high byte   0
+   #37 line 311 wots_c_pubkey_from_sig        height 255 signature[0:2]  counter     0 = 0x0000  high byte   0  (expects none)
+
+== mutants: cases of each file that catch the planted mistake ==
+M0 faithful model
+   main: NOT caught (all 37 cases pass)
+   branch: NOT caught (all 37 cases pass)
+M1 H_grind stores 0 as the high counter byte
+   main: caught by 8: #10 H_grind (line 77), #11 H_grind (line 85), #15 wots_c_grind_to_constant_sum (line 123), #16 wots_c_map_digest (line 130), #19 wots_c_sign (line 155), #20 wots_c_pubkey_from_sig (line 165), #26 H_grind (line 215), #27 H_grind (line 223)
+   branch: caught by 4: #10 H_grind (line 77), #11 H_grind (line 85), #26 H_grind (line 215), #27 H_grind (line 223)
+M2 H_grind stores the counter low byte first
+   main: caught by 10: #10 H_grind (line 77), #15 wots_c_grind_to_constant_sum (line 123), #16 wots_c_map_digest (line 130), #19 wots_c_sign (line 155), #20 wots_c_pubkey_from_sig (line 165), #26 H_grind (line 215), #31 wots_c_grind_to_constant_sum (line 261), #32 wots_c_map_digest (line 268), #35 wots_c_sign (line 293), #36 wots_c_pubkey_from_sig (line 303)
+   branch: caught by 10: #10 H_grind (line 77), #15 wots_c_grind_to_constant_sum (line 123), #16 wots_c_map_digest (line 130), #19 wots_c_sign (line 155), #20 wots_c_pubkey_from_sig (line 165), #26 H_grind (line 215), #31 wots_c_grind_to_constant_sum (line 261), #32 wots_c_map_digest (line 268), #35 wots_c_sign (line 293), #36 wots_c_pubkey_from_sig (line 303)
+M3 H_grind hashes one counter byte
+   main: caught by 14: #9 H_grind (line 69), #10 H_grind (line 77), #11 H_grind (line 85), #15 wots_c_grind_to_constant_sum (line 123), #16 wots_c_map_digest (line 130), #19 wots_c_sign (line 155), #20 wots_c_pubkey_from_sig (line 165), #25 H_grind (line 207), #26 H_grind (line 215), #27 H_grind (line 223), #31 wots_c_grind_to_constant_sum (line 261), #32 wots_c_map_digest (line 268), #35 wots_c_sign (line 293), #36 wots_c_pubkey_from_sig (line 303)
+   branch: caught by 14: #9 H_grind (line 69), #10 H_grind (line 77), #11 H_grind (line 85), #15 wots_c_grind_to_constant_sum (line 123), #16 wots_c_map_digest (line 130), #19 wots_c_sign (line 155), #20 wots_c_pubkey_from_sig (line 165), #25 H_grind (line 207), #26 H_grind (line 215), #27 H_grind (line 223), #31 wots_c_grind_to_constant_sum (line 261), #32 wots_c_map_digest (line 268), #35 wots_c_sign (line 293), #36 wots_c_pubkey_from_sig (line 303)
+M4 H_grind hashes three counter bytes
+   main: caught by 14: #9 H_grind (line 69), #10 H_grind (line 77), #11 H_grind (line 85), #15 wots_c_grind_to_constant_sum (line 123), #16 wots_c_map_digest (line 130), #19 wots_c_sign (line 155), #20 wots_c_pubkey_from_sig (line 165), #25 H_grind (line 207), #26 H_grind (line 215), #27 H_grind (line 223), #31 wots_c_grind_to_constant_sum (line 261), #32 wots_c_map_digest (line 268), #35 wots_c_sign (line 293), #36 wots_c_pubkey_from_sig (line 303)
+   branch: caught by 14: #9 H_grind (line 69), #10 H_grind (line 77), #11 H_grind (line 85), #15 wots_c_grind_to_constant_sum (line 123), #16 wots_c_map_digest (line 130), #19 wots_c_sign (line 155), #20 wots_c_pubkey_from_sig (line 165), #25 H_grind (line 207), #26 H_grind (line 215), #27 H_grind (line 223), #31 wots_c_grind_to_constant_sum (line 261), #32 wots_c_map_digest (line 268), #35 wots_c_sign (line 293), #36 wots_c_pubkey_from_sig (line 303)
+M5 sign writes 0 to signature[0]
+   main: caught by 1: #19 wots_c_sign (line 155)
+   branch: NOT caught (all 37 cases pass)
+M6 sign writes the counter low byte first
+   main: caught by 2: #19 wots_c_sign (line 155), #35 wots_c_sign (line 293)
+   branch: caught by 2: #19 wots_c_sign (line 155), #35 wots_c_sign (line 293)
+M7 recovery reads the counter from signature[1] only
+   main: caught by 1: #20 wots_c_pubkey_from_sig (line 165)
+   branch: NOT caught (all 37 cases pass)
+M8 recovery reads the counter from signature[0] only
+   main: caught by 2: #20 wots_c_pubkey_from_sig (line 165), #36 wots_c_pubkey_from_sig (line 303)
+   branch: caught by 2: #20 wots_c_pubkey_from_sig (line 165), #36 wots_c_pubkey_from_sig (line 303)
+M9 recovery reads the counter low byte first
+   main: caught by 2: #20 wots_c_pubkey_from_sig (line 165), #36 wots_c_pubkey_from_sig (line 303)
+   branch: caught by 2: #20 wots_c_pubkey_from_sig (line 165), #36 wots_c_pubkey_from_sig (line 303)
+M10 grinding loop stops after 256 counters
+   main: caught by 2: #15 wots_c_grind_to_constant_sum (line 123), #19 wots_c_sign (line 155)
+   branch: NOT caught (all 37 cases pass)
+M11 map_digest keeps the low 8 bits of the counter
+   main: caught by 4: #15 wots_c_grind_to_constant_sum (line 123), #16 wots_c_map_digest (line 130), #19 wots_c_sign (line 155), #20 wots_c_pubkey_from_sig (line 165)
+   branch: NOT caught (all 37 cases pass)
+M12 M5+M7 together (one-byte counter after a zero byte)
+   main: caught by 2: #19 wots_c_sign (line 155), #20 wots_c_pubkey_from_sig (line 165)
+   branch: NOT caught (all 37 cases pass)
+M13 M5+M7+M10+M11 together
+   main: caught by 4: #15 wots_c_grind_to_constant_sum (line 123), #16 wots_c_map_digest (line 130), #19 wots_c_sign (line 155), #20 wots_c_pubkey_from_sig (line 165)
+   branch: NOT caught (all 37 cases pass)
