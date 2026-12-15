@@ -1,0 +1,7 @@
+KAT: 6 H_grind and 2 grinding cases reproduced
+digest digits fed to grinding: none (the digest is only H_grind input)
+digest      sum@ctr0 mean/sd  ctr mean  zeros    15s  min  max
+all-zero      241.5/   26.0      64.9   1.99   1.97 0.13 14.89
+all-0xff      238.3/   26.0      65.8   1.92   1.88 0.12 14.85
+random        239.7/   25.7      64.9   1.99   1.93 0.12 14.89
+nibble sum of the 64 nibbles of the all-zero digest itself: 0 | of the all-0xff digest: 960
