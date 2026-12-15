@@ -5,15 +5,15 @@ import { loadGovernance, validateGovernance, type GovernanceRoster } from "../sr
 const ROOT = resolve(import.meta.dirname, "..", "..");
 
 describe("governance/unranked.yaml", () => {
-  it("loads Rob1Ham, Schnitzel, portlandhodl, and nhamilton1 cleanly with zero governance validation errors", () => {
+  it("loads Rob1Ham, portlandhodl, and nhamilton1 cleanly with zero governance validation errors and does not exclude Schnitzel", () => {
     const g = loadGovernance(ROOT);
     expect(validateGovernance(g)).toEqual([]);
     expect((g.unranked ?? []).map((u) => [u.id, u.login])).toEqual([
       [6456095, "Rob1Ham"],
-      [750999, "Schnitzel"],
       [3104223, "portlandhodl"],
       [86306035, "nhamilton1"],
     ]);
+    expect((g.unranked ?? []).some((u) => u.id === 750999 || u.login.toLowerCase() === "schnitzel")).toBe(false);
   });
 
   it("rejects duplicate ids or non-maintainer granters in unranked", () => {
@@ -23,8 +23,8 @@ describe("governance/unranked.yaml", () => {
       exceptions: [],
       conflicts: [],
       unranked: [
-        { id: 750999, login: "Schnitzel", reason: "team", granted_by: "Rob1Ham", date: "2026-12-15" },
-        { id: 750999, login: "Schnitzel", reason: "dup", granted_by: "someone-else", date: "2026-12-15" },
+        { id: 3104223, login: "portlandhodl", reason: "maintainer", granted_by: "Rob1Ham", date: "2026-12-15" },
+        { id: 3104223, login: "portlandhodl", reason: "dup", granted_by: "someone-else", date: "2026-12-15" },
       ],
     };
     const rules = validateGovernance(base).map((i) => i.rule);
