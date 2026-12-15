@@ -975,16 +975,27 @@ describe("Schnitzel graveyard cross-check mission & 5-agent MISALIGNMENT pipelin
 
     // Another contributor's record names the victim's lease, with and without the victim listed as a co-author,
     // and one names only the task: none of them holds a verification lease, so no vote is recorded.
+    // Unrelated graveyard records must not have their lazy/spooled body read while verifying misalignments exist.
+    let unrelatedBodyReads = 0;
+    const unrelated: RecordFile<GraveyardFrontMatter> = {
+      ...record("GRV-090105", [OTHER_USER], { task: "TASK-999999", verdict: undefined }),
+      get body() {
+        unrelatedBodyReads++;
+        return "Should not be read.";
+      },
+    };
     env.ctx.repo = {
       ...baseRepo,
       graveyard: [
         ...baseRepo.graveyard,
+        unrelated,
         record("GRV-090101", [OTHER_USER], { lease: victimLease }),
         record("GRV-090102", [OTHER_USER, victim.id], { lease: victimLease, task: taskId }),
         record("GRV-090103", [OTHER_USER], { task: taskId }),
       ],
     };
     importRepo(env.ctx, "merge-forged-votes", "system:import", env.ctx.repo ?? undefined);
+    expect(unrelatedBodyReads).toBe(0);
     expect(env.ctx.db.prepare("SELECT COUNT(*) AS n FROM misalignment_checks").get()).toEqual({ n: 0 });
     expect(env.ctx.db.prepare("SELECT state FROM leases WHERE id = ?").get(victimLease)).toEqual({ state: "active" });
 

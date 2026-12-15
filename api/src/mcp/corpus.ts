@@ -324,8 +324,9 @@ function buildStatic(ctx: Ctx, repo: RepoContent): StaticCorpus {
 function build(ctx: Ctx, repo: RepoContent): Corpus {
   const base = buildStatic(ctx, repo);
   const entries = new Map(base.entries);
-  const incoming = new Map<string, Set<string>>();
-  for (const [k, s] of base.incoming) incoming.set(k, new Set(s));
+  // Copy-on-write per key so rebuilding on designation changes does not clone every incoming Set in base.
+  const incoming = new Map<string, Set<string>>(base.incoming);
+  const clonedIncoming = new Set<string>();
 
   const derived = deriveAll(repo, deriveCtx(ctx, repo));
   const outcomes = new Map(derived.findings.map((o) => [o.id, o]));
@@ -415,7 +416,15 @@ function build(ctx: Ctx, repo: RepoContent): Corpus {
     entries.set(e.id, e);
     for (const t of e.targets) {
       let s = incoming.get(t);
-      if (!s) incoming.set(t, (s = new Set()));
+      if (!s) {
+        s = new Set();
+        incoming.set(t, s);
+        clonedIncoming.add(t);
+      } else if (!clonedIncoming.has(t)) {
+        s = new Set(s);
+        incoming.set(t, s);
+        clonedIncoming.add(t);
+      }
       s.add(e.id);
     }
   }

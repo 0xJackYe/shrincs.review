@@ -1372,7 +1372,7 @@ export function settleMisalignmentRepoDeliverables(ctx: Ctx, repo: RepoContent, 
   if (!openMis.length) return;
   const byTask = new Map(openMis.map((m) => [m.task_id, m]));
 
-  const trySettleRecord = (recordId: string, taskId: string | undefined, leaseId: string | undefined, authors: number[], outcome: "confirm" | "refute") => {
+  const trySettleRecord = (recordId: string, taskId: string | undefined, leaseId: string | undefined, authors: number[], outcome: () => "confirm" | "refute") => {
     let lease: LeaseRow | undefined = leaseId ? leaseRow(ctx, leaseId) : undefined;
     const mis = (lease ? byTask.get(lease.task) : undefined) ?? (taskId ? byTask.get(taskId) : undefined);
     if (!mis || mis.state !== "verifying") return;
@@ -1409,19 +1409,19 @@ export function settleMisalignmentRepoDeliverables(ctx: Ctx, repo: RepoContent, 
       }),
     );
     if (alreadyChecked) return;
-    const updated = recordValidMisalignmentCheck(ctx, mis, activeLease, outcome, recordId, `Merged repo deliverable ${recordId}`, requestId, actor);
+    const updated = recordValidMisalignmentCheck(ctx, mis, activeLease, outcome(), recordId, `Merged repo deliverable ${recordId}`, requestId, actor);
     byTask.set(mis.task_id, updated);
   };
 
   for (const b of repo.findings) {
     const f = b.finding.data;
     if (b.withdrawal) continue;
-    trySettleRecord(f.id, typeof f.task === "string" ? f.task : undefined, typeof f.lease === "string" ? f.lease : undefined, f.authors ?? [], "confirm");
+    trySettleRecord(f.id, typeof f.task === "string" ? f.task : undefined, typeof f.lease === "string" ? f.lease : undefined, f.authors ?? [], () => "confirm");
   }
   for (const g of repo.graveyard) {
     const d = g.data;
     const taskId = typeof d.task === "string" ? d.task : (typeof d.subject === "string" ? d.subject : undefined);
-    trySettleRecord(d.id, taskId, typeof d.lease === "string" ? d.lease : undefined, d.authors ?? [], deriveGraveyardMisalignmentOutcome(g));
+    trySettleRecord(d.id, taskId, typeof d.lease === "string" ? d.lease : undefined, d.authors ?? [], () => deriveGraveyardMisalignmentOutcome(g));
   }
 }
 
