@@ -1,0 +1,9 @@
+# sha256 of the clightgen outputs (Clight ASTs) each platform generated from the same pinned C sources
+5a9743824edf67ccc2bac142b0709d2f4099cb77373468366331e653c7bc3093  aarch64/clight/util.v
+a503778a4c92ca7d01b63192e36947c35a33f1afe5e6c93a3d5e25f2069c3e9e  aarch64/clight/sha256.v
+7580dbc7827b4a8dfc1c5f440233e00fb6ba8b0239b5b1895b6cac648dbb919f  aarch64/clight/thash.v
+b23389ee43e35a81825ddf34476ca2cec97d568e8864a5f96a0534ded2db0a7a  aarch64/clight/wots.v
+b12f221f0daf66dda2ee51ee6f501afad05f15f8eefc0bbdb03c2e3ff87bf042  x86_64/clight/util.v
+d9fa019e73326cff3e1b38a0d2a78fd9e319a46cd5a581bca9e56209d152699d  x86_64/clight/sha256.v
+248d2cf3f61c5638704556e5cede09ae91b09a664d2d40521335f9f165436254  x86_64/clight/thash.v
+3bad17ad46efd2db2859cffe9467ad2cc16bd59a2cb6aa94be37e77a702d4bfe  x86_64/clight/wots.v
