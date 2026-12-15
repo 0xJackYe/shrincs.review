@@ -1,0 +1,592 @@
+warning: ignoring untrusted flake configuration setting 'extra-substituters'.
+Pass '--accept-flake-config' to trust it
+warning: ignoring untrusted flake configuration setting 'extra-trusted-public-keys'.
+Pass '--accept-flake-config' to trust it
++ dune build -j 2 @proof/prove
+File "./proof/internal/vst/support/contract/buffer.v", line 15, characters 0-63:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/sha256/verif/compress_blocks.v", line 39, characters 0-60:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/util/body_shrincs_memcpy.v", line 9, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/thash/body_shrincs_adrs_pack.v", line 14, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/thash/body_shrincs_adrs_pack.v", line 74, characters 2-21:
+Error: Found no subterm matching
+"upd_Znth 21
+   (upd_Znth 20
+      (upd_Znth 19
+         (upd_Znth 18
+            (upd_Znth 17
+               (upd_Znth 16
+                  (upd_Znth 15
+                     (upd_Znth 14
+                        (upd_Znth 13
+                           (upd_Znth 12
+                              (upd_Znth 11
+                                 (upd_Znth 10
+                                    (upd_Znth 9
+                                       (upd_Znth 8
+                                          (upd_Znth 7
+                                             (upd_Znth 6
+                                                (upd_Znth 5
+                                                 (upd_Znth 4
+                                                 (upd_Znth 3
+                                                 (upd_Znth 2
+                                                 (upd_Znth 1
+                                                 (upd_Znth 0
+                                                 (default_val
+                                                 (tarray tuchar 22)) 
+                                                 ?M211969) 
+                                                 ?M211970) 
+                                                 ?M211971) 
+                                                 ?M211972) 
+                                                 ?M211973) 
+                                                 ?M211974)
+                                                ?M211975)
+                                             ?M211976)
+                                          ?M211977)
+                                       ?M211978)
+                                    ?M211979)
+                                 ?M211980)
+                              ?M211981)
+                           ?M211982)
+                        ?M211983)
+                     ?M211984)
+                  ?M211985)
+               ?M211986)
+            ?M211987)
+         ?M211988)
+      ?M211989)
+   ?M211990"
+in the current goal.
+
+File "./proof/internal/vst/wots/body_shrincs_wots_c_f.v", line 12, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_f.v", line 25, characters 2-122:
+Error: No matching clauses for match.
+
+File "./proof/internal/vst/wots/body_shrincs_wots_c_grind_to_constant_sum.v", line 20, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_grind_to_constant_sum.v", line 37, characters 2-630:
+Error:
+In environment
+Espec : OracleKind
+i_ptr, ps_ptr, m_ptr : val
+pk_seed : 16.-tuple u8
+message_digest : 32.-tuple u8
+node_height : u8
+node_index : u64
+sh_i, sh_ps, sh_m : share
+Delta_specs := abbreviate : Maps.PTree.t funspec
+Delta := abbreviate : tycontext
+SH : writable_share sh_i
+SH0 : readable_share sh_ps
+SH1 : readable_share sh_m
+POSTCONDITION := abbreviate : ret_assert
+MORE_COMMANDS := abbreviate : statement
+Hfound :
+  forall (k : nat) (indexes : seq nat),
+  Z.of_nat k < 2 ^ 16 ->
+  (forall c : nat,
+   (c < k)%N ->
+   wots_c_map_digest pk_seed message_digest node_height node_index
+     (uint U16 c) =
+   None) ->
+  wots_c_map_digest pk_seed message_digest node_height node_index
+    (uint U16 k) =
+  Some indexes ->
+  wots_c_grind_to_constant_sum pk_seed message_digest node_height node_index =
+  Some (uint U16 k, indexes)
+Hexhausted :
+  (forall c : nat,
+   Z.of_nat c < 2 ^ 16 ->
+   wots_c_map_digest pk_seed message_digest node_height node_index
+     (uint U16 c) =
+   None) ->
+  wots_c_grind_to_constant_sum pk_seed message_digest node_height node_index =
+  None
+Unable to unify
+ "SeparationLogicAsLogicSoundness.MainTheorem.CSHL_Def.semax 
+    ?Delta ?Pre (for (
+                 ?init;
+                 ?test;
+                 ?incr) {
+                   ?body
+                 }
+                 ?MORE_COMMAND)
+    ?Post"
+with
+ "SeparationLogicAsLogicSoundness.MainTheorem.CSHL_Def.semax Delta
+    (PROP ( )
+     LOCAL (temp _indexes i_ptr; temp _pk_seed ps_ptr;
+     temp _message_digest m_ptr;
+     temp _node_height (Vint (Int.repr (wunsigned node_height)));
+     temp _node_index (Vlong (Int64.repr (wunsigned node_index))))
+     SEP (data_at_ sh_i (tarray tuchar 32) i_ptr;
+     data_at sh_ps (tarray tuchar 16) (vals pk_seed) ps_ptr;
+     data_at sh_m (tarray tuchar 32) (vals message_digest) m_ptr))
+    (_node_height = (tuchar) _node_height;
+     MORE_COMMANDS)
+    POSTCONDITION".
+
+File "./proof/internal/vst/wots/body_shrincs_wots_c_map_digest.v", line 20, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_map_digest.v", line 35, characters 2-133:
+Error: No matching clauses for match.
+
+File "./proof/internal/vst/wots/body_shrincs_wots_c_prf.v", line 13, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_prf.v", line 27, characters 2-19:
+Error: Found no subterm matching
+"Int.add (Int.shl (Int.repr (Z.b2z ?M8621)) (Int.repr 24))
+   (Int.shl (Int.repr (wunsigned ?M8622)) (Int.repr 16))"
+in the current goal.
+
+File "./proof/internal/vst/wots/body_shrincs_wots_c_t_sf.v", line 12, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_t_sf.v", line 25, characters 2-119:
+Error: No matching clauses for match.
+
+File "./proof/internal/vst/thash/body_shrincs_thash.v", line 17, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_chain_iter.v", line 14, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_chain_iter.v", line 30, characters 2-785:
+Error:
+In environment
+Espec : OracleKind
+node_ptr, ps_ptr : val
+node : 16.-tuple u8
+start, stop : Z
+pk_seed : 16.-tuple u8
+node_height : u8
+node_index : u64
+chain_index : u32
+sh_n, sh_ps : share
+Delta_specs := abbreviate : Maps.PTree.t funspec
+Delta := abbreviate : tycontext
+v_previous : val
+SH : writable_share sh_n
+SH0 : readable_share sh_ps
+Hstart : 0 <= start <= stop
+Hstop : stop <= 15
+POSTCONDITION := abbreviate : ret_assert
+MORE_COMMANDS := abbreviate : statement
+Pprevious : isptr v_previous
+Pnode : isptr node_ptr
+Unable to unify
+ "SeparationLogicAsLogicSoundness.MainTheorem.CSHL_Def.semax 
+    ?Delta ?Pre (for (
+                 ?init;
+                 ?test;
+                 ?incr) {
+                   ?body
+                 }
+                 ?MORE_COMMAND)
+    ?Post"
+with
+ "SeparationLogicAsLogicSoundness.MainTheorem.CSHL_Def.semax Delta
+    (PROP ( )
+     LOCAL (lvar _previous (tarray tuchar 16) v_previous;
+     temp _node node_ptr; temp _start (Vint (Int.repr start));
+     temp _stop (Vint (Int.repr stop)); temp _pk_seed ps_ptr;
+     temp _node_height (Vint (Int.repr (wunsigned node_height)));
+     temp _node_index (Vlong (Int64.repr (wunsigned node_index)));
+     temp _chain_index (Vint (Int.repr (wunsigned chain_index))))
+     SEP (data_at_ Tsh (tarray tuchar 16) v_previous;
+     data_at sh_n (tarray tuchar 16) (vals node) node_ptr;
+     data_at sh_ps (tarray tuchar 16) (vals pk_seed) ps_ptr))
+    (_node_height = (tuchar) _node_height;
+     MORE_COMMANDS)
+    POSTCONDITION".
+
+File "./proof/internal/vst/wots/body_shrincs_wots_c_h_grind.v", line 19, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_h_grind.v", line 40, characters 2-122:
+Error: No matching clauses for match.
+
+File "./proof/internal/vst/wots/body_shrincs_wots_c_pubkey_from_sig.v", line 12, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_pubkey_from_sig.v", line 48, characters 4-13:
+Error:
+Tactic failure: The entailer tactic works only on entailments  _ |-- _ .
+
+File "./proof/internal/vst/wots/body_shrincs_wots_c_pubkey_gen.v", line 15, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_pubkey_gen.v", line 40, characters 2-766:
+Error:
+In environment
+Espec : OracleKind
+pk_ptr, sk_seed_ptr, pk_seed_ptr : val
+sk_seed, pk_seed : 16.-tuple u8
+node_height : u8
+node_index : u64
+tree_balanced : bool
+tree_depth : u8
+sh_pk, sh_sk_seed, sh_pk_seed : share
+Delta_specs := abbreviate : Maps.PTree.t funspec
+Delta := abbreviate : tycontext
+v_wots_pk : val
+SH : writable_share sh_pk
+SH0 : readable_share sh_sk_seed
+SH1 : readable_share sh_pk_seed
+POSTCONDITION := abbreviate : ret_assert
+MORE_COMMANDS := abbreviate : statement
+tip :=
+  fun i : nat =>
+  chain_from_seed sk_seed pk_seed node_height node_index tree_balanced
+    tree_depth 15 i
+  : nat -> seq u8
+Htip : forall i : nat, Zlength (tip i) = 16
+Pwots_pk : isptr v_wots_pk
+FC : field_compatible (tarray tuchar 512) [::] v_wots_pk
+Unable to unify
+ "SeparationLogicAsLogicSoundness.MainTheorem.CSHL_Def.semax 
+    ?Delta ?Pre (for (
+                 ?init;
+                 ?test;
+                 ?incr) {
+                   ?body
+                 }
+                 ?MORE_COMMAND)
+    ?Post"
+with
+ "SeparationLogicAsLogicSoundness.MainTheorem.CSHL_Def.semax Delta
+    (PROP ( )
+     LOCAL (lvar _wots_pk (tarray tuchar 512) v_wots_pk; 
+     temp _pk pk_ptr; temp _sk_seed sk_seed_ptr; temp _pk_seed pk_seed_ptr;
+     temp _node_height (Vint (Int.repr (wunsigned node_height)));
+     temp _node_index (Vlong (Int64.repr (wunsigned node_index)));
+     temp _tree_balanced (Vint (Int.repr (Z.b2z tree_balanced)));
+     temp _tree_depth (Vint (Int.repr (wunsigned tree_depth))))
+     SEP (filled Tsh 512 [::] v_wots_pk;
+     data_at_ sh_pk (tarray tuchar 16) pk_ptr;
+     data_at sh_sk_seed (tarray tuchar 16) (vals sk_seed) sk_seed_ptr;
+     data_at sh_pk_seed (tarray tuchar 16) (vals pk_seed) pk_seed_ptr))
+    (_node_height = (tuchar) _node_height;
+     MORE_COMMANDS)
+    POSTCONDITION".
+
+File "./proof/internal/vst/wots/body_shrincs_wots_c_sign.v", line 13, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_sign.v", line 29, characters 2-161:
+Error: No matching clauses for match.
+
+File "./proof/internal/vst/sha256/vsu.v", line 44, characters 0-60:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/util/component.v", line 39, characters 0-64:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/sha256/correct.v", line 13, characters 0-60:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
++ echo prove-exit 1
+prove-exit 1
++ dune build -j 2 @proof/audit
+File "proof/dune", lines 82-88, characters 0-165:
+82 | (rule
+83 |  (target tracked-sources.txt)
+84 |  (deps (universe))
+85 |  (action
+86 |   (with-stdout-to
+87 |    %{target}
+88 |    (system "git -C \"$INSIDE_DUNE/../..\" ls-files -- 'proof/*.v'"))))
+fatal: not a git repository (or any parent up to mount point /)
+Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).
+File "./proof/internal/vst/wots/body_shrincs_wots_c_chain_iter.v", line 14, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_chain_iter.v", line 30, characters 2-785:
+Error:
+In environment
+Espec : OracleKind
+node_ptr, ps_ptr : val
+node : 16.-tuple u8
+start, stop : Z
+pk_seed : 16.-tuple u8
+node_height : u8
+node_index : u64
+chain_index : u32
+sh_n, sh_ps : share
+Delta_specs := abbreviate : Maps.PTree.t funspec
+Delta := abbreviate : tycontext
+v_previous : val
+SH : writable_share sh_n
+SH0 : readable_share sh_ps
+Hstart : 0 <= start <= stop
+Hstop : stop <= 15
+POSTCONDITION := abbreviate : ret_assert
+MORE_COMMANDS := abbreviate : statement
+Pprevious : isptr v_previous
+Pnode : isptr node_ptr
+Unable to unify
+ "SeparationLogicAsLogicSoundness.MainTheorem.CSHL_Def.semax 
+    ?Delta ?Pre (for (
+                 ?init;
+                 ?test;
+                 ?incr) {
+                   ?body
+                 }
+                 ?MORE_COMMAND)
+    ?Post"
+with
+ "SeparationLogicAsLogicSoundness.MainTheorem.CSHL_Def.semax Delta
+    (PROP ( )
+     LOCAL (lvar _previous (tarray tuchar 16) v_previous;
+     temp _node node_ptr; temp _start (Vint (Int.repr start));
+     temp _stop (Vint (Int.repr stop)); temp _pk_seed ps_ptr;
+     temp _node_height (Vint (Int.repr (wunsigned node_height)));
+     temp _node_index (Vlong (Int64.repr (wunsigned node_index)));
+     temp _chain_index (Vint (Int.repr (wunsigned chain_index))))
+     SEP (data_at_ Tsh (tarray tuchar 16) v_previous;
+     data_at sh_n (tarray tuchar 16) (vals node) node_ptr;
+     data_at sh_ps (tarray tuchar 16) (vals pk_seed) ps_ptr))
+    (_node_height = (tuchar) _node_height;
+     MORE_COMMANDS)
+    POSTCONDITION".
+
+File "./proof/internal/vst/thash/body_shrincs_adrs_pack.v", line 14, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/thash/body_shrincs_adrs_pack.v", line 74, characters 2-21:
+Error: Found no subterm matching
+"upd_Znth 21
+   (upd_Znth 20
+      (upd_Znth 19
+         (upd_Znth 18
+            (upd_Znth 17
+               (upd_Znth 16
+                  (upd_Znth 15
+                     (upd_Znth 14
+                        (upd_Znth 13
+                           (upd_Znth 12
+                              (upd_Znth 11
+                                 (upd_Znth 10
+                                    (upd_Znth 9
+                                       (upd_Znth 8
+                                          (upd_Znth 7
+                                             (upd_Znth 6
+                                                (upd_Znth 5
+                                                 (upd_Znth 4
+                                                 (upd_Znth 3
+                                                 (upd_Znth 2
+                                                 (upd_Znth 1
+                                                 (upd_Znth 0
+                                                 (default_val
+                                                 (tarray tuchar 22)) 
+                                                 ?M211969) 
+                                                 ?M211970) 
+                                                 ?M211971) 
+                                                 ?M211972) 
+                                                 ?M211973) 
+                                                 ?M211974)
+                                                ?M211975)
+                                             ?M211976)
+                                          ?M211977)
+                                       ?M211978)
+                                    ?M211979)
+                                 ?M211980)
+                              ?M211981)
+                           ?M211982)
+                        ?M211983)
+                     ?M211984)
+                  ?M211985)
+               ?M211986)
+            ?M211987)
+         ?M211988)
+      ?M211989)
+   ?M211990"
+in the current goal.
+
+File "./proof/internal/vst/wots/body_shrincs_wots_c_f.v", line 12, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_f.v", line 25, characters 2-122:
+Error: No matching clauses for match.
+
+File "./proof/internal/vst/wots/body_shrincs_wots_c_grind_to_constant_sum.v", line 20, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_grind_to_constant_sum.v", line 37, characters 2-630:
+Error:
+In environment
+Espec : OracleKind
+i_ptr, ps_ptr, m_ptr : val
+pk_seed : 16.-tuple u8
+message_digest : 32.-tuple u8
+node_height : u8
+node_index : u64
+sh_i, sh_ps, sh_m : share
+Delta_specs := abbreviate : Maps.PTree.t funspec
+Delta := abbreviate : tycontext
+SH : writable_share sh_i
+SH0 : readable_share sh_ps
+SH1 : readable_share sh_m
+POSTCONDITION := abbreviate : ret_assert
+MORE_COMMANDS := abbreviate : statement
+Hfound :
+  forall (k : nat) (indexes : seq nat),
+  Z.of_nat k < 2 ^ 16 ->
+  (forall c : nat,
+   (c < k)%N ->
+   wots_c_map_digest pk_seed message_digest node_height node_index
+     (uint U16 c) =
+   None) ->
+  wots_c_map_digest pk_seed message_digest node_height node_index
+    (uint U16 k) =
+  Some indexes ->
+  wots_c_grind_to_constant_sum pk_seed message_digest node_height node_index =
+  Some (uint U16 k, indexes)
+Hexhausted :
+  (forall c : nat,
+   Z.of_nat c < 2 ^ 16 ->
+   wots_c_map_digest pk_seed message_digest node_height node_index
+     (uint U16 c) =
+   None) ->
+  wots_c_grind_to_constant_sum pk_seed message_digest node_height node_index =
+  None
+Unable to unify
+ "SeparationLogicAsLogicSoundness.MainTheorem.CSHL_Def.semax 
+    ?Delta ?Pre (for (
+                 ?init;
+                 ?test;
+                 ?incr) {
+                   ?body
+                 }
+                 ?MORE_COMMAND)
+    ?Post"
+with
+ "SeparationLogicAsLogicSoundness.MainTheorem.CSHL_Def.semax Delta
+    (PROP ( )
+     LOCAL (temp _indexes i_ptr; temp _pk_seed ps_ptr;
+     temp _message_digest m_ptr;
+     temp _node_height (Vint (Int.repr (wunsigned node_height)));
+     temp _node_index (Vlong (Int64.repr (wunsigned node_index))))
+     SEP (data_at_ sh_i (tarray tuchar 32) i_ptr;
+     data_at sh_ps (tarray tuchar 16) (vals pk_seed) ps_ptr;
+     data_at sh_m (tarray tuchar 32) (vals message_digest) m_ptr))
+    (_node_height = (tuchar) _node_height;
+     MORE_COMMANDS)
+    POSTCONDITION".
+
+File "./proof/internal/vst/wots/body_shrincs_wots_c_h_grind.v", line 19, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_h_grind.v", line 40, characters 2-122:
+Error: No matching clauses for match.
+
+File "./proof/internal/vst/wots/body_shrincs_wots_c_map_digest.v", line 20, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_map_digest.v", line 35, characters 2-133:
+Error: No matching clauses for match.
+
+File "./proof/internal/vst/wots/body_shrincs_wots_c_prf.v", line 13, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_prf.v", line 27, characters 2-19:
+Error: Found no subterm matching
+"Int.add (Int.shl (Int.repr (Z.b2z ?M8621)) (Int.repr 24))
+   (Int.shl (Int.repr (wunsigned ?M8622)) (Int.repr 16))"
+in the current goal.
+
+File "./proof/internal/vst/wots/body_shrincs_wots_c_pubkey_from_sig.v", line 12, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_pubkey_from_sig.v", line 48, characters 4-13:
+Error:
+Tactic failure: The entailer tactic works only on entailments  _ |-- _ .
+
+File "./proof/internal/vst/wots/body_shrincs_wots_c_pubkey_gen.v", line 15, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_pubkey_gen.v", line 40, characters 2-766:
+Error:
+In environment
+Espec : OracleKind
+pk_ptr, sk_seed_ptr, pk_seed_ptr : val
+sk_seed, pk_seed : 16.-tuple u8
+node_height : u8
+node_index : u64
+tree_balanced : bool
+tree_depth : u8
+sh_pk, sh_sk_seed, sh_pk_seed : share
+Delta_specs := abbreviate : Maps.PTree.t funspec
+Delta := abbreviate : tycontext
+v_wots_pk : val
+SH : writable_share sh_pk
+SH0 : readable_share sh_sk_seed
+SH1 : readable_share sh_pk_seed
+POSTCONDITION := abbreviate : ret_assert
+MORE_COMMANDS := abbreviate : statement
+tip :=
+  fun i : nat =>
+  chain_from_seed sk_seed pk_seed node_height node_index tree_balanced
+    tree_depth 15 i
+  : nat -> seq u8
+Htip : forall i : nat, Zlength (tip i) = 16
+Pwots_pk : isptr v_wots_pk
+FC : field_compatible (tarray tuchar 512) [::] v_wots_pk
+Unable to unify
+ "SeparationLogicAsLogicSoundness.MainTheorem.CSHL_Def.semax 
+    ?Delta ?Pre (for (
+                 ?init;
+                 ?test;
+                 ?incr) {
+                   ?body
+                 }
+                 ?MORE_COMMAND)
+    ?Post"
+with
+ "SeparationLogicAsLogicSoundness.MainTheorem.CSHL_Def.semax Delta
+    (PROP ( )
+     LOCAL (lvar _wots_pk (tarray tuchar 512) v_wots_pk; 
+     temp _pk pk_ptr; temp _sk_seed sk_seed_ptr; temp _pk_seed pk_seed_ptr;
+     temp _node_height (Vint (Int.repr (wunsigned node_height)));
+     temp _node_index (Vlong (Int64.repr (wunsigned node_index)));
+     temp _tree_balanced (Vint (Int.repr (Z.b2z tree_balanced)));
+     temp _tree_depth (Vint (Int.repr (wunsigned tree_depth))))
+     SEP (filled Tsh 512 [::] v_wots_pk;
+     data_at_ sh_pk (tarray tuchar 16) pk_ptr;
+     data_at sh_sk_seed (tarray tuchar 16) (vals sk_seed) sk_seed_ptr;
+     data_at sh_pk_seed (tarray tuchar 16) (vals pk_seed) pk_seed_ptr))
+    (_node_height = (tuchar) _node_height;
+     MORE_COMMANDS)
+    POSTCONDITION".
+
+File "./proof/internal/vst/wots/body_shrincs_wots_c_sign.v", line 13, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_sign.v", line 29, characters 2-161:
+Error: No matching clauses for match.
+
+File "./proof/internal/vst/wots/body_shrincs_wots_c_t_sf.v", line 12, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_t_sf.v", line 25, characters 2-119:
+Error: No matching clauses for match.
+
++ echo audit-exit 1
+audit-exit 1
++ cp _build/default/proof/audit-report.txt /pr/logs/
++ dune build -j 2 @test/spec-test
+Specification case count tests passed.
++ echo spec-test-exit 0
+spec-test-exit 0

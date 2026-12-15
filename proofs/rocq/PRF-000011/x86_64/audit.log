@@ -1,0 +1,13 @@
+warning: Git tree '/pr/work' is dirty
+warning: ignoring untrusted flake configuration setting 'extra-substituters'.
+Pass '--accept-flake-config' to trust it
+warning: ignoring untrusted flake configuration setting 'extra-trusted-public-keys'.
+Pass '--accept-flake-config' to trust it
++ dune build -j 1 @proof/audit
++ echo audit-exit 0
+audit-exit 0
++ cp _build/default/proof/audit-report.txt /pr/logs/
++ dune build -j 1 @proof/audit-test
+Audit regression tests passed.
++ echo audit-test-exit 0
+audit-test-exit 0

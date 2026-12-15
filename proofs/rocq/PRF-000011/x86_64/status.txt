@@ -1,0 +1,5 @@
+toolchain exit 1
+proof exit 0
+audit phase exit 1
+audit phase exit 0
+tests phase exit 0

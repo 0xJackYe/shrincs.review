@@ -1,0 +1,242 @@
+warning: ignoring untrusted flake configuration setting 'extra-substituters'.
+Pass '--accept-flake-config' to trust it
+warning: ignoring untrusted flake configuration setting 'extra-trusted-public-keys'.
+Pass '--accept-flake-config' to trust it
+building '/nix/store/jagg65fjkij1n4khlr32mwfch7f9h7d8-rocq9.2-stdlib-9.1.0.drv'...
+building '/nix/store/4byzbkzswgl9mhcyq1ypl0aiwq9fh38m-ocaml5.3.0-testo-0.4.0.drv'...
+building '/nix/store/nkspkk1whmjh9ncap132np2x7srqx5av-ocaml5.3.0-rocq-mcp-evolve-0-unstable.drv'...
+building '/nix/store/5s7v95lsyd52ahrhpf7rv1ncw5h2n66d-ocaml5.3.0-yamlx-0.5.0.drv'...
+building '/nix/store/lgjsyaln0zvln03kdrjxysyljvdjvg0r-coq9.2-paco-4.2.3.drv'...
+building '/nix/store/gfw8a50y2fqgmmad7na2s6cv4iaz7zmx-coq9.2-flocq-4.2.2.drv'...
+building '/nix/store/c3mng5374q2dnxajipr7m44c9yqq9gm2-coq9.2-equations-1.3.2+9.2.drv'...
+building '/nix/store/9qpqslczmqiyv82m2wzlpi2a0l7sp82b-coq9.2-coq-ext-lib-0.13.2.drv'...
+building '/nix/store/qjkz24hdkmrn2mswy1a3jqzmx0h9yrpk-coq9.2-MenhirLib-20260203.drv'...
+building '/nix/store/26iw5amz8avplmvrx7bz4f0b6gsjilh9-coq9.2-InteractionTrees-5.2.1.drv'...
+building '/nix/store/vzislq1l5qwdcsbfd6jd8gr02a7p9g2q-coq9.2-compcert-3.18.drv'...
+building '/nix/store/qhw8py26vxv51h9kmhpb6sasr3vk7yvj-ocaml5.3.0-atd-yamlx-4.2.0.drv'...
+building '/nix/store/lfg7vxb7gj5r4qkgcnps9f6ygl3432nz-coq9.2-VST-2.17.drv'...
+building '/nix/store/8wyjiy7c1libvc34sdj65jk7xl5g8zb1-ocaml5.3.0-atdgen-4.2.0.drv'...
+building '/nix/store/wk85irmpnk2wh2h4hgdi0yrqayyjbflw-ocaml5.3.0-elpi-3.8.0.drv'...
+building '/nix/store/46zwq979xwmwj6l542rawawwpr4f8mbj-rocq9.2-elpi-3.5.0.drv'...
+building '/nix/store/wajp5gcyiili53si419256dxrl78py7f-rocq9.2-hierarchy-builder-1.10.3.drv'...
+building '/nix/store/labhb5m4qxgz8g3gmp88l87whmk2h0pn-rocq9.2-mathcomp-boot-2.6.0.drv'...
+building '/nix/store/hxgsvcaqbgq79sn1n2kg9czbvmyh7lm9-rocq9.2-mathcomp-finite-group-2.6.0.drv'...
+building '/nix/store/z6n8wyj49w7vcxi438s1r97fvmq33viy-rocq9.2-mathcomp2.6-bigenough-1.0.4.drv'...
+building '/nix/store/a8acnvi4c2810plgbpm50j8qir47alkk-rocq9.2-mathcomp-order-2.6.0.drv'...
+building '/nix/store/6qqmnmh9x4vipklh8kqmd7rfjw1bkhlc-rocq9.2-mathcomp2.6-finmap-2.2.4.drv'...
+building '/nix/store/kjxxqkbx7hax0i425vfydvzxv6cs4483-rocq9.2-mathcomp-ssreflect-2.6.0.drv'...
+building '/nix/store/q2p8cw6mm4kvrzkqa85pqsb3p3c1dlwk-rocq9.2-mathcomp-algebra-2.6.0.drv'...
+building '/nix/store/bi6wqxn50qgk02dnvy0mk6lzd584dlgn-coq9.2-deriving-0.2.3.drv'...
+building '/nix/store/0a825p2q0il7aayy12xzyih8j9xnyn38-coq9.2-mathcomp2.6-word-3.5.drv'...
+building '/nix/store/vrx6zkdkmria4qava9f6j17i8x431mqm-coq9.2-extructures-0.6.0.drv'...
+building '/nix/store/j06kjvp883h4sjimr32jb2h97f1d3mxl-rocq9.2-mathcomp-solvable-2.6.0.drv'...
+building '/nix/store/05ljc7j2402gf4z6r9yqpvrnjivc2q66-rocq9.2-mathcomp2.6-mathcomp-classical-1.18.0.drv'...
+building '/nix/store/k41qww4rxxrxp8x6841gz5qg765z2rv0-rocq9.2-mathcomp-field-2.6.0.drv'...
+building '/nix/store/z7pqkjwhwk5bh03xyyxcq11fwfal51vh-rocq9.2-mathcomp2.6-mathcomp-reals-1.18.0.drv'...
+building '/nix/store/v7rc8x44k58xz92a962pi39w7jg20j1l-rocq9.2-mathcomp2.6-real-closed-2.0.6.drv'...
+building '/nix/store/bgjl0ix6x9cw7hypr6b03pz3bllhxs9d-rocq9.2-mathcomp2.6-mathcomp-analysis-1.18.0.drv'...
+building '/nix/store/lhckylbvl7wmpxzp90jly9zf9x9wbxqy-rocq9.2-mathcomp2.6-mathcomp-experimental-reals-1.18.0.drv'...
+building '/nix/store/6k5fq9s2k5ic50pvz0islhimmfgs4gzi-coq9.2-ssprove-0.3.2.drv'...
+building '/nix/store/7jcgwpbgj4arvxak28w8h021sr1an3a3-nix-shell-env.drv'...
+these 5 derivations will be built:
+  /nix/store/3ags5hg3sq832870m2f2kqr9lv0jbrd1-gnu-config-2024-01-01.drv
+  /nix/store/115s3aa76a4j1k2kfqb21vwyri4s0fdr-update-autotools-gnu-config-scripts-hook.drv
+  /nix/store/km3bvnsyiaivwivckjf13a5x59xqdy4v-readline-8.3p3.drv
+  /nix/store/kpqyk3wrgxqihp36af09nrhklf34w93m-bison-3.8.2.drv
+  /nix/store/mgicc2710bw3ffi1814yc82057fxka5d-bash-interactive-5.3p20.drv
+building '/nix/store/kpqyk3wrgxqihp36af09nrhklf34w93m-bison-3.8.2.drv'...
+building '/nix/store/3ags5hg3sq832870m2f2kqr9lv0jbrd1-gnu-config-2024-01-01.drv'...
+building '/nix/store/115s3aa76a4j1k2kfqb21vwyri4s0fdr-update-autotools-gnu-config-scripts-hook.drv'...
+building '/nix/store/km3bvnsyiaivwivckjf13a5x59xqdy4v-readline-8.3p3.drv'...
+building '/nix/store/mgicc2710bw3ffi1814yc82057fxka5d-bash-interactive-5.3p20.drv'...
++ rocq --version
+The Rocq Prover, version 9.2
+compiled with OCaml 5.3.0
++ coqc --version
+The Rocq Prover, version 9.2
+compiled with OCaml 5.3.0
++ ccomp -version
+The CompCert C verified compiler, version 3.18
++ clightgen -version
+The CompCert CompCert AST generator, version 3.18
++ dune build
++ echo dune-build-exit 0
+dune-build-exit 0
++ dune build -j 1 @proof/prove
+File "./proof/contracts.v", line 19, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/schemes.v", line 51, characters 2-61:
+Warning: In term, tolerating this expression at a higher level than expected
+by the notation continuing on the right (which is not left-associative). This
+tolerance will be eventually removed. Insert parentheses or try to lower the
+level at which the top symbol of this expression is parsed.
+[level-tolerance,deprecated-since-9.2,deprecated,parsing,default]
+File "./proof/schemes.v", line 51, characters 2-48:
+Warning: In term, tolerating this expression at a higher level than expected
+by the notation continuing on the right (which is not left-associative). This
+tolerance will be eventually removed. Insert parentheses or try to lower the
+level at which the top symbol of this expression is parsed.
+[level-tolerance,deprecated-since-9.2,deprecated,parsing,default]
+File "./proof/schemes.v", line 51, characters 2-35:
+Warning: In term, tolerating this expression at a higher level than expected
+by the notation continuing on the right (which is not left-associative). This
+tolerance will be eventually removed. Insert parentheses or try to lower the
+level at which the top symbol of this expression is parsed.
+[level-tolerance,deprecated-since-9.2,deprecated,parsing,default]
+File "./proof/schemes.v", line 51, characters 2-23:
+Warning: In term, tolerating this expression at a higher level than expected
+by the notation continuing on the right (which is not left-associative). This
+tolerance will be eventually removed. Insert parentheses or try to lower the
+level at which the top symbol of this expression is parsed.
+[level-tolerance,deprecated-since-9.2,deprecated,parsing,default]
+File "./proof/internal/vst/support/base.v", line 26, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/support/settings.v", line 30, characters 0-54:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/support/contract/helpers.v", line 15, characters 0-54:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/support/repr/seqlist.v", line 22, characters 0-54:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/support/theory/values.v", line 13, characters 0-63:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/support/repr/words.v", line 18, characters 0-54:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/support/repr/int32.v", line 21, characters 0-60:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/sha256/bridge.v", line 24, characters 0-60:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/sha256/tables.v", line 36, characters 0-60:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/sha256/contract.v", line 40, characters 0-60:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/sha256/verif/compress_blocks.v", line 39, characters 0-60:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/sha256/verif/compress_words.v", line 78, characters 0-60:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/sha256/verif/load_be32.v", line 27, characters 0-60:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/sha256/verif/logical.v", line 42, characters 0-60:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/sha256/verif/parse.v", line 46, characters 0-60:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/sha256/verif/sha256.v", line 49, characters 0-60:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/sha256/verif/store_be32.v", line 37, characters 0-60:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/support/contract/trusted.v", line 13, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/sha256/vsu.v", line 44, characters 0-60:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/support/contract/buffer.v", line 15, characters 0-63:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/support/contract/gprog.v", line 41, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/sha256/correct.v", line 13, characters 0-60:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/thash/body_shrincs_adrs_pack.v", line 14, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/util/body_shrincs_memcpy.v", line 9, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_base_2b.v", line 14, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/thash/body_shrincs_thash.v", line 17, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/util/body_shrincs_memset.v", line 9, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/util/body_shrincs_panic.v", line 14, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_chain_iter.v", line 14, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_f.v", line 12, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_grind_to_constant_sum.v", line 20, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_h_grind.v", line 19, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_map_digest.v", line 20, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_prf.v", line 13, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_pubkey_from_sig.v", line 12, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_pubkey_gen.v", line 15, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_sign.v", line 13, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/body_shrincs_wots_c_t_sf.v", line 12, characters 0-40:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/thash/component.v", line 39, characters 0-64:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/util/component.v", line 39, characters 0-64:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/wots/component.v", line 11, characters 0-64:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/internal/vst/link.v", line 11, characters 0-64:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
+File "./proof/theorem.v", line 7, characters 0-38:
+Warning: Hint Db norm already exists and is discriminated.
+[mismatched-hint-db,automation,default]
++ echo prove-exit 0
+prove-exit 0
++ dune build -j 1 @proof/audit
+File "proof/dune", lines 82-88, characters 0-165:
+82 | (rule
+83 |  (target tracked-sources.txt)
+84 |  (deps (universe))
+85 |  (action
+86 |   (with-stdout-to
+87 |    %{target}
+88 |    (system "git -C \"$INSIDE_DUNE/../..\" ls-files -- 'proof/*.v'"))))
+fatal: not a git repository (or any parent up to mount point /)
+Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).
++ echo audit-exit 1
+audit-exit 1
++ cp _build/default/proof/audit-report.txt /pr/logs/
++ ls -la _build/default/lib/ccomp/libshrincs.a _build/default/lib/gcc/libshrincs.a
+ls: cannot access '_build/default/lib/ccomp/libshrincs.a': No such file or directory
+-r--r--r-- 1 root root 13980 Dec 15 06:55 _build/default/lib/gcc/libshrincs.a
++ head
++ find _build/default/proof -name '*.clight.v' -o -name 'Shrincs*.v'

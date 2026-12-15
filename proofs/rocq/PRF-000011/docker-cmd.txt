@@ -1,0 +1,8 @@
+# Container command lines (host paths shortened to mount names). Downloads (phase A) ran earlier with the
+# network on, fetching only fixed-output sources pinned by the flake lock; every build and proof phase ran with
+# --network none. Image nixos/nix:latest; /nix is a per-platform volume.
+aarch64 (linux/arm64, native):
+  docker run --rm --network none --cap-drop ALL --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE --cap-add SETUID --cap-add SETGID --cap-add KILL --security-opt no-new-privileges -v shrincs-nix:/nix -v proofrun:/pr -w /pr/work nixos/nix:latest sh /pr/phaseC.sh
+x86_64 (linux/amd64, emulated by Rosetta):
+  docker run --rm --network none --memory 6g --cpus 6 --platform linux/amd64 --cap-drop ALL --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE --cap-add SETUID --cap-add SETGID --cap-add KILL --security-opt no-new-privileges -v shrincs-nix-x86:/nix -v proofrun-x86:/pr -w /pr/work nixos/nix:latest sh /pr/phaseB.sh
+  (phaseD.sh and phaseE.sh ran with the same command line.)

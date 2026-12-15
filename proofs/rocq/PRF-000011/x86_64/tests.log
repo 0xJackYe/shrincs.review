@@ -1,0 +1,85 @@
+warning: Git tree '/pr/work' is dirty
+warning: ignoring untrusted flake configuration setting 'extra-substituters'.
+Pass '--accept-flake-config' to trust it
+warning: ignoring untrusted flake configuration setting 'extra-trusted-public-keys'.
+Pass '--accept-flake-config' to trust it
++ ccomp -version
+The CompCert C verified compiler, version 3.18
++ dune build -j 2 @test/runtest
+Specification case count tests passed.
+libshrincs (WOTS+C, SHA-256)
+sha256
+  test_sha256_empty            ... ok
+  test_sha256_abc              ... ok
+  test_sha256_cavs_short       ... ok (65 vectors)
+  test_sha256_cavs_long        ... ok (64 vectors)
+wots+c (grinding / constant-sum Winternitz)
+  test_wots_kat_reference      ... ok (33 cases, 4 more outside what the C implements)
+  test_wots_self_roundtrip     ... ok
+  test_wots_msg_all_zero       ... ok
+  test_wots_msg_all_ff         ... ok
+  test_wots_sign_twice         ... ok
+  test_wots_tamper_msg         ... ok
+  test_wots_tamper_sig         ... ok
+  test_wots_tamper_counter     ... ok
+  test_wots_tamper_pk_seed     ... ok
+  test_wots_wrong_index        ... ok
+  test_wots_wrong_height       ... ok
+all tests passed
++ echo check-exit 0
+check-exit 0
++ dune build -j 2 @test/check-ccomp
+libshrincs (WOTS+C, SHA-256)
+sha256
+  test_sha256_empty            ... ok
+  test_sha256_abc              ... ok
+  test_sha256_cavs_short       ... ok (65 vectors)
+  test_sha256_cavs_long        ... ok (64 vectors)
+wots+c (grinding / constant-sum Winternitz)
+  test_wots_kat_reference      ... ok (33 cases, 4 more outside what the C implements)
+  test_wots_self_roundtrip     ... ok
+  test_wots_msg_all_zero       ... ok
+  test_wots_msg_all_ff         ... ok
+  test_wots_sign_twice         ... ok
+  test_wots_tamper_msg         ... ok
+  test_wots_tamper_sig         ... ok
+  test_wots_tamper_counter     ... ok
+  test_wots_tamper_pk_seed     ... ok
+  test_wots_wrong_index        ... ok
+  test_wots_wrong_height       ... ok
+all tests passed
++ echo check-ccomp-exit 0
+check-ccomp-exit 0
++ dune build -j 2 @test/check-asan
+libshrincs (WOTS+C, SHA-256)
+sha256
+  test_sha256_empty            ... ok
+  test_sha256_abc              ... ok
+  test_sha256_cavs_short       ... ok (65 vectors)
+  test_sha256_cavs_long        ... ok (64 vectors)
+wots+c (grinding / constant-sum Winternitz)
+  test_wots_kat_reference      ... ok (33 cases, 4 more outside what the C implements)
+  test_wots_self_roundtrip     ... ok
+  test_wots_msg_all_zero       ... ok
+  test_wots_msg_all_ff         ... ok
+  test_wots_sign_twice         ... ok
+  test_wots_tamper_msg         ... ok
+  test_wots_tamper_sig         ... ok
+  test_wots_tamper_counter     ... ok
+  test_wots_tamper_pk_seed     ... ok
+  test_wots_wrong_index        ... ok
+  test_wots_wrong_height       ... ok
+all tests passed
++ echo check-asan-exit 0
+check-asan-exit 0
++ dune build -j 2 @test/spec-test
++ echo spec-test-exit 0
+spec-test-exit 0
++ ls -la _build/default/lib/asan/libshrincs.a _build/default/lib/ccomp/libshrincs.a _build/default/lib/gcc/libshrincs.a
+-r--r--r-- 1 root root 151372 Dec 15 07:42 _build/default/lib/asan/libshrincs.a
+-r--r--r-- 1 root root  11212 Dec 15 07:42 _build/default/lib/ccomp/libshrincs.a
+-r--r--r-- 1 root root  13980 Dec 15 06:55 _build/default/lib/gcc/libshrincs.a
++ sha256sum _build/default/lib/asan/libshrincs.a _build/default/lib/ccomp/libshrincs.a _build/default/lib/gcc/libshrincs.a
+579b84fb73ec60f0868ba191066cbe5400f257e46fe83e501945d0b212777f6f  _build/default/lib/asan/libshrincs.a
+1f05cb6e6057e4cf73565cf5054f3cd056a409cb129c310b62bd229bd2a1fbb3  _build/default/lib/ccomp/libshrincs.a
+5c96c33a7cc9c656f503ed67be5bc5bb48aa94d8024e9fc77f40aa1413da438d  _build/default/lib/gcc/libshrincs.a
