@@ -20,6 +20,15 @@ const CommitSha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/));
 const isCommitSha = Schema.is(CommitSha);
 const KEEP = 3;
 
+/**
+ * Resident set and JS heap in MiB. Logged at each step of an import, to show whether the API's memory is held by the
+ * JS heap or natively, and which step adds it (2026-12-15: 11.6 GB at rest, peaks of 23.9 GB, OOM kills on 12-14).
+ */
+const memoryMiB = Effect.sync(() => {
+  const m = process.memoryUsage();
+  return { rss: Math.round(m.rss / 2 ** 20), heap: Math.round(m.heapUsed / 2 ** 20) };
+});
+
 export interface CommitInfo {
   sha: string;
   /** Committer date, ISO 8601. */
@@ -455,10 +464,13 @@ export class ContentSync {
         return { status: "older", sha: target.sha, current: this.currentSha ?? "" };
       }
       stage = "verify";
+      const before = yield* memoryMiB;
       const { dir, policy, repo } = yield* this.fetchVerified(target.sha);
+      const loaded = yield* memoryMiB;
       stage = "publish";
       const result = yield* Effect.try(() => this.importAndSwap(dir, target, policy, repo));
-      this.log(JSON.stringify({ msg: "content-sync.imported", sha: target.sha, ...result }));
+      const imported = yield* memoryMiB;
+      this.log(JSON.stringify({ msg: "content-sync.imported", sha: target.sha, memory_mib: { before, loaded, imported }, ...result }));
       // Keep cleanup inside the single-flight run so a new import cannot reuse a directory being removed.
       yield* Effect.tryPromise(() => this.prune()).pipe(
         Effect.uninterruptible,
