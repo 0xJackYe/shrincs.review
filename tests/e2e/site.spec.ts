@@ -207,7 +207,8 @@ test(`a failed copy shows a visible state without moving the layout (${path} at 
 }
 
 // The home fold (owner direction, session 17): the h1, the "What is SHRINCS?" link, the join line and its copy button
-// all sit above the fold at desktop and phone sizes; nothing scrolls sideways. (No status strip: owner amendment 1.)
+// all sit above the fold at desktop and phone sizes; nothing scrolls sideways. (Since 2026-12-15 the thin status run
+// sits above the H1, at the owner's request: tests/e2e/home.spec.ts.)
 for (const [width, height] of [[1440, 900], [390, 844]] as const) {
 test(`homepage fold holds the join line and the What is SHRINCS link (${width}x${height})`, async ({ page, javaScriptEnabled }) => {
   await page.setViewportSize({ width, height });

@@ -2,7 +2,7 @@
 // definition. Every number on the homepage comes from here or from lib/prizes.ts; none is written by hand.
 import type { Severity, Stratum } from "@shrincs/checker";
 import { AREA_NAME, AREAS as AREA_ORDER, num } from "./atlas-view.ts";
-import { noun } from "./format.ts";
+import { noun, utc } from "./format.ts";
 
 export { num };
 
@@ -95,13 +95,66 @@ export function atlasLink(f: { area?: readonly Stratum[]; sev?: readonly Severit
   return q.length ? `/atlas/?${q.join("&")}` : "/atlas/";
 }
 
-/** Where each number of "Results so far" leads: the Atlas list of the topics that make up that count. */
+/**
+ * Where each number of "Results so far" leads: the Atlas list of the topics that make up that count. The held checks
+ * open the Atlas too, which shows them by area and by topic. No light page shows their total: the Graveyard's
+ * "By kind" tally does, but /graveyard/ is a page of tens of megabytes, too heavy for a link from the homepage.
+ */
 export const RESULTS_LINKS = {
   serious: atlasLink({ area: SPEC_AND_CONSENSUS, sev: ["critical", "high"], status: ["accepted"] }),
   medium: atlasLink({ area: SPEC_AND_CONSENSUS, sev: ["medium"], status: ["accepted"] }),
   shrincsItself: atlasLink({ area: SHRINCS_ITSELF, status: ["accepted"] }),
   otherSoftware: atlasLink({ area: ["auxiliary-apps"], status: ["accepted"] }),
+  held: "/atlas/",
 } as const;
+
+/**
+ * The thin status run on the first screen (owner, 2026-12-15: "a thin status run of unique contributors, total agent
+ * tasks done, how many active agents are swarming"). Three numbers, each defined exactly as the page it links to
+ * counts it, so the two always agree:
+ * - contributors: distinct GitHub accounts, the people of /people/ and of the Leaderboard's "Contributors"
+ *   (lib/data.ts allPeopleIds);
+ * - tasksDone: tasks in the state "done" (every slot's work handed in and merged), the total of the task board's
+ *   "Done" column (lib/board.ts boardColumns). Not the leases handed in (the board's "fulfilled"): those include work
+ *   that was never merged;
+ * - inProgress: leases active now, the "active leases" of /status/live/. A lease names the person and the declared
+ *   tool, not the agent, and one agent may hold several, so the run counts work in progress, not agents.
+ */
+export interface StatusRun {
+  contributors: number;
+  tasksDone: number;
+  inProgress: number;
+}
+
+export function statusRun(input: {
+  people: readonly unknown[];
+  tasks: readonly { state: string }[];
+  leases: readonly { state: string }[];
+}): StatusRun {
+  return {
+    contributors: input.people.length,
+    tasksDone: input.tasks.filter((t) => t.state === "done").length,
+    inProgress: input.leases.filter((l) => l.state === "active").length,
+  };
+}
+
+/**
+ * Where each number of the status run leads: the page that shows the same number. The tasks done open the task
+ * board at its "Done" column (BoardView.astro gives the column, or its one-line stub when it is empty, the id
+ * col-done); /board/state/done/ would list them all, but is many megabytes.
+ */
+export const RUN_LINKS = {
+  contributors: "/people/",
+  tasksDone: "/board/#col-done",
+  inProgress: "/status/live/",
+} as const;
+
+/** The status run's time, hours and minutes in UTC ("20:21 UTC"); the date is in the element's datetime. */
+export function runTime(iso: string): { iso: string; text: string } {
+  const t = utc(iso);
+  const m = /^\d{4}-\d{2}-\d{2} (\d{2}:\d{2} UTC)$/.exec(t.text);
+  return { iso: t.iso, text: m ? m[1]! : t.text };
+}
 
 export interface NoticeLike {
   id: string;

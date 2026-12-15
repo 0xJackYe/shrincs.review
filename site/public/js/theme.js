@@ -2,7 +2,8 @@
 // 1. Theme: dark unless the reader chose light. One button in the header switches and stores the choice.
 //    Loaded synchronously from <head>, so the stored theme is applied before the first paint (the CSP allows no
 //    inline script). Without JavaScript the page stays dark and the button stays hidden.
-// 2. Under 1040px the header links are one row that scrolls sideways: the current link is scrolled into view.
+// 2. Under 1040px the header links are one row that scrolls sideways: the current link is scrolled into view, when the
+//    page is ready and again once its stylesheets have loaded.
 (function () {
   var KEY = "shrincs-theme";
   var root = document.documentElement;
@@ -89,4 +90,7 @@
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
+  // The stylesheets can arrive after DOMContentLoaded: until then the row does not scroll, and showCurrent above found
+  // nothing to do. Once everything has loaded, try again (it moves the row only when the current link is out of view).
+  if (document.readyState !== "complete") window.addEventListener("load", showCurrent);
 })();

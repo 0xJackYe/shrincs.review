@@ -321,6 +321,24 @@ test("phone header: the current entry is scrolled into view in the link row", as
   }
 });
 
+test("phone header: the current entry is scrolled into view when the stylesheets arrive after the page is ready", async ({ page, javaScriptEnabled }) => {
+  test.skip(!javaScriptEnabled, "scrolling the row needs JS");
+  await page.setViewportSize({ width: 390, height: 844 });
+  // The stylesheets arrive late: when DOMContentLoaded fires the link row does not scroll yet (seen on /about/).
+  await page.route(/\.css(\?|$)/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    await route.continue();
+  });
+  await page.goto("/about/", { waitUntil: "load" });
+  const ul = mainNav(page).locator("ul");
+  const marked = mainNav(page).locator("a[aria-current]");
+  await expect(marked).toHaveText("About");
+  await expect.poll(async () => {
+    const [u, a] = [await ul.boundingBox(), await marked.boundingBox()];
+    return a!.x >= u!.x - 1 && a!.x + a!.width <= u!.x + u!.width + 1;
+  }).toBe(true);
+});
+
 test("narrow phones: header and footer entries stay 44px targets at 360 and 320px, and nothing scrolls sideways", async ({ page, javaScriptEnabled }) => {
   for (const width of [360, 320]) {
     await page.setViewportSize({ width, height: 740 });

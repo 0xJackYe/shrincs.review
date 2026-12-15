@@ -1,7 +1,9 @@
 // The homepage's numbers, sentences, links and lists (site/src/lib/home.ts). The guide its read line points at
 // (/results.txt) is checked in results-txt.test.ts, which loads the fixture records.
 import { describe, expect, it } from "vitest";
-import { AREAS, HOME_NOTICES_MAX, RESULTS_LINKS, areaName, atlasLink, currentNotices, homeNotices, homeResults, num, resultsLead, roundEndLabel, titleParts, type AcceptedFinding } from "../src/lib/home.ts";
+import type { TaskState } from "@shrincs/checker";
+import { boardColumns } from "../src/lib/board.ts";
+import { AREAS, HOME_NOTICES_MAX, RESULTS_LINKS, RUN_LINKS, areaName, atlasLink, currentNotices, homeNotices, homeResults, num, resultsLead, roundEndLabel, runTime, statusRun, titleParts, type AcceptedFinding } from "../src/lib/home.ts";
 
 describe("homeResults", () => {
   const f = (stratum: AcceptedFinding["stratum"], verified: AcceptedFinding["verified"]): AcceptedFinding => ({ id: "FND-000000", stratum, verified });
@@ -64,6 +66,9 @@ describe("where the results lead", () => {
       medium: "/atlas/?area=core-protocol,core-consensus&sev=medium&status=accepted",
       shrincsItself: "/atlas/?area=core-protocol,core-consensus,core-node&status=accepted",
       otherSoftware: "/atlas/?area=auxiliary-apps&status=accepted",
+      // The Atlas shows held checks by area and topic. The Graveyard's tally shows their total, but /graveyard/ is
+      // tens of megabytes, too heavy to open from the homepage.
+      held: "/atlas/",
     });
   });
 
@@ -74,6 +79,44 @@ describe("where the results lead", () => {
     // The values read back as the Atlas reads them (public/js/atlas.js: URLSearchParams, then split at commas).
     const p = new URL(RESULTS_LINKS.serious, "https://x.test").searchParams;
     expect([p.get("area")!.split(","), p.get("sev")!.split(","), p.get("status")!.split(",")]).toEqual([["core-protocol", "core-consensus"], ["critical", "high"], ["accepted"]]);
+  });
+});
+
+describe("statusRun", () => {
+  const task = (state: TaskState) => ({ state });
+  const lease = (state: string) => ({ state });
+
+  it("counts contributors, the tasks done, and the leases active now", () => {
+    const run = statusRun({
+      people: [1, 2, 3],
+      tasks: [task("done"), task("open"), task("done"), task("awaiting-outcome"), task("full"), task("retired")],
+      leases: [lease("active"), lease("active"), lease("active"), lease("fulfilled"), lease("released"), lease("expired"), lease("revoked")],
+    });
+    expect(run).toEqual({ contributors: 3, tasksDone: 2, inProgress: 3 });
+  });
+
+  it("counts the tasks done as the task board's Done column does, not the work handed in but not merged", () => {
+    // Work handed in for every slot but not merged yet is "awaiting-outcome", not done.
+    const tasks = [task("done"), task("awaiting-outcome"), task("done"), task("open"), task("done")];
+    const run = statusRun({ people: [], tasks, leases: [] });
+    expect(run.tasksDone).toBe(3);
+    expect(run.tasksDone).toBe(boardColumns(tasks).find((c) => c.state === "done")!.total);
+  });
+
+  it("counts nothing when there is nothing", () => {
+    expect(statusRun({ people: [], tasks: [], leases: [] })).toEqual({ contributors: 0, tasksDone: 0, inProgress: 0 });
+  });
+
+  it("links each number to the page that shows the same number", () => {
+    // The tasks done open the board at its Done column (the column, or its stub when it is empty, has the id col-done).
+    expect(RUN_LINKS).toEqual({ contributors: "/people/", tasksDone: "/board/#col-done", inProgress: "/status/live/" });
+  });
+
+  it("gives the time as hours and minutes in UTC, with the full instant for the time element", () => {
+    expect(runTime("2026-12-15T20:21:50.115Z")).toEqual({ iso: "2026-12-15T20:21:50Z", text: "20:21 UTC" });
+    expect(runTime("2026-12-10T12:00:00Z")).toEqual({ iso: "2026-12-10T12:00:00Z", text: "12:00 UTC" });
+    // A value that is not a time comes back as it is, never "Invalid Date".
+    expect(runTime("not a time").text).toBe("not a time");
   });
 });
 

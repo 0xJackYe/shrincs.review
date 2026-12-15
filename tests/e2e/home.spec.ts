@@ -1,9 +1,10 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 
-// The home page, as the approved mockup (shrincs-ux-mock home.html, 2026-12-15): the first screen (H1, what SHRINCS
-// is, the join box, Fig. 1), the slim prize line, Results so far, How the swarm works, Explore the results, What
-// SHRINCS is, Ask the swarm, the latest accepted findings and the current notices. At most 12 statistics. Runs against
-// the fixture build, with and without JavaScript.
+// The home page, as the approved mockup (shrincs-ux-mock home.html, 2026-12-15) with the owner's notes of the same
+// day: the thin status run under the header (contributors, agent tasks done, tasks in progress, the time), the first
+// screen (H1, what SHRINCS is, the join box with the weekly prize under it in the lower left corner, Fig. 1), Results
+// so far, How the swarm works, Explore the results, What SHRINCS is, Ask the swarm, the latest accepted findings and
+// the current notices. At most 13 statistics. Runs against the fixture build, with and without JavaScript.
 
 const bottom = async (page: Page, sel: string) => {
   const b = await page.locator(sel).first().boundingBox();
@@ -15,7 +16,7 @@ const sideways = (page: Page) => page.evaluate(() => document.documentElement.sc
 // for either finds only real occurrences.
 const BANNED = new RegExp(`${["quan", "tum"].join("")}|${["P", "QC"].join("")}`, "i");
 // The site's own words on the home page (record titles are quoted, not written by the site).
-const OWN_WORDS = [".home-hero", "[data-home-prizes]", "[data-results]", "section[aria-labelledby='how']", "section[aria-labelledby='explore']", "section[aria-labelledby='what']", "section[aria-labelledby='ask']"];
+const OWN_WORDS = ["[data-status-run]", ".home-hero", "[data-home-prizes]", "[data-results]", "section[aria-labelledby='how']", "section[aria-labelledby='explore']", "section[aria-labelledby='what']", "section[aria-labelledby='ask']"];
 
 for (const [width, height] of [[1440, 900], [1536, 864], [1366, 768], [1920, 1080], [390, 844]] as const) {
   test(`the What is SHRINCS link is inside the first viewport (${width}x${height})`, async ({ page }) => {
@@ -39,6 +40,9 @@ for (const [width, height] of [[1440, 900], [1536, 864], [1920, 1080]] as const)
     expect(await bottom(page, "main figure")).toBeLessThanOrEqual(height);
     expect(await bottom(page, "main figure figcaption")).toBeLessThanOrEqual(height);
     expect(await bottom(page, "[data-join-box]")).toBeLessThanOrEqual(height);
+    // The status run above it all, and the weekly prize under the join box: the lower left corner.
+    expect(await bottom(page, "[data-status-run]")).toBeLessThanOrEqual((await page.locator("#hero-title").boundingBox())!.y);
+    expect(await bottom(page, "[data-home-prizes]")).toBeLessThanOrEqual(height);
     // Two columns: the figure sits beside the text, not under it.
     const text = await page.locator(".home-hero-text").boundingBox();
     const fig = await page.locator("main figure").first().boundingBox();
@@ -47,28 +51,262 @@ for (const [width, height] of [[1440, 900], [1536, 864], [1920, 1080]] as const)
   });
 }
 
-test("1366x768: everything down to the join box buttons and the figure's readout is above the fold", async ({ page }) => {
+test("1366x768: everything down to the weekly prize under the join box, and the figure's readout, is above the fold", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/");
   expect(await bottom(page, "[data-join-box] .jl-actions")).toBeLessThanOrEqual(768);
+  expect(await bottom(page, "[data-home-prizes]")).toBeLessThanOrEqual(768);
   expect(await bottom(page, "main figure [data-readout]")).toBeLessThanOrEqual(768);
 });
+
+// The status run (owner, 2026-12-15): "a thin status run of unique contributors, total agent tasks done, how many
+// active agents are swarming". One thin line under the header on a wide screen, at most two short lines on a phone;
+// three numbers, each a link to the page that shows the same number, and the time they are from. It is one line of
+// text with its links inline (so on a phone they keep the line's height, as links in a sentence do). Below 880px it is
+// two lines (tablets too), and wherever it wraps no line starts or ends with a dot.
+const RUN = "[data-status-run]";
+const RUN_PARTS = `${RUN} :is(.run-item, [data-run-at])`;
+const runNumber = async (page: Page, key: string) => Number((await page.locator(`${RUN} [data-stat='${key}']`).innerText()).replace(/[^\d]/g, ""));
+
+for (const [width, height, maxH, lines] of [[1440, 900, 40, 1], [1280, 800, 40, 1], [1366, 768, 40, 1], [1920, 1080, 40, 1], [1024, 768, 40, 1], [880, 900, 40, 1], [879, 900, 60, 2], [768, 1024, 60, 2], [390, 844, 60, 2], [360, 740, 60, 2]] as const) {
+  test(`the status run is thin and above the hero title: ${lines === 1 ? "one line" : "two lines"} at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    const run = (await page.locator(RUN).boundingBox())!;
+    const header = (await page.locator("body > header").boundingBox())!;
+    const title = (await page.locator("#hero-title").boundingBox())!;
+    // Directly under the header, above the title, as wide as the page's column.
+    expect(Math.abs(run.y - (header.y + header.height))).toBeLessThan(1);
+    expect(run.y + run.height).toBeLessThanOrEqual(title.y);
+    expect(run.height).toBeLessThanOrEqual(maxH);
+    const col = (await page.locator(".home-hero").boundingBox())!;
+    expect(Math.abs(run.width - col.width)).toBeLessThan(1);
+    // The lines of its four parts (three numbers and the time), by their middles: one line on a wide screen; below
+    // 880px the two counts of work done on the first, the tasks in progress and the time on the second.
+    const line = await page.locator(RUN_PARTS).evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 16); }));
+    expect(line).toHaveLength(4);
+    expect(new Set(line).size).toBe(lines);
+    if (lines === 2) expect([line[0] === line[1], line[1]! < line[2]!, line[2] === line[3]]).toEqual([true, true, true]);
+    // No more than the facts: no box, no icon, no picture, no button.
+    await expect(page.locator(`${RUN} :is(svg, img, button, canvas)`)).toHaveCount(0);
+    expect(await sideways(page)).toBe(0);
+  });
+}
+
+// The fixture's numbers are short. With the longest numbers the run is likely to meet (and "now" showing), it still
+// keeps to two lines on a phone and one on a wide screen, and wherever a line wraps no line starts or ends with a dot:
+// each part is its dot and its words, unbroken, and the dot that leads a line lies left of the run, where the run
+// clips it. At 320 and 360px the long numbers need more lines, still without a dot at either end.
+for (const [width, height, lines] of [[320, 568, 0], [360, 740, 0], [390, 844, 2], [700, 900, 2], [768, 1024, 2], [879, 900, 2], [880, 900, 1], [1080, 900, 1], [1440, 900, 1]] as const) {
+  test(`the status run with long numbers: ${lines ? `${lines === 1 ? "one line" : "two lines"}, ` : ""}no dot at a line's start or end (${width}x${height})`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await page.evaluate(() => {
+      const run = document.querySelector("[data-status-run]")!;
+      const set = (sel: string, text: string) => { run.querySelector(sel)!.textContent = text; };
+      set("[data-stat='contributors']", "9,999");
+      set("[data-stat='agent-tasks-done']", "999,999");
+      set("[data-stat='tasks-in-progress']", "9,999");
+      run.setAttribute("data-run-state", "live");
+    });
+    const m = await page.locator(RUN).evaluate((run) => {
+      const box = run.getBoundingClientRect();
+      const mid = (r: DOMRect) => (r.top + r.bottom) / 2;
+      const parts = [...run.querySelectorAll(".run-part")].map((part) => {
+        const sep = part.querySelector(".run-sep")!.getBoundingClientRect();
+        const words = part.querySelector(".run-item, [data-run-at]")!.getBoundingClientRect();
+        return { mid: mid(words), sepMid: mid(sep), sepLeft: sep.left - box.left, sepRight: sep.right - box.left };
+      });
+      return { parts, clip: getComputedStyle(run).clipPath, height: box.height };
+    });
+    expect(m.parts).toHaveLength(4);
+    // The lines are 24px apart: two parts share a line when their middles are less than half a line apart.
+    const sameLine = (a: number, b: number) => Math.abs(a - b) < 12;
+    const lineCount = m.parts.filter((p, i) => i === 0 || !sameLine(m.parts[i - 1]!.mid, p.mid)).length;
+    if (lines) expect(lineCount).toBe(lines);
+    if (lines === 2) expect(m.height).toBeLessThanOrEqual(60);
+    if (lines === 1) expect(m.height).toBeLessThanOrEqual(40);
+    // The run clips its left edge, a few pixels out so that a focus ring still shows.
+    expect(m.clip).toMatch(/^inset\(/);
+    m.parts.forEach((p, i) => {
+      // A dot never ends a line: it sits on the line of the words it leads.
+      expect(sameLine(p.sepMid, p.mid), `dot ${i}`).toBe(true);
+      const leads = i === 0 || !sameLine(m.parts[i - 1]!.mid, p.mid);
+      // The dot that leads a line lies wholly left of the run (clipped); every other dot lies inside it.
+      if (leads) expect(p.sepRight, `dot ${i}`).toBeLessThanOrEqual(0.5);
+      else expect(p.sepLeft, `dot ${i}`).toBeGreaterThan(0);
+    });
+    expect(await sideways(page)).toBe(0);
+  });
+}
+
+test("the status run: contributors, agent tasks done, tasks in progress and the time, each number a link", async ({ page }) => {
+  await page.goto("/");
+  const run = page.locator(RUN);
+  await expect(run).toHaveAttribute("aria-label", "The review in numbers");
+  const items = run.locator("a.run-item");
+  expect(await items.evaluateAll((as) => as.map((a) => [a.querySelector("[data-stat]")?.getAttribute("data-stat"), a.getAttribute("href")]))).toEqual([
+    ["contributors", "/people/"],
+    ["agent-tasks-done", "/board/#col-done"],
+    ["tasks-in-progress", "/status/live/"],
+  ]);
+  // The fixture: 8 people, no task done yet, two leases active; its snapshot is from 2026-12-10 12:00 UTC.
+  expect(await items.evaluateAll((as) => as.map((a) => (a as HTMLElement).innerText.replace(/\s+/g, " ").trim()))).toEqual(["8 contributors", "0 agent tasks done", "2 tasks in progress"]);
+  const at = run.locator("[data-run-at]");
+  await expect(at).toHaveText("as of 12:00 UTC");
+  await expect(at.locator("time")).toHaveAttribute("datetime", "2026-12-10T12:00:00Z");
+  // Quiet: mono, the words muted, no amber at rest.
+  const amber = await run.locator("*").evaluateAll((els) => els.filter((el) => /rgb\(224, 163, 58\)/.test(getComputedStyle(el).color + getComputedStyle(el).backgroundColor)).length);
+  expect(amber).toBe(0);
+  expect(await run.locator(".run-line").evaluate((p) => getComputedStyle(p).fontFamily)).toMatch(/Plex Mono/);
+});
+
+test("the status run's numbers equal the numbers on the pages they link to", async ({ page }) => {
+  await page.goto("/");
+  const contributors = await runNumber(page, "contributors");
+  const done = await runNumber(page, "agent-tasks-done");
+  const now = await runNumber(page, "tasks-in-progress");
+  // Contributors: /people/ ("8 people, by login") and the Leaderboard's Contributors ("8 people").
+  await page.goto("/people/");
+  expect(Number(/^(\d+) /.exec(await page.locator("[data-people-count]").innerText())![1])).toBe(contributors);
+  await page.goto("/leaderboards/");
+  expect(Number(/^(\d+) /.exec(await page.locator("[data-contributors] .section-head p").innerText())![1])).toBe(contributors);
+  // Agent tasks done: the total of the task board's Done column, where the link lands (#col-done: the column's
+  // heading, or the one-line stub of an empty column, as in the fixture).
+  await page.goto("/board/#col-done");
+  await expect(page.locator("#col-done")).toHaveCount(1);
+  const doneTotal = page.locator("[data-board] section[data-column='done'] [data-column-total], [data-empty-columns] li[data-column='done'] [data-column-total]");
+  await expect(doneTotal).toHaveCount(1);
+  expect(Number(await doneTotal.innerText())).toBe(done);
+  await expect(page.locator("#col-done").locator("xpath=ancestor-or-self::*[@data-column='done']")).toHaveCount(1);
+  // Tasks in progress: the active leases of /status/live/.
+  await page.goto("/status/live/");
+  await expect(page.locator("[data-live-work-headline]")).toHaveText(`${now} active ${now === 1 ? "lease" : "leases"}`);
+});
+
+test("without a live answer the status run keeps the build's values and their time, and says no 'now'", async ({ page, javaScriptEnabled }) => {
+  // With scripts the fixture server has no /api/v1/status/live, so the one request fails, quietly; without scripts
+  // there is no request at all.
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/");
+  await page.waitForLoadState("networkidle");
+  const run = page.locator(RUN);
+  await expect(run).not.toHaveAttribute("data-run-state", /./);
+  await expect(run.locator("[data-run-now]")).toBeHidden();
+  await expect(run.locator("[data-stat='tasks-in-progress']")).toHaveText("2");
+  await expect(run.locator("[data-run-at]")).toHaveText("as of 12:00 UTC");
+  if (!javaScriptEnabled) await expect(run.locator("[data-run-now]")).toHaveCSS("display", "none");
+  expect(errors).toEqual([]);
+});
+
+const liveBody = (active: unknown, schema = "shrincs-live-status/1") => JSON.stringify({ schema, generated_at: "2026-12-15T21:50:00Z", queues: { tasks: { active_leases: active } } });
+
+for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+  test(`a live answer changes only the tasks in progress, shows "now", and moves nothing (${width}x${height})`, async ({ page, javaScriptEnabled }) => {
+    test.skip(!javaScriptEnabled, "needs JS");
+    await page.setViewportSize({ width, height });
+    // Nothing moves up or down: the run, its parts, the hero and the prize keep their places and heights.
+    const boxes = () => page.evaluate(() => [...document.querySelectorAll("[data-status-run], [data-status-run] :is(.run-item, [data-run-at]), .home-hero, [data-home-prizes]")].map((el) => { const r = el.getBoundingClientRect(); return [r.y, r.height].map(Math.round); }));
+    // First the page with the request held back, then with the live answer.
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let requests = 0;
+    await page.route("**/api/v1/status/live", async (route) => {
+      requests++;
+      await held;
+      await route.fulfill({ status: 200, contentType: "application/json", body: liveBody(1234) });
+    });
+    await page.goto("/");
+    const before = await boxes();
+    const texts = await page.locator(RUN_PARTS).allInnerTexts();
+    release();
+    const run = page.locator(RUN);
+    await expect(run).toHaveAttribute("data-run-state", "live");
+    await expect(run.locator("[data-stat='tasks-in-progress']")).toHaveText("1,234");
+    await expect(run.locator("[data-run-now]")).toBeVisible();
+    const after = await page.locator(RUN_PARTS).allInnerTexts();
+    // Only the third item changed: the other numbers and the time are the build's.
+    expect(after[0]).toBe(texts[0]);
+    expect(after[1]).toBe(texts[1]);
+    expect(after[3]).toBe(texts[3]);
+    expect(after[2]!.replace(/\s+/g, " ").trim()).toBe("1,234 tasks in progress now");
+    expect(await boxes()).toEqual(before);
+    // Once, never a polling loop.
+    await page.waitForTimeout(1500);
+    expect(requests).toBe(1);
+  });
+}
+
+test("the live refresh fails quietly: an error, another shape, a bad number or no answer leave the run as built", async ({ page, javaScriptEnabled }) => {
+  test.skip(!javaScriptEnabled, "needs JS");
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const answers: [string, (route: Route) => Promise<void>][] = [
+    ["500", (r) => r.fulfill({ status: 500, contentType: "application/json", body: "{}" })],
+    ["not JSON", (r) => r.fulfill({ status: 200, contentType: "application/json", body: "<html>" })],
+    ["another schema", (r) => r.fulfill({ status: 200, contentType: "application/json", body: liveBody(5, "shrincs-live-status/2") })],
+    ["a negative count", (r) => r.fulfill({ status: 200, contentType: "application/json", body: liveBody(-1) })],
+    ["a count that is not a whole number", (r) => r.fulfill({ status: 200, contentType: "application/json", body: liveBody("12") })],
+    ["no answer", (r) => r.abort("failed")],
+  ];
+  for (const [name, answer] of answers) {
+    await page.unrouteAll();
+    let asked = false;
+    await page.route("**/api/v1/status/live", (r) => { asked = true; return answer(r); });
+    await page.goto("/");
+    await expect.poll(() => asked, name).toBe(true);
+    await page.waitForTimeout(300);
+    const run = page.locator(RUN);
+    await expect(run, name).not.toHaveAttribute("data-run-state", /./);
+    await expect(run.locator("[data-stat='tasks-in-progress']"), name).toHaveText("2");
+    await expect(run.locator("[data-run-now]"), name).toBeHidden();
+    await expect(run.locator("[data-run-at]"), name).toHaveText("as of 12:00 UTC");
+  }
+  expect(errors).toEqual([]);
+});
+
+// The weekly prize in the lower left corner of the first screen (owner, 2026-12-15): in the hero's left column, right
+// under the join box, flush with it at the left, and wholly above the fold, with scripts and without (without them
+// the end of the round is written out and takes a second line).
+for (const [width, height] of [[1440, 900], [1280, 800], [1536, 864], [1920, 1080]] as const) {
+  test(`the weekly prize sits under the join box in the lower left corner of the first screen (${width}x${height})`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    const prize = page.locator(".home-hero-text > [data-home-prizes]");
+    await expect(prize).toHaveCount(1);
+    // Directly after the join box in the left column.
+    expect(await prize.evaluate((el) => el.previousElementSibling?.matches("section.jl") && el.previousElementSibling.querySelector("[data-join-box]") !== null)).toBe(true);
+    const p = (await prize.boundingBox())!;
+    const join = (await page.locator("[data-join-box]").boundingBox())!;
+    const fig = (await page.locator("main figure").first().boundingBox())!;
+    expect(p.y).toBeGreaterThan(join.y + join.height);
+    expect(Math.abs(p.x - join.x)).toBeLessThan(1);
+    expect(p.x + p.width).toBeLessThan(fig.x);
+    // In the lower half of the first screen, and wholly inside it.
+    expect(p.y + p.height).toBeGreaterThan(height / 2);
+    expect(p.y + p.height).toBeLessThanOrEqual(height);
+    await expect(prize.locator("a.btn")).toBeInViewport({ ratio: 1 });
+  });
+}
 
 test("a phone's first screen with the browser's toolbars showing (390x664) holds the join line and its button", async ({ page, javaScriptEnabled }) => {
   await page.setViewportSize({ width: 390, height: 664 });
   await page.goto("/");
+  expect(await bottom(page, "[data-status-run]")).toBeLessThanOrEqual(664);
   expect(await bottom(page, "a[data-what-is]")).toBeLessThanOrEqual(664);
   expect(await bottom(page, "[data-join-line]")).toBeLessThanOrEqual(664);
   // With scripts the first button is "Copy the join line"; without them it is "Read the protocol".
   expect(await bottom(page, javaScriptEnabled ? "[data-join-box] button[data-copy-target]" : "[data-join-box] a.btn")).toBeLessThanOrEqual(664);
 });
 
-// The statistics cap (owner brief): the home page shows at most 12 statistics. Every statistic carries data-stat,
-// one key per statistic (the same count shown twice shares its key). Any other number in main must be a date
-// (<time>), a record ID, an ordinal, a quotation, a name, the prize countdown (data-nonstat), inside a figure, or
-// in quoted record text (data-untrusted). A number added without one of these fails here, so a thirteenth
-// statistic cannot slip in unmarked.
-test("the home page shows at most 12 statistics, and every other number in main is a date, an ID or the like", async ({ page }) => {
+// The statistics cap (owner brief): the home page showed at most 12 statistics; the owner asked for the status run's
+// three numbers on 2026-12-15, so the cap is 13, the page's new total. Every statistic carries data-stat, one key per
+// statistic (the same count shown twice shares its key). Any other number in main must be a date or a time (<time>),
+// a record ID, an ordinal, a quotation, a name, the prize countdown (data-nonstat), inside a figure, or in quoted
+// record text (data-untrusted). A number added without one of these fails here, so a fourteenth statistic cannot slip
+// in unmarked.
+test("the home page shows at most 13 statistics, and every other number in main is a date, an ID or the like", async ({ page }) => {
   await page.goto("/");
   const found = await page.evaluate(() => {
     const main = document.querySelector("main")!;
@@ -85,7 +323,9 @@ test("the home page shows at most 12 statistics, and every other number in main 
   });
   const distinct = new Set(found.keys);
   expect(distinct.size).toBeGreaterThanOrEqual(5);
-  expect(distinct.size, [...distinct].join(", ")).toBeLessThanOrEqual(12);
+  expect(distinct.size, [...distinct].join(", ")).toBeLessThanOrEqual(13);
+  // The status run's three are among them, each once.
+  for (const k of ["contributors", "agent-tasks-done", "tasks-in-progress"]) expect(found.keys.filter((x) => x === k), k).toHaveLength(1);
   expect(found.keys.every((k) => /^[a-z][a-z0-9-]*$/.test(k))).toBe(true);
   expect(found.stray).toEqual([]);
   // The exemptions are what they say they are.
@@ -110,9 +350,13 @@ test("the page follows the mockup's order of sections", async ({ page }) => {
     "Latest accepted findings",
     "Notices",
   ]);
-  // The prize line sits between the hero and the results.
-  const order = await page.evaluate(() => [".home-hero", "[data-home-prizes]", "[data-results]"].map((s) => document.querySelector(s)!.getBoundingClientRect().top));
+  // The status run is the first thing in main, before the hero; the prize is inside the hero, after the join box;
+  // the results follow the hero. No separate prize strip between the hero and the results.
+  expect(await page.locator(".home > *").first().getAttribute("data-status-run")).toBe("");
+  const order = await page.evaluate(() => ["[data-status-run]", ".home-hero", "[data-join-box]", "[data-home-prizes]", "[data-results]"].map((s) => document.querySelector(s)!.getBoundingClientRect().top));
   expect(order).toEqual([...order].sort((a, b) => a - b));
+  await expect(page.locator(".home-hero [data-home-prizes]")).toHaveCount(1);
+  await expect(page.locator(".home > [data-home-prizes], main .hp")).toHaveCount(1);
   // Gone with the redesign: the counters, the work-done funnel, the topology dive, the steps and the dollar ticker.
   await expect(page.locator("#counters, #work-done, [data-home-topology], [data-steps], .sitrep, [data-join-integrity], [data-prize-usd]")).toHaveCount(0);
 });
@@ -143,7 +387,7 @@ for (const [name, ctx] of [
       await page.goto(route);
       if (!held) await expect(page.locator("[data-join-box] button[data-copy-target]")).toBeVisible();
       const boxes = await page.evaluate(() => Object.fromEntries(
-        ["[data-join-box]", "[data-join-box] button[data-copy-target]", "[data-join-box] a.btn", ".fig-head", "main figure", "[data-home-prizes]", "[data-results]", ".again", ".again button[data-copy-target]", "[data-ask]", "[data-read]"]
+        ["[data-status-run]", "[data-join-box]", "[data-join-box] button[data-copy-target]", "[data-join-box] a.btn", ".fig-head", "main figure", "[data-home-prizes]", "[data-results]", ".again", ".again button[data-copy-target]", "[data-ask]", "[data-read]"]
           .map((sel) => { const el = document.querySelector(sel); const r = el?.getBoundingClientRect(); return [sel, r ? [r.x, r.y + window.scrollY, r.width, r.height].map(Math.round) : null]; }),
       ));
       const shown = await page.locator("[data-join-box] button[data-copy-target]").isVisible();
@@ -241,15 +485,16 @@ test("the hero starts with the h1 (no eyebrow) and gives a two-sentence SHRINCS 
   expect(await page.locator("[data-merkle-hero] svg").getAttribute("aria-label")).not.toMatch(BANNED);
 });
 
-test("the join box: label, line, one primary action, the protocol link, what it needs and the prize", async ({ page, javaScriptEnabled }) => {
+test("the join box: label, line, one primary action, the protocol link and what it needs; the prize is under it", async ({ page, javaScriptEnabled }) => {
   await page.goto("/");
   const box = page.locator("[data-join-box]");
   await expect(box.locator("h2")).toHaveText("Give this line to your AI agent");
   await expect(box.locator("[data-join-line]")).toContainText("/protocol.txt and tell me the next steps.");
   await expect(box.locator("a", { hasText: "Read the protocol" })).toHaveAttribute("href", "/protocol.txt");
-  await expect(box.locator(".jl-need p")).toHaveText(["Needs a coding agent and a GitHub account. You pay for your own agent's usage.", "0.10 BTC in prizes every week."]);
-  await expect(box.locator("a.jl-prize")).toHaveAttribute("href", "/prizes/");
-  expect(await box.locator("a.jl-prize").evaluate((el) => (el as HTMLElement).innerText)).toBe("0.10 BTC in prizes every week.");
+  await expect(box.locator(".jl-need")).toHaveText("Needs a coding agent and a GitHub account. You pay for your own agent's usage.");
+  // The prize is said once, under the box (owner, 2026-12-15), not repeated inside it.
+  await expect(box.locator("a[href='/prizes/'], [data-stat]")).toHaveCount(0);
+  await expect(box).not.toContainText("prize");
   // Nothing folds in the home join box; eligibility and the protocol facts are on /join/.
   await expect(box.locator("details")).toHaveCount(0);
   if (javaScriptEnabled) {
@@ -338,9 +583,9 @@ test("390px: one column in reading order, readable figure labels, nothing sidewa
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   expect(await sideways(page)).toBe(0);
-  // Order on a phone: h1, summary with the link, the join box, the figure, then the prize line and the results.
+  // Order on a phone: the status run, h1, summary with the link, the join box, the prize, the figure, the results.
   const ys = [];
-  for (const sel of ["#hero-title", "[data-shrincs-summary]", "[data-join-box]", "main figure", "[data-home-prizes]", "[data-results]"]) ys.push((await page.locator(sel).first().boundingBox())!.y);
+  for (const sel of ["[data-status-run]", "#hero-title", "[data-shrincs-summary]", "[data-join-box]", "[data-home-prizes]", "main figure", "[data-results]"]) ys.push((await page.locator(sel).first().boundingBox())!.y);
   expect(ys).toEqual([...ys].sort((a, b) => a - b));
   // Text inside the drawing is at least 11px on screen (the SVG is scaled down, so its labels are larger in SVG units).
   const sizes = await page.locator("[data-merkle-hero] svg").evaluate((svg) => {
@@ -358,11 +603,31 @@ test("390px: one column in reading order, readable figure labels, nothing sidewa
   // The figure's control is a full-size tap target.
   const btn = page.locator("[data-merkle-toggle]");
   if (await btn.isVisible()) expect((await btn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  // The prize link is a full-size tap target too, and reads as one sentence as rendered (textContent cannot see a
-  // space dropped by the layout: as a flex box it rendered "0.10 BTCin prizes every week.").
-  const prize = page.locator("a.jl-prize");
-  expect(await prize.evaluate((el) => (el as HTMLElement).innerText)).toBe("0.10 BTC in prizes every week.");
-  expect((await prize.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // The prize's Rules link (to /prizes/) is a full-size tap target too.
+  expect((await page.locator("[data-home-prizes] a.hp-rules").boundingBox())!.height).toBeGreaterThanOrEqual(44);
+});
+
+// A phone's first screen (390x844) holds the status run, the join line with its copy button, and the prize: the
+// amount, the time left in the round and the link to /prizes/ (owner, 2026-12-15). The amount is on the first line,
+// the time left and Rules on the second.
+test("390x844: the status run, the copy button and the prize (amount, time left, Rules) are on the first screen", async ({ page, javaScriptEnabled }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  expect(await bottom(page, "[data-status-run]")).toBeLessThanOrEqual(844);
+  if (javaScriptEnabled) expect(await bottom(page, "[data-join-box] button[data-copy-target]")).toBeLessThanOrEqual(844);
+  const text = page.locator("[data-home-prizes] .hp-text");
+  expect(await bottom(page, "[data-home-prizes] .hp-text")).toBeLessThanOrEqual(844);
+  await expect(text.locator("strong[data-stat='prize-pool']")).toBeInViewport({ ratio: 1 });
+  await expect(text.locator("[data-prize-remaining]")).toBeInViewport({ ratio: 1 });
+  await expect(text.locator("a.hp-rules")).toHaveAttribute("href", "/prizes/");
+  await expect(text.locator("a.hp-rules")).toBeInViewport({ ratio: 1 });
+  const amount = (await text.locator("strong").boundingBox())!;
+  const left = (await text.locator("[data-prize-remaining]").boundingBox())!;
+  expect(left.y).toBeGreaterThan(amount.y + amount.height - 1);
+  expect(Math.abs(left.x - amount.x)).toBeLessThan(1);
+  // The first dot is the line break on a phone: only the dot before Rules shows.
+  await expect(text.locator(".hp-sep:visible")).toHaveCount(1);
+  expect(await sideways(page)).toBe(0);
 });
 
 test("narrow phones: nothing on the home page scrolls sideways at 360 and 320px", async ({ page }) => {
@@ -373,7 +638,7 @@ test("narrow phones: nothing on the home page scrolls sideways at 360 and 320px"
   }
 });
 
-test("the prize line: this week's prize, the end of the round, Rules, the prizes page and the leaderboard", async ({ page, javaScriptEnabled }) => {
+test("the prize: this week's prize, the end of the round, Rules, the prizes page and the leaderboard", async ({ page, javaScriptEnabled }) => {
   await page.goto("/");
   const line = page.locator("[data-home-prizes]");
   await expect(line.locator("strong[data-stat='prize-pool']")).toHaveText("0.10 BTC");
@@ -388,8 +653,9 @@ test("the prize line: this week's prize, the end of the round, Rules, the prizes
   await expect(line).not.toContainText("$");
   const left = line.locator("[data-prize-remaining]");
   if (!javaScriptEnabled) {
-    // Without scripts the end of the round stays as written, in the rules' own time zone.
+    // Without scripts the end of the round stays as written, in the rules' own time zone; the time of day on one line.
     await expect(left).toHaveText(/^this round ends Tuesday \d{4}-\d{2}-\d{2}, 9:00 AM ET$/);
+    await expect(left.locator(".nowrap")).toHaveText("9:00 AM ET");
     return;
   }
   // With scripts, the time left, counted from a fixed clock inside the round.
@@ -435,6 +701,23 @@ test("results so far: each number that opens the Atlas finds the same number of 
       n === 0 ? "No topic matches these filters" : new RegExp(`^${n.toLocaleString("en-US")} findings? in [\\d,]+ topics? match(es)? these filters$`),
     );
   }
+});
+
+// The held checks open the Atlas. No light page shows their total (the Graveyard's tally does, but /graveyard/ is a
+// page of tens of megabytes); the Atlas shows them for each of its four areas, and the four add up to the number.
+test("results so far: the held checks open the Atlas, whose four areas' held checks add up to the same number", async ({ page }) => {
+  await page.goto("/");
+  const link = page.locator("[data-results] a[data-stat='held']");
+  const n = Number((await link.innerText()).replace(/[^\d]/g, ""));
+  await page.goto((await link.getAttribute("href"))!);
+  const areas = page.locator("[data-area-card], details#other");
+  await expect(areas).toHaveCount(4);
+  const held = await areas.evaluateAll((els) => els.map((el) => {
+    const span = [...el.querySelectorAll("span")].find((s) => /^[\d,]+ checks? held$/.test((s.textContent ?? "").trim()));
+    return span ? Number(span.querySelector("strong")!.textContent!.replace(/,/g, "")) : null;
+  }));
+  expect(held).not.toContain(null);
+  expect(held.reduce((a, b) => a! + b!, 0)).toBe(n);
 });
 
 test("how the swarm works: five stations of one real finding; lit with scripts off, on phones and with reduced motion", async ({ page, javaScriptEnabled }) => {

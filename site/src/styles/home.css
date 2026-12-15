@@ -5,7 +5,9 @@
 @layer theme, base, components, utilities;
 
 @layer components {
-  .home { --home-gap: 56px; --home-top: 32px; }
+  /* --run-h: the status run's height on wide screens (one 24px line, its padding and its rule); the hero's figure
+     gives it back. */
+  .home { --home-gap: 56px; --home-top: 32px; --run-h: 40px; }
 
   /* Hero: text and join box on the left, Fig. 1 on the right; one column below 1080px (figure last). */
   .home-hero { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 32px var(--home-gap); padding: var(--home-top) 0 40px; border-bottom: 1px solid var(--color-line); }
@@ -22,13 +24,16 @@
 
   @media (min-width: 1080px) {
     .home-hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-    /* The complete figure stays inside the first viewport: header, the hero's top padding and 32px of air below.
+    /* The complete figure stays inside the first viewport: header, status run, the hero's top padding and 32px of
+       air below.
        The frame gives the difference back by shrinking the drawing (never below a readable size), not the text. */
-    .home-hero-fig .fig { max-height: max(640px, calc(100vh - var(--hdr-h, 57px) - var(--home-top) - 32px)); }
+    .home-hero-fig .fig { max-height: max(640px, calc(100vh - var(--hdr-h, 57px) - var(--run-h) - var(--home-top) - 32px)); }
     .home-hero-fig .fig-body { min-height: 330px; }
   }
-  /* A little more air above the hero when the viewport is tall enough to keep everything in view. */
+  /* A little more air above the hero when the viewport is tall enough to keep everything in view, a little less when
+     it is short (1366x768, 1280x800), so the prize under the join box still ends above the fold. */
   @media (min-width: 1080px) and (min-height: 820px) { .home { --home-top: 40px; } }
+  @media (min-width: 1080px) and (max-height: 819px) { .home { --home-top: 20px; } }
 
   /* Sections under the hero: a caps-mono label (.label.label-strong, alone or in a .section-head), a 1px rule
      between sections, 48px of air. */
@@ -41,12 +46,16 @@
   .home-col { min-width: 0; }
   .home-col h2.label { margin-bottom: 16px; }
 
+  /* Phone: a little tighter than a wide screen, so the status run, the join line with its copy button and the prize
+     all fit the first screen (390x844). */
   @media (max-width: 640px) {
-    .home { --home-top: 16px; }
+    .home { --home-top: 12px; }
     .home-hero { gap: 28px; padding-bottom: 32px; }
-    .home-hero-text { gap: 12px; }
+    .home-hero-text { gap: 10px; }
     .home .home-h1 { font-size: 27px; }
-    .home .home-what { font-size: 17px; line-height: 1.5; }
+    /* 16px, like the join box's and the prize's lines: with it the prize's "View weekly prizes" button ends above the
+       fold of a 390x844 phone instead of straddling it. */
+    .home .home-what { font-size: 16px; line-height: 1.45; }
     .home-src { font-size: 14.5px; }
     /* Tap targets: the What-is link is a full 44px; links inside sentences keep the text flow. */
     .home-what-link { display: inline-block; padding: 10px 0; margin: -4px 0 -8px; }
@@ -57,21 +66,48 @@
   }
 }
 
-/* ---- Join box: the two short lines under the buttons (what you need, and the prize) ---- */
-.jl-need { display: flex; flex-direction: column; gap: 4px; }
-.jl .jl-need > p { margin: 0; max-width: none; font-size: 16px; line-height: 1.5; color: var(--color-muted); }
-.jl-need .jl-prize { font-weight: 600; }
-/* On a phone the prize link stands alone on its line, so it is a full 44px target (the lines above it keep theirs). It
-   stays an inline block, not a flex box: a flex box would make the amount and the words after it two items and drop
-   the space between them ("0.10 BTCin prizes"). */
-@media (max-width: 640px) { .jl-need .jl-prize { display: inline-block; padding-block: 10px; margin-block: -10px; } }
-/* Phone: the two hero buttons are one column of equal, full-width buttons. */
-@media (max-width: 640px) { .home .jl-actions > .btn { flex: 1 1 100%; } }
-/* Desktop: a little more air between the H1, the summary and the join box. */
-@media (min-width: 1080px) { .home .home-hero-text { gap: 30px; } }
+/* ---- The status run: one thin line of facts under the header (owner, 2026-12-15). Quiet mono, like the section
+   heads' notes: the numbers in ink, the words muted, a dot between, the time last; each number and its words are a
+   link (the kit's thin underline, amber on hover). No boxes, no icons. One line of text with its links inline, so the
+   links keep the line's height, as links in a sentence do.
+   No line starts or ends with a dot, at any width and with numbers of any length: each part (.run-part) is its dot
+   and its words and never wraps inside, the line can wrap only between parts (<wbr>), and the line is pulled left by
+   one dot's width (--run-sep) while the run clips what sticks out on the left, so the dot that leads a line, the
+   first one included, is never seen. The clip leaves room for a focus ring. Wide screens (880px and up): one line,
+   40px with its padding and rule. Below 880px the <br> breaks it into two lines, the work done on the first, what is
+   happening now and the time on the second (57px). Narrower than the two lines (320px), a part moves down whole. */
+.run { border-bottom: 1px solid var(--color-line); clip-path: inset(-8px -8px -8px -6px); }
+.home .run-line { --run-sep: 2.4em; margin: 0 0 0 calc(-1 * var(--run-sep)); padding: 8px 0 7px; max-width: none; font-family: var(--font-mono); font-size: 13px; line-height: 24px; color: var(--color-muted); }
+.run-part { white-space: nowrap; }
+.run-sep { display: inline-block; width: var(--run-sep); text-align: center; }
+.run-item { padding-block: 3px; color: var(--color-muted); text-decoration: none; }
+/* line-height 1: the semibold face's taller metrics never make the line taller than its 24px. */
+.run-n { font-weight: 600; line-height: 1; color: var(--color-ink); font-variant-numeric: tabular-nums; text-decoration: underline; text-decoration-thickness: 1px;
+  text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
+.run-item:is(:hover, :focus-visible) { color: var(--color-ink); }
+.run-item:is(:hover, :focus-visible) .run-n { color: var(--color-accent-text); text-decoration-color: currentColor; }
+/* "now" only when the number is live (public/js/status-run.js). */
+.run-now { display: none; }
+.run[data-run-state="live"] .run-now { display: inline; }
+@media (min-width: 880px) { .run-br { display: none; } }
+@media (max-width: 879px) { .home .run-line { padding: 4px 0; } }
+/* Phone: 12px, the one text under the site's 13px floor on this page, on purpose: at 13px the run no longer fits two
+   lines at 360px (the common small Android width) and becomes three or four. */
+@media (max-width: 640px) {
+  .home .run-line { --run-sep: 1.8em; font-size: 12px; }
+}
 
-/* ---- Slim prize line, right under the first screen ---- */
-.hp { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 32px; padding: 14px 0; border-bottom: 1px solid var(--color-line); }
+/* ---- Join box: the short line under the buttons (what you need) ---- */
+.jl .jl-need { margin: 0; max-width: none; font-size: 16px; line-height: 1.5; color: var(--color-muted); }
+/* Phone: the two hero buttons are one column of equal, full-width buttons, and the box is a little tighter. */
+@media (max-width: 640px) { .home .jl-actions > .btn { flex: 1 1 100%; } .home .jl-box { gap: 8px; } }
+/* Desktop: a little more air between the H1, the summary, the join box and the prize; less on a short screen. */
+@media (min-width: 1080px) { .home .home-hero-text { gap: 30px; } }
+@media (min-width: 1080px) and (max-height: 859px) { .home .home-hero-text { gap: 22px; } }
+@media (min-width: 1080px) and (max-height: 819px) { .home .home-hero-text { gap: 18px; } }
+
+/* ---- The weekly prize, under the join box: the lower left corner of the first screen (owner, 2026-12-15) ---- */
+.hp { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .hp .hp-text { margin: 0; max-width: none; font-size: 17px; line-height: 1.5; color: var(--color-ink); }
 .hp-text strong { font-weight: 600; }
 .hp-sep { padding: 0 0.5em; color: var(--color-muted); }
@@ -80,6 +116,12 @@
 .hp .hp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 24px; margin: 0; max-width: none; }
 .hp-quiet { display: inline-flex; align-items: center; min-height: 44px; font-size: 15px; color: var(--color-muted); }
 .hp-quiet:hover { color: var(--color-ink); }
+/* Phone: the amount on the first line, the time left and Rules on the second (the first dot becomes the break). */
+@media (max-width: 640px) {
+  .hp { gap: 2px; }
+  .hp .hp-text { font-size: 16px; }
+  .hp-sep--first { display: block; height: 0; overflow: hidden; }
+}
 
 /* ---- Results so far: one short statement, then the two definitions. The first sentence at weight 600, the numbers
    in ink with a thin underline (amber only on hover), no amber at rest. ---- */
