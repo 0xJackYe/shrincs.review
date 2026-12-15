@@ -31,11 +31,12 @@ describe("throughput validation (rules throughput.*)", () => {
     const floor = profileFloor(POLICY);
     expect(floor.open_prs).toBe(Math.max(...["T1", "T2", "T3", "E"].map((t) => POLICY.tiers.tiers[t]!.open_prs)));
     expect(floor.follow_ups_per_window).toBe(500);
-    expect(POLICY.throughput.version).toBe("throughput-6");
+    expect(POLICY.throughput.version).toBe("throughput-7");
     expect(POLICY.throughput.profiles).toMatchObject({
       partner: { follow_ups_per_window: 1000 },
       backlog: { follow_ups_per_window: 1000 },
       "high-volume": { follow_ups_per_window: 2000 },
+      "leases-20": { leases: 20 },
       unrestricted: { follow_ups_per_window: 50000 },
     });
     expect(rules(withProfiles({ p: { open_prs: floor.open_prs } }), roster([]))).toEqual([]);
@@ -63,6 +64,13 @@ describe("throughput resolution", () => {
     expect(resolveThroughput(low, "T3", "low")).toEqual(resolveThroughput(low, "T3", null));
     expect(resolveThroughput(POLICY, "M", "partner").submissions_per_day).toBeNull(); // unlimited stays unlimited
     expect(resolveThroughput(POLICY, "T0", "partner")).toEqual(resolveThroughput(POLICY, "T0", null));
+    const l20 = resolveThroughput(POLICY, "T3", "leases-20");
+    const t3 = resolveThroughput(POLICY, "T3", null);
+    expect(l20).toEqual({ ...t3, leases: 20 });
+    expect(throughputGrant(loadGovernance(ROOT), 265734969, new Date("2026-12-15T15:30:00Z"))).toMatchObject({
+      active: true,
+      grant: { id: 265734969, login: "Sikloon-btc", profile: "leases-20" },
+    });
   });
 
   it("active from granted_at up to, not including, the expires day (UTC)", () => {

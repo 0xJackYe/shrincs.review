@@ -3,7 +3,7 @@ import { cpSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { INTERVAL_KEYS, THROUGHPUT_KEYS, defaultContext, deriveAll, loadRepo, type Tier } from "@shrincs/checker";
+import { INTERVAL_KEYS, THROUGHPUT_KEYS, defaultContext, deriveAll, loadGovernance, loadRepo, type Tier } from "@shrincs/checker";
 import { setControl } from "../src/controls.ts";
 import { all } from "../src/db.ts";
 import { reviewDebt } from "../src/leases.ts";
@@ -79,6 +79,24 @@ describe("throughput profiles: limits", () => {
     expect(limits(env.ctx, requirePerson(env.ctx, 501)).leases).toBe(base);
     setControl(env.ctx, "cap:person:500", { leases: 2 }, "test", "test");
     expect(limits(env.ctx, requirePerson(env.ctx, 500)).leases).toBe(2);
+  });
+
+  it("the published `leases-20` profile raises concurrent leases to 20 and leaves all other T3 limits unchanged", async () => {
+    const env = makeEnv();
+    env.clock.advance(5 * 24 * 60 * MIN); // 2026-12-15T12:00Z
+    await env.signIn(265734969, "Sikloon-btc");
+    await env.signIn(265734970, "peer-t3");
+    setTier(env, 265734969, "T3");
+    setTier(env, 265734970, "T3");
+    env.ctx.governance.throughput = loadGovernance(REAL_ROOT).throughput;
+    const sikloon = limits(env.ctx, requirePerson(env.ctx, 265734969));
+    const peer = limits(env.ctx, requirePerson(env.ctx, 265734970));
+    expect(sikloon.leases).toBe(20);
+    expect(sikloon.throughput.profile).toEqual({ name: "leases-20", expires: "2027-03-15", source: "governance" });
+    expect(peer.leases).toBe(12);
+    expect(sikloon.open_prs).toBe(peer.open_prs);
+    expect(sikloon.submissions_per_day).toBe(peer.submissions_per_day);
+    expect(sikloon.throughput.limits).toEqual({ ...peer.throughput.limits, leases: 20 });
   });
 
   it("the published `unrestricted` profile sets every limit, each at or above `partner`", () => {

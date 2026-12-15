@@ -68,3 +68,10 @@ throughput:
     granted_by: "Rob1Ham"
     granted_at: "2026-12-14"
     expires: "2027-03-14"
+  - id: 265734969
+    login: "Sikloon-btc"
+    profile: leases-20
+    reason: "Asked to raise the concurrent active-lease cap from 12 to 20 (issue 36178); granted by the owner."
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-15"
+    expires: "2027-03-15"

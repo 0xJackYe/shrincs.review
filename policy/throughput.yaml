@@ -13,7 +13,7 @@
 #   job_quota_per_day, follow_ups_per_window  defaults in policy/rates.yaml
 # Validation (`bun run validate`, rules throughput.*): every count must be >= the highest default among T1, T2, T3
 # and E, and every *_interval_seconds must be <= its default (and >= 1), so a profile never lowers anyone's limits.
-version: throughput-6
+version: throughput-7
 # ADR 0037 (launch-phase limits): the tier and rate defaults rose, so the counts below rose with them to stay at or
 # above the floor (rule throughput.below-default), keeping the earlier ratio to the default (2x, 2x, 3x, 3x).
 # throughput-3 (2026-12-13): adds the `high-volume` profile.
@@ -23,6 +23,8 @@ version: throughput-6
 # 400 to keep 2x the default; `high-volume` rises from 200 to 1000; adds the `backlog` profile (500).
 # throughput-6 (owner decision 2026-12-14): adds `follow_ups_per_window` (rolling 7-day follow-up cap; default
 # follow_ups.per_person_window = 500 in rates-12).
+# throughput-7 (owner decision 2026-12-15): adds the `leases-20` profile (concurrent active-lease cap 20; all other
+# tier and rate limits unchanged).
 profiles:
   partner:
     open_prs: 400
@@ -58,6 +60,10 @@ profiles:
     pushes_per_hour: 600
     job_quota_per_day: 20
     follow_ups_per_window: 2000
+  # Concurrent active-lease cap raised from 12 to 20 with all other tier and rate limits unchanged (issue 36178,
+  # owner decision 2026-12-15).
+  leases-20:
+    leases: 20
   # Owner decision 2026-12-13: no practical capacity limit for one trusted contributor. Every value is far above
   # what one operator's agents reach. Throughput only: review independence, quorum, points and tiers are unchanged.
   unrestricted:
