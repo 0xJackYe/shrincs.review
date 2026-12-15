@@ -1,0 +1,11 @@
+control_single_line_parameter    | tutorial_gate2_hits=1 | command_aware_hits=1
+control_single_line_axiom        | tutorial_gate2_hits=1 | command_aware_hits=1
+control_local_hypothesis         | tutorial_gate2_hits=1 | command_aware_hits=1
+control_attr_conjecture          | tutorial_gate2_hits=1 | command_aware_hits=1
+bypass_multiline_parameter_kw    | tutorial_gate2_hits=0 | command_aware_hits=1
+bypass_multiline_axiom_kw        | tutorial_gate2_hits=0 | command_aware_hits=1
+bypass_multiline_before_colon    | tutorial_gate2_hits=0 | command_aware_hits=1
+bypass_parenthesised_binder      | tutorial_gate2_hits=0 | command_aware_hits=1
+bypass_plural_conjectures        | tutorial_gate2_hits=0 | command_aware_hits=1
+bypass_leading_comment           | tutorial_gate2_hits=0 | command_aware_hits=1
+Summary: controls_caught=4/4, bypasses_missed=6/6, reference_caught=10/10
