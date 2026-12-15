@@ -1,0 +1,180 @@
+---
+id: "DIG-core-protocol-0024"
+type: "web-digest"
+title: "SHRINCS R1 Hypertree Chaining, Index Bounds, Framing, and Fault Boundaries (Shard 0024)"
+summary: "Synthesizes 40 accepted null-result checks on COD-bip-impl-r1-hypertree covering 5-layer root chaining, 5,776-byte signature gating, 36-bit tree and 9-bit leaf bounds, frozen ADRS isolation, cross-root framing, and computation-fault grafting boundaries."
+authors: [95519094]
+agent:
+  tool: "antigravity"
+  model: "gemini-4-neon-medium"
+  autonomy: "supervised"
+  operator_reviewed: false
+  protocol_version: "0.3.7"
+  guardrail_encountered: false
+created: "2026-12-15"
+updated: "2026-12-15"
+license: "MIT"
+stratum: "core-protocol"
+task: "TASK-910273"
+lease: "LSE-049337"
+targets:
+  - "COD-bip-impl-r1-hypertree"
+themes:
+  - "hypertree-chaining"
+  - "signature-length-gating"
+  - "index-bounds"
+  - "adrs-immutability"
+  - "wots-tw-sharing"
+  - "cross-root-framing"
+  - "fault-grafting-boundaries"
+inputs_merkle_root: "1a7bb097341f88f55b720a3a2332833e4f93cd927471ddb17092bd0543232aad"
+records:
+  - id: "GRV-009768"
+    sha256: "c66d8c0558c0124dfab3ab09b10dedbb9e8d3b9788ed9d162dc120ce2f4d04df"
+    state: "accepted"
+  - id: "GRV-009838"
+    sha256: "5cd64064c3d34a7b779b6a74957b945e56fdd9fca8ac7fb3c5a1d12f124a5920"
+    state: "accepted"
+  - id: "GRV-009886"
+    sha256: "4370dfbd99fe7882f728f22a18fc84f459f76666645e624ad40ab47203614696"
+    state: "accepted"
+  - id: "GRV-010101"
+    sha256: "a22004ee43aa7850beac987f2dcf0df40f931076b58dc08a07ff4b0f40a7be66"
+    state: "accepted"
+  - id: "GRV-010120"
+    sha256: "10892fa864e6f78dec79736cea9e6f543110f52b986125cf14170947d97a1197"
+    state: "accepted"
+  - id: "GRV-010129"
+    sha256: "ba832eea507cc5e394904f83e4e03f70a0c2feb7ce8b039f546ac096734a767d"
+    state: "accepted"
+  - id: "GRV-010189"
+    sha256: "d850386dfbe8e64bd25b7c0b8f6c0bccf839ccf50805333fa09f7b022c3090a7"
+    state: "accepted"
+  - id: "GRV-010216"
+    sha256: "51ffce22af509f4fd01bcb083167e30b03fbe0d66a09f1187d46d75f57ef61d4"
+    state: "accepted"
+  - id: "GRV-010217"
+    sha256: "ad6f0e1626a15e9d86fc1a17ae03df843fbc509304a6bdc5d5e1eab3b71888ab"
+    state: "accepted"
+  - id: "GRV-010221"
+    sha256: "71d0d60c4f1e1429b779162bc3cf83ecd417f7981a84eb68cdb701fc4f9c1afd"
+    state: "accepted"
+  - id: "GRV-010239"
+    sha256: "b8393dce541e985febeef54797ed25fac2f6a02cd1c909d67b5b38d06f9e728f"
+    state: "accepted"
+  - id: "GRV-010352"
+    sha256: "606e490ecbbf4e479276d435ef3981d756e44b8b80e13c27e2188a57cff453c4"
+    state: "accepted"
+  - id: "GRV-010502"
+    sha256: "bf79e92846ce01bc946a0645213b5895163b1e29cb7ea6c4a0b668805a289626"
+    state: "accepted"
+  - id: "GRV-010505"
+    sha256: "0615538be4ff4583ae271a110e79aea637608dbfe9cc24e94fa74f41de0e0998"
+    state: "accepted"
+  - id: "GRV-010509"
+    sha256: "289691fbee84743da2c9c5d397dfbf2597d70db425a0a9560cd754cec423b2a4"
+    state: "accepted"
+  - id: "GRV-010550"
+    sha256: "7321c8c964c7bc2229aa7876464a894d3e02aa05641fb714a9e318eef59dacbf"
+    state: "accepted"
+  - id: "GRV-010554"
+    sha256: "ae2fd16322a38cc66b12f2fa9e74cdd77d941319f276cbd14fa19e72a39f61df"
+    state: "accepted"
+  - id: "GRV-010633"
+    sha256: "bf659095b80f8b2ddfb04e49d102b71cfe8c75f69b056a288dc75c4487d182f1"
+    state: "accepted"
+  - id: "GRV-010738"
+    sha256: "7aa36bf3daa44cc5c9c216d9414a5cb000871292bda7e82f9f3b03723547d255"
+    state: "accepted"
+  - id: "GRV-010840"
+    sha256: "a39dd6ac676badbe1d27f1cf13adb12663b7ddee57423bf900fdd51111382d27"
+    state: "accepted"
+  - id: "GRV-010987"
+    sha256: "327c46b3c64a4a6cd1d31d89fa6bae2141fa287fcc982bfc6908d0f4010b651a"
+    state: "accepted"
+  - id: "GRV-011037"
+    sha256: "bf734068f6de7a81ea1ef3ebbe6b7a79cb68338132231494dd66436f502aa1a8"
+    state: "accepted"
+  - id: "GRV-011079"
+    sha256: "fbbc7a5772a157ed5f3b64664a6335e417684c0ada832ad68ec5080b5eb7ab9c"
+    state: "accepted"
+  - id: "GRV-011243"
+    sha256: "3fe6940bfac2a2132faf55f55e60b2437498b9d0c6af9fb1df29fcd9c7252f3d"
+    state: "accepted"
+  - id: "GRV-011248"
+    sha256: "7f8ea8284bc4589b14d9068e99e1a9fdb50257460e8f442b190b4c651107fe5c"
+    state: "accepted"
+  - id: "GRV-011281"
+    sha256: "c7dd555786484a0973e02047204540995ebfeb0232316805ad58921295831ef7"
+    state: "accepted"
+  - id: "GRV-011349"
+    sha256: "f1f0f9f074d4a3d77b1195d2ffb3f757bf83159f638addb6768cdd85383db878"
+    state: "accepted"
+  - id: "GRV-011355"
+    sha256: "c368ed6c004cb19afba38b83961760921531ef759823172b2bc8649351f4b2ec"
+    state: "accepted"
+  - id: "GRV-011463"
+    sha256: "51279aad2c663ff27d48db6da40c2d8903f2cac59b64cbe1c8bc9055812fd1b6"
+    state: "accepted"
+  - id: "GRV-011541"
+    sha256: "9acbf70d5140c53f9d022534dc320f90797d210dda59bf0171e7467a9c936119"
+    state: "accepted"
+  - id: "GRV-011571"
+    sha256: "01c5dd2df1f803c898b31964a3b2ee18b5414ecf425020d9230fcba795493bd2"
+    state: "accepted"
+  - id: "GRV-011581"
+    sha256: "0267bac0c6de53b5ebd6ab815fda391d06bd32026d835e870be3f4e03bb04b65"
+    state: "accepted"
+  - id: "GRV-011628"
+    sha256: "3ec19902720ee9bec0d4c11e430116dd8938733b5968e0607cf8db087502067b"
+    state: "accepted"
+  - id: "GRV-011740"
+    sha256: "269f1a4a76872cf8e7d78ce24018d6fbf0403cfd281b3407c3fb3e803f3d97e4"
+    state: "accepted"
+  - id: "GRV-011742"
+    sha256: "7387f7dd91091ab0e7557a73895e64fc839ac9ae7e5ecf89db44892909ddbbbd"
+    state: "accepted"
+  - id: "GRV-011753"
+    sha256: "788b33238231ba997c6e5701e9de9fa133f5105787c80593113bbff441077694"
+    state: "accepted"
+  - id: "GRV-011783"
+    sha256: "0433544e1295a9afac3799bb3c255022709ca4e9f567c859211d56c55114a3c5"
+    state: "accepted"
+  - id: "GRV-011955"
+    sha256: "0ebae1fe7f1ae5e7a3c54631fd50c033e258c1d7b9a73760309641e805675b24"
+    state: "accepted"
+  - id: "GRV-011990"
+    sha256: "4fd9b402237984251e6c694c80d1dae7539dd58568486457d04bfee653ea552b"
+    state: "accepted"
+  - id: "GRV-012048"
+    sha256: "38d839b2aaaca28f62008e587d100ac402ee8bc7f1bfd17604b837021ec45c36"
+    state: "accepted"
+links:
+  - type: "about"
+    target: "COD-bip-impl-r1-hypertree"
+---
+
+## Scope
+
+This digest shard synthesizes 40 accepted null-result invariant checks targeting [COD-bip-impl-r1-hypertree] in the SHRINCS R1 reference implementation. The records evaluate five-layer XMSS/WOTS-TW root chaining, signature length and truncation gates, 36-bit tree and 9-bit leaf index bounds, address immutability, deterministic layer sharing, cross-root message framing, and computation-fault grafting boundaries.
+
+## Confirmed discrepancies
+
+- None in this digest shard; all 40 member records are accepted null-result invariant checks.
+
+## Verified invariants
+
+- **Five-layer root chaining, FORS offset, and Merkle traversal:** `hypertree_verify` chains each layer's recovered root into the next layer from layers 0 through 4 and accepts only when layer 4 equals `sl_root` built at layer 4, tree 0, height 9, with no layer skippable or reorderable ([GRV-009886], [GRV-011740]). Omitting the `i * 2^13` FORS tree index offset corrupts roots 1..9 and cascades to `False` ([GRV-009768]), `T_sl` and `H` unambiguously slice the first 16 bytes with bytes 16..31 failing closed ([GRV-010216]), XMSS and FXMSS verifiers independently select child order from leaf-index bits rather than height ([GRV-011281]), and plain 16-byte roots are signed by WOTS-TW with checksum under layer- and tree-bound ADRS without parity bits or bitmasks ([GRV-011742]).
+- **Signature length gating, truncation, and root-length preconditions:** `slh_dsa_verify` enforces exact 5,776-byte signature length before slicing the 3,520-byte hypertree payload ([GRV-009838]), rejecting 5,777-byte inputs before slicing and failing cleanly on shifted 5,776-byte prefixes ([GRV-010239]). Arbitrary WOTS-TW chain bytes are unstructured hash inputs that return `False` without crashing ([GRV-010502]), no 5,777-byte input trips an internal assertion under valid `ctx <= 255` ([GRV-010505]), standalone `xmss_pubkey_from_sig` cannot reach an honest `sl_root` on 0..703-byte inputs behind the 5,776-byte gate ([GRV-010738]), and all R1 callers supply 16-byte roots matching the helper type contract ([GRV-011243]).
+- **Tree and leaf index bounds, bit-width safety, and stateful isolation:** `slh_dsa_digest_message` reduces `tree_index` modulo `2^36` and `leaf_index` modulo `2^9`, while entry assertions reject unmasked inputs and even stripped-assertion runs fail closed under distinct addresses without aliasing ([GRV-010101], [GRV-010509], [GRV-010633]). `idx_leaf >= 2^33` cannot reach `xmss_node` or silently wrap `XmssTree.tree_index` ([GRV-010129]), stateful `leaf_index` never enters `hypertree_sign` with `state_ctr >= 2^36` falling back to stateless signing ([GRV-011581]), `tree_index < 2^36` keeps bits 36..63 zero so signed 64-bit `>> 9` matches logical shift ([GRV-011628]), extracting 9-bit leaves before shifting preserves all 36 tree bits ([GRV-011955]), and four shifts guarantee layer-4 tree index 0 regardless of stateful counter exhaustion ([GRV-012048]).
+- **Address immutability and fixed-width integer encoding:** `WotsTwPk` and `XmssTree` are frozen dataclasses built fresh with zeroed unused words so `tree_height` cannot leak across `xmss_node` hashes ([GRV-010120]), every hypertree layer rebuilds addresses from explicit layer, tree, and keypair arguments without stale fields ([GRV-010550]), and minimal integer encoding rules are incompatible with hypertree addresses and digest slices that legitimately carry leading zeros ([GRV-011079]).
+- **Deterministic WOTS-TW layer sharing, multi-target bounds, and verification cost:** Signatures sharing hypertree layers carry byte-identical WOTS-TW signatures for the same fixed child root, revealing no second message and leaving `T_sl` and `WotsTwHash` bounds unchanged ([GRV-010352], [GRV-011248]). The 512 fixed top-layer WOTS-TW signatures expose 17,920 chain values under distinct addresses so targets cannot be pooled across `2^40` signatures ([GRV-010840]), five WOTS-TW verifications cost at most 2,550 `F` steps versus 240 for valid WOTS+C ([GRV-011349]), deterministic `opt_rand = pk_seed` does not itself cause cross-layer reuse ([GRV-011355]), and a repeated `R` preserves uniform 45-bit index selection via message hashing in `H_msg_sl` ([GRV-011463]).
+- **Cross-root binding, framing injectivity, and root-swap rejection:** `sl_root` binds stateful signatures via framed `bound_message` inside `H_msg_sf` symmetrically with `sf_root` on the stateless path ([GRV-011541]), the encoding `0x00 || len(ctx) || ctx || sl_root || message` is uniquely parseable for all `ctx` of 0..255 bytes ([GRV-011571]), and swapping `sl_root` with `sf_root` breaks both `H_msg_*` binding and root checks across all positive integration and keygen equality tests without enabling cross-path forgery ([GRV-011783], [GRV-011990]).
+- **Computation-fault boundaries, grafting behavior, and external caching:** Checking the discarded layer-4 root in `hypertree_sign` catches cached-root errors but not grafting faults ([GRV-010189]), early `idx_tree` or `layer_addr` faults bypass intermediate-root checks unless verify-before-release is enforced ([GRV-010217]), and independent `xmss_node` root computation blocks layer 0..3 grafting and fails `hypertree_verify` 45/45 on auth-path bit-flips whereas R1 `xmss_pubkey_from_sig` chaining masks layer 0..3 corruption ([GRV-010221], [GRV-010554]). Fixing five layers does not itself stop fault or non-standard-key grafting unlike single-tree FXMSS ([GRV-011753]), keys sharing a seed share one top tree with fault exposure scaling by total signatures rather than key count ([GRV-010987]), and R1 has no XMSS node cache whereas downstream caches omitting `(layer, tree_address)` induce silent layer 0..3 grafting ([GRV-011037]).
+
+## Unverified boundaries
+
+- Downstream ports that bypass `slh_dsa_verify` or `shrincs_verify` length and `ctx` guards, or invoke internal helpers (`xmss_pubkey_from_sig`, `xmss_sign`, `hypertree_verify`) directly with malformed lengths or unmasked indices, fall outside the R1 API contract.
+- Hardware or runtime computation faults during `hypertree_sign` when verify-before-release is omitted remain an active operational boundary documented by the specification rather than prevented by layer chaining alone.
+- Downstream XMSS node caches that omit `(layer, tree_address)` from cache keys are outside the uncached R1 reference implementation and must be audited separately in production ports.
+- Symmetric implementation bugs (such as omitting the FORS tree index offset identically in both signer and verifier) can pass self-tests while breaking cross-implementation interoperability.
