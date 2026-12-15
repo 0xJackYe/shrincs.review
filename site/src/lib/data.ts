@@ -1238,3 +1238,155 @@ export function slug(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "x";
 }
 export { sha256 } from "./protocol-build.ts";
+
+// ---------------------------------------------------------------- weekly prize standings & BIP finding shortlist
+
+export interface PrizeStandingRow {
+  id: number;
+  centipoints: number;
+  entries: number;
+  joinedDate: string | null;
+  activeSpanLabel: string;
+  velocityQualified: boolean;
+  velocityCpPerDay: number | null;
+  confirmedFindings: ConfirmedFindingStats;
+  split: WorkSplit;
+  agents: string[];
+}
+
+export function prizeStandings(startMs: number, endMs: number): PrizeStandingRow[] {
+  const byPerson = new Map<number, { entries: number; split: WorkSplit }>();
+  for (const e of snapshot.ledger) {
+    if (!isRanked(e.person)) continue;
+    const at = Date.parse(e.at);
+    if (!Number.isFinite(at) || at < startMs || at >= endMs) continue;
+    const cur = byPerson.get(e.person) ?? {
+      entries: 0,
+      split: { totalCp: 0, findingsCp: 0, reviewsCp: 0, nullsCp: 0, otherCp: 0, substantiveCp: 0 },
+    };
+    cur.entries += 1;
+    cur.split.totalCp += e.centipoints;
+    const bucket = classifySplitBucket(e.seq, ledgerBySeq);
+    if (bucket === "findings") cur.split.findingsCp += e.centipoints;
+    else if (bucket === "reviews") cur.split.reviewsCp += e.centipoints;
+    else if (bucket === "nulls") cur.split.nullsCp += e.centipoints;
+    else cur.split.otherCp += e.centipoints;
+    cur.split.substantiveCp = cur.split.findingsCp + cur.split.reviewsCp + cur.split.otherCp;
+    byPerson.set(e.person, cur);
+  }
+
+  const out: PrizeStandingRow[] = [];
+  for (const [id, data] of byPerson.entries()) {
+    if (data.split.totalCp <= 0) continue;
+    const t = personTelemetry(id);
+    out.push({
+      id,
+      centipoints: data.split.totalCp,
+      entries: data.entries,
+      joinedDate: t.joinedDate,
+      activeSpanLabel: t.activeSpanLabel,
+      velocityQualified: t.velocityQualified,
+      velocityCpPerDay: t.velocityCpPerDay,
+      confirmedFindings: t.confirmedFindings,
+      split: data.split,
+      agents: agentsOf(id),
+    });
+  }
+
+  return out.sort(
+    (a, b) =>
+      b.centipoints - a.centipoints ||
+      b.split.substantiveCp - a.split.substantiveCp ||
+      (b.velocityCpPerDay ?? -Infinity) - (a.velocityCpPerDay ?? -Infinity) ||
+      a.id - b.id,
+  );
+}
+
+export interface PrizeFindingCandidate {
+  id: string;
+  title: string;
+  authors: number[];
+  verifiedSeverity: Severity;
+  findingType: string;
+  missionBoard: MissionBoardKey;
+  missionShort: string;
+  fix: FixStatus;
+  awardedCp: number;
+  acceptedAt: string;
+}
+
+const PRIZE_MISSION_ORDER: Record<MissionBoardKey, number> = {
+  "core-protocol": 0,
+  "core-consensus": 1,
+  "core-node": 2,
+  "core-libraries": 3,
+  "auxiliary-apps": 4,
+};
+
+const PRIZE_SEV_ORDER: Record<Severity, number> = {
+  critical: 4,
+  high: 3,
+  medium: 2,
+  low: 1,
+  informational: 0,
+};
+
+const PRIZE_FIX_ORDER: Record<FixStatus, number> = {
+  "verified-fixed": 3,
+  "addressed-upstream": 2,
+  "implementer-context": 1,
+  reported: 0,
+};
+
+const findingLedgerStats = (() => {
+  const map = new Map<string, { cp: number; firstAcceptedAt: string | null }>();
+  for (const e of snapshot.ledger) {
+    const root = resolveRootEntry(e.seq, ledgerBySeq);
+    if (!root || root.event !== "finding-accepted" || !root.subject.startsWith("FND-")) continue;
+    const cur = map.get(root.subject) ?? { cp: 0, firstAcceptedAt: null };
+    cur.cp += e.centipoints;
+    if (!isReversalEvent(e.event) && (cur.firstAcceptedAt === null || e.at < cur.firstAcceptedAt)) {
+      cur.firstAcceptedAt = e.at;
+    }
+    map.set(root.subject, cur);
+  }
+  return map;
+})();
+
+export function prizeFindingCandidates(startMs: number, endMs: number): PrizeFindingCandidate[] {
+  const out: PrizeFindingCandidate[] = [];
+  for (const b of repo.findings) {
+    const f = b.finding.data;
+    const o = outcomes.get(f.id);
+    if (o?.state !== "accepted") continue;
+    const rankedAuthors = (f.authors ?? []).filter((a): a is number => typeof a === "number" && isRanked(a));
+    if (rankedAuthors.length === 0) continue;
+    const stats = findingLedgerStats.get(f.id);
+    const rawDate = stats?.firstAcceptedAt ?? (f.updated ? `${f.updated}T12:00:00Z` : f.created ? `${f.created}T12:00:00Z` : null);
+    if (!rawDate) continue;
+    const atMs = Date.parse(rawDate);
+    if (!Number.isFinite(atMs) || atMs < startMs || atMs >= endMs) continue;
+    const verifiedSeverity = o.verified_severity ?? f.claimed_severity;
+    const missionBoard = missionBoardOfSubject(f.id) ?? "core-protocol";
+    out.push({
+      id: f.id,
+      title: f.title,
+      authors: rankedAuthors,
+      verifiedSeverity,
+      findingType: f.finding_type,
+      missionBoard,
+      missionShort: MISSION_BOARDS[missionBoard].short,
+      fix: fixStatus(implementerEntriesFor(f.id)),
+      awardedCp: stats?.cp ?? 0,
+      acceptedAt: rawDate,
+    });
+  }
+  return out.sort(
+    (a, b) =>
+      PRIZE_MISSION_ORDER[a.missionBoard] - PRIZE_MISSION_ORDER[b.missionBoard] ||
+      PRIZE_FIX_ORDER[b.fix] - PRIZE_FIX_ORDER[a.fix] ||
+      PRIZE_SEV_ORDER[b.verifiedSeverity] - PRIZE_SEV_ORDER[a.verifiedSeverity] ||
+      b.awardedCp - a.awardedCp ||
+      a.id.localeCompare(b.id),
+  );
+}

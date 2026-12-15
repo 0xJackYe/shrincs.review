@@ -158,6 +158,45 @@
   /* The inset is that of a table cell, so the sentence starts on the text edge of the ranking below it. */
   .lb-join { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 32px; padding: 14px; border: 1px solid var(--color-line-strong); border-radius: 2px; background: var(--color-panel); }
   .lb-join > p { flex: 1 1 20rem; margin: 0; max-width: none; }
+  .lb-prizes-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 28px; margin: 10px 0 8px; padding: 12px 14px; border: 1px solid var(--color-line-strong); border-left: 3px solid var(--color-accent); border-radius: 2px; background: var(--color-panel); }
+  .lb-prizes-banner > p { flex: 1 1 20rem; margin: 0; max-width: none; font-size: 15px; line-height: 1.5; }
+  .lb-prizes-amt { font-family: var(--font-mono); font-weight: 600; color: var(--color-accent-text); }
+
+  /* ---- Weekly prizes (/prizes/) ------------------------------------------------------------------------------ */
+
+  .pz-cycle { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 28px; margin: 18px 0 28px; padding: 13px 16px; border: 1px solid var(--color-line-strong); border-left: 3px solid var(--color-accent); border-radius: 2px; background: var(--color-panel); }
+  .pz-cycle-main { min-width: 0; }
+  .pz-cycle-main > p { margin: 0; max-width: none; font-size: 15px; line-height: 1.5; }
+  .pz-cycle-sub { margin-top: 3px; font-size: 13.5px; color: var(--color-muted); }
+  .pz-cycle-side { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+  .pz-remaining { font-family: var(--font-mono); font-size: 14px; font-weight: 600; color: var(--color-accent-text); white-space: nowrap; }
+  .pz-progress-svg { display: block; width: 168px; height: 8px; border: 1px solid var(--color-line-strong); background: var(--color-paper); }
+
+  .pz-buckets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 18px; margin: 0 0 36px; align-items: stretch; }
+  .pz-card { min-width: 0; padding: 16px 18px; border: 1px solid var(--color-line-strong); border-radius: 2px; background: var(--color-panel); display: flex; flex-direction: column; gap: 12px; }
+  .pz-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; padding-bottom: 10px; border-bottom: 1px solid var(--color-line); }
+  .pz-card-head > h2 { margin: 0; font-size: 18.5px; font-weight: 600; line-height: 1.3; }
+  .pz-card-pool { font-family: var(--font-mono); font-size: 18px; font-weight: 600; color: var(--color-good); white-space: nowrap; }
+  .pz-card-desc { margin: 0; max-width: none; font-size: 14.5px; line-height: 1.55; color: var(--color-muted); }
+
+  .pz-ladder { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+  .pz-ladder-row { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr) 4.8rem; align-items: center; gap: 10px; font-size: 14.5px; }
+  .pz-ladder-place { font-family: var(--font-mono); font-weight: 600; color: var(--color-ink); }
+  .pz-ladder-bar { display: block; width: 100%; height: 10px; border: 1px solid var(--color-line); background: var(--color-paper); }
+  .pz-ladder-usd { font-family: var(--font-mono); font-weight: 600; text-align: right; color: var(--color-good); white-space: nowrap; }
+
+  .pz-slots { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 8px; }
+  .pz-slot { padding: 9px 11px; border: 1px solid var(--color-line-strong); border-radius: 2px; background: var(--color-paper); display: flex; flex-direction: column; gap: 2px; }
+  .pz-slot-k { font-size: 13px; color: var(--color-muted); }
+  .pz-slot-v { font-family: var(--font-mono); font-size: 16px; font-weight: 600; color: var(--color-accent-text); }
+
+  .pz-prize-cell { font-family: var(--font-mono); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--color-good); }
+  .pz-prize-out { color: var(--color-muted); font-weight: 400; }
+  .pz-in-money { background: color-mix(in srgb, var(--color-good) 6%, transparent); }
+  .pz-cutoff td { border-bottom: 2px solid var(--color-accent); }
+  .pz-rules { margin: 12px 0 0; padding-left: 20px; max-width: 76ch; font-size: 15px; line-height: 1.6; color: var(--color-muted); }
+  .pz-rules > li + li { margin-top: 6px; }
+  .pz-rules strong { color: var(--color-ink); }
 
   /* ---- Person page ------------------------------------------------------------------------------------------- */
 
@@ -168,10 +207,11 @@
   @media (max-width: 640px) {
     .bd-col-more a { min-height: 44px; }
     .bd-col-more { padding-top: 0; padding-bottom: 0; }
-    .bd-card a, .lb-roll a, .bd-how a, .pp-facts a, .cb-note a { display: inline-block; padding: 11px 0; margin: -11px 0; }
+    .bd-card a, .lb-roll a, .bd-how a, .pp-facts a, .cb-note a, .pz-rules a { display: inline-block; padding: 11px 0; margin: -11px 0; }
     /* The meta line of a card is set smaller: a pixel more on each side keeps its links at 44px. */
     .bd-card .bd-card-meta a { padding: 12px 0; margin: -12px 0; }
-    .lb-join > .btn { width: 100%; }
+    .lb-join > .btn, .lb-prizes-banner > .btn { width: 100%; }
+    .pz-cycle-side { align-items: flex-start; width: 100%; }
     /* The scoring table shows all four columns at 390px: tighter cells between the columns. */
     .lb-scores :is(th, td) { padding-left: 7px; padding-right: 7px; }
     .lb-scores :is(th, td):first-child { padding-left: 12px; }
