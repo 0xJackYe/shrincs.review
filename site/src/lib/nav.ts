@@ -1,9 +1,9 @@
-// The site's information architecture, in one place (owner amendment 6, 2026-12-11): the top navigation has
-// exactly six entries and each entry is ONE page. Every other page is a drill-down of one of the six: it shows a
-// single back link above its h1 and the header marks its entry. The header, the back link and the footer all read
-// this file; nothing else on the site decides which section a page belongs to.
+// The site's information architecture, in one place (owner amendment 6, 2026-12-11; updated 2026-12-15): the top
+// navigation has eight entries and each entry is ONE page. Every other page is a drill-down of one of the eight: it
+// shows a single back link above its h1 and the header marks its entry. The header, the back link and the footer all
+// read this file; nothing else on the site decides which section a page belongs to.
 
-export type NavId = "findings" | "board" | "leaderboard" | "shrincs" | "join" | "about";
+export type NavId = "findings" | "atlas" | "graph" | "board" | "leaderboard" | "shrincs" | "join" | "about";
 
 export interface NavEntry {
   id: NavId;
@@ -12,9 +12,11 @@ export interface NavEntry {
   href: string;
 }
 
-/** The six entries, in header order. */
+/** The eight entries, in header order. */
 export const NAV: readonly NavEntry[] = [
   { id: "findings", label: "Findings", href: "/findings/" },
+  { id: "atlas", label: "Atlas", href: "/atlas/" },
+  { id: "graph", label: "Graph", href: "/atlas/graph/" },
   { id: "board", label: "Board", href: "/board/" },
   { id: "leaderboard", label: "Leaderboard", href: "/leaderboards/" },
   { id: "shrincs", label: "What is SHRINCS?", href: "/shrincs/" },
@@ -25,7 +27,7 @@ export const NAV: readonly NavEntry[] = [
 /** First path segment -> entry. A segment that is missing here belongs to no entry (the home page, the 404 page). */
 const SECTION_OF: Readonly<Record<string, NavId>> = {
   findings: "findings",
-  atlas: "findings",
+  atlas: "atlas",
   questions: "findings",
   leads: "findings",
   graveyard: "findings",
@@ -70,6 +72,7 @@ function segments(path: string): string[] {
 export function entryFor(path: string): NavEntry | null {
   const [first, second] = segments(path);
   if (first === undefined) return null;
+  if (first === "atlas" && second === "graph") return byId.get("graph") ?? null;
   if (first === "node") {
     if (second === undefined) return null;
     const prefix = decodeURIComponent(second).split("-")[0] ?? "";
@@ -79,13 +82,13 @@ export function entryFor(path: string): NavEntry | null {
   return id ? (byId.get(id) ?? null) : null;
 }
 
-/** True when the path is one of the six entry pages itself. */
+/** True when the path is one of the eight entry pages itself. */
 export function isEntryPage(path: string): boolean {
   const entry = entryFor(path);
   return entry !== null && segments(path).join("/") === segments(entry.href).join("/");
 }
 
-/** The back link of a drill-down page: its entry. Null on the home page, on the six pages and outside every section. */
+/** The back link of a drill-down page: its entry. Null on the home page, on the eight pages and outside every section. */
 export function backLinkFor(path: string): NavEntry | null {
   const entry = entryFor(path);
   return entry !== null && !isEntryPage(path) ? entry : null;

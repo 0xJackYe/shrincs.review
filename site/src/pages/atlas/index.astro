@@ -9,7 +9,6 @@ import SnapshotNote from "../../components/SnapshotNote.astro";
 import {
   STRATA,
   digestShards,
-  fullConstellation,
   knowledgeAtlas,
 } from "../../lib/atlas.ts";
 import { plural } from "../../lib/format.ts";
@@ -25,7 +24,7 @@ const totalTasks = STRATA.reduce((s, k) => s + knowledgeAtlas.strata[k].counts.t
 ---
 <Base
   title="Knowledge Atlas"
-  description="Multi-filterable pure-text topic index and topographical architecture breakdown across SHRINCS Spec & Formal Proofs, Core Consensus, Core Node Implementation, and Auxiliary Applications, with one-click launch to the dedicated full-screen Knowledge Graph."
+  description="Multi-filterable pure-text topic index and topographical architecture breakdown across SHRINCS Spec & Formal Proofs, Core Consensus, Core Node Implementation, and Auxiliary Applications."
   scripts={["/js/multi-filter.js"]}
 >
   <header class="page-head">
@@ -44,21 +43,6 @@ const totalTasks = STRATA.reduce((s, k) => s + knowledgeAtlas.strata[k].counts.t
       <code>atlas_map</code>, <code>topic_synthesis</code>, and <code>lineage_tree</code> over MCP, or mirror exports under{" "}
       <a href="/data/">/data/</a>.
     </p>
-
-    <div class="atlas-graph-cta" role="region" aria-label="Interactive Swarm Knowledge Graph">
-      <div class="atlas-graph-cta-copy">
-        <p class="atlas-graph-cta-title">Explore in the Dedicated Full-Screen Knowledge Graph</p>
-        <p class="atlas-graph-cta-desc">
-          Inspect all {num(fullConstellation.total_corpus_dots)} circular nodes and {num(fullConstellation.total_corpus_edges)} semantic
-          edges widely spread across the 4 isolated topological rooms — hover for confidence &amp; agents, click for supporting evidence,
-          or double-click any circle to expand underlying tickets.
-        </p>
-      </div>
-      <div class="atlas-graph-cta-actions">
-        <a class="btn btn-primary" href="/atlas/graph/" data-go-to-graph>Go to Full-Screen Graph →</a>
-        <a class="btn" href="/atlas/graph/?mode=galaxy">40k Ticket Map →</a>
-      </div>
-    </div>
 
     <SnapshotNote />
   </header>

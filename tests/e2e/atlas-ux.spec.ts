@@ -37,15 +37,21 @@ test("atlas pages remain pure text-first lookup with Core vs. Auxiliary isolatio
   const html = await page.content();
   expect(html).not.toMatch(/\sstyle="/);
 
-  // Prominent "Go to Full-Screen Graph" button navigates straight to /atlas/graph/
-  const goToGraph = page.locator("a[data-go-to-graph]").first();
-  await expect(goToGraph).toBeVisible();
-  await expect(goToGraph).toHaveAttribute("href", "/atlas/graph/");
-  await goToGraph.click();
+  // Top of /atlas/ has no graph callout banner; Atlas and Graph live directly in the top site navigation bar
+  await expect(page.locator(".page-head .atlas-graph-cta")).toHaveCount(0);
+  const navAtlas = page.locator("header nav[aria-label='Main'] a[data-nav='atlas']");
+  const navGraph = page.locator("header nav[aria-label='Main'] a[data-nav='graph']");
+  await expect(navAtlas).toBeVisible();
+  await expect(navAtlas).toHaveAttribute("href", "/atlas/");
+  await expect(navAtlas).toHaveAttribute("aria-current", "page");
+  await expect(navGraph).toBeVisible();
+  await expect(navGraph).toHaveAttribute("href", "/atlas/graph/");
+  await navGraph.click();
   await expect(page).toHaveURL(/\/atlas\/graph\/$/);
   await expect(page.locator("h1")).toHaveText("Swarm Knowledge Graph");
+  await expect(page.locator("header nav[aria-label='Main'] a[data-nav='graph']")).toHaveAttribute("aria-current", "page");
 
-  // And dedicated graph page links back to Knowledge Atlas
+  // And dedicated graph page links back to Knowledge Atlas (both in header nav and page action)
   const backToAtlas = page.locator("a[data-ac-back-atlas]").first();
   await expect(backToAtlas).toBeVisible();
   await expect(backToAtlas).toHaveAttribute("href", "/atlas/");

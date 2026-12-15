@@ -10,11 +10,12 @@ import { expect, test, type Page } from "@playwright/test";
 const ROUTES = [...(readFileSync(resolve(process.cwd(), "tests/e2e/site.spec.ts"), "utf8").match(/const ROUTES = \[([\s\S]*?)\];/)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
 
 const ENTRIES: [label: string, href: string][] = [
-  ["Findings", "/findings/"], ["Board", "/board/"], ["Leaderboard", "/leaderboards/"], ["What is SHRINCS?", "/shrincs/"], ["Join", "/join/"], ["About", "/about/"],
+  ["Findings", "/findings/"], ["Atlas", "/atlas/"], ["Graph", "/atlas/graph/"], ["Board", "/board/"], ["Leaderboard", "/leaderboards/"], ["What is SHRINCS?", "/shrincs/"], ["Join", "/join/"], ["About", "/about/"],
 ];
 // One drill-down per section and kind (full list, facet page, detail page, node page by id prefix, old About sub-page).
 const DRILL_DOWNS: [route: string, label: string][] = [
   ["/findings/FND-000001/", "Findings"], ["/findings/state/intake/", "Findings"], ["/questions/", "Findings"], ["/leads/LEAD-000001/", "Findings"], ["/graveyard/", "Findings"],
+  ["/atlas/core-consensus/", "Atlas"],
   ["/board/kind/area-review/", "Board"], ["/activity/", "Board"], ["/node/TASK-000001/", "Board"], ["/node/REV-000001/", "Board"],
   ["/leaderboards/reviews/30d/", "Leaderboard"], ["/people/", "Leaderboard"], ["/people/alice-fixture/", "Leaderboard"],
   ["/baseline/", "What is SHRINCS?"], ["/learn/", "What is SHRINCS?"], ["/node/SPC-state-management/", "What is SHRINCS?"], ["/node/CON-merkle-tree/", "What is SHRINCS?"], ["/node/PIN-R0-bip/", "What is SHRINCS?"],
@@ -42,8 +43,8 @@ test("header: brand, exactly six entries in order, one theme button; no More men
     await expect(brand).toHaveAttribute("href", "/");
     await expect(brand).toHaveCSS("font-weight", "600");
     expect(await brand.evaluate((el) => getComputedStyle(el).fontFamily)).toContain("IBM Plex Mono");
-    // Nothing in the header opens or folds: seven links, one button.
-    await expect(header.locator("a")).toHaveCount(7);
+    // Nothing in the header opens or folds: nine links, one button.
+    await expect(header.locator("a")).toHaveCount(9);
     await expect(header.locator("button")).toHaveCount(1);
     await expect(header.locator("details, summary, select, [role='menu'], [aria-haspopup], [aria-expanded]")).toHaveCount(0);
     await expect(header.getByText("More", { exact: true })).toHaveCount(0);
@@ -161,7 +162,7 @@ test("footer: the same six entries, then the licence line, the chat group, the A
   // The chat group (owner request 2026-12-12): an outside link to the configured invite, for people to talk.
   await expect(footer.locator("a[data-chat-link]")).toHaveText("Discuss on Telegram");
   await expect(footer.locator("a[data-chat-link]")).toHaveAttribute("href", /^https:\/\/t\.me\//);
-  await expect(footer.locator("a")).toHaveCount(9);
+  await expect(footer.locator("a")).toHaveCount(11);
 });
 
 test("theme: one button, dark by default, switches and persists; an old 'system' choice is dark unless the OS prefers light", async ({ page, javaScriptEnabled }) => {
@@ -250,12 +251,12 @@ test("the header is plain links: it works with JavaScript off and by keyboard", 
   expect(await page.locator("head script[src='/js/menu.js']").count()).toBe(0);
 });
 
-test("phone header: all six entries on screen in two tidy rows, targets at least 44px tall, no sideways scroll", async ({ page }) => {
+test("phone header: all eight entries on screen in two tidy rows, targets at least 44px tall, no sideways scroll", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   for (const route of ["/", "/findings/FND-000001/"]) {
     await page.goto(route);
     const boxes = await mainNav(page).locator("a").evaluateAll((as) => as.map((a) => { const r = a.getBoundingClientRect(); return { top: Math.round(r.top), left: r.left, right: r.right, height: r.height, width: r.width }; }));
-    expect(boxes).toHaveLength(6);
+    expect(boxes).toHaveLength(8);
     for (const b of boxes) {
       expect(b.height).toBeGreaterThanOrEqual(44);
       expect(b.width).toBeGreaterThanOrEqual(44); // a short entry ("Join", "Board") is a full target too
