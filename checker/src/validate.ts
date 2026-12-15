@@ -581,34 +581,45 @@ export function checkPriorWorkCitations(
     const recSeq = seqOfRecordId(id);
     const recLease = typeof d.lease === "string" && d.lease ? d.lease : null;
 
-    const priorTriggerIds = new Set<string>();
+    const priorOlderDayIds = new Set<string>();
+    const priorSameDayIds = new Set<string>();
     const priorAcceptableIds = new Set<string>();
-    let firstPopulatedAnchor: string | null = null;
+    let firstOlderAnchor: string | null = null;
+    let firstSameDayAnchor: string | null = null;
     for (const a of anchors) {
       for (const e of byAnchor.get(a) ?? []) {
         if (e.id === id) continue;
         if (recLease && e.lease === recLease) continue;
-        const isOlder = (e.date && recDate && e.date < recDate) || (e.date === recDate && e.seq < recSeq);
-        if (!isOlder) continue;
+        const isOlderDay = Boolean(e.date && recDate && e.date < recDate);
+        const isSameDayEarlierSeq = e.date === recDate && e.seq < recSeq;
+        if (!isOlderDay && !isSameDayEarlierSeq) continue;
         priorAcceptableIds.add(e.id);
         if (e.kind === "finding" || e.kind === "graveyard") {
-          priorTriggerIds.add(e.id);
-          firstPopulatedAnchor ??= a;
+          if (isOlderDay) {
+            priorOlderDayIds.add(e.id);
+            firstOlderAnchor ??= a;
+          } else {
+            priorSameDayIds.add(e.id);
+            firstSameDayAnchor ??= a;
+          }
         }
       }
     }
-    if (priorTriggerIds.size === 0) continue;
+    if (priorOlderDayIds.size === 0 && priorSameDayIds.size === 0) continue;
 
     const mentioned = prechecked?.get(rec)?.mentionedPriorIds ?? extractMentionedPriorIds(d, rec.body);
     const citedAny = mentioned.some((m) => m !== id && priorAcceptableIds.has(m));
     if (!citedAny) {
-      const examples = [...priorTriggerIds].slice(0, 5);
+      const strictOlder = priorOlderDayIds.size > 0;
+      const examples = [...(strictOlder ? priorOlderDayIds : priorSameDayIds)].slice(0, 5);
+      const anchor = (strictOlder ? firstOlderAnchor : firstSameDayAnchor) ?? anchors[0];
       const where = kind === "finding" ? "front-matter links (type cites or refines) or prior_art" : "front-matter links (type cites or refines) or the graveyard summary/body";
+      const issueFn = strictOlder ? err : flag;
       issues.push(
-        err(
+        issueFn(
           rec.path,
           "prior-work.citation-required",
-          `target ${firstPopulatedAnchor} already has prior swarm records (${examples.join(", ")}); cite at least one in ${where} and state how your check extends or differs from it (keep project IDs out of a finding's first four plain-writing sections)`,
+          `target ${anchor} already has prior swarm records (${examples.join(", ")}); cite at least one in ${where} and state how your check extends or differs from it (keep project IDs out of a finding's first four plain-writing sections)`,
         ),
       );
     }

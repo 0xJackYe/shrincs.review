@@ -1251,9 +1251,10 @@ const STOP_THEME_WORDS = new Set([
   "using", "question", "shrincs", "check", "checks", "whether",
 ]);
 
-function extractThemesFromTexts(texts: readonly string[], max = 5): string[] {
+function extractThemesFromTexts(texts: readonly (string | undefined)[], max = 5): string[] {
   const counts = new Map<string, number>();
   for (const t of texts) {
+    if (typeof t !== "string") continue;
     for (const w of t.toLowerCase().split(/[^a-z0-9_]+/)) {
       const clean = w.replace(/_/g, "-").replace(/^-+|-+$/g, "");
       if (clean.length < 4 || clean.length > 28 || STOP_THEME_WORDS.has(clean) || /^\d+$/.test(clean)) continue;
@@ -1723,7 +1724,7 @@ export function buildKnowledgeAtlas(repo: RepoContent, opts: BuildAtlasOptions =
       const r = records.get(mid);
       if (!r || r.stratum !== stratum) continue;
       sublayerVotes.set(r.sublayer, (sublayerVotes.get(r.sublayer) ?? 0) + 1);
-      if (themeSampleTexts.length < 60) themeSampleTexts.push(r.title);
+      if (themeSampleTexts.length < 60 && typeof r.title === "string") themeSampleTexts.push(r.title);
       if (r.kind === "task") {
         taskIdsSet.add(r.id);
         if (r.state === "open" || r.state === "full" || r.state === "proposed") openTaskIds.push(r.id);

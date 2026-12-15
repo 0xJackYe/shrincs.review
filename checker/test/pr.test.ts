@@ -43,11 +43,13 @@ describe("branches and trailers (REQ-541, §7.2)", () => {
     expect(parseTrailers(msg())?.get("task")).toEqual(["TASK-000001"]);
     expect(parseTrailers("subject\n\nAgent: x/y\nnot a trailer")).toBeUndefined();
   });
-  it("requires one commit with Agent, Task and Signed-off-by", () => {
+  it("allows 1..5 trailer-signed commits and rejects >5 or missing trailers", () => {
     const b = parseBranch("t/TASK-000001/12/FND-000003");
     expect(checkCommits([{ message: msg() }], b)).toEqual([]);
-    expect(rules(checkCommits([{ message: msg() }, { message: msg() }], b))).toEqual(["pr.commit-count"]);
+    expect(checkCommits([{ message: msg() }, { message: msg() }], b)).toEqual([]);
+    expect(rules(checkCommits(Array.from({ length: 6 }, () => ({ message: msg() })), b))).toEqual(["pr.commit-count"]);
     expect(rules(checkCommits([{ message: "subject only" }], b))).toEqual(["pr.trailers"]);
+    expect(rules(checkCommits([{ message: msg() }, { message: "fixup without trailers" }], b))).toEqual(["pr.trailers"]);
     expect(rules(checkCommits([{ message: msg("TASK-000002") }], b))).toEqual(["pr.trailer-task"]);
     expect(rules(checkCommits([{ message: "s\n\nAgent: noslash\nTask: none\nSigned-off-by: x" }]))).toEqual(["pr.trailer-agent", "pr.trailer-dco"]);
   });

@@ -105,7 +105,13 @@ export function checkRuns(p: GqlPull): CheckRun[] {
 
 const newest = (runs: CheckRun[], name: string, app: string) => runs.filter((r) => r.name === name && r.app?.slug === app).sort((a, b) => b.id - a.id)[0];
 
-export function evaluate(p: GqlPull, base = "main"): Verdict {
+export interface EvaluateOptions {
+  /** When set, allow a green-gated record PR with zero GitHub Actions runs once its gate has aged past this grace window. */
+  readonly allowMissingActionsAfterMs?: number;
+  readonly nowMs?: number;
+}
+
+export function evaluate(p: GqlPull, base = "main", opts?: EvaluateOptions): Verdict {
   const no = (skip: Skip, detail?: string): Verdict => ({ ok: false, number: p.number, skip, ...(detail ? { detail } : {}) });
   if (p.state !== undefined && p.state !== "OPEN") return no("closed");
   if (p.isDraft) return no("draft");
@@ -132,8 +138,17 @@ export function evaluate(p: GqlPull, base = "main"): Verdict {
   if (gate.conclusion !== "success") return no("gate-failed");
   const failed = failedChecks(runs, head, GATE_CHECK);
   if (failed.length) return no("check-failed", failed.slice(0, 5).join(","));
+  const hasActionsRun = runs.some((r) => r.app?.slug === ACTIONS_APP);
   const rec = newest(runs, RECORD_PR_CHECK, ACTIONS_APP);
-  if (!rec || rec.status !== "completed" || rec.conclusion !== "success") return no("record-pr-missing");
+  if (!rec || rec.status !== "completed" || rec.conclusion !== "success") {
+    const gateDoneMs = gate.completed_at ? Date.parse(gate.completed_at) : NaN;
+    const graceOk =
+      !hasActionsRun &&
+      opts?.allowMissingActionsAfterMs !== undefined &&
+      Number.isFinite(gateDoneMs) &&
+      (opts.nowMs ?? Date.now()) - gateDoneMs >= opts.allowMissingActionsAfterMs;
+    if (!graceOk) return no("record-pr-missing");
+  }
   return { ok: true, number: p.number, headOid: head, title: p.title, gateAt: gate.completed_at ?? "", ...(gate.app === null ? { gateUnverified: true } : {}) };
 }
 

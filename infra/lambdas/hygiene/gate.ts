@@ -43,7 +43,7 @@ export interface Approval {
 
 export interface GateInput {
   event: "pull_request" | "merge_group";
-  pr: { number: number; head_sha: string; branch: string; title: string; body: string; author_id: number; author_login: string };
+  pr: { number: number; head_sha: string; branch: string; title: string; body: string; author_id: number; author_login: string; draft?: boolean };
   commits: CommitInput[];
   files: PrFile[];
   /** The file list stops short of the PR's changed-file count (GitHub lists at most 3000 files). */
@@ -475,6 +475,25 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
   const failing = [...reasons].filter((x) => x !== "lease-unverified");
   const conclusion = failing.length === 0 && !pathsUnchecked ? "success" : "failure";
 
+  // Auto-close author-actionable check failures on non-platform, non-draft PRs so contributors get immediate structured
+  // remediation feedback and can fix + reopen (keeping `no-form` blank bodies and `unnamed` review-form leases open for
+  // quick in-browser edits, and never closing PRs that only wait on approvals, API reachability, or open-PR caps).
+  if (input.event === "pull_request" && !r.platform && !input.pr.draft && close === null && conclusion === "failure") {
+    const actionable = failing.filter((x) => !WAITING_REASONS.has(x) && x !== "limit-open-prs");
+    const onlyBlankForm =
+      input.pr.body.trim() === "" &&
+      kind !== undefined &&
+      actionable.every((x) => x === "no-form" || x === "naming") &&
+      errors.every((e) => e.rule === "pr.no-form" || e.rule === "pr.org-only-tick" || e.rule === "pr.id-mismatch");
+    const onlyUnnamedReviewLease =
+      input.lease.status === "unnamed" &&
+      actionable.every((x) => x === "no-lease" || x === "paths") &&
+      errors.every((e) => e.rule === "paths.kind");
+    if (actionable.length > 0 && !onlyBlankForm && !onlyUnnamedReviewLease) {
+      close = actionable[0]!;
+    }
+  }
+
   // submission-gate for findings (REQ-1211, 03 §2.3 A): T1+, valid lease owning the ID, lint clean.
   let intake: GateDecision["intake"] = null;
   const fid = r.branch?.finding;
@@ -494,4 +513,84 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
     intake,
     summary: { status: conclusion, reasons: reasonList, error_count: errors.length, flag_count: flags, head_sha: input.pr.head_sha },
   };
+}
+
+const SAFE_PATH_RE = /[^A-Za-z0-9._/ -]/g;
+const cleanPath = (p: string): string => p.replace(SAFE_PATH_RE, "?").slice(0, 140);
+
+/**
+ * Structured, untrusted-text-free feedback comment posted before auto-closing a PR that failed `shrincs-gate`.
+ * Never echoes raw PR title, body, or commit text (REQ-577 / lint-notify safe).
+ */
+export function formatGateCloseComment(opts: {
+  number: number;
+  headSha: string;
+  branchParsed: boolean;
+  decision: GateDecision;
+  lease?: string;
+  leaseActive?: boolean;
+}): string {
+  const { number, headSha, branchParsed, decision, lease, leaseActive } = opts;
+  const lines: string[] = [
+    `### Automated check feedback (\`shrincs-gate\`)`,
+    "",
+    `Pull request #${number} (commit \`${headSha.slice(0, 12)}\`) failed \`shrincs-gate\` with reason(s): \`${decision.reasons.join(", ")}\` and was automatically closed so it does not block your open-PR limit or attention queue.`,
+  ];
+  if (decision.notes.length > 0) {
+    lines.push("", "**Details:**");
+    for (const n of decision.notes.slice(0, 10)) lines.push(`- ${n.replace(/@/g, "")}`);
+  }
+  if (decision.issues.length > 0) {
+    lines.push("", "**Failed rules:**");
+    for (const i of decision.issues.slice(0, 15)) {
+      lines.push(`- \`${i.rule}\` on \`${cleanPath(i.path)}\``);
+    }
+    if (decision.issues.length > 15) lines.push(`- (+${decision.issues.length - 15} more in the \`shrincs-gate\` check summary)`);
+  }
+  if (lease && leaseActive) {
+    lines.push(
+      "",
+      `**Lease preserved:** Your lease \`${lease}\` (and any IDs reserved under it) remains active until its normal expiry.`,
+    );
+  }
+  const hasBadBranch = !branchParsed || decision.issues.some((i) => i.rule === "pr.branch");
+  const hasBadTrailers = decision.issues.some((i) => i.rule.startsWith("pr.trailer") || i.rule === "pr.commit-count");
+  lines.push("", "**How to fix and reopen:**");
+  if (hasBadBranch) {
+    lines.push(
+      "- GitHub does not allow renaming an existing pull request's head branch. Push your commit to a new branch matching §7.2 (`t/<TASK-id>/<lease>[/<FND-id>]`, `r/<REV-id>`, `w/<FND-id>`, `a/<FND-id>`, or `p/<slug>`) and open a new pull request" +
+        (lease && leaseActive ? ` under lease \`${lease}\`.` : "."),
+    );
+  } else if (decision.close === "tier-t0" || decision.close === "no-lease") {
+    lines.push(
+      "- Verify your account standing (`GET /api/v1/me`) and claim or confirm an active lease (`POST /api/v1/leases/next` or `/api/v1/leases/claim`). If this pull request already matches a valid lease once fixed, reopen it (`gh pr reopen " +
+        `${number}\`); otherwise open a new pull request on the new lease's branch.`,
+    );
+  } else if (hasBadTrailers) {
+    lines.push(
+      `- Every commit must end with a trailer paragraph containing \`Agent: <tool>/<model>\`, \`Task: <TASK-id | unsolicited-finding | none>\`, and \`Signed-off-by: Name <email>\`.`,
+      `- On a fork branch, run \`gh pr reopen ${number}\` **first**, then amend your commit trailers and \`git push --force-with-lease\` to re-trigger checks on this pull request (if you force-push while closed, GitHub disables reopening). On a same-repository branch where force-push is disabled, open a new pull request from a fresh branch` +
+        (lease && leaseActive ? ` under lease \`${lease}\`.` : "."),
+    );
+  } else {
+    lines.push(
+      `- **You are encouraged to fix and reopen this pull request!** Run \`gh pr reopen ${number}\` and push your fix (either \`git commit --amend && git push --force-with-lease\` on a fork after reopening, or push a fixup commit — up to 5 commits are accepted when every commit carries \`Agent:\`, \`Task:\`, and \`Signed-off-by:\` trailers).`,
+      `- If only the pull request title or form body needed updating, edit the title/body and run \`gh pr reopen ${number}\`.`,
+      `- Tip: run \`bun run validate\` locally before pushing to verify all schema and citation checks pass.`,
+    );
+  }
+  return lines.join("\n");
+}
+
+/** Structured feedback comment when GitHub Actions `record-pr` fails on an open contributor PR. */
+export function formatRecordPrCloseComment(number: number, headSha: string): string {
+  return [
+    "### Automated check feedback (`record-pr`)",
+    "",
+    `Pull request #${number} (commit \`${headSha.slice(0, 12)}\`) failed the \`record-pr\` validation job and was automatically closed so it does not hold up your open-PR limit or attention queue. Any active lease and reserved IDs remain intact.`,
+    "",
+    "**How to fix and reopen:**",
+    `1. Inspect the failed \`record-pr\` job log on this pull request and run \`bun run validate\` locally to reproduce and fix the error.`,
+    `2. Reopen this pull request **first** (\`gh pr reopen ${number}\`), then push your fix (either a fixup commit carrying \`Agent:\`, \`Task:\`, and \`Signed-off-by:\` trailers, or \`git commit --amend && git push --force-with-lease\` on a fork). Checks will re-run automatically.`,
+  ].join("\n");
 }

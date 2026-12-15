@@ -242,6 +242,7 @@ function github(opts: HeadOpts = {}) {
   const checks: Record<string, unknown>[] = [];
   const labels: { add?: string[]; remove?: string }[] = [];
   const closed: number[] = [];
+  const comments: string[] = [];
   // The PR head tree: the checker's fixture content repo (valid on its own), which already holds FND-000005.
   const top = `shrincsnet-shrincs.review-${HEAD.slice(0, 7)}`;
   const tar = tgz(...walk(FIXTURE).map((abs) => entry(`${top}/${relative(FIXTURE, abs)}`, readFileSync(abs))), ...(opts.extra ?? []).map((e) => entry(`${top}/${e.name}`, e.data, e.type)));
@@ -273,6 +274,10 @@ function github(opts: HeadOpts = {}) {
     if (p === `/git/commits/${MERGE}`) return jsonResponse({ sha: MERGE, parents: (opts.mergeParents ?? [MAIN, HEAD]).map((sha) => ({ sha })) });
     if (p === "/pulls/5/commits") return jsonResponse([{ sha: "c".repeat(40), commit: { message: MSG } }]);
     if (p === "/pulls/5/files") return jsonResponse(files);
+    if (p === "/pulls/5/reviews" && r.method === "POST") {
+      comments.push(String(JSON.parse(r.body).body ?? ""));
+      return jsonResponse({ id: 1 }, 200);
+    }
     if (p === "/pulls/5/reviews") return jsonResponse([]);
     if (p === `/tarball/${HEAD}`) return new Response(null, { status: 302, headers: { location: "https://codeload.github.test/t.tar.gz" } });
     // The merge result: the PR's test merge commit, or a merge group's own commit.
@@ -300,7 +305,7 @@ function github(opts: HeadOpts = {}) {
     }
     return undefined;
   };
-  return { route, checks, labels, closed };
+  return { route, checks, labels, closed, comments };
 }
 
 function taskApi(leaseValid = true) {
@@ -1024,13 +1029,14 @@ None.
       expect(check(s)?.output.summary).toContain("reasons: ok\nerrors: 0");
       expect(f.requests.filter((q) => q.url.pathname.includes("/tarball/")).map((q) => q.url.pathname.split("/").pop())).toEqual([MERGE]);
     });
-    it("fails a stale branch that is only over the follow-up rate limit once merged (the case of PRs 557, 569, 573, 585, 591, 600)", async () => {
+    it("fails and auto-closes with feedback a stale branch that is only over the follow-up rate limit once merged (the case of PRs 557, 569, 573, 585, 591, 600)", async () => {
       const s = setup(true, { extra: [own], mergeExtra: onMain, rates });
       const r = await s.h(prEvent()) as HygieneResult;
       expect(check(s)?.conclusion).toBe("failure");
       expect(check(s)?.output.summary).toContain("reasons: schema");
       expect(check(s)?.output.summary).toContain("- follow-up.rate-limit ");
-      expect(r.closed).toEqual([]);
+      expect(r.closed).toEqual([5]);
+      expect(s.gh.comments[0]).toContain("How to fix and reopen");
       expect(r.intake).toEqual([]);
     });
     it("uses the test merge even when GitHub built it on an older base commit (the tree CI's check ran on)", async () => {
@@ -1054,12 +1060,13 @@ None.
       expect(s.api.events).toEqual([]);
       expect(tarballs(s)).not.toContain(MERGE);
     });
-    it("fails, without closing, a PR that conflicts with its base; the head tree is still validated", async () => {
+    it("fails and auto-closes with feedback a PR that conflicts with its base; the head tree is still validated", async () => {
       const s = setup(true, { extra: [own], mergeable: [{ mergeable: false, merge_commit_sha: MERGE }] });
       const r = await s.h(prEvent()) as HygieneResult;
       expect(check(s)?.conclusion).toBe("failure");
       expect(check(s)?.output.summary).toContain('- tree.merge-conflict "merge"');
-      expect(r.closed).toEqual([]);
+      expect(r.closed).toEqual([5]);
+      expect(s.gh.comments[0]).toContain("How to fix and reopen");
       expect(tarballs(s)).toEqual([HEAD]);
     });
     it("validates the merge group's own commit for a merge group, without asking for a test merge", async () => {
