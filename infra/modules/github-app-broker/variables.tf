@@ -250,7 +250,7 @@ variable "discussion_rate_per_hour" {
 variable "merge_queue_schedule" {
   description = "Backstop scan of open PRs; a passing gate enqueues its PR by webhook (ADR 5034). Keep SCAN_INTERVAL_MS in infra/lambdas/merge-queue/handler.ts equal to it."
   type        = string
-  default     = "rate(1 minute)"
+  default     = "rate(5 minutes)"
 }
 
 variable "reconciler_schedule" {

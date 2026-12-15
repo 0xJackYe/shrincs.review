@@ -16,7 +16,7 @@ import type { CheckRun, MergeQueueDeps, OpenPull, PullSummary, QueueRemoval } fr
 
 // Matches merge_queue_schedule in infra/modules/github-app-broker/variables.tf (a test compares the two). It only
 // paces the scan rotation: one turn per scheduled scan.
-export const SCAN_INTERVAL_MS = 1 * 60_000;
+export const SCAN_INTERVAL_MS = 5 * 60_000;
 /** Max GraphQL open-PR pages per scheduled scan (20 × 50 = 1,000 PRs) to stay under GitHub's secondary rate limit. */
 export const MAX_SCAN_PAGES = 20;
 /** Max orphaned open `gate-missing` PRs sent to hygiene per scheduled scan. */
