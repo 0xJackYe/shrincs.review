@@ -1,0 +1,18 @@
+gates 0-6 green
+
+================================================================================
+TRUST SURFACE: shrincs_correct_and_secure sha256_c_correct
+================================================================================
+   ASSUMPTION                                             PROVENANCE
+*  Axioms.R                                               SSProve's abstract real carrier (`Parameter R : realType`, SSProve.Crypt.Axioms) -- the type its probability semantics is valued in
+*  boolp.constructive_indefinite_description              classical choice, via mathcomp-analysis's boolp
+*  boolp.functional_extensionality_dep                    dependent functional extensionality (mathcomp-analysis boolp)
+*  boolp.propositional_extensionality                     propositional extensionality (mathcomp-analysis boolp)
+*  Axioms.prop_ext                                        propositional extensionality (CompCert's compcert.lib.Axioms -- a DIFFERENT Axioms module from Axioms.R's, same short name)
+*  ClassicalDedekindReals.sig_forall_dec                  classical decidability of a forall over nat (Coq stdlib Reals)
+*  ClassicalDedekindReals.sig_not_dec                     classical decidability of double negation (Coq stdlib Reals)
+*  Classical_Prop.classic                                 excluded middle (Coq stdlib Classical)
+*  Ensembles.Extensionality_Ensembles                     set extensionality (Coq stdlib Ensembles)
+*  FunctionalExtensionality.functional_extensionality_dep dependent functional extensionality (Coq stdlib, via CompCert/VST)
+================================================================================
+(* = reached by this build's cone; unmarked = allowlisted but not reached)

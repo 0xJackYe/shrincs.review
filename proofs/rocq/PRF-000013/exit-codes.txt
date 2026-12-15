@@ -1,0 +1,16 @@
+audit.log:+ echo audit-exit 0
+audit.log:audit-exit 0
+audit.log:+ echo audit-test-exit 0
+audit.log:audit-test-exit 0
+proof-build.log:+ echo prove-exit 0
+proof-build.log:prove-exit 0
+proof-build.log:+ echo audit-exit 1
+proof-build.log:audit-exit 1
+tests.log:+ echo check-exit 0
+tests.log:check-exit 0
+tests.log:+ echo check-ccomp-exit 0
+tests.log:check-ccomp-exit 0
+tests.log:+ echo check-asan-exit 0
+tests.log:check-asan-exit 0
+tests.log:+ echo spec-test-exit 0
+tests.log:spec-test-exit 0
