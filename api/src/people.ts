@@ -174,12 +174,30 @@ function computeProjectInputs(entries: readonly LedgerInputRow[], reviews: reado
   const accepted = entries.filter((e) => ACCEPTED_EVENTS.has(e.event) && e.centipoints > 0 && !reversed.has(e.seq));
   const acceptedDays = new Set(accepted.map((e) => utcDay(e.at))).size;
   // Only a `reversal` counts: a decided outcome changed and the credit no longer stands. A `reconcile-adjust` (an
-  // amount the reconcile changed) never counts, and neither does a `reversal` whose credit was posted again later
-  // and stands now (rows written before `reconcile-adjust` existed). ADR 4004 amendment of 2026-12-12.
+  // amount the reconcile changed, including to 0 under a daily cap) never counts, and neither does a `reversal` whose
+  // credit was posted again later and was not revoked by a subsequent `reversal` (rows written before
+  // `reconcile-adjust` existed or from stale-boot settlements, issue #36323). ADR 4004 amendment of 2026-12-12.
   const bySeq = new Map(entries.map((e) => [e.seq, e]));
+  const latestCreditSeq = new Map<string, number>();
+  const latestReversalSeq = new Map<string, number>();
+  for (const e of entries) {
+    if (e.event === REVERSAL_EVENT) {
+      const orig = e.reverses !== null ? bySeq.get(e.reverses) : undefined;
+      if (orig) {
+        const k = `${orig.event}\0${orig.subject}`;
+        latestReversalSeq.set(k, Math.max(latestReversalSeq.get(k) ?? -1, e.seq));
+      }
+    } else if (e.centipoints > 0 && e.reverses === null) {
+      const k = `${e.event}\0${e.subject}`;
+      latestCreditSeq.set(k, Math.max(latestCreditSeq.get(k) ?? -1, e.seq));
+    }
+  }
   const restored = (r: { seq: number; reverses: number | null }) => {
     const orig = r.reverses !== null ? bySeq.get(r.reverses) : undefined;
-    return orig !== undefined && entries.some((e) => e.seq > r.seq && e.event === orig.event && e.subject === orig.subject && e.centipoints > 0 && !reversed.has(e.seq));
+    if (!orig) return false;
+    const k = `${orig.event}\0${orig.subject}`;
+    const credit = latestCreditSeq.get(k) ?? -1;
+    return credit > r.seq && credit > (latestReversalSeq.get(k) ?? -1);
   };
   const recentReversal = entries.some((e) => e.event === REVERSAL_EVENT && e.at >= since30 && !restored(e));
   const decided = reviews.filter((r) => r.matched !== null);
