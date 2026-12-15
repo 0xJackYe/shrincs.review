@@ -49,9 +49,11 @@ export interface Identity {
   when: number;
 }
 
-export async function commitTree(git: Git, tree: string, parents: readonly string[], message: string, who: Identity): Promise<string> {
+/** `who` commits; `author` (default: `who`) is credited as the author. Both carry `who.when` so rebuilds are identical. */
+export async function commitTree(git: Git, tree: string, parents: readonly string[], message: string, who: Identity, author?: { name: string; email: string }): Promise<string> {
   const date = `${who.when} +0000`;
-  const env = { GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.email, GIT_AUTHOR_DATE: date, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email, GIT_COMMITTER_DATE: date };
+  const a = author ?? who;
+  const env = { GIT_AUTHOR_NAME: a.name, GIT_AUTHOR_EMAIL: a.email, GIT_AUTHOR_DATE: date, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email, GIT_COMMITTER_DATE: date };
   const r = await git(["commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-F", "-"], { env, input: message });
   const oid = r.stdout.trim();
   if (!OID.test(oid)) throw new Error("git commit-tree: no commit");

@@ -59,6 +59,14 @@ export async function headTrailers(git: Git, head: string): Promise<string> {
   return /^Agent:/m.test(last) && /^Task:/m.test(last) ? last : "";
 }
 
+/** Author of the PR's head commit, or undefined when it has no usable name and email (the train is then the author). */
+export async function headAuthor(git: Git, head: string): Promise<{ name: string; email: string } | undefined> {
+  const [name, email] = (await git(["log", "-1", "--format=%an%x00%ae", head])).stdout.replace(/\n$/, "").split("\0");
+  // git refuses angle brackets and newlines in identities; an empty or odd one falls back to the train.
+  if (!name || !email || /[<>\n\r]/.test(name + email) || name.length > 200 || email.length > 200) return undefined;
+  return { name, email };
+}
+
 export function mergeMessage(c: Pick<Candidate, "number" | "title">, trailers: string): string {
   const title = c.title.replace(/[\r\n]+/g, " ").trim().slice(0, 200);
   return trailers ? `${title} (#${c.number})\n\n${trailers}\n` : `${title} (#${c.number})\n`;
@@ -106,7 +114,9 @@ export async function buildBatch(git: Git, base: string, candidates: readonly Ca
       batch.dropped.push({ number: c.number, reason: "history", detail: offence });
       continue;
     }
-    const commit = await commitTree(git, tree, [batch.tip, c.headOid], mergeMessage(c, await headTrailers(git, c.headOid)), who);
+    // The contributor stays the author on main's first-parent history, as with the queue's squash commits; the train
+    // is the committer.
+    const commit = await commitTree(git, tree, [batch.tip, c.headOid], mergeMessage(c, await headTrailers(git, c.headOid)), who, await headAuthor(git, c.headOid));
     batch.entries.push({ number: c.number, headOid: c.headOid, commit, scope });
     batch.tip = commit;
   }

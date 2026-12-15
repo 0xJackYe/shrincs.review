@@ -75,7 +75,8 @@ describe("buildBatch (ADR 5098)", async () => {
     expect(sh("merge-base", "--is-ancestor", base, batch.tip)).toBe("");
     expect(sh("log", "--first-parent", "--format=%s", `${base}..${batch.tip}`).split("\n")).toEqual(["PR 6 (#6)", "PR 2 (#2)", "PR 1 (#1)"]);
     expect(sh("log", "-1", "--format=%B", batch.entries[0]!.commit)).toBe(`PR 1 (#1)\n\n${TRAILERS}`);
-    expect(sh("log", "-1", "--format=%an <%ae> %at", batch.tip)).toBe(`${who.name} <${who.email}> ${who.when}`);
+    // The contributor is the author, the train the committer, both at the cycle's fixed time.
+    expect(sh("log", "-1", "--format=%an <%ae> %at | %cn <%ce> %ct", batch.tip)).toBe(`t <t@e> ${who.when} | ${who.name} <${who.email}> ${who.when}`);
   });
 
   it("is deterministic: the same inputs give the same commits", async () => {
