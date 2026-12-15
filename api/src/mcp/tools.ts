@@ -4,8 +4,8 @@ import { subjectView } from "../implementers.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  STRATA, buildPinMap, checkNodePinCitations, checkPlainWriting, envelope, extractMentionedPriorIds, followUpPolicy, jaccard, lineageTree as buildLineageTree, lintContent, lintQuotes, neutralizeForContext, newBoundary, nodeKindOf, normaliseText, parseFrontMatter, prefixOfRecordId, recordTargetAnchors, requiresGuardrailDisclosure, requiresPriorWorkCitation, seqOfRecordId, tokens, validateRecord,
-  type Issue, type LineageTreeNode, type PinFrontMatter, type PinRef, type QuotesPolicy, type RecordKind, type Stratum, type TopicCluster,
+  ALL_SUBLAYER_IDS, STRATA, buildFindingWeb, buildPinMap, checkNodePinCitations, checkPlainWriting, envelope, extractMentionedPriorIds, followUpPolicy, jaccard, lineageTree as buildLineageTree, lintContent, lintQuotes, neutralizeForContext, newBoundary, nodeKindOf, normaliseText, parseFrontMatter, prefixOfRecordId, recordTargetAnchors, requiresGuardrailDisclosure, requiresPriorWorkCitation, seqOfRecordId, tokens, validateRecord,
+  type Issue, type LineageTreeNode, type PinFrontMatter, type PinRef, type QuotesPolicy, type RecordKind, type Severity, type Stratum, type TopicCluster,
 } from "@shrincs/checker";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
@@ -1053,6 +1053,31 @@ function topicSynthesisTool(ctx: Ctx, a: Record<string, unknown>, boundary: stri
   };
 }
 
+function findingWebTool(ctx: Ctx, a: Record<string, unknown>, boundary: string) {
+  const c = corpus(ctx);
+  try {
+    return buildFindingWeb(
+      c.atlas,
+      {
+        target: a.target as string | undefined,
+        topic: a.topic as string | undefined,
+        sublayer: a.sublayer as string | undefined,
+        stratum: a.stratum as Stratum | undefined,
+        depth: a.depth as number | undefined,
+        min_severity: a.min_severity as Severity | undefined,
+        include_in_review: a.include_in_review as boolean | undefined,
+        max_findings: a.max_findings as number | undefined,
+        max_invariants: a.max_invariants as number | undefined,
+        max_open_questions: a.max_open_questions as number | undefined,
+        siteOrigin: ctx.config.siteOrigin,
+      },
+      boundary,
+    );
+  } catch (err) {
+    throw new InvalidParams(err instanceof Error ? err.message : String(err));
+  }
+}
+
 function lineageTreeTool(ctx: Ctx, a: Record<string, unknown>, boundary: string) {
   const c = corpus(ctx);
   const id = a.id as string;
@@ -1303,6 +1328,23 @@ export const TOOLS: ToolDef[] = [
       depth: { type: "integer", description: "Traversal depth in hops (1-5, default 3).", minimum: 1, maximum: 5 },
     }, ["id"]),
     run: lineageTreeTool,
+  },
+  {
+    name: "finding_web", title: "Connected web of confirmed findings",
+    description: "Compact, context-bounded map of confirmed (accepted) findings connected across a graph slice (by target + curated hops, topic, sublayer, or stratum), including finding-to-finding edges, shared-anchor and co-file hubs, connected components, adjacent verified invariants (GRV-*), unprobed 1-hop graph neighbors, cross-stratum bridges, shared themes, and open questions. Full bodies are omitted; each item includes its repo path (for local checkouts) and ID (for MCP get) for selective deep reads.",
+    inputSchema: obj({
+      target: P.target,
+      topic: { type: "string", description: "Topic ID (TOP-…) or slug.", pattern: ID },
+      sublayer: { type: "string", description: "Architectural sublayer ID.", enum: ALL_SUBLAYER_IDS },
+      stratum: { type: "string", description: "Stratum filter.", enum: STRATA },
+      depth: { type: "integer", description: "Curated-graph hop depth around target (0-2, default 1).", minimum: 0, maximum: 2 },
+      min_severity: { type: "string", description: "Minimum severity threshold.", enum: SEVERITY },
+      include_in_review: { type: "boolean", description: "Include in-review findings alongside accepted findings (default false)." },
+      max_findings: { type: "integer", description: "Max finding nodes returned in compact index (default 25, at most 50).", minimum: 1, maximum: 50 },
+      max_invariants: { type: "integer", description: "Max adjacent verified invariants (GRV-*) returned (default 10, at most 25).", minimum: 0, maximum: 25 },
+      max_open_questions: { type: "integer", description: "Max open tasks/leads/follow-ups returned for dedup awareness (default 10, at most 25).", minimum: 0, maximum: 25 },
+    }),
+    run: findingWebTool,
   },
   {
     name: "duplicate_check", title: "Duplicate check",

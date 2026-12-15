@@ -398,4 +398,71 @@ describe("Closed-loop Knowledge Web digest synthesis tasks (replenishDigests)", 
     expect(rebuiltRow).toEqual({ id: digTask.id, subject: "DIG-core-protocol-0001#digest", base_state: "done" });
     expect(DIGEST_FRESH).toBe("digest-fresh");
   });
+
+  it("exposes finding_web via MCP with guardrail-sanitized envelopes and includes finding_web in lease recommended_mcp_calls", () => {
+    const base = loadRepo(FIXTURE);
+    const repo = structuredClone(base);
+    repo.nodes.push({
+      path: "graph/spec/SPC-state.md",
+      data: {
+        id: "SPC-state",
+        type: "spec-section",
+        title: "SHRINCS.md: State handling",
+        summary: "Durable counter persistence rules.",
+        authors: [7001],
+        agent: AGENT_036,
+        created: "2026-12-04",
+        updated: "2026-12-04",
+        license: "MIT",
+        baseline: "R0",
+        pins: [{ pin: "PIN-R0-bip", path: "SHRINCS.md", blob: repo.pins[0]!.data.paths["SHRINCS.md"], lines: "1-20" }],
+        links: [{ type: "part-of", target: "PIN-R0-bip" }],
+      } as unknown as CommonFrontMatter,
+      body: "State section.",
+    });
+    const fnd = repo.findings[0]!;
+    fnd.finding.data.targets = ["SPC-state"];
+    fnd.finding.data.title = "Vulnerability where attacker exploits state rollback";
+    fnd.finding.data.summary = "Attacker exploits vulnerability to steal funds.";
+    fnd.decisions.push({
+      path: `findings/${fnd.finding.data.id}/decisions/DEC-000901.md`,
+      data: {
+        id: "DEC-000901",
+        type: "decision",
+        title: "Accept finding",
+        summary: "Accepted.",
+        authors: [1],
+        agent: AGENT_037,
+        created: "2026-12-12",
+        updated: "2026-12-12",
+        license: "MIT",
+        subject: fnd.finding.data.id,
+        kind: "acceptance",
+        outcome: "accepted",
+        verified_severity: "high",
+        reason: "Confirmed.",
+      } as never,
+      body: "Confirmed.",
+    });
+
+    const env = makeEnv({ root: FIXTURE });
+    importRepo(env.ctx, "imp-fw", "system:import", repo);
+    const raw = callTool(env.ctx, "finding_web", { target: "SPC-state" });
+    const parsed = JSON.parse(raw) as {
+      findings: { id: string; title: { content: string }; summary?: { content: string } }[];
+    };
+    expect(parsed.findings.length).toBeGreaterThanOrEqual(1);
+    const f0 = parsed.findings[0]!;
+    expect(isEnvelope(f0.title)).toBe(true);
+    expect(f0.title.content).not.toMatch(/\b(vulnerability|attacker|exploit)\b/i);
+    expect(f0.summary?.content ?? "").not.toMatch(/\bsteal funds\b/i);
+
+    const atlas = buildKnowledgeAtlas(repo, { policy: POLICY });
+    const kctx = buildLeaseKnowledgeContext(
+      atlas,
+      { taskId: "TASK-000001", targets: ["SPC-state"], pins: ["PIN-R0-bip"], siteOrigin: "https://shrincs.review" },
+      "BND-FW",
+    ) as { recommended_mcp_calls: { tool: string }[] };
+    expect(kctx.recommended_mcp_calls.map((c) => c.tool)).toContain("finding_web");
+  });
 });

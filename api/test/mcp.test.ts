@@ -31,7 +31,7 @@ async function call(env: TestEnv, name: string, args: Record<string, unknown> = 
 const EXPECTED_TOOLS = [
   "status", "search", "get", "graph_neighbors", "list_findings", "list_leads", "list_follow_ups", "list_tasks",
   "open_issues_map", "search_open_issues", "check_task_claim",
-  "coverage", "baseline", "context_pack", "atlas_map", "topic_synthesis", "lineage_tree", "duplicate_check", "validate_draft", "protocol", "testing_guide",
+  "coverage", "baseline", "context_pack", "atlas_map", "topic_synthesis", "lineage_tree", "finding_web", "duplicate_check", "validate_draft", "protocol", "testing_guide",
 ];
 
 /** One representative call per tool (real repo), reused by the envelope and private-field scans. */
@@ -61,6 +61,8 @@ const CALLS: [string, Record<string, unknown>][] = [
   ["atlas_map", { stratum: "core-consensus", topics_per_stratum: 5 }],
   ["topic_synthesis", { target: "SPC-budget" }],
   ["lineage_tree", { id: "FND-000004", depth: 2 }],
+  ["finding_web", { target: "SPC-budget", max_findings: 20 }],
+  ["finding_web", { sublayer: "consensus-crypto", max_findings: 15 }],
   ["duplicate_check", { title: "One seed under two FXMSS structures yields keys that share the stateless key" }],
   ["validate_draft", { path: "findings/FND-000004/finding.md", content: readFileSync(join(REAL_ROOT, "findings/FND-000004/finding.md"), "utf8") }],
   ["protocol", { max_chars: 5000 }],
@@ -243,6 +245,31 @@ describe("MCP tools on the real repo", () => {
     expect(fg.messages.length).toBe(1);
   });
 
+  it("finding_web returns a compact connected web of accepted findings and validates parameters", async () => {
+    const r = await call(env, "finding_web", { stratum: "core-protocol", max_findings: 10 });
+    expect(r.error).toBeUndefined();
+    const d = r.data as {
+      totals: { matching_findings: number; accepted_findings: number; in_review_findings: number; returned_findings: number };
+      findings: { id: string; state: string; path?: string }[];
+      clusters: { components: unknown[]; by_anchor: unknown[]; by_pin_path: unknown[] };
+      inspiration_signals: { boundary_invariants: unknown[]; unprobed_neighbors: unknown[]; cross_stratum_bridges: unknown[]; shared_themes: unknown[]; open_questions_on_anchors: unknown[] };
+      context_budget: { mode: string };
+    };
+    expect(d.context_budget.mode).toBe("compact-web-index");
+    expect(d.totals.in_review_findings).toBe(0);
+    expect(d.findings.length).toBeLessThanOrEqual(10);
+    for (const f of d.findings) expect(f.state).toBe("accepted");
+    expect(Array.isArray(d.clusters.components)).toBe(true);
+    expect(Array.isArray(d.inspiration_signals.boundary_invariants)).toBe(true);
+    expect(Buffer.byteLength(r.raw)).toBeLessThan(100_000);
+
+    // Requires at least one scope selector
+    expect((await call(env, "finding_web", {})).error?.code).toBe(-32602);
+    // Rejects unknown target or sublayer
+    expect((await call(env, "finding_web", { target: "SPC-does-not-exist-999" })).error?.code).toBe(-32602);
+    expect((await call(env, "finding_web", { sublayer: "not-a-sublayer" })).error?.code).toBe(-32602);
+  });
+
   it("testing_guide carries the AGENTS.md section and both servers", async () => {
     const t = (await call(env, "testing_guide")).data as { guide: string; testing_rules: string; servers: Record<string, { url: string }> };
     expect(t.guide).toMatch(/^## 7\. Testing on SHRINCSNET/);
@@ -289,7 +316,7 @@ describe("MCP serves public data only", () => {
       ["graph_neighbors", { id: "FND-000001", depth: 3 }], ["list_findings", {}], ["list_leads", {}], ["list_follow_ups", {}], ["list_tasks", { state: "any" }],
       ["coverage", { target: "SPC-state" }].filter(Boolean) as [string, Record<string, unknown>], ["baseline", { include_paths: true }],
       ["context_pack", { target: "FND-000001" }], ["context_pack", { question: "privacy probe sentinel intake" }],
-      ["atlas_map", {}], ["topic_synthesis", { target: "SPC-state" }], ["lineage_tree", { id: "FND-000001" }],
+      ["atlas_map", {}], ["topic_synthesis", { target: "SPC-state" }], ["lineage_tree", { id: "FND-000001" }], ["finding_web", { target: "SPC-state" }],
       ["duplicate_check", { title: "SENTINEL-INTAKE-TITLE" }],
       ["validate_draft", { path: "findings/FND-000001/finding.md", content: readFileSync(join(FIXTURE, "findings/FND-000001/finding.md"), "utf8") }],
       ["protocol", {}], ["testing_guide", {}],

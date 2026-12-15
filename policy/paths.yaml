@@ -53,6 +53,7 @@ platform:
   - "notices/**"
   - "config/**"
   - "docs/**"
+  - ".agents/**"
   - "decisions/**"
   - "findings/*/decisions/**"
   - "campaigns/**"
