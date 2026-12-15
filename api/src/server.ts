@@ -84,9 +84,10 @@ export const serveApi = Effect.gen(function* () {
       scheduleResettle: (id: string) => { reviewHooks?.scheduleResettle(id); },
     }
     : undefined;
+  const pullReader = readCredential ? new GitHubPullReader(config.contentRepo, readCredential) : undefined;
   const { app, sweep, ctx } = yield* Effect.acquireRelease(
     Effect.sync(() => runtime.createApp({
-      db, clock: systemClock, github, autoReview, repoRoot, config,
+      db, clock: systemClock, github, autoReview, pullReader, repoRoot, config,
       secrets: {
         internalHmacKey: Redacted.value(settings.internalHmacKey),
         addressHashKey: Redacted.value(settings.addressHashKey),
@@ -117,7 +118,6 @@ export const serveApi = Effect.gen(function* () {
     fetcher: runtime.createContentFetcher(config.contentRepo, readCredential),
     minGapMs: sync.minGapMs,
   }, sync.boot) : undefined;
-  const pullReader = readCredential ? new GitHubPullReader(config.contentRepo, readCredential) : undefined;
   const pullsChecked: CheckedAt = new Map();
   // The worker's first sweep tick comes one interval after start, but next/claim/heartbeat sweep on demand.
   // Extend the leases for the downtime before listening so no request expires them without the grace (#28884).
