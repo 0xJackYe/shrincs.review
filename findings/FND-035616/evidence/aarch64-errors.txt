@@ -1,0 +1,24 @@
+# aarch64-linux (native), libshrincs e33b4a62, `dune build -j 2 @proof/prove`: each failing body proof with its first error line.
+# Full log: proofs/rocq/PRF-000011/aarch64/proof-build.log in the companion proof record.
+File "./proof/internal/vst/thash/body_shrincs_adrs_pack.v", line 74, characters 2-21:
+  Error: Found no subterm matching "upd_Znth 21
+File "./proof/internal/vst/wots/body_shrincs_wots_c_f.v", line 25, characters 2-122:
+  Error: No matching clauses for match. 
+File "./proof/internal/vst/wots/body_shrincs_wots_c_grind_to_constant_sum.v", line 37, characters 2-630:
+  Error: In environment
+File "./proof/internal/vst/wots/body_shrincs_wots_c_map_digest.v", line 35, characters 2-133:
+  Error: No matching clauses for match. 
+File "./proof/internal/vst/wots/body_shrincs_wots_c_prf.v", line 27, characters 2-19:
+  Error: Found no subterm matching "Int.add (Int.shl (Int.repr (Z.b2z ?M8621)) (Int.repr 24))
+File "./proof/internal/vst/wots/body_shrincs_wots_c_t_sf.v", line 25, characters 2-119:
+  Error: No matching clauses for match. 
+File "./proof/internal/vst/wots/body_shrincs_wots_c_chain_iter.v", line 30, characters 2-785:
+  Error: In environment
+File "./proof/internal/vst/wots/body_shrincs_wots_c_h_grind.v", line 40, characters 2-122:
+  Error: No matching clauses for match. 
+File "./proof/internal/vst/wots/body_shrincs_wots_c_pubkey_from_sig.v", line 48, characters 4-13:
+  Error: Tactic failure: The entailer tactic works only on entailments  _ |-- _ .
+File "./proof/internal/vst/wots/body_shrincs_wots_c_pubkey_gen.v", line 40, characters 2-766:
+  Error: In environment
+File "./proof/internal/vst/wots/body_shrincs_wots_c_sign.v", line 29, characters 2-161:
+  Error: No matching clauses for match. 
