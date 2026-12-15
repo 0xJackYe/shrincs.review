@@ -240,16 +240,21 @@ export function makeHygieneHandlerEffect(cfg: HygieneConfig, ports: HygienePorts
       log.info("hygiene.other-repo", { delivery: event.delivery });
       return { evaluated: [], closed: [], intake: [] };
     }
-    // Check-run and check-suite events change nothing the gate decides (handleHygiene ignores them), but loading the
-    // trusted policy for them cost one to two GitHub calls each: thousands an hour once CI ran on every PR, enough to
-    // exhaust the App's hourly limit (2026-12-13). Drop them before any GitHub call.
-    if (/^check_(?:run|suite)\./.test(event.kind)) {
+    const isFailedRecordPrCheck =
+      event.kind === "check_run.completed" &&
+      event.check?.name === "record-pr" &&
+      event.check.conclusion === "failure" &&
+      event.check.app_slug === "github-actions" &&
+      (event.check.pull_requests?.length ?? 0) > 0;
+    // Check-run and check-suite events change nothing the gate decides (except auto-closing a failed `record-pr` run),
+    // and loading the trusted policy for passing/in-progress runs cost thousands of calls an hour (2026-12-13).
+    if (/^check_(?:run|suite)\./.test(event.kind) && !isFailedRecordPrCheck) {
       return { evaluated: [], closed: [], intake: [], skipped: "check-event" };
     }
     // Queue notifications and unrelated webhooks must not trigger a cold policy reload.
     // Workflow and group events have their own checkpoint handling below.
     if (!event.merge_group && !event.workflow_run && !REVIEW_REEVALUATE.test(event.kind)
-      && event.kind !== "pull_request.closed" && !PR_REEVALUATE.test(event.kind)) {
+      && event.kind !== "pull_request.closed" && !PR_REEVALUATE.test(event.kind) && !isFailedRecordPrCheck) {
       return { evaluated: [], closed: [], intake: [] };
     }
     return yield* runNormalizedEventEffect(event);

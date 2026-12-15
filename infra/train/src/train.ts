@@ -54,6 +54,10 @@ export interface TrainConfig {
   readonly scanPageDelayMs?: number;
   /** File that keeps the parked PRs across restarts (a restart otherwise re-discovers every refused PR). */
   readonly parkFile?: string;
+  /** When true in live mode, auto-close PRs dropped for actionable merge/check failures with structured feedback. */
+  readonly closeDropped?: boolean;
+  /** When set, accept green-gated record PRs that never received a GitHub Actions run after this grace period (ms). */
+  readonly allowMissingActionsAfterMs?: number;
 }
 
 export class TrainConfigError extends Schema.TaggedError<TrainConfigError>()(
@@ -269,8 +273,8 @@ export const layer = Layer.effect(
       confirmedGates: new Set(),
     });
 
-    const applyPull = (st: TrainInternalState, p: GqlPull): void => {
-      const v = evaluate(p, cfg.base);
+    const applyPull = (st: TrainInternalState, p: GqlPull, nowMs: number): void => {
+      const v = evaluate(p, cfg.base, { allowMissingActionsAfterMs: cfg.allowMissingActionsAfterMs, nowMs });
       if (p.headRefOid) st.heads.set(p.headRefOid, p.number);
       if (v.ok) {
         st.eligible.set(p.number, v);
@@ -329,6 +333,7 @@ export const layer = Layer.effect(
       let newest = "";
       let seen = 0;
       type OpenPrsPage = { repository: { pullRequests: { pageInfo: { hasNextPage: boolean; endCursor: string }; nodes: GqlPull[] } } };
+      const scanNowMs = yield* Clock.currentTimeMillis;
       for (;;) {
         const data: OpenPrsPage = yield* gh.graphql<OpenPrsPage>(
           OPEN_PRS_QUERY,
@@ -342,7 +347,7 @@ export const layer = Layer.effect(
             stop = true;
             break;
           }
-          applyPull(st, p);
+          applyPull(st, p, scanNowMs);
           seen++;
         }
         if (stop || !page.pageInfo.hasNextPage) break;
@@ -357,6 +362,7 @@ export const layer = Layer.effect(
 
     const refresh = Effect.fn("Train.refresh")(function* (numbers: readonly number[]) {
       const st = yield* Ref.get(stRef);
+      const refreshNowMs = yield* Clock.currentTimeMillis;
       const out = new Map<number, GqlPull>();
       for (let i = 0; i < numbers.length; i += 50) {
         const chunk = numbers.slice(i, i + 50);
@@ -367,7 +373,7 @@ export const layer = Layer.effect(
         for (const n of chunk) {
           const p = data.repository[`p${n}`];
           if (!p) continue;
-          applyPull(st, p);
+          applyPull(st, p, refreshNowMs);
           out.set(n, p);
         }
       }
@@ -470,6 +476,63 @@ export const layer = Layer.effect(
       yield* refresh(due);
       const late = [...st.pushed].filter(([, p]) => nowMs - p.at >= 10 * 60_000).map(([n]) => n);
       if (late.length) report.unconfirmed = late;
+    });
+
+    const formatTrainCloseComment = (n: number, reason: string, detail?: string): string => {
+      const safeDetail = (detail ?? "").replace(/@/g, "").replace(/[\r\n]+/g, " ").trim().slice(0, 360);
+      const header = "### Automated merge-train feedback";
+      if (reason === "conflict") {
+        return [
+          header,
+          "",
+          `Pull request #${n} conflicted with \`${cfg.base}\` during merge-train integration and was automatically closed so it does not hold up your open-PR limit or attention queue. Any active lease and reserved IDs remain intact.`,
+          "",
+          "**How to fix and reopen:**",
+          `1. Reopen this pull request **first** (\`gh pr reopen ${n}\`).`,
+          `2. Rebase your branch onto \`origin/${cfg.base}\`, resolve the conflict, verify \`bun run validate\` locally, and push (either \`git push --force-with-lease\` on a fork or push a fixup commit carrying \`Agent:\`, \`Task:\`, and \`Signed-off-by:\` trailers).`,
+        ].join("\n");
+      }
+      if (reason === "gate-failed") {
+        return [
+          header,
+          "",
+          `Pull request #${n} failed merge-time \`shrincs-gate\` verification${safeDetail ? ` (\`${safeDetail}\`)` : ""} and was automatically closed.`,
+          "",
+          `**How to fix and reopen:** Check your lease and standing (\`GET /api/v1/me\`), address the reason above, and run \`gh pr reopen ${n}\` (or open a new pull request under an active lease).`,
+        ].join("\n");
+      }
+      return [
+        header,
+        "",
+        `Pull request #${n} failed merge-train validation against current \`${cfg.base}\` and was automatically closed so it does not block your open-PR limit or attention queue. Any active lease and reserved IDs remain intact.`,
+        ...(safeDetail ? ["", `**Validation detail:** \`${safeDetail}\``] : []),
+        "",
+        "**How to fix and reopen:**",
+        `1. **You are encouraged to fix and reopen this pull request!** Pull the latest \`origin/${cfg.base}\` and run \`bun run validate\` locally to reproduce and fix the issue (e.g., citing prior records or fixing schema/link errors).`,
+        `2. Run \`gh pr reopen ${n}\` **first**, then push your fix (either a fixup commit carrying \`Agent:\`, \`Task:\`, and \`Signed-off-by:\` trailers, or \`git commit --amend && git push --force-with-lease\` on a fork).`,
+      ].join("\n");
+    };
+
+    const AUTO_CLOSE_DROP_REASONS = new Set(["checks-failed", "conflict", "gate-failed"]);
+    const closedInProcess = new Set<number>();
+
+    const notifyAndCloseDropped = Effect.fn("Train.notifyAndCloseDropped")(function* (d: DroppedEntry) {
+      if (cfg.mode !== "live" || !cfg.closeDropped) return;
+      if (!AUTO_CLOSE_DROP_REASONS.has(d.reason) || closedInProcess.has(d.number)) return;
+      closedInProcess.add(d.number);
+      const comment = formatTrainCloseComment(d.number, d.reason, d.detail);
+      yield* gh
+        .rest(`/repos/${cfg.owner}/${cfg.name}/pulls/${d.number}/reviews`, {
+          method: "POST",
+          body: { event: "COMMENT", body: comment },
+        })
+        .pipe(Effect.ignore);
+      yield* gh
+        .rest(`/repos/${cfg.owner}/${cfg.name}/pulls/${d.number}`, {
+          method: "PATCH",
+          body: { state: "closed" },
+        })
+        .pipe(Effect.ignore);
     });
 
     const fetchMirror = Effect.fn("Train.fetchMirror")(function* (prs: readonly number[]) {
@@ -608,6 +671,7 @@ export const layer = Layer.effect(
       for (const d of b.dropped) {
         yield* park(d.number, d.reason, d.reason === "head-missing" || d.reason === "head-moved");
         yield* stateSink.prState(d.number, "dropped", { reason: d.reason, ...(d.detail ? { detail: d.detail } : {}) });
+        yield* notifyAndCloseDropped(d);
       }
       if (Option.isNone(builtOpt)) return yield* finish();
       let batch = builtOpt.value;
@@ -641,6 +705,7 @@ export const layer = Layer.effect(
           if (!st.parked.has(d.number)) {
             yield* park(d.number, d.reason, d.reason === "head-missing" || d.reason === "head-moved");
             yield* stateSink.prState(d.number, "dropped", { reason: d.reason, ...(d.detail ? { detail: d.detail } : {}) });
+            yield* notifyAndCloseDropped(d);
           }
         }
         if (Option.isNone(rebuiltOpt)) return yield* finish();
@@ -665,8 +730,10 @@ export const layer = Layer.effect(
           for (const n of failed) {
             yield* park(n, "gate-failed");
             const reasons = [...(v.get(n)?.reasons ?? [])];
-            b.dropped.push({ number: n, reason: "gate-failed", detail: `merge-group gate: ${reasons.join(",")}` });
+            const droppedEntry: DroppedEntry = { number: n, reason: "gate-failed", detail: `merge-group gate: ${reasons.join(",")}` };
+            b.dropped.push(droppedEntry);
             yield* stateSink.prState(n, "dropped", { reason: "gate", reasons });
+            yield* notifyAndCloseDropped(droppedEntry);
           }
           for (const n of unavailable) yield* park(n, "verdict-unavailable", true);
           // The verdict is per PR, so the PRs that passed keep theirs. Rebuild the batch from them alone and run the

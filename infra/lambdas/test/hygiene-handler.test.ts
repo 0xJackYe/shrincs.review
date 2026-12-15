@@ -613,14 +613,59 @@ describe("an object review in its template's form passes the gate (issue 754)", 
 // author's reservations leaves the check off.
 describe("hygiene passes the reserved IDs to the gate (issue 1166)", () => {
   const output = (c: unknown) => (c as { output: { summary: string } }).output.summary;
-  it("fails a finding PR whose FND is reserved to neither the lease nor the author, without closing it", async () => {
-    const { deps, calls } = fake({ api: { verifyLease: async () => ({ valid: true, reason: "ok", in_grace: false, kind: "area-review", reserved_ids: ["FND-000011"], holder_reserved_ids: ["FND-000012"] }) } });
+  it("auto-closes a finding PR whose FND is reserved to neither the lease nor the author, posting structured feedback and encouraging reopen", async () => {
+    const comments: [number, string][] = [];
+    const { deps, calls } = fake({
+      api: { verifyLease: async () => ({ valid: true, reason: "ok", in_grace: false, kind: "area-review", reserved_ids: ["FND-000011"], holder_reserved_ids: ["FND-000012"] }) },
+      gh: { commentOnPr: async (n, body) => void comments.push([n, body]) },
+    });
     // The API's finding check is by branch ID; here it is told the branch ID is fine, so only the record check fails.
     await handleHygiene(ev(), deps);
     expect(calls.checks[0]).toMatchObject({ conclusion: "failure" });
     expect(output(calls.checks[0])).toContain("reasons: id-not-reserved");
     expect(output(calls.checks[0])).toContain('- gate.id-not-reserved "findings/FND-000010/finding.md"');
+    expect(calls.closed).toEqual([[5, "id-not-reserved"]]);
+    expect(comments).toHaveLength(1);
+    expect(comments[0]![1]).toContain("gh pr reopen 5");
+    expect(comments[0]![1]).toContain("Lease preserved:");
+  });
+  it("does not slam-close on pull_request.reopened so fork contributors can reopen first and then push their fix", async () => {
+    const comments: [number, string][] = [];
+    const { deps, calls } = fake({
+      api: { verifyLease: async () => ({ valid: true, reason: "ok", in_grace: false, kind: "area-review", reserved_ids: ["FND-000011"], holder_reserved_ids: ["FND-000012"] }) },
+      gh: { commentOnPr: async (n, body) => void comments.push([n, body]) },
+    });
+    await handleHygiene(ev("pull_request.reopened"), deps);
+    expect(calls.checks[0]).toMatchObject({ conclusion: "failure" });
     expect(calls.closed).toEqual([]);
+    expect(comments).toEqual([]);
+  });
+  it("auto-closes and comments when a GitHub Actions record-pr validation run fails on an open contributor PR", async () => {
+    const comments: [number, string][] = [];
+    const { deps, calls } = fake({
+      pr: { state: "open" },
+      gh: { commentOnPr: async (n, body) => void comments.push([n, body]) },
+    });
+    const checkEv: NormalizedEvent = {
+      kind: "check_run.completed",
+      delivery: "d-rec-fail",
+      repo: "example/repo",
+      sender: { id: 1, login: "github-actions[bot]" },
+      check: {
+        name: "record-pr",
+        head_sha: "b".repeat(40),
+        status: "completed",
+        conclusion: "failure",
+        app_slug: "github-actions",
+        external_id: null,
+        pull_requests: [5],
+      },
+    };
+    const r = await handleHygiene(checkEv, deps);
+    expect(r.closed).toEqual([5]);
+    expect(calls.closed).toEqual([[5, "check-failed"]]);
+    expect(comments).toHaveLength(1);
+    expect(comments[0]![1]).toContain("gh pr reopen 5");
   });
   it("passes when the ID is among the author's reservations, and skips the check on an older API", async () => {
     const own = fake({ api: { verifyLease: async () => ({ valid: true, reason: "ok", in_grace: false, kind: "area-review", reserved_ids: [], holder_reserved_ids: ["FND-000010"] }) } });

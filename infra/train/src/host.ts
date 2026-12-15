@@ -438,6 +438,8 @@ export const runDaemon = (env: Record<string, string | undefined> = process.env)
       maxPerHour: cfg.maxPerHour,
       minGraphqlRemaining: cfg.minGraphqlRemaining,
       parkFile: join(cfg.workDir, "..", "parked.json"),
+      closeDropped: cfg.mode === "live",
+      allowMissingActionsAfterMs: 10 * 60_000,
       holdForQueue: cfg.holdForQueue,
       queueStarveMs: cfg.queueStarveMinutes * 60_000,
       ignoreHoldInDryRun: cfg.ignoreHoldInDryRun,

@@ -161,4 +161,39 @@ describe("validate-cache", () => {
     const fallback = await runCached(root, cacheDir);
     expect(fallback.issues).toEqual(ref);
   });
+
+  it("preserves mentionedPriorIds across warm L1 and L2 runs after body compaction", async () => {
+    const cacheDir = mkdtempSync(join(tmpdir(), "vcache-prior-"));
+    dirs.push(cacheDir);
+    const { root, write } = makeCheckout();
+    // FND-000001 on SPC-root created 2026-12-10; FND-000002 on SPC-root created 2026-12-15 (0.3.7) citing FND-000001 only in prior_art/body.
+    write(
+      "findings/FND-000002/finding.md",
+      {
+        ...findingData("FND-000002"),
+        created: "2026-12-15",
+        updated: "2026-12-15",
+        agent: {
+          tool: "codex",
+          model: "gpt-6-sol",
+          autonomy: "assisted",
+          operator_reviewed: true,
+          protocol_version: "0.3.7",
+          guardrail_encountered: false,
+        },
+        prior_art: "Extends FND-000001 with an independent boundary check.",
+      },
+      "## What the text says\n\nText.\n\n## The issue\n\nIssue.\n\n## Does it matter\n\nMatters.\n\n## What would fix it\n\nFix.\n\n## Prior work\n\nBuilds on FND-000001.\n",
+    );
+
+    const ref = runReference(root);
+    expect(ref.filter((i) => i.rule === "prior-work.citation-required")).toEqual([]);
+
+    const cold = await runCached(root, cacheDir);
+    expect(cold.issues).toEqual(ref);
+
+    const warm = await runCached(root, cacheDir);
+    expect(warm.issues).toEqual(ref);
+    if (warm.stats) expect(warm.stats.misses).toBe(0);
+  });
 });

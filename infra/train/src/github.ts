@@ -179,9 +179,14 @@ const isRateLimitResponse = (status: number, headers: { get(name: string): strin
 const isRetryable5xx = (status: number): boolean =>
   status === 500 || status === 502 || status === 503 || status === 504;
 
+export interface RestOptions {
+  readonly method?: "GET" | "POST" | "PATCH";
+  readonly body?: unknown;
+}
+
 export interface Interface {
   readonly graphql: <T>(query: string, variables: Record<string, unknown>) => Effect.Effect<T, GitHubError>;
-  readonly rest: <T>(path: string) => Effect.Effect<T, GitHubError>;
+  readonly rest: <T>(path: string, opts?: RestOptions) => Effect.Effect<T, GitHubError>;
   readonly gitEnv: () => Effect.Effect<Record<string, string>, TokenError>;
   readonly stats: () => Effect.Effect<GitHubStats>;
 }
@@ -297,11 +302,12 @@ export const layer = (options: GitHubOptions = {}) =>
         }
       });
 
-      const rest = Effect.fn("TrainGitHub.rest")(function* <T>(path: string) {
+      const rest = Effect.fn("TrainGitHub.rest")(function* <T>(path: string, opts?: RestOptions) {
         if (!REST_PATH_RE.test(path)) {
           return yield* new GitHubInvalidPathError({ path });
         }
         const url = `https://api.github.com${path}`;
+        const method = opts?.method ?? "GET";
         let authRetried = false;
         for (;;) {
           yield* Ref.update(statsRef, (s) => ({ ...s, restCalls: s.restCalls + 1 }));
@@ -309,11 +315,14 @@ export const layer = (options: GitHubOptions = {}) =>
           const res = yield* Effect.tryPromise({
             try: (signal) =>
               fetchImpl(url, {
+                method,
                 headers: {
                   authorization: `bearer ${Redacted.value(tok)}`,
                   accept: "application/vnd.github+json",
                   "user-agent": "shrincs-merge-train",
+                  ...(opts?.body !== undefined ? { "content-type": "application/json" } : {}),
                 },
+                ...(opts?.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
                 signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
                 ...(options.proxy ? { proxy: options.proxy } : {}),
               } as RequestInit),

@@ -100,14 +100,18 @@ export interface CommitInput {
   message: string;
 }
 
+export const MAX_PR_COMMITS = 5;
+
 /**
- * REQ-541: exactly one commit whose message ends with `Agent: <tool>/<model>`, `Task: <TASK-id|none>` and
- * `Signed-off-by:` trailers. `Task` must name the branch's task on `t/` branches (`unsolicited-finding` on a finding
- * branch under that task) and be `none` on lease-free ones.
+ * REQ-541: 1..5 commits whose messages each end with `Agent: <tool>/<model>`, `Task: <TASK-id|none>` and
+ * `Signed-off-by:` trailers (allowing trailer-signed fixup commits on reopened PRs). `Task` must name the branch's task
+ * on `t/` branches (`unsolicited-finding` on a finding branch under that task) and be `none` on lease-free ones.
  */
 export function checkCommits(commits: CommitInput[], branch?: BranchInfo): Issue[] {
   const out: Issue[] = [];
-  if (commits.length !== 1) out.push(err("commits", "pr.commit-count", `PR must be one squashed commit (has ${commits.length}) (REQ-541)`));
+  if (commits.length < 1 || commits.length > MAX_PR_COMMITS) {
+    out.push(err("commits", "pr.commit-count", `PR must have 1..${MAX_PR_COMMITS} commits (has ${commits.length}) (REQ-541)`));
+  }
   commits.forEach((c, i) => {
     const where = `commit ${c.sha ?? i + 1}`;
     const t = parseTrailers(c.message);
