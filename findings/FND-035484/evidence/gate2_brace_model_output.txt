@@ -1,0 +1,56 @@
+== self-test (own model of the awk; the awk itself is not run)
+  forbid_internal=0 input='Axiom H : False.\n'                             chunk='Axiom H : False'                          -> reject(assumption)
+  forbid_internal=0 input='} Axiom H : False.\n'                           chunk='} Axiom H : False'                        -> pass
+  forbid_internal=0 input='}\nAxiom H : False.\n'                          chunk='} Axiom H : False'                        -> pass
+  forbid_internal=0 input='{ exact I. } Axiom H : False.\n'                chunk='{ exact I'                                -> pass
+  forbid_internal=0 input='{ exact I. } Axiom H : False.\n'                chunk='} Axiom H : False'                        -> pass
+  forbid_internal=0 input='- Axiom H : False.\n'                           chunk='- Axiom H : False'                        -> pass
+  forbid_internal=0 input='2: { Axiom H : False.\n'                        chunk='2: { Axiom H : False'                     -> pass
+  forbid_internal=0 input='} #[local] Parameter p : nat.\n'                chunk='} #[local] Parameter p : nat'             -> pass
+  forbid_internal=1 input='Require Import Shrincs.internal.foo.\n'         chunk='Require Import Shrincs.internal.foo'      -> reject(internal import)
+  forbid_internal=1 input='} Require Import Shrincs.internal.foo.\n'       chunk='} Require Import Shrincs.internal.foo'    -> pass
+  forbid_internal=1 input='From Shrincs Require Import internal.foo.\n'    chunk='From Shrincs Require Import internal.foo' -> reject(internal import)
+  forbid_internal=1 input='} From Shrincs Require Import internal.foo.\n'  chunk='} From Shrincs Require Import internal.foo' -> pass
+  forbid_internal=1 input='+ Import Shrincs.internal.foo.\n'               chunk='+ Import Shrincs.internal.foo'            -> pass
+  forbid_internal=0 input='Proof. { exact I. } Axiom H : False. Qed.\n'    chunk='Proof'                                    -> pass
+  forbid_internal=0 input='Proof. { exact I. } Axiom H : False. Qed.\n'    chunk='{ exact I'                                -> pass
+  forbid_internal=0 input='Proof. { exact I. } Axiom H : False. Qed.\n'    chunk='} Axiom H : False'                        -> pass
+  forbid_internal=0 input='Proof. { exact I. } Axiom H : False. Qed.\n'    chunk='Qed'                                      -> pass
+  forbid_internal=0 input='}\n'                                            at end of file -> reject(unfinished Rocq command)
+  forbid_internal=0 input='} Axiom H : False\n'                            at end of file -> reject(unfinished Rocq command)
+
+== scan of 84 .v files under proof
+  audit chunks: 10430; chunks whose head (after awk prefix stripping) is a bullet/brace/selector-brace: 1529
+  by gate coverage:
+    audit queries (outside gates 1, 2 and 6): files 2, chunks 26, marker-led 0
+    other theory files (gate 2 only): files 76, chunks 9965, marker-led 1522
+    theorem.v (gate 2; excluded from gate 6): files 1, chunks 33, marker-led 3 (theorem.v 3)
+    top-level public files (gates 2 and 6): files 5, chunks 406, marker-led 4 (schemes.v 2, sha256.v 2)
+  end-of-file rejections (awk ENDFILE L92-97): 0
+  first word after the bullet/brace prefix (top 25):
+       277  rewrite
+       231  by
+       165  move=>
+        78  apply
+        66  assert
+        49  exact:
+        42  cbv
+        39  simpl
+        36  have
+        36  apply:
+        36  destruct
+        35  intros
+        33  reflexivity
+        30  entailer!
+        28  solve_SF_internal
+        27  eapply
+        27  unfold
+        26  exact
+        21  forward
+        19  lia
+        15  simplify_eq_rel
+        15  case
+        14  change
+        14  rename
+        11  move:
+  bullet/brace-led chunks whose remainder starts with a vernacular keyword: 0
