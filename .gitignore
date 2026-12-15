@@ -1,6 +1,9 @@
 node_modules/
 dist/
 .astro/
+.vite-cache/
+.site-shard-*/
+site/.vite-cache/
 site/dist/
 site/dist-e2e/
 test-results/

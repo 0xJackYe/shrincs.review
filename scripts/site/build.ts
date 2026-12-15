@@ -2,10 +2,23 @@
 // 1. Pre-parses CONTENT_ROOT once under Bun (using native Bun.YAML.parse) into a temporary JSON file so Node
 //    Astro workers load 60k+ records via JSON.parse in <1s instead of 50s+ of single-threaded JS YAML parsing.
 // 2. For full production builds, shards heavy O(N) static routes (/node/[id]/, /findings/[id]/, /activity/page/[page]/)
-//    across parallel Astro workers bounded by available CPU cores and system memory, then merges outputs atomically.
+//    across isolated parallel Astro workspace roots (each with its own private .astro/ and .vite-cache/ directories
+//    so concurrent ContentLayer and Vite dependency optimizers never race on atomic renames), then merges outputs.
 // 3. Honors SITE_SAMPLE_ROUTES=1 (single-worker stratified live-corpus verification build for merge-group CI).
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { availableParallelism, tmpdir, totalmem } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { loadRepo } from "../../checker/src/loader.ts";
@@ -13,6 +26,16 @@ import { loadRepo } from "../../checker/src/loader.ts";
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 const SITE_DIR = join(REPO_ROOT, "site");
 const ASTRO_BIN = join(SITE_DIR, "node_modules", ".bin", "astro");
+
+const SHARD_COPY_ENTRIES = [
+  "astro.config.mjs",
+  "package.json",
+  "tsconfig.json",
+  "brand",
+  "public",
+  "reading-notes",
+  "src",
+];
 
 function resolveFromCwd(value: string | undefined, fallback: string): string {
   if (!value) return fallback;
@@ -35,7 +58,22 @@ function parseOutDirArg(argv: string[]): { outDir: string; passthrough: string[]
   return { outDir, passthrough };
 }
 
+function prepareShardRoot(shardIndex: number): string {
+  const shardRoot = join(REPO_ROOT, `.site-shard-${shardIndex}`);
+  rmSync(shardRoot, { recursive: true, force: true });
+  mkdirSync(shardRoot, { recursive: true });
+  for (const entry of SHARD_COPY_ENTRIES) {
+    const src = join(SITE_DIR, entry);
+    if (existsSync(src)) {
+      cpSync(src, join(shardRoot, entry), { recursive: true });
+    }
+  }
+  symlinkSync(join(SITE_DIR, "node_modules"), join(shardRoot, "node_modules"), "dir");
+  return shardRoot;
+}
+
 function runAstroWorker(opts: {
+  workDir: string;
   outDir: string;
   passthrough: string[];
   shardIndex: number;
@@ -61,7 +99,7 @@ function runAstroWorker(opts: {
       ...opts.passthrough,
     ];
     const stdio: ("ignore" | "inherit")[] = opts.shardIndex === 0 ? ["ignore", "inherit", "inherit"] : ["ignore", "ignore", "inherit"];
-    const child = spawn("node", args, { cwd: SITE_DIR, env, stdio });
+    const child = spawn("node", args, { cwd: opts.workDir, env, stdio });
     child.on("error", fail);
     child.on("close", (code) => {
       if (code === 0) done();
@@ -89,6 +127,7 @@ const { outDir, passthrough } = parseOutDirArg(process.argv.slice(2));
 const contentRoot = resolveFromCwd(process.env.CONTENT_ROOT, REPO_ROOT);
 const tmpDir = mkdtempSync(join(tmpdir(), "shrincs-site-preload-"));
 const preloadedJson = join(tmpDir, "repo.json");
+const shardRoots: string[] = [];
 
 try {
   const repo = loadRepo(contentRoot);
@@ -117,8 +156,9 @@ try {
 
   const primaryOutAbs = isAbsolute(outDir) ? outDir : join(SITE_DIR, outDir);
   rmSync(primaryOutAbs, { recursive: true, force: true });
+
   for (let k = 1; k < shardCount; k++) {
-    rmSync(`${primaryOutAbs}-shard-${k}`, { recursive: true, force: true });
+    shardRoots.push(prepareShardRoot(k));
   }
 
   console.log(`[site-build] preloaded ${totalRecords} records under Bun in ${preloadSec}s (shards=${shardCount}, sampled=${isSampled}, heap=${heapMb}MB)`);
@@ -126,7 +166,8 @@ try {
   await Promise.all(
     Array.from({ length: shardCount }, (_, k) =>
       runAstroWorker({
-        outDir: k === 0 ? outDir : `${outDir}-shard-${k}`,
+        workDir: k === 0 ? SITE_DIR : shardRoots[k - 1]!,
+        outDir: k === 0 ? primaryOutAbs : join(shardRoots[k - 1]!, "dist"),
         passthrough,
         shardIndex: k,
         shardCount,
@@ -137,9 +178,8 @@ try {
   );
 
   for (let k = 1; k < shardCount; k++) {
-    const shardAbs = `${primaryOutAbs}-shard-${k}`;
-    // Ensure any _astro asset emitted by a secondary shard is present in the primary _astro bundle directory.
-    const shardAstro = join(shardAbs, "_astro");
+    const shardDist = join(shardRoots[k - 1]!, "dist");
+    const shardAstro = join(shardDist, "_astro");
     const primaryAstro = join(primaryOutAbs, "_astro");
     if (existsSync(shardAstro)) {
       mkdirSync(primaryAstro, { recursive: true });
@@ -149,13 +189,15 @@ try {
       }
     }
     for (const rel of ["node", "findings", join("activity", "page")]) {
-      mergeDirectoryChildren(join(shardAbs, rel), join(primaryOutAbs, rel));
+      mergeDirectoryChildren(join(shardDist, rel), join(primaryOutAbs, rel));
     }
-    rmSync(shardAbs, { recursive: true, force: true });
   }
 
   const totalSec = ((performance.now() - t0) / 1000).toFixed(2);
   console.log(`[site-build] completed in ${totalSec}s`);
 } finally {
+  for (const root of shardRoots) {
+    rmSync(root, { recursive: true, force: true });
+  }
   rmSync(tmpDir, { recursive: true, force: true });
 }
