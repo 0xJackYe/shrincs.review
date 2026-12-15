@@ -123,6 +123,18 @@ function mk(p: Partial<Entry> & Pick<Entry, "id" | "kind">): Entry {
   };
 }
 
+interface BodySource {
+  readonly body: string;
+}
+
+/**
+ * `text` with a `body` field that reads the record's body on access. On the API host bodies are kept on disk
+ * (LeanRecordCache); copying them here would bring all of them back into the heap.
+ */
+function withBody(text: Record<string, string>, rec: BodySource): Record<string, string> {
+  return Object.defineProperty(text, "body", { enumerable: true, get: () => rec.body });
+}
+
 function common(d: Record<string, unknown>) {
   return {
     baseline: typeof d.baseline === "string" ? d.baseline : null,
@@ -171,7 +183,7 @@ function buildStatic(ctx: Ctx, repo: RepoContent): StaticCorpus {
     put(mk({
       id: String(d.id), kind: "finding", type: "finding", path: b.finding.path, ...common(d),
       state: "intake", severity: str(d.claimed_severity),
-      text: { title: str(d.title), summary: str(d.summary), claim: str(d.claim), body: b.finding.body },
+      text: withBody({ title: str(d.title), summary: str(d.summary), claim: str(d.claim) }, b.finding),
       facts: {
         finding_type: d.finding_type, claimed_severity: d.claimed_severity, verified_severity: null, task: d.task,
         lease: typeof d.lease === "string" && d.lease ? d.lease : null,
@@ -179,34 +191,34 @@ function buildStatic(ctx: Ctx, repo: RepoContent): StaticCorpus {
         evidence: b.evidence, withdrawn: !!b.withdrawal, duplicate_of: null, designation: null,
       },
     }));
-    for (const r of b.reviews) putReview(r.data as unknown as Record<string, unknown>, r.path, r.body);
-    for (const x of b.decisions) putDecision(x.data as unknown as Record<string, unknown>, x.path, x.body);
+    for (const r of b.reviews) putReview(r.data as unknown as Record<string, unknown>, r.path, r);
+    for (const x of b.decisions) putDecision(x.data as unknown as Record<string, unknown>, x.path, x);
   }
-  function putReview(d: Record<string, unknown>, path: string, body: string) {
+  function putReview(d: Record<string, unknown>, path: string, rec: BodySource) {
     const sev = (d.severity_assessment as { level?: string } | undefined)?.level ?? null;
     put(mk({
       id: String(d.id), kind: "review", type: "review", path, ...common(d), targets: [str(d.subject), ...strs(d.targets)].filter(Boolean),
       state: str(d.verdict) || null, severity: sev,
-      text: { title: str(d.title), summary: str(d.summary), narrower_claim: str(d.narrower_claim), body },
+      text: withBody({ title: str(d.title), summary: str(d.summary), narrower_claim: str(d.narrower_claim) }, rec),
       facts: { subject: d.subject, verdict: d.verdict, reproduction: d.reproduction, review_round: d.review_round, duplicate_of: d.duplicate_of ?? null },
     }));
   }
-  function putDecision(d: Record<string, unknown>, path: string, body: string) {
+  function putDecision(d: Record<string, unknown>, path: string, rec: BodySource) {
     put(mk({
       id: String(d.id), kind: "decision", type: "decision", path, ...common(d), targets: [str(d.subject)].filter(Boolean), state: str(d.outcome) || null,
       severity: str(d.verified_severity) || null,
-      text: { title: str(d.title), summary: str(d.summary), reason: str(d.reason), body },
+      text: withBody({ title: str(d.title), summary: str(d.summary), reason: str(d.reason) }, rec),
       facts: { subject: d.subject, decision_kind: d.kind, outcome: d.outcome },
     }));
   }
-  for (const r of repo.reviews) putReview(r.data as unknown as Record<string, unknown>, r.path, r.body);
-  for (const x of repo.decisions) putDecision(x.data as unknown as Record<string, unknown>, x.path, x.body);
+  for (const r of repo.reviews) putReview(r.data as unknown as Record<string, unknown>, r.path, r);
+  for (const x of repo.decisions) putDecision(x.data as unknown as Record<string, unknown>, x.path, x);
 
   for (const l of repo.leads) {
     const d = l.data as unknown as Record<string, unknown>;
     put(mk({
       id: String(d.id), kind: "lead", type: "lead", path: l.path, ...common(d), state: str(d.state) || null,
-      text: { title: str(d.title), summary: str(d.summary), hypothesis: str(d.hypothesis), body: l.body },
+      text: withBody({ title: str(d.title), summary: str(d.summary), hypothesis: str(d.hypothesis) }, l),
       facts: { suggested_kind: d.suggested_kind, resulting_tasks: strs(d.resulting_tasks), resulting_findings: strs(d.resulting_findings), from_follow_ups: strs(d.from_follow_ups) },
     }));
   }
@@ -224,7 +236,7 @@ function buildStatic(ctx: Ctx, repo: RepoContent): StaticCorpus {
     put(mk({
       id: String(d.id), kind: "graveyard", type: "graveyard", path: g.path, ...common(d), targets: [str(d.subject), ...strs(d.targets)].filter(Boolean),
       state: str(d.kind) || null,
-      text: { title: str(d.title), summary: str(d.summary), what_was_tried: str(d.what_was_tried), where_it_broke: str(d.where_it_broke), reusable_parts: str(d.reusable_parts), body: g.body },
+      text: withBody({ title: str(d.title), summary: str(d.summary), what_was_tried: str(d.what_was_tried), where_it_broke: str(d.where_it_broke), reusable_parts: str(d.reusable_parts) }, g),
       facts: { graveyard_kind: d.kind, reason_code: d.reason_code, subject: d.subject, lease: typeof d.lease === "string" && d.lease ? d.lease : null },
     }));
   }
@@ -233,7 +245,7 @@ function buildStatic(ctx: Ctx, repo: RepoContent): StaticCorpus {
     const fnd = strs(d.findings);
     put(mk({
       id: String(d.id), kind: "coverage", type: "coverage", path: cv.path, ...common(d), state: fnd.length ? "produced-findings" : "null-result",
-      text: { title: str(d.title), summary: str(d.summary), body: cv.body },
+      text: withBody({ title: str(d.title), summary: str(d.summary) }, cv),
       facts: { task: d.task, lease: d.lease, findings: fnd },
     }));
   }
@@ -250,7 +262,7 @@ function buildStatic(ctx: Ctx, repo: RepoContent): StaticCorpus {
     const d = n.data as unknown as Record<string, unknown>;
     put(mk({
       id: String(d.id), kind: "node", type: str(d.type) || "node", path: n.path, ...common(d), state: null,
-      text: { title: str(d.title), summary: str(d.summary), body: n.body },
+      text: withBody({ title: str(d.title), summary: str(d.summary) }, n),
       facts: { designation: null },
     }));
   }
@@ -441,13 +453,17 @@ export function score(e: Entry, q: Set<string>, raw: string): number {
   if (raw && e.id.toLowerCase() === raw.toLowerCase()) return 1000;
   if (q.size === 0) return 0;
   const lowerTitle = (e.text.title ?? "").toLowerCase();
-  const lowerAll = `${e.id} ${Object.values(e.text).join("\n")}`.toLowerCase();
+  // The body is read last, and only for a token that the ID and the short fields do not contain.
+  let lowerShort: string | undefined;
+  let lowerBody: string | undefined;
+  const inShort = (t: string) => hasWord((lowerShort ??= `${e.id} ${Object.keys(e.text).filter((k) => k !== "body").map((k) => e.text[k]).join("\n")}`.toLowerCase()), t);
+  const inBody = (t: string) => hasWord((lowerBody ??= (e.text.body ?? "").toLowerCase()), t);
   let s = 0;
   let n = 0;
   for (const t of q) {
     if (++n > MAX_QUERY_TOKENS) break;
     if (lowerTitle && hasWord(lowerTitle, t)) s += 3;
-    else if (hasWord(lowerAll, t)) s += 1;
+    else if (inShort(t) || inBody(t)) s += 1;
   }
   return s;
 }

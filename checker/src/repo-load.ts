@@ -8,6 +8,7 @@ import * as Result from "effect/Result";
 import { parseFrontMatter } from "./frontmatter.ts";
 import { err, type Issue } from "./issues.ts";
 import { governancePaths, isAdapterRecord, isContainedPath, nameMatches, parseGovernance, repoPath, safeWalk } from "./loader.ts";
+import type { RecordCache } from "./record-cache.ts";
 import { nodeKindOf, type RecordKind } from "./schema.ts";
 import type {
   CommonFrontMatter,
@@ -62,12 +63,15 @@ export interface LoadCheckoutOptions {
    * to run per-record checks, drop bodies and compact front matter (streamChecksWhileLoading). An exception fails the load.
    */
   onRecord?: (rec: RecordFile<unknown>, kind: RecordKind | undefined) => void;
+  /** Reuses the records of files whose text was parsed by an earlier load with this cache. */
+  cache?: RecordCache;
 }
 
 /** Bound both pending I/O and retained text, even if the caller disables cooperative yields. */
 export const loadCheckout = Effect.fn("Checker.loadCheckout")(function* (
-  root: string, { issues, yieldEvery = 25, order = "import", onRecord }: LoadCheckoutOptions = {},
+  root: string, { issues, yieldEvery = 25, order = "import", onRecord, cache }: LoadCheckoutOptions = {},
 ) {
+  cache?.beginLoad();
   const files = yield* CheckoutFiles;
   const width = Number.isSafeInteger(yieldEvery) && yieldEvery > 0 ? Math.min(yieldEvery, 64) : 64;
   // Replay failures in path order so a later I/O error cannot beat an earlier parse error.
@@ -83,8 +87,12 @@ export const loadCheckout = Effect.fn("Checker.loadCheckout")(function* (
         let rec: RecordFile<F>;
         try {
           if (Result.isFailure(read)) throw read.failure;
-          const { data, body } = parseFrontMatter(read.success, path);
-          rec = { path, data: data as F, body };
+          const text = read.success;
+          const parse = (): RecordFile<F> => {
+            const { data, body } = parseFrontMatter(text, path);
+            return { path, data: data as F, body };
+          };
+          rec = cache ? cache.record(path, text, parse) : parse();
         } catch (cause) {
           const error = cause as Error;
           if (strict || !issues) return yield* Effect.fail(error);
@@ -171,7 +179,7 @@ export const loadCheckout = Effect.fn("Checker.loadCheckout")(function* (
     ...(yield* records<CommonFrontMatter>("crosstest/vectors", /^TVS-.+\.md$/, nodeKindOf)),
     ...(adapters ?? (yield* readAdapters())),
   ];
-  return {
+  const repo = {
     root,
     baselineCurrent,
     pins: yield* records<PinFrontMatter>("baseline", PIN_FILE, "baseline-pin"),
@@ -186,6 +194,9 @@ export const loadCheckout = Effect.fn("Checker.loadCheckout")(function* (
     people: yield* records<PersonFile>("people", /^u\d+\.md$/, "person"),
     governance: yield* governance(),
   } satisfies RepoContent;
+  // Only a complete load says which files are gone: a failed one must not evict the records still in use.
+  cache?.endLoad();
+  return repo;
 });
 
 /**
@@ -208,6 +219,6 @@ export const loadPinData = Effect.fn("Checker.loadPinData")(function* (root: str
 });
 
 /** Promise boundary for loadRepoAsync; callers rely on the original FrontMatterError and filesystem errors. */
-export function runRepoLoad(root: string, issues?: Issue[], yieldEvery?: number): Promise<RepoContent> {
-  return Effect.runPromise(loadCheckout(root, { issues, yieldEvery }).pipe(Effect.provide(checkoutLayer)));
+export function runRepoLoad(root: string, issues?: Issue[], yieldEvery?: number, cache?: RecordCache): Promise<RepoContent> {
+  return Effect.runPromise(loadCheckout(root, { issues, yieldEvery, cache }).pipe(Effect.provide(checkoutLayer)));
 }

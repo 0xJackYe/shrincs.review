@@ -22,8 +22,8 @@ import { join } from "node:path";
 import { Effect, Option, Result, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import {
-  classifyReviews, currentRound, designationEffect, designationRequiresConfirmation, hasUnverifiedExecutionCaveat, isProofRelated, deriveFinding, deriveNodeStatus, envelope, parseAutoReviewOutput,
-  type AutoReviewJob, type AutoReviewKind, type AutoReviewSwarmReview, type CitationRef, type Designation, type FindingBundle, type RecordFile, type RepoContent, type ReviewFrontMatter, type Severity,
+  classifyReviews, currentRound, designationEffect, isSharedRecord, designationRequiresConfirmation, hasUnverifiedExecutionCaveat, isProofRelated, deriveFinding, deriveNodeStatus, envelope, parseAutoReviewOutput,
+  type AutoReviewJob, type AutoReviewKind, type AutoReviewSwarmReview, type CitationRef, type DeriveContext, type Designation, type FindingBundle, type RecordFile, type RepoContent, type ReviewFrontMatter, type Severity,
 } from "@shrincs/checker";
 import { appendAudit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
@@ -32,7 +32,7 @@ import { promotedMisalignmentDesignations } from "./graveyard-mission.ts";
 import { settleLedger } from "./settle.ts";
 import { runSqlSync } from "./sqlite-client.ts";
 import { runSqlRead } from "./sqlite-reads.ts";
-import { deriveCtxWithoutDesignations, refreshAllTiers } from "./tasks.ts";
+import { deriveCtxWithoutDesignations, memoizedReads, refreshAllTiers } from "./tasks.ts";
 import { ApiError, iso } from "./util.ts";
 
 // Owner decision 2026-12-13: $2,000 a day (raised from $500; $50 initially) and $30,000 a month so auto-review can
@@ -321,8 +321,15 @@ export function allDesignations(ctx: Ctx) {
 
 // ---------------------------------------------------------------- enqueue
 
+const recordHashes = new WeakMap<object, string>();
+
+/** Hash of one record. Remembered for records shared between content loads, which are frozen and keep their identity. */
 function hashRecord(r: RecordFile<unknown>): string {
-  return createHash("sha256").update(JSON.stringify([r.path, r.data, r.body])).digest("hex");
+  const known = recordHashes.get(r);
+  if (known !== undefined) return known;
+  const hash = createHash("sha256").update(JSON.stringify([r.path, r.data, r.body])).digest("hex");
+  if (isSharedRecord(r)) recordHashes.set(r, hash);
+  return hash;
 }
 
 /** Hash of a finding's own record (path, front matter, body), without its reviews: the content a designation judged. */
@@ -351,8 +358,7 @@ function findingHashLookup(repo: RepoContent | null | undefined): (id: string) =
   };
 }
 
-function countedSwarmReviews(ctx: Ctx, b: FindingBundle): RecordFile<ReviewFrontMatter>[] {
-  const dctx = deriveCtxWithoutDesignations(ctx);
+function countedSwarmReviews(ctx: Ctx, b: FindingBundle, dctx: DeriveContext = deriveCtxWithoutDesignations(ctx)): RecordFile<ReviewFrontMatter>[] {
   const round = currentRound(b);
   const classified = classifyReviews(String(b.finding.data.id), b.finding.data.authors ?? [], b.reviews, round, dctx);
   const countedIds = new Set(classified.filter((r) => r.counted).map((r) => r.id));
@@ -361,11 +367,17 @@ function countedSwarmReviews(ctx: Ctx, b: FindingBundle): RecordFile<ReviewFront
     .sort((a, z) => String(a.data.id).localeCompare(String(z.data.id)));
 }
 
+const reviewedHashes = new WeakMap<object, { reviews: RecordFile<ReviewFrontMatter>[]; hash: string }>();
+
 function hashFindingWithReviews(b: FindingBundle, reviews: RecordFile<ReviewFrontMatter>[]): string {
   if (reviews.length === 0) return hashRecord(b.finding as RecordFile<unknown>);
-  return createHash("sha256")
+  const known = reviewedHashes.get(b.finding);
+  if (known && known.reviews.length === reviews.length && known.reviews.every((r, i) => r === reviews[i])) return known.hash;
+  const hash = createHash("sha256")
     .update(JSON.stringify([b.finding.path, b.finding.data, b.finding.body, reviews.map((r) => [r.path, r.data, r.body])]))
     .digest("hex");
+  if (isSharedRecord(b.finding) && reviews.every(isSharedRecord)) reviewedHashes.set(b.finding, { reviews, hash });
+  return hash;
 }
 
 interface Candidate {
@@ -378,13 +390,15 @@ interface Candidate {
 
 function candidates(ctx: Ctx, repo: RepoContent): Candidate[] {
   const minSwarm = Number(ctx.policy.quorum.auto_review_min_swarm_reviews ?? 0);
-  const dctx = { ...deriveCtxWithoutDesignations(ctx), requireFinalAutoReview: minSwarm > 0 };
+  // One context for the whole pass: it only reads, so the people and lease lookups behind it cannot change midway.
+  const base = memoizedReads(deriveCtxWithoutDesignations(ctx));
+  const dctx = { ...base, requireFinalAutoReview: minSwarm > 0 };
   const out: Candidate[] = [];
   for (const b of repo.findings) {
     const id = String(b.finding.data.id);
     const st = deriveFinding(b, dctx).state;
     const isOpen = ["in-review", "reopened", "contested", "escalated-review"].includes(st);
-    const swarm = countedSwarmReviews(ctx, b);
+    const swarm = countedSwarmReviews(ctx, b, base);
     // Owner decision 2026-12-13: for findings, wait until at least `auto_review_min_swarm_reviews` (2) counted
     // independent swarm reviews have merged before enqueueing Claude to review the cumulative reviews and classify.
     if (minSwarm > 0 && isOpen && swarm.length < minSwarm) continue;

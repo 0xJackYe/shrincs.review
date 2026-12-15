@@ -405,6 +405,28 @@ export function deriveCtxWithoutDesignations(ctx: Ctx, repo: RepoContent | null 
   return buildDeriveCtx(ctx, undefined, repo);
 }
 
+/**
+ * `dctx` with its per-person and per-finding SQLite reads remembered. Only for a pass that writes nothing between its
+ * first and last derivation: settlement and the auto-review enqueue derive every finding and asked for the same few
+ * hundred people tens of thousands of times per import.
+ */
+export function memoizedReads(dctx: DeriveContext): DeriveContext {
+  const memo = <K, V>(read: (key: K) => V): ((key: K) => V) => {
+    const known = new Map<K, V>();
+    return (key) => {
+      if (known.has(key)) return known.get(key) as V;
+      const value = read(key);
+      known.set(key, value);
+      return value;
+    };
+  };
+  return {
+    ...dctx,
+    people: memo(dctx.people),
+    ...(dctx.activeReviewLeases ? { activeReviewLeases: memo(dctx.activeReviewLeases) } : {}),
+  };
+}
+
 function buildDeriveCtx(ctx: Ctx, lookup: typeof designationLookup | undefined, repo: RepoContent | null): DeriveContext {
   let reviewTimes: { byRevId: Map<string, string>; byPair: Map<string, string> } | null = null;
   const getReviewTimes = () => {
@@ -694,7 +716,7 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
         }
       }
     }
-    for (const t of readAll<TaskRow>(ctx.db, (sql) => sql`SELECT * FROM tasks WHERE synthetic = 0 AND base_state != 'retired'`)) {
+    for (const t of readAll<Pick<TaskRow, "id" | "base_state">>(ctx.db, (sql) => sql`SELECT id, base_state FROM tasks WHERE synthetic = 0 AND base_state != 'retired'`)) {
       if (seen.has(t.id)) continue;
       writeSql(ctx.db, (sql) => sql`UPDATE tasks SET base_state = 'retired' WHERE id = ${t.id}`);
       appendAudit(ctx.db, { at: now, actor, op: "task.state", object: t.id, prior_state: t.base_state, new_state: "retired", request_id: requestId, reason: "removed-from-main" });

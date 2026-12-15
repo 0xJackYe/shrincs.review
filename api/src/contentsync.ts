@@ -673,7 +673,7 @@ export class ContentSync {
     if (this.boot.validateProject) yield* this.boot.validateProject(root);
     const policy = yield* Effect.try(() => loadPolicy(root));
     // The reader has no abort API. Join it on both paths, then allow interruption before publication.
-    const repo = yield* Effect.uninterruptible(Effect.tryPromise(() => this.runtime.loadRepoAsync(root)));
+    const repo = yield* Effect.uninterruptible(Effect.tryPromise(() => this.runtime.loadRepoAsync(root, undefined, undefined, this.ctx.recordCache)));
     if (!cached) {
       yield* Effect.try(() => renameSync(root, final));
       repo.root = final;

@@ -218,12 +218,13 @@ function tryRead<F>(
 
 /**
  * Cooperative async variant of `loadRepo` that yields to the event loop every `yieldEvery` files so large repos
- * do not stall HTTP request handling on a single-threaded server.
+ * do not stall HTTP request handling on a single-threaded server. With a `cache`, unchanged files are not parsed again
+ * and the records returned are shared and frozen, as in `loadRepo`.
  */
-export async function loadRepoAsync(root: string, issues?: Issue[], yieldEvery = 25): Promise<RepoContent> {
+export async function loadRepoAsync(root: string, issues?: Issue[], yieldEvery = 25, cache?: RecordCache): Promise<RepoContent> {
   // Keep the Effect runtime off the synchronous checker and Lambda import path.
   const { runRepoLoad } = await import("./repo-load.ts");
-  return runRepoLoad(root, issues, yieldEvery);
+  return runRepoLoad(root, issues, yieldEvery, cache);
 }
 
 function recordReader(root: string, files: RecordCheckout, issues?: Issue[], cache?: RecordCache, onRecord?: OnRecordHook) {
