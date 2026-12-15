@@ -1,9 +1,19 @@
-# Accounts omitted from competitive leaderboard rankings (project team members).
+# Accounts omitted from competitive leaderboard rankings (project team members and maintainers).
 # Listed accounts retain full named attribution on findings, reviews, records and /people/,
-# and keep their normal tier and throughput permissions. Changed only by a maintainer-approved platform PR.
+# and keep all roles, tier and throughput permissions. Changed only by a maintainer-approved platform PR.
 unranked:
   - id: 750999
     login: "Schnitzel"
-    reason: "Project team member; omitted from competitive leaderboard rankings while retaining full named credit on contributed records."
+    reason: "Project team member; omitted from competitive leaderboard rankings while retaining full named credit and permissions."
+    granted_by: "Rob1Ham"
+    date: "2026-12-15"
+  - id: 3104223
+    login: "portlandhodl"
+    reason: "Roster maintainer; omitted from competitive leaderboard rankings while retaining all maintainer roles, named credit and permissions."
+    granted_by: "Rob1Ham"
+    date: "2026-12-15"
+  - id: 86306035
+    login: "nhamilton1"
+    reason: "Roster maintainer; omitted from competitive leaderboard rankings while retaining all maintainer roles, named credit and permissions."
     granted_by: "Rob1Ham"
     date: "2026-12-15"
