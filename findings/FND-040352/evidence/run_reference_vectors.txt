@@ -1,0 +1,17 @@
+DIFF expected=valid node=invalid(Script evaluated without error but finished with a false/empty top stack element) | p2mr/future: leaf version 0xc2 succeeds unexecuted
+DIFF expected=valid node=invalid(Script evaluated without error but finished with a false/empty top stack element) | p2mr/future: leaf version 0xc2 with an annex
+DIFF expected=valid node=invalid(Stack size limit exceeded) | p2mr/future: leaf version 0xc2 is not tapscript, so no limit applies
+DIFF expected=valid node=invalid(Stack element over 520 bytes produced or left as the result) | checkshrincs/dup: dup with a 600-byte element
+DIFF expected=valid node=invalid(Stack element over 520 bytes produced or left as the result) | checkshrincs/2dup: 2dup with a 600-byte element
+DIFF expected=valid node=invalid(Stack element over 520 bytes produced or left as the result) | checkshrincs/3dup: 3dup with a 600-byte element
+DIFF expected=valid node=invalid(Stack element over 520 bytes produced or left as the result) | checkshrincs/over: over with a 600-byte element
+DIFF expected=valid node=invalid(Stack element over 520 bytes produced or left as the result) | checkshrincs/2over: 2over with a 600-byte element
+DIFF expected=valid node=invalid(Stack element over 520 bytes produced or left as the result) | checkshrincs/pick: pick with a 600-byte element
+DIFF expected=valid node=invalid(Stack element over 520 bytes produced or left as the result) | checkshrincs/tuck: tuck with a 600-byte element
+DIFF expected=valid node=invalid(Stack element over 520 bytes produced or left as the result) | checkshrincs/ifdup: ifdup with a 600-byte element
+DIFF expected=valid node=invalid(Stack element over 520 bytes produced or left as the result) | checkshrincs/dup: dup of a 6000-byte element
+DIFF expected=invalid(Push value size limit exceeded) node=valid | checkshrincs/drop: a 6001-byte witness element
+DIFF expected=valid node=invalid(Push value size limit exceeded) | checkshrincs/push_max: a 6000-byte push
+DIFF expected=valid node=invalid(Stack element over 520 bytes produced or left as the result) | checkshrincs/final: large element left as the result
+DIFF expected=valid node=invalid(Push value size limit exceeded) | checkshrincs/push4: a 6000-byte push by OP_PUSHDATA4
+TOTAL 104 DIFFER 16
