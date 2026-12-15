@@ -1,0 +1,14 @@
+=== 1. Exact DP Forgery Work on Single Overrun Leaf (q = k + 1) ===
+  SHRINCS-B / B32: mean slack = 681.28, median forgery = 2^28.59 H_grind, 1/E[p] = 2^25.63 H_grind, best/200 = 2^21.11
+  SHRINCS-L      : mean slack =  32.23, median forgery = 2^66.55 H_grind, 1/E[p] = 2^63.07 H_grind, best/200 = 2^58.14
+
+=== 2. End-to-End SHRINCS-B Disjoint Range Overrun & Zero-Key Forgery ===
+  Device A overrun accepted at   : q = 4 (collides with Device B first spend q = 4)
+  Pair slack / exact probability : slack = +1091 steps, p = 2^-18.98
+  Zero-key forgery H_grind trials: 77,196 (ctr* = 77195)
+  VerifyStateful(m_forged, sig*) : True
+
+=== 3. Asymmetric UXMSS Witness-Size Penalty Under Disjoint Ranges ===
+  SHRINCS-B   (stateless=2568 B): Dev1 q=1 -> 324 B | 2-dev Dev2 1st sig (q=72) -> 1460 B (4.51x) | 4-dev Dev4 1st sig (q=107) -> 2020 B (6.23x)
+  SHRINCS-L   (stateless=4104 B): Dev1 q=1 -> 1092 B | 2-dev Dev2 1st sig (q=96) -> 2612 B (2.39x) | 4-dev Dev4 1st sig (q=143) -> 3364 B (3.08x)
+  SHRINCS-B32 (stateless=3680 B): Dev1 q=1 -> 324 B | 2-dev Dev2 1st sig (q=106) -> 2004 B (6.19x) | 4-dev Dev4 1st sig (q=159) -> 2852 B (8.80x)
