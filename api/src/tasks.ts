@@ -534,6 +534,33 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
   const res: ImportResult = { imported: 0, changed: 0, retired: 0, synthesized: 0, ledger_posted: 0 };
   const now = iso(ctx.now());
   const pinIds = new Set(repo.pins.map((p) => p.data.id));
+  const pinById = new Map(repo.pins.map((p) => [p.data.id, p.data]));
+  const currentPinByKey = new Map(
+    repo.pins.filter((p) => p.data.baseline === repo.baselineCurrent).map((p) => [p.data.key, p.data]),
+  );
+  const lookupPinPath = (paths: Record<string, string> | undefined, relPath: string): string | undefined => {
+    if (!paths || typeof paths !== "object") return undefined;
+    if (Object.hasOwn(paths, relPath)) return paths[relPath];
+    const dir = Object.keys(paths).find((k) => k.endsWith("/") && relPath.startsWith(k));
+    return dir !== undefined ? paths[dir] : undefined;
+  };
+  const isPinCompatibleWithCurrent = (ref: { pin: string; path?: string; blob?: string }): boolean => {
+    const oldPin = pinById.get(ref.pin);
+    if (!oldPin) return false;
+    const curPin = currentPinByKey.get(oldPin.key);
+    if (!curPin || oldPin.repo !== curPin.repo || oldPin.commit !== curPin.commit) return false;
+    if (typeof ref.path === "string") {
+      const curPaths = curPin.paths && typeof curPin.paths === "object" ? curPin.paths : {};
+      if (Object.keys(curPaths).length > 0) {
+        const curVal = lookupPinPath(curPaths, ref.path);
+        if (curVal === undefined) return false;
+        if (ref.blob !== undefined && curVal !== "unverified" && curVal !== ref.blob) return false;
+        const oldVal = lookupPinPath(oldPin.paths, ref.path);
+        if (oldVal !== undefined && oldVal !== "unverified" && curVal !== "unverified" && oldVal !== curVal) return false;
+      }
+    }
+    return true;
+  };
   // One count of the room in the active task window for the whole import (ADR 0041).
   withPlacement(ctx, () => tx(ctx.db, () => {
     seedCounters(ctx, repo);
@@ -542,8 +569,12 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
     for (const f of repo.tasks) {
       const d = f.data;
       seen.add(d.id);
-      const cited = (d.pins ?? []).map((p) => p.pin);
-      const stale = (d.baseline !== undefined && d.baseline !== repo.baselineCurrent) || cited.some((p) => !pinIds.has(p));
+      const pinRefs = d.pins ?? [];
+      const cited = pinRefs.map((p) => p.pin);
+      const missingPin = cited.some((p) => !pinIds.has(p));
+      const baselineDiffers = d.baseline !== undefined && d.baseline !== repo.baselineCurrent;
+      const compatibleCarry = !missingPin && baselineDiffers && pinRefs.length > 0 && pinRefs.every(isPinCompatibleWithCurrent);
+      const stale = missingPin || (baselineDiffers && !compatibleCarry);
       // A repo task whose ID the API already gave to a task it generated (a review or follow-up task). Before the ID
       // ranges were split, proposals picked IDs ahead of the shared counter, and batches merged out of order met IDs
       // issued in between (2026-12-13: the import overwrote ten generated tasks, then failed on tasks_subject and

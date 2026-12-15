@@ -56,14 +56,23 @@ describe("review task baseline and pins", () => {
     expect(taskOf(env)).toMatchObject({ baseline: "R2", pins: JSON.stringify(["PIN-R1-bip"]), base_state: "done" });
   });
 
-  it("completed earlier-baseline file tasks stay done (never downgraded to stale-baseline) when baselineCurrent advances", () => {
+  it("keeps completed earlier-baseline file tasks done, marks tasks whose pin moved stale-baseline, and keeps unchanged-commit tasks open", () => {
     const env = makeEnv({ root: CONTENT });
     importRepo(env.ctx, "r0", "system:import", base);
     run(env.ctx.db, "UPDATE tasks SET base_state = 'done' WHERE id = 'TASK-000001'");
-    importRepo(env.ctx, "r3", "system:import", { ...base, baselineCurrent: "R3" });
-    const doneRow = get<{ base_state: string }>(env.ctx.db, "SELECT base_state FROM tasks WHERE id = 'TASK-000001'");
-    const openRow = get<{ base_state: string }>(env.ctx.db, "SELECT base_state FROM tasks WHERE id = 'TASK-000002'");
-    expect(doneRow?.base_state).toBe("done");
-    expect(openRow?.base_state).toBe("stale-baseline");
+    // No R4 pins -> incompatible -> open R0 task becomes stale-baseline while done task stays done.
+    importRepo(env.ctx, "r4-empty", "system:import", { ...base, baselineCurrent: "R4" });
+    expect(get<{ base_state: string }>(env.ctx.db, "SELECT base_state FROM tasks WHERE id = 'TASK-000001'")?.base_state).toBe("done");
+    expect(get<{ base_state: string }>(env.ctx.db, "SELECT base_state FROM tasks WHERE id = 'TASK-000002'")?.base_state).toBe("stale-baseline");
+
+    // With a matching R4 successor pin at the exact same repo, commit and path blobs, TASK-000002 re-opens cleanly.
+    const r4Pins = base.pins.map((p) => ({
+      ...p,
+      path: p.path.replace("R0", "R4").replace("PIN-R0-", "PIN-R4-"),
+      data: { ...p.data, id: p.data.id.replace("PIN-R0-", "PIN-R4-"), baseline: "R4" },
+    }));
+    importRepo(env.ctx, "r4-carried", "system:import", { ...base, baselineCurrent: "R4", pins: [...base.pins, ...r4Pins] });
+    expect(get<{ base_state: string }>(env.ctx.db, "SELECT base_state FROM tasks WHERE id = 'TASK-000001'")?.base_state).toBe("done");
+    expect(get<{ base_state: string }>(env.ctx.db, "SELECT base_state FROM tasks WHERE id = 'TASK-000002'")?.base_state).toBe("open");
   });
 });

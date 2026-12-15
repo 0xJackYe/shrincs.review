@@ -91,7 +91,7 @@ const pins = activeBaselinePins();
 const baseline = repo.baselineCurrent;
 const laneOf = (p: (typeof pins)[number]) => String(p.data.lane ?? "spec");
 const short = (commit: unknown) => String(commit).slice(0, 7);
-/** The pins this page names one by one: the specification, its reference implementation, the submitted BIP text. */
+/** The pins this page names one by one: the specification, its reference implementation, the drafting source, and libshrincs. */
 const activeSpecFile = specFile();
 const activeStateGuideFile = stateGuideFile();
 const named: { key: string; path: string; what: string }[] = [
@@ -99,6 +99,7 @@ const named: { key: string; path: string; what: string }[] = [
   { key: "bip-impl", path: "impl/shrincs.py", what: "The reference implementation in Python, which the specification names as the normative source for its algorithms." },
   { key: "bip-src", path: "SHRINCS.md", what: "The authors' upstream drafting source before BIP link rewriting." },
   { key: "bip-pr", path: "bip-XXXX.md", what: "The same specification in the format submitted as a BIP." },
+  { key: "libshrincs", path: "proof/theorem.v", what: "The handwritten C library for the one-time signature leaf and its machine-checked Rocq correctness and security proofs." },
 ];
 const namedRows = named.flatMap((n) => {
   const pin = pinByKey(n.key);
@@ -124,6 +125,7 @@ const pinnedFiles = [
   { key: "bip-impl", path: "impl/shrincs.py", note: "the reference implementation" },
   { key: "bip-src", path: "SHRINCS.md", note: "the upstream drafting source" },
   { key: "bip-pr", path: "bip-XXXX.md", note: "the BIP-formatted text submitted upstream" },
+  { key: "libshrincs", path: "proof/theorem.v", note: "the machine-checked C and Rocq theorems for the one-time leaf" },
 ].flatMap((f) => {
   const href = pinLink(f.key, f.path);
   return href ? [{ ...f, href, id: String(pinByKey(f.key)!.data.id) }] : [];

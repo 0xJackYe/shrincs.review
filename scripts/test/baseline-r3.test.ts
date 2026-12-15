@@ -35,8 +35,8 @@ const BIP_PR_HEAD = "7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de";
 const DRAFTING_HEAD = "aba7b302fbd97059a52f06c3feb2acde9d3f56e0";
 
 describe("baseline R3 (ADR 0045)", () => {
-  it("is current, preserves R0/R1/R2, and validates every R3 pin with zero schema errors", () => {
-    expect(baselineCurrent).toBe("R3");
+  it("is preserved immutably alongside R0/R1/R2 (while baseline/CURRENT has advanced to R4) and validates every R3 pin with zero schema errors", () => {
+    expect(baselineCurrent).toBe("R4");
     expect(r2Keys).toHaveLength(33);
     for (const k of r2Keys) {
       if (k !== "bip-pr") expect(r3.has(k), k).toBe(true);

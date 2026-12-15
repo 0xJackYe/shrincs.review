@@ -88,11 +88,11 @@ describe("AGENTS.md is linked", () => {
   }
 });
 
-describe("AGENTS.md section 1.2: the active baseline R3 and the as-deployed lane", () => {
+describe("AGENTS.md section 1.2: the active baseline R4, BIP primary, libshrincs primary and the as-deployed lane", () => {
   const text = read("AGENTS.md");
   const sec = text.slice(text.indexOf("### 1.2 The active baseline"), text.indexOf("## 2. What SHRINCSNET is"));
-  it("names R3, the BIP submission commit, the drafting head, and every as-deployed pin with its commit and spec commit", () => {
-    expect(read("baseline/CURRENT").trim()).toBe("R3");
-    for (const s of ["**R3**", "7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de", "aba7b302fbd97059a52f06c3feb2acde9d3f56e0", "4a01ad55578d83931ffa4b29f6a8931691725a12", "PIN-R3-bip", "PIN-R3-bip-src", "PIN-R3-net-node", "d8b78453361927175ce9c3c4465bd9294659f26a", "PIN-R3-net-wallet", "88a2202a87c4cce92db474c5c0c4997ada2d4cab", "PIN-R3-net-miniscript", "PIN-R3-net-explorer", "`f6ec72b`", "`ab78e53`", "invalidated"]) expect(sec, s).toContain(s);
+  it("names R4, R3, the BIP submission commit, the drafting head, the primary libshrincs pins, and every as-deployed pin with its commit and spec commit", () => {
+    expect(read("baseline/CURRENT").trim()).toBe("R4");
+    for (const s of ["**R4**", "**R3**", "7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de", "aba7b302fbd97059a52f06c3feb2acde9d3f56e0", "4a01ad55578d83931ffa4b29f6a8931691725a12", "PIN-R4-bip", "PIN-R4-bip-src", "PIN-R4-libshrincs", "PIN-R4-libshrincs-tutorial", "PIN-R4-libshrincs-hgrind", "PIN-R4-libshrincs-full", "e33b4a62a686330f68b043e1c75ff70deeb8db71", "0c572e747430af5a4fa7ddd7d3089fdffeb59d7d", "8d3798fe60f03e12ad71669e55e1e993d7737029", "PIN-R4-net-node", "d8b78453361927175ce9c3c4465bd9294659f26a", "PIN-R4-net-wallet", "88a2202a87c4cce92db474c5c0c4997ada2d4cab", "PIN-R4-net-miniscript", "PIN-R4-net-explorer", "`f6ec72b`", "`ab78e53`", "invalidated"]) expect(sec, s).toContain(s);
   });
 });

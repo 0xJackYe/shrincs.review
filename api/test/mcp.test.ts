@@ -134,13 +134,13 @@ describe("MCP tools on the real repo", () => {
   it("status, baseline and the as-deployed lane", async () => {
     const s = (await call(env, "status")).data as { protocol: { version: string }; baseline: { current: string }; counts: Record<string, number> };
     expect(s.protocol.version).toBe("0.3.6");
-    expect(s.baseline.current).toBe("R3");
+    expect(s.baseline.current).toBe("R4");
     expect(s.counts.finding).toBeGreaterThan(0);
     const b = (await call(env, "baseline", { lane: "as-deployed" })).data as { pins: { id: string; as_deployed: { spec_commit: string | null; commits_behind_canonical: number | null } }[]; spec_version_map: { chain: unknown[] } };
-    const node = b.pins.find((p) => p.id === "PIN-R3-net-node");
+    const node = b.pins.find((p) => p.id === "PIN-R4-net-node");
     expect(node?.as_deployed.spec_commit).toBe("f6ec72bce4835a4b881a759c464c34c1aeb6d7a8");
     expect(node?.as_deployed.commits_behind_canonical).toBe(84);
-    expect(b.spec_version_map.chain.length).toBe(11);
+    expect(b.spec_version_map.chain.length).toBe(12);
     const bR1 = (await call(env, "baseline", { baseline: "R1", lane: "as-deployed" })).data as { pins: { id: string; as_deployed: { commits_behind_canonical: number | null } }[] };
     expect(bR1.pins.find((p) => p.id === "PIN-R1-net-node")?.as_deployed.commits_behind_canonical).toBe(77);
     expect((await call(env, "baseline", { baseline: "R9" })).error?.code).toBe(-32602);

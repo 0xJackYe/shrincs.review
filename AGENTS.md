@@ -66,7 +66,7 @@ table, checks) and [CONTRIBUTING.md](CONTRIBUTING.md) (trailers, branches, forms
 |---|---|
 | `protocol/` | The agent protocol and task templates (authoritative) |
 | `policy/` | Versioned rules (quorum, severity, paths, labels, ...) |
-| `baseline/` | Pinned upstream references, `R<n>/PIN-R<n>-<key>.md` (link and pin only); `CURRENT` names the active one, **R3** ([1.2](#12-the-active-baseline-and-the-as-deployed-lane)) |
+| `baseline/` | Pinned upstream references, `R<n>/PIN-R<n>-<key>.md` (link and pin only); `CURRENT` names the active one, **R4** ([1.2](#12-the-active-baseline-and-the-as-deployed-lane)) |
 | `tasks/`, `findings/`, `reviews/`, `decisions/`, `leads/`, `graveyard/` | Records |
 | `graph/`, `web/` | Knowledge-graph nodes (`spec/`, `concepts/`, `implementations/`, `code/`, `questions/`) and Knowledge Web syntheses (`web/digests/`, `web/topics/`) |
 | `checker/`, `api/`, `site/`, `infra/`, `scripts/` | Platform code (checker, Task API, static site, infrastructure, check suite and seed generators) |
@@ -106,27 +106,40 @@ own work remain.
 
 ### 1.2 The active baseline and the as-deployed lane
 
-`baseline/CURRENT` is **R3** (cut 2026-12-14, owner decision, [ADR 0045](docs/adr/0045-baseline-r3-bip-primary-source.md);
-details in [baseline/R3/README.md](baseline/R3/README.md)). R0, **R1** ([ADR 0021](docs/adr/0021-baseline-r1.md),
-[baseline/R1/README.md](baseline/R1/README.md)) and the proposed R2 stay in `baseline/R0/`, `baseline/R1/` and
-`baseline/R2/`, unchanged.
+`baseline/CURRENT` is **R4** (cut 2026-12-14, owner decision, [ADR 0046](docs/adr/0046-libshrincs-primary-cross-review-target.md);
+details and cross-review lanes in [baseline/R4/README.md](baseline/R4/README.md)), building directly on **R3**
+([ADR 0045](docs/adr/0045-baseline-r3-bip-primary-source.md), [baseline/R3/README.md](baseline/R3/README.md)), **R1**
+([ADR 0021](docs/adr/0021-baseline-r1.md), [baseline/R1/README.md](baseline/R1/README.md)) and R2. R0, R1, R2 and R3 stay
+in `baseline/R0/`, `baseline/R1/`, `baseline/R2/` and `baseline/R3/`, unchanged.
 
-- **Spec lane (BIP submission primary).** `PIN-R3-bip` (`bip-XXXX.md`, `Version: 0.2.0`, `bip-XXXX/docs/state.md`,
-  `bip-XXXX/impl/shrincs.py`) pins the BIP submission head `SHRINCS/bips` at
+- **Spec lane (BIP submission primary, carried from R3).** `PIN-R4-bip` (`bip-XXXX.md`, `Version: 0.2.0`,
+  `bip-XXXX/docs/state.md`, `bip-XXXX/impl/shrincs.py`) pins the BIP submission head `SHRINCS/bips` at
   `7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de` (`bitcoin/bips` PR 2407, rendered from `SHRINCS/shrincs-bip` at
-  `4a01ad55578d83931ffa4b29f6a8931691725a12`; supersedes `PIN-R1-bip-pr` / `PIN-R2-bip-pr`). Cite `PIN-R3-bip` as the
-  primary specification source document, reading commit-pinned blob URLs only and never interacting with `bitcoin/bips`
-  or `SHRINCS/*` directly (protocol F4, F5). `PIN-R3-bip-src` (`SHRINCS.md`), `PIN-R3-bip-impl` (`impl/shrincs.py`,
-  byte-identical to `bip-XXXX/impl/shrincs.py`) and `PIN-R3-bip-vectors` pin `SHRINCS/shrincs-bip` at
+  `4a01ad55578d83931ffa4b29f6a8931691725a12`; carried unchanged from `PIN-R3-bip`). Cite `PIN-R4-bip` as the primary
+  specification source document, reading commit-pinned blob URLs only and never interacting with `bitcoin/bips` or
+  `SHRINCS/*` directly (protocol F4, F5). `PIN-R4-bip-src` (`SHRINCS.md`), `PIN-R4-bip-impl` (`impl/shrincs.py`,
+  byte-identical to `bip-XXXX/impl/shrincs.py`) and `PIN-R4-bip-vectors` pin `SHRINCS/shrincs-bip` at
   `aba7b302fbd97059a52f06c3feb2acde9d3f56e0` (7 commits ahead of `4a01ad5`).
+- **Primary formal C + Rocq cross-review target (`libshrincs`, ADR 0046).** Promoted to Tier-1 primary priority following
+  the Blockstream Research publication (`https://blog.blockstream.com/libshrincs-a-c-implementation-with-a-machine-checked-security-proof`):
+  - `PIN-R4-libshrincs` (`SHRINCS/libshrincs` `main` at `e33b4a62a686330f68b043e1c75ff70deeb8db71`, 42 verified C, Rocq,
+    audit and `ctgrind`/KAT blobs; targets spec `86cfca6`): handwritten C WOTS+C library paired with VST C-refinement
+    proofs and SSProve six-game `KOTS_vc_game` security reductions.
+  - `PIN-R4-libshrincs-tutorial` (`SHRINCS/libshrincs` branch `tutorial` at `0c572e747430af5a4fa7ddd7d3089fdffeb59d7d`):
+    `docs/SSPROVE_SECURITY_REVIEW.pdf` and `.tex` review guide (44 commits behind `main`).
+  - `PIN-R4-libshrincs-hgrind` (`SHRINCS/libshrincs` branch `hgrind-padding` at `db679c5747bb63d21c9f4e6859b92b4729a0b672`,
+    open `SHRINCS/libshrincs PR 1`): 8-byte `H_grind` zero-padding update across C, VST, SSProve and KAT vectors.
+  - `PIN-R4-libshrincs-full` (`SHRINCS/libshrincs` branch `ssprove/shrincs-rom` at `8d3798fe60f03e12ad71669e55e1e993d7737029`,
+    targeting spec `4fe68e3a68fd`): 14 theorems covering full SHRINCS, FXMSS and classical-ROM numerical bounds.
+  All four `SHRINCS/libshrincs` pins are strictly read-only via commit-pinned `/blob/` URLs (protocol F4, F5).
 - **As-deployed lane** (`lane: as-deployed`, what SHRINCSNET runs; evidence of one integration, never normative):
 
   | Pin | Repository at commit | Spec commit it implements |
   |---|---|---|
-  | `PIN-R3-net-node` (`PIN-R1-net-node`, Tier-1 priority) | `shrincsnet/bitcoin-dev` at `d8b78453361927175ce9c3c4465bd9294659f26a` | `f6ec72b` (77 commits before R1 / `PIN-R3-bip`, 84 before `aba7b30`) |
-  | `PIN-R3-net-wallet` (`PIN-R1-net-wallet`, Tier-1; `crates/shrincs` is an independent SHRINCS implementation in the signing path) | `shrincsnet/bdk-dev` at `88a2202a87c4cce92db474c5c0c4997ada2d4cab` | `ab78e53` (116 before R1 / `PIN-R3-bip`, 123 before `aba7b30`) |
-  | `PIN-R3-net-miniscript` (`PIN-R1-net-miniscript`, Tier-2) | `shrincsnet/rust-miniscript-dev` at `5365f5e14b8cd98ed564e226441faf93ed03565c` | n/a |
-  | `PIN-R3-net-explorer` (`PIN-R1-net-explorer`, inventory only) | `shrincsnet/mempool` at `8423dac7a6d3fa7ab3f7f04fa17844443a944d8e` | n/a |
+  | `PIN-R4-net-node` (`PIN-R3-net-node` / `PIN-R1-net-node`, Tier-1 priority) | `shrincsnet/bitcoin-dev` at `d8b78453361927175ce9c3c4465bd9294659f26a` | `f6ec72b` (77 commits before R1 / `PIN-R4-bip`, 84 before `aba7b30`) |
+  | `PIN-R4-net-wallet` (`PIN-R3-net-wallet` / `PIN-R1-net-wallet`, Tier-1; `crates/shrincs` is an independent SHRINCS implementation in the signing path) | `shrincsnet/bdk-dev` at `88a2202a87c4cce92db474c5c0c4997ada2d4cab` | `ab78e53` (116 before R1 / `PIN-R4-bip`, 123 before `aba7b30`) |
+  | `PIN-R4-net-miniscript` (`PIN-R3-net-miniscript` / `PIN-R1-net-miniscript`, Tier-2) | `shrincsnet/rust-miniscript-dev` at `5365f5e14b8cd98ed564e226441faf93ed03565c` | n/a |
+  | `PIN-R4-net-explorer` (`PIN-R3-net-explorer` / `PIN-R1-net-explorer`, inventory only) | `shrincsnet/mempool` at `8423dac7a6d3fa7ab3f7f04fa17844443a944d8e` | n/a |
 
 - **First party: `shrincsnet/bitcoin-dev` only** (owner decision 2026-12-11, [ADR 0023](docs/adr/0023-shrincsnet-node-first-party.md),
   protocol 0.3.0 section 2.3; the pin carries `first_party: true`). The node is the organisation's own code, so the

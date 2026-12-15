@@ -4,6 +4,7 @@ allowed_hosts:
   - github.com
   - shrincs.review
   - artifacts.shrincs.review
+  - blog.blockstream.com
   - eprint.iacr.org
   - csrc.nist.gov
   - datatracker.ietf.org
