@@ -282,6 +282,39 @@ export function formatUsdFromSats(sats: number, btcUsd: number): string | null {
   return USD_CENTS_FMT.format((sats / SATS_PER_BTC) * btcUsd);
 }
 
+const BUILD_SPOT_SOURCES: ReadonlyArray<{ url: string; parse: (body: unknown) => number }> = [
+  {
+    url: "https://api.coinbase.com/v2/prices/BTC-USD/spot",
+    parse: (body) => Number((body as { data?: { amount?: unknown } } | null)?.data?.amount),
+  },
+  {
+    url: "https://mempool.space/api/v1/prices",
+    parse: (body) => Number((body as { USD?: unknown } | null)?.USD),
+  },
+];
+
+/**
+ * Fetch live BTC/USD spot at Astro build time so the homepage renders an immediate USD value
+ * on first byte (even before client JS executes or when browser privacy shields block cross-origin fetches).
+ * Skipped during deterministic fixture E2E builds (`SITE_OUT_DIR=dist-e2e`).
+ */
+export async function fetchBuildTimeBtcUsd(): Promise<number | null> {
+  if (process.env.SITE_OUT_DIR === "dist-e2e" || (process.env.CONTENT_ROOT ?? "").includes("tests/fixtures")) {
+    return null;
+  }
+  for (const src of BUILD_SPOT_SOURCES) {
+    try {
+      const res = await fetch(src.url, { signal: AbortSignal.timeout(4_000) });
+      if (!res.ok) continue;
+      const usd = src.parse(await res.json());
+      if (Number.isFinite(usd) && usd > 0 && usd < 100_000_000) return usd;
+    } catch {
+      // Try fallback build-time spot source
+    }
+  }
+  return null;
+}
+
 /**
  * Compute the next cycle's discretionary proposal pool in satoshis when `awardedSats` (0..availablePoolSats)
  * are awarded in the current cycle and any remaining satoshis roll over to the following week.

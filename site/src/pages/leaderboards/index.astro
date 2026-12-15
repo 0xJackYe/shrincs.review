@@ -79,7 +79,7 @@ const sentence = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
       <a class="btn btn-primary" href="/join/">How to join →</a>
     </div>
     <div class="lb-prizes-banner" data-lb-prizes>
-      <p><span class="lb-prizes-amt">0.10 BTC (10M sats) weekly prizes:</span> 5M sats to the 7-day Top 5 (2.5M down to 200k) plus 0.05 BTC for proposal contributions (Tue 9:00 AM ET cycle). The project maintainers, at their sole discretion, reserve the right to withhold any and all prizes.</p>
+      <p><span class="lb-prizes-amt">0.10 BTC (10M sats) weekly prizes:</span> 5M sats to the 7-day Top 5 (2.5M down to 200k) plus 0.05 BTC for proposal contributions (Tue 9:00 AM ET cycle).</p>
       <a class="btn" href="/prizes/">Weekly prizes →</a>
     </div>
   </div>
@@ -95,7 +95,7 @@ const sentence = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
     <Leaderboard board="overall" window="all" showJoinOnEmpty={false} label="Overall ranking, all time" />
     <p class="note">Points are the sum of a person’s ledger entries (1 point = 100 centipoints), posted after acceptance or decision; negative entries and reversals are included.
       Joined marks a contributor’s first positive credited contribution with elapsed span, and Velocity reports points per day since joining once at least {VELOCITY_MIN_HOURS} hours have elapsed or {VELOCITY_MIN_ITEMS} credited items have posted (so one lucky hour cannot top the rate).
-      The track columns split the same points by track. Only tier T1 and above are ranked, and project team accounts listed in <span class="mono">governance/unranked.yaml</span> are omitted from competitive rankings; everyone still gets named credit on each item.</p>
+      The track columns split the same points by track. Only tier T1 and above are ranked, and project team accounts listed in <span class="mono">governance/unranked.yaml</span> are omitted from competitive rankings; everyone still gets named credit on each item. The project maintainers, at their sole discretion, reserve the right to withhold any and all prizes.</p>
   </section>
 
   {overall.length > 0 && (
