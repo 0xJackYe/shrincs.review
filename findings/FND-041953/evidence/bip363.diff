@@ -1,0 +1,30 @@
+--- /home/claude/build/bd-new/src/crypto/shrincs.cpp	2026-12-14 21:16:31.146788211 -0600
++++ bip363/crypto/shrincs.cpp	2026-12-15 11:57:59.750587690 -0600
+@@ -45,14 +45,14 @@
+ 
+ // Stateful component (FXMSS over WOTS+C).
+ constexpr unsigned FXMSS_HEIGHT{255};
+-constexpr unsigned FXMSS_INDEX_BITS{64};
++constexpr unsigned FXMSS_INDEX_BITS{32};
+ constexpr unsigned WOTS_C_CHAIN_COUNT{32};
+ constexpr unsigned WOTS_C_CONSTANT_SUM{240};
+ constexpr size_t WOTS_C_CHAINS_SIZE{WOTS_C_CHAIN_COUNT * N};
+ 
+ static_assert(1 + SPHX_SIGNATURE_SIZE == STATELESS_SIGNATURE_SIZE);
+ static_assert(1 + N + 1 + 2 + WOTS_C_CHAINS_SIZE + N == STATEFUL_SIGNATURE_SIZE_MIN);
+-static_assert(1 + N + 8 + 2 + WOTS_C_CHAINS_SIZE + N * FXMSS_HEIGHT == STATEFUL_SIGNATURE_SIZE_MAX);
++static_assert(1 + N + 4 + 2 + WOTS_C_CHAINS_SIZE + N * FXMSS_HEIGHT == STATEFUL_SIGNATURE_SIZE_MAX);
+ static_assert(FORS_DIGEST_SIZE + SPHX_DIGEST_TREE_INDEX_SIZE + SPHX_DIGEST_LEAF_INDEX_SIZE <= CSHA256::OUTPUT_SIZE);
+ 
+ // ADRS types.
+--- /home/claude/build/bd-new/src/crypto/shrincs.h	2026-12-14 21:16:31.146788211 -0600
++++ bip363/crypto/shrincs.h	2026-12-15 11:57:59.751981366 -0600
+@@ -26,7 +26,7 @@
+ inline constexpr size_t PUBKEY_SIZE{48};
+ /** Smallest and largest stateful signature. */
+ inline constexpr size_t STATEFUL_SIGNATURE_SIZE_MIN{548};
+-inline constexpr size_t STATEFUL_SIGNATURE_SIZE_MAX{4619};
++inline constexpr size_t STATEFUL_SIGNATURE_SIZE_MAX{4615};
+ /** Size of every stateless signature. */
+ inline constexpr size_t STATELESS_SIGNATURE_SIZE{5777};
+ /** Largest signature of either kind. */
