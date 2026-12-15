@@ -47,6 +47,36 @@ export interface Batch {
 }
 
 /**
+ * The commits `head` adds to `tip`, as `rev-list --parents` lines; stops at 51. `rev-list tip..head` walks by commit
+ * date and, when dates on main are out of order (they are: merged PR heads keep their own dates), can also list
+ * commits that are already in `tip`. On 2026-12-15 that parked 351 one-commit PRs as touching platform paths. It
+ * never leaves out an added commit, so a listing of one is right; otherwise walk it from `head` and stop at every
+ * commit `merge-base --is-ancestor` finds in `tip`.
+ */
+const addedCommits = Effect.fn("TrainBatch.addedCommits")(function* (tip: string, head: string) {
+  const git = yield* TrainGit.Service;
+  const listed = (yield* git.run(["rev-list", "--parents", `${tip}..${head}`])).stdout.split("\n").filter(Boolean);
+  if (listed.length <= 1) return listed;
+  const lines = new Map(listed.map((l) => [l.split(" ", 1)[0]!, l]));
+  const added: string[] = [];
+  const queue = [head];
+  const seen = new Set(queue);
+  while (queue.length && added.length <= 50) {
+    const c = queue.shift()!;
+    const line = lines.get(c);
+    if (line === undefined || (yield* TrainGit.isAncestor(c, tip))) continue;
+    added.push(line);
+    for (const p of line.split(" ").slice(1)) {
+      if (!seen.has(p)) {
+        seen.add(p);
+        queue.push(p);
+      }
+    }
+  }
+  return added;
+});
+
+/**
  * A `--no-ff` merge brings every commit of the PR into main's history, not only its final tree (a squash did not).
  * So every commit the PR adds must itself touch record paths only, and none may be a merge commit: a file added and
  * later removed in the PR (a stray binary, a secret) would otherwise stay in main's history for good.
@@ -54,7 +84,7 @@ export interface Batch {
  */
 export const historyOffence = Effect.fn("TrainBatch.historyOffence")(function* (tip: string, head: string) {
   const git = yield* TrainGit.Service;
-  const commits = (yield* git.run(["rev-list", "--parents", `${tip}..${head}`])).stdout.split("\n").filter(Boolean);
+  const commits = yield* addedCommits(tip, head);
   if (commits.length > 50) return Option.some("more than 50 commits");
   for (const line of commits) {
     const [c, ...parents] = line.split(" ");

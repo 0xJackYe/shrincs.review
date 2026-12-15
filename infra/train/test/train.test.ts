@@ -508,7 +508,7 @@ describe("Train.cycle (ADR 5098)", () => {
             commit: {
               ...p.commits.nodes[0]!.commit,
               checkSuites: {
-                nodes: p.commits.nodes[0]!.commit.checkSuites.nodes.filter((s) => s.app?.slug !== "github-actions"),
+                nodes: p.commits.nodes[0]!.commit.checkSuites.nodes.filter((s) => s?.app?.slug !== "github-actions"),
               },
             },
           }],
@@ -584,7 +584,7 @@ describe("Train.cycle (ADR 5098)", () => {
             commit: {
               ...x.commits.nodes[0]!.commit,
               checkSuites: {
-                nodes: x.commits.nodes[0]!.commit.checkSuites.nodes.map((s, idx) => (idx === 0 ? { ...s, app: null } : s)),
+                nodes: x.commits.nodes[0]!.commit.checkSuites.nodes.map((s, idx) => (idx === 0 ? { ...s!, app: null } : s)),
               },
             },
           }],

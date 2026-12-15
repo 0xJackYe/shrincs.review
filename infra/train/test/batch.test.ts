@@ -3,8 +3,9 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { afterAll, describe, expect, it } from "vitest";
-import { buildBatch, mergeMessage } from "../src/batch.ts";
+import { buildBatch, historyOffence, mergeMessage } from "../src/batch.ts";
 import { TrainGit } from "../src/git.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "train-batch-"));
@@ -103,5 +104,49 @@ describe("buildBatch (ADR 5098)", async () => {
 
   it("keeps the title on one line", () => {
     expect(mergeMessage({ number: 9, title: "a\nb" }, "")).toBe("a b (#9)\n");
+  });
+});
+
+describe("historyOffence when commit dates on main are out of order (2026-12-15: 351 PRs parked)", () => {
+  const skew = mkdtempSync(join(tmpdir(), "train-skew-"));
+  afterAll(() => rmSync(skew, { recursive: true, force: true }));
+  const at = (when: number, ...args: string[]) => execFileSync("git", ["-C", skew, ...args], { encoding: "utf8", env: {
+    ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@e", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@e",
+    GIT_AUTHOR_DATE: `${when} +0000`, GIT_COMMITTER_DATE: `${when} +0000`, GIT_CONFIG_NOSYSTEM: "1", HOME: skew } }).trim();
+  const commit = (when: number, path: string, text: string) => {
+    mkdirSync(join(skew, path, ".."), { recursive: true });
+    writeFileSync(join(skew, path), text);
+    at(when, "add", "-A");
+    at(when, "commit", "-qm", path);
+    return at(when, "rev-parse", "HEAD");
+  };
+  const NEW = 1_800_000_000;
+  const OLD = 1_700_000_000;
+  at(OLD, "init", "-q", "-b", "main");
+  commit(NEW, "README.md", "x\n");
+  const fork = commit(NEW + 1, "site/platform.ts", "1\n"); // a platform commit, on main before the PRs branch
+  for (let i = 0; i < 30; i++) commit(OLD + i, `reviews/REV-1${String(i).padStart(5, "0")}.md`, `${i}\n`);
+  const tip = at(NEW, "rev-parse", "main");
+  at(NEW, "checkout", "-q", "--detach", fork);
+  const good = commit(NEW + 2, "reviews/REV-000001.md", "one\n");
+  const twoGood = commit(NEW + 3, "reviews/REV-000002.md", "two\n");
+  at(NEW, "checkout", "-q", "--detach", fork);
+  commit(NEW + 2, "site/hidden.ts", "secret\n");
+  at(NEW, "rm", "-q", "site/hidden.ts");
+  const bad = commit(NEW + 3, "reviews/REV-000003.md", "three\n");
+  const offence = (head: string) => Effect.runPromise(historyOffence(tip, head).pipe(Effect.provide(TrainGit.layer(skew))));
+
+  it("git itself lists commits main already has (the premise)", () => {
+    expect(at(NEW, "rev-list", `${tip}..${good}`).split("\n").length).toBeGreaterThan(1);
+    expect(at(NEW, "merge-base", "--is-ancestor", fork, tip)).toBe("");
+  });
+
+  it("accepts record-only PRs of one or two commits", async () => {
+    expect(Option.isNone(await offence(good))).toBe(true);
+    expect(Option.isNone(await offence(twoGood))).toBe(true);
+  });
+
+  it("still refuses a platform file added and removed inside the PR", async () => {
+    expect(Option.getOrThrow(await offence(bad))).toContain("touches site/hidden.ts");
   });
 });

@@ -33,6 +33,15 @@ describe("evaluate: the merge-queue Lambda's rules plus the train's (ADR 5098)",
     expect(evaluate(pull({ baseRefName: "build/x" }))).toMatchObject({ skip: "base" });
   });
 
+  it("a check suite GitHub could not read leaves the PR out instead of throwing", () => {
+    const base = pull();
+    const commit = base.commits.nodes[0]!.commit;
+    for (const bad of [null, { app: { slug: "github-actions" }, checkRuns: null }]) {
+      const p = { ...base, commits: { nodes: [{ commit: { ...commit, checkSuites: { nodes: [...commit.checkSuites.nodes, bad] } } }] } };
+      expect(evaluate(p)).toMatchObject({ ok: false, skip: "gate-missing" });
+    }
+  });
+
   it("the gate must be the bot's, on this head, bound to this PR, completed and green", () => {
     expect(evaluate(pull({}, [{ app: "github-actions", runs: [run("record-pr", "SUCCESS")] }]))).toMatchObject({ skip: "gate-missing" });
     expect(evaluate(pull({}, [{ app: "someone-else", runs: [run("shrincs-gate", "SUCCESS", "pr:7")] }, { app: "github-actions", runs: [run("record-pr", "SUCCESS")] }]))).toMatchObject({ skip: "gate-missing" });
@@ -52,7 +61,7 @@ describe("evaluate: the merge-queue Lambda's rules plus the train's (ADR 5098)",
           commit: {
             ...base.commits.nodes[0]!.commit,
             checkSuites: {
-              nodes: base.commits.nodes[0]!.commit.checkSuites.nodes.map((s, i) => (i === 0 ? { ...s, app: null } : s)),
+              nodes: base.commits.nodes[0]!.commit.checkSuites.nodes.map((s, i) => (i === 0 ? { ...s!, app: null } : s)),
             },
           },
         }],

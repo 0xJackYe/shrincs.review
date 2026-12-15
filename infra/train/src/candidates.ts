@@ -69,10 +69,11 @@ export const GqlPull = Schema.Struct({
         oid: Schema.String,
         checkSuites: Schema.Struct({
           pageInfo: PageInfo,
-          nodes: Schema.Array(Schema.Struct({
+          // GitHub answers null for a suite, or its runs, that it could not read in time.
+          nodes: Schema.Array(Schema.NullOr(Schema.Struct({
             app: Schema.NullOr(Schema.Struct({ slug: Schema.String })),
-            checkRuns: Schema.Struct({ pageInfo: PageInfo, nodes: Schema.Array(GqlRun) }),
-          })),
+            checkRuns: Schema.NullOr(Schema.Struct({ pageInfo: PageInfo, nodes: Schema.Array(GqlRun) })),
+          }))),
         }),
       }),
     })),
@@ -96,9 +97,9 @@ export type Verdict =
 export function checkRuns(p: GqlPull): CheckRun[] {
   const commit = p.commits.nodes[0]?.commit;
   if (!commit) return [];
-  return commit.checkSuites.nodes.flatMap((s) => s.checkRuns.nodes.map((r) => ({
+  return commit.checkSuites.nodes.flatMap((s) => (s?.checkRuns?.nodes ?? []).map((r) => ({
     id: r.databaseId, name: r.name, head_sha: commit.oid, status: r.status.toLowerCase(), conclusion: r.conclusion?.toLowerCase() ?? null,
-    completed_at: r.completedAt, external_id: r.externalId, app: s.app ? { slug: s.app.slug } : null,
+    completed_at: r.completedAt, external_id: r.externalId, app: s?.app ? { slug: s.app.slug } : null,
   })));
 }
 
@@ -119,8 +120,9 @@ export function evaluate(p: GqlPull, base = "main"): Verdict {
   const commit = p.commits.nodes[0]?.commit;
   const head = p.headRefOid;
   if (commit?.oid !== head) return no("gate-missing", "head commit not listed");
-  if (commit.checkSuites.pageInfo?.hasNextPage || commit.checkSuites.nodes.some((s) => s.checkRuns.pageInfo?.hasNextPage)) {
-    return no("gate-missing", "check suites or check runs truncated");
+  // An unreadable suite may hold a red check: leave the PR out until a later read shows them all.
+  if (commit.checkSuites.pageInfo?.hasNextPage || commit.checkSuites.nodes.some((s) => !s?.checkRuns || s.checkRuns.pageInfo?.hasNextPage)) {
+    return no("gate-missing", "check suites or check runs truncated or unreadable");
   }
   const runs = checkRuns(p);
   // The bot's run, or one whose App this token cannot see (confirmed over REST before batching). Never another App's.
