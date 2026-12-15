@@ -28,7 +28,7 @@ import {
   validateMergeTreeEffect,
   type SnapshotPerson,
 } from "./adapters.ts";
-import { handleHygiene, PR_REEVALUATE, REVIEW_REEVALUATE, type HygieneDeps, type HygieneResult } from "./handler.ts";
+import { handleHygieneEffect, PR_REEVALUATE, REVIEW_REEVALUATE, type HygieneDeps, type HygieneResult } from "./handler.ts";
 import type { QueueCheckpoint } from "./queue-attempt.ts";
 import {
   reconcileQueueEligibilityEffect,
@@ -225,7 +225,14 @@ export function makeHygieneHandlerEffect(cfg: HygieneConfig, ports: HygienePorts
         const res = checkpoint && (event.merge_group || event.workflow_run)
           ? yield* reconcileQueueGateEffect(gh, event, loadDeps, checkpoint)
           : yield* loadDepsEffect().pipe(
-              Effect.flatMap((deps) => Effect.tryPromise({ try: () => handleHygiene(event, deps), catch: (e) => e })),
+              // Run as a Promise, as before, with the handler's Effect log events (e.g. `hygiene.comment_failed`) on `log`.
+              // The Promise boundary is kept on purpose: runPromise rejects with a squashed defect too, which
+              // `catch: e => e` turns into a failure that the Effect.catch below logs as hygiene.failed. Yielding the
+              // effect directly would let defects bypass that handler.
+              Effect.flatMap((deps) => Effect.tryPromise({
+                try: () => Effect.runPromise(handleHygieneEffect(event, deps).pipe(Effect.provide(effectLogs))),
+                catch: (e) => e,
+              })),
             );
         log.info("hygiene.done", { delivery: event.delivery, kind: event.kind, ...res, github_calls: gh.used, step_ms: steps.report(), record_cache: { ...treeValidation.records.stats }, rate_limit: gh.rateLimit, calls_by: gh.callsBy, read_refused: Object.keys(gh.readRefused).length ? gh.readRefused : undefined });
         return res;
