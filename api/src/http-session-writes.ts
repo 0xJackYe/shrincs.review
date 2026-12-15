@@ -43,6 +43,30 @@ const browser = Schema.Struct({ session_id: Schema.String, csrf_token: Schema.St
 const rechecked = Schema.Struct({ prior: Schema.String, changed: Schema.Boolean, inputs: Schema.JsonObject, ...standing });
 const revoked = Schema.Struct({ session_id: Schema.String, state: Schema.Literal("revoked") });
 const deletion = { params: { id: Schema.String }, success: revoked, error };
+const sanitizeReturnTo = (raw: string | null): string | null => {
+  if (!raw || typeof raw !== "string") return null;
+  if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\") || raw.length > 400) return null;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw.charCodeAt(i);
+    if (c <= 0x20 || c === 0x7f) return null;
+  }
+  return raw;
+};
+
+const parseStoredOAuthState = (raw: string): { at: string; returnTo: string | null } => {
+  if (raw.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(raw) as { at?: unknown; return_to?: unknown };
+      if (typeof parsed.at === "string") {
+        return { at: parsed.at, returnTo: typeof parsed.return_to === "string" ? sanitizeReturnTo(parsed.return_to) : null };
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return { at: raw, returnTo: null };
+};
+
 const queryValue = Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)]));
 
 /** Protocol Part 13: the unprefixed session route is an alias, with its own idempotency path. */
@@ -100,17 +124,24 @@ function makeSessions({ ctx, limiter, getRates, nowMs }: MutationEnv) {
       recheckTierEffect(ctx, a.person, rid, cancellation).pipe(Effect.map(checkTier)),
     revoke: (id: string) => (a: Auth, _: unknown, rid: string) =>
       attemptSync(() => checkRevoked(revokeSession(ctx, a.person, id === "current" ? a.session.id : id, rid))),
-    login: attemptSync(() => {
+    login: (returnToRaw: string | null) => attemptSync(() => {
       const state = randomToken(18);
       const cutoff = iso(new Date(nowMs() - 10 * MIN));
       const key = `oauth-state:${sha256(state)}`;
       const at = iso(ctx.now());
+      const returnTo = sanitizeReturnTo(returnToRaw);
+      const storedVal = returnTo ? JSON.stringify({ at, return_to: returnTo }) : at;
       runSqlSync(
         ctx.db,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
-          yield* sql`DELETE FROM meta WHERE key LIKE 'oauth-state:%' AND value < ${cutoff}`;
-          yield* sql`INSERT OR REPLACE INTO meta (key, value) VALUES (${key}, ${at})`;
+          const rows = yield* sql<{ key: string; value: string }>`SELECT key, value FROM meta WHERE key LIKE 'oauth-state:%'`;
+          for (const r of rows) {
+            if (parseStoredOAuthState(r.value).at < cutoff) {
+              yield* sql`DELETE FROM meta WHERE key = ${r.key}`;
+            }
+          }
+          yield* sql`INSERT OR REPLACE INTO meta (key, value) VALUES (${key}, ${storedVal})`;
         }),
       );
       return { state, location: ctx.github.webAuthorizeUrl(state) };
@@ -126,7 +157,8 @@ function makeSessions({ ctx, limiter, getRates, nowMs }: MutationEnv) {
           return row;
         }),
       );
-      if (!state || cookieState !== state || !stored || nowMs() - new Date(stored.value).getTime() > 10 * MIN) {
+      const parsedState = stored ? parseStoredOAuthState(stored.value) : null;
+      if (!state || cookieState !== state || !parsedState || nowMs() - new Date(parsedState.at).getTime() > 10 * MIN) {
         return yield* Effect.fail(new ApiError("unauthenticated", "oauth-state-invalid"));
       }
       runSqlSync(
@@ -140,7 +172,8 @@ function makeSessions({ ctx, limiter, getRates, nowMs }: MutationEnv) {
         ? yield* runGitHubEffect(cancellation, ctx.github.exchangeWebCodeEffect!(code))
         : yield* githubRequestEffect(cancellation, (signal) => ctx.github.exchangeWebCode(code, signal));
       if (!tok) return yield* Effect.fail(new ApiError("unauthenticated", "oauth-code-invalid"));
-      return checkBrowser(yield* signInEffect(ctx, tok.token, "browser", rid, undefined, cancellation));
+      const signed = checkBrowser(yield* signInEffect(ctx, tok.token, "browser", rid, undefined, cancellation));
+      return { ...signed, return_to: parsedState.returnTo };
     }),
   };
 }
@@ -181,7 +214,7 @@ export const layer = (env: MutationEnv) => HttpApiBuilder.layer(api).pipe(
       .handleRaw("login", () => finishRequest(Effect.gen(function* () {
         const c = yield* CurrentRequest;
         yield* attemptSync(() => env.unauthCall(c, "oauth_start"));
-        const { state, location } = yield* service.login;
+        const { state, location } = yield* service.login(c.query.get("return_to"));
         return HttpServerResponse.raw(new Response(null, { status: 302, headers: {
           "Set-Cookie": `__Host-shrincs_oauth=${state}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600`,
           Location: location,
@@ -191,9 +224,15 @@ export const layer = (env: MutationEnv) => HttpApiBuilder.layer(api).pipe(
         const c = yield* CurrentRequest;
         yield* attemptSync(() => env.unauthCall(c, "oauth_callback"));
         const r = yield* service.callback(c.query.get("state") ?? "", c.headers.cookie, c.query.get("code") ?? "", c.requestId, c.cancellation);
-        const headers = new Headers({ "Content-Type": "application/json" });
+        const headers = new Headers();
         headers.append("Set-Cookie", `__Host-shrincs_session=${r.access_token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=86400`);
         headers.append("Set-Cookie", "__Host-shrincs_oauth=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0");
+        if (r.return_to) {
+          headers.append("Set-Cookie", `__Host-shrincs_csrf=${r.csrf_token}; Path=/; Secure; SameSite=Lax; Max-Age=86400`);
+          headers.set("Location", r.return_to);
+          return HttpServerResponse.raw(new Response(null, { status: 302, headers }), { status: 302 });
+        }
+        headers.set("Content-Type", "application/json");
         const body = { session_id: r.session_id, role: r.role, csrf_token: r.csrf_token, person: r.person };
         return HttpServerResponse.raw(Response.json(body, { headers }), { status: 200 });
       })));

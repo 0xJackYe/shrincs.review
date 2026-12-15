@@ -547,6 +547,7 @@ export function probation(ctx: Ctx, p: PersonRow): { on: boolean; until: string 
 
 export interface Limits {
   leases: number;
+  max_picked_leases: number;
   open_prs: number;
   submissions_per_day: number | null;
   lease_penalty: boolean;
@@ -554,22 +555,15 @@ export interface Limits {
   throughput: PersonThroughput;
 }
 
-/** Throughput profile and limits (ADR 0020). Capacity only: never read by eligibility, review or points code. */
-export function throughput(ctx: Ctx, p: PersonRow): PersonThroughput {
-  return throughputOf(ctx, p.id, limitsKey(ctx, p));
+/** Throughput profile and limits (ADR 0020 + self-driving reputation/high-clip scaling). */
+export function throughput(ctx: Ctx, p: PersonRow, opts?: { suppressEarned?: boolean }): PersonThroughput {
+  return throughputOf(ctx, p.id, limitsKey(ctx, p), opts);
 }
 
-/** Per-tier limits, admin caps and REQ-216 hoarding penalty. */
+/** Per-tier limits, admin caps, self-pick 50% ceiling, and REQ-216 hoarding penalty. */
 export function limits(ctx: Ctx, p: PersonRow): Limits {
   const key = limitsKey(ctx, p);
   const base = ctx.policy.tiers.tiers[key] ?? { leases: 0, open_prs: 0, submissions_per_day: 0 };
-  const th = throughput(ctx, p);
-  // A throughput profile may raise the lease count (ADR 0020). The admin caps and the hoarding penalty below still apply.
-  let leases = Math.max(base.leases, th.limits.leases ?? base.leases);
-  const tierCap = getControl<{ leases?: number }>(ctx, `cap:tier:${key}`);
-  if (tierCap?.value.leases !== undefined) leases = Math.min(leases, tierCap.value.leases);
-  const personCap = getControl<{ leases?: number }>(ctx, `cap:person:${p.id}`);
-  if (personCap?.value.leases !== undefined) leases = personCap.value.leases;
   const h = ctx.policy.leases.hoarding;
   const since = iso(new Date(ctx.now().getTime() - h.slot_penalty_days * DAY));
   // Releases the sweep made (`system_release_reasons`: no-progress) are not the holder's choice and do not count (issue 356).
@@ -586,8 +580,29 @@ export function limits(ctx: Ctx, p: PersonRow): Limits {
     }),
   );
   const penalty = !isSchnitzel(p.id, ctx) && (expiries > h.expiries_per_7d || releases > h.non_submitted_releases_per_7d);
+  const th = throughput(ctx, p, { suppressEarned: penalty });
+  // A throughput profile may raise the lease count (ADR 0020). The admin caps and the hoarding penalty below still apply.
+  let leases = Math.max(base.leases, th.limits.leases ?? base.leases);
+  const tierCap = getControl<{ leases?: number }>(ctx, `cap:tier:${key}`);
+  if (tierCap?.value.leases !== undefined) leases = Math.min(leases, tierCap.value.leases);
+  const personCap = getControl<{ leases?: number }>(ctx, `cap:person:${p.id}`);
+  if (personCap?.value.leases !== undefined) leases = personCap.value.leases;
   if (penalty && leases > 0) leases = Math.max(h.min_slots, leases - 1);
-  return { leases, open_prs: th.limits.open_prs ?? base.open_prs, submissions_per_day: th.limits.submissions_per_day, lease_penalty: penalty, throughput: th };
+  const pickFractionRaw = Number((ctx.policy.leases as { pick_lease_fraction?: unknown }).pick_lease_fraction ?? 0.5);
+  const pickFraction = Number.isFinite(pickFractionRaw) && pickFractionRaw > 0 && pickFractionRaw <= 1 ? pickFractionRaw : 0.5;
+  const max_picked_leases = penalty || leases <= 0
+    ? 0
+    : isMaintainer(ctx, p.id) || isSchnitzel(p.id, ctx)
+      ? leases
+      : Math.min(leases, Math.max(2, Math.floor(leases * pickFraction)));
+  return {
+    leases,
+    max_picked_leases,
+    open_prs: th.limits.open_prs ?? base.open_prs,
+    submissions_per_day: th.limits.submissions_per_day,
+    lease_penalty: penalty,
+    throughput: th,
+  };
 }
 
 /**
@@ -603,7 +618,8 @@ export function newAccountAllowance(ctx: Ctx, p: PersonRow): { total: number; us
   if (effectiveTier(ctx, p) !== "T1" || isMaintainer(ctx, p.id)) return undefined;
   const created = new Date(p.created_at).getTime();
   if (!Number.isFinite(created) || ctx.now().getTime() - created >= under * DAY) return undefined;
-  if (tierException(ctx, p.id) || throughput(ctx, p).profile) return undefined;
+  const th = throughput(ctx, p);
+  if (tierException(ctx, p.id) || (th.profile && th.profile.source !== "earned")) return undefined;
   const used = runSqlRead(
     ctx.db,
     Effect.gen(function* () {

@@ -78,6 +78,7 @@ const ALLOWLISTED_TABLES: ReadonlySet<string> = new Set([
   "implementer_reservations",
   "intake",
   "lease_ids",
+  "lease_reservations",
   "leases",
   "ledger",
   "merges",

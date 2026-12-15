@@ -23,6 +23,7 @@ import { authenticate, type Auth } from "./auth.ts";
 import { makeCtx, type Ctx, type Deps } from "./context.ts";
 import type { Db } from "./db.ts";
 import { sweep, type LeaseRow } from "./leases.ts";
+import { buildOpenTasksMap, checkTaskClaimability, searchOpenTasks, type SearchOpenTasksOptions } from "./issue-map.ts";
 import { liveStatusBytes } from "./live-status.ts";
 import { guardrailStats } from "./guardrail.ts";
 import { queueView } from "./questions.ts";
@@ -34,7 +35,7 @@ import { RateLimiter } from "./ratelimit.ts";
 import { INTAKE_CSP, readSnapshot, renderIntake } from "./snapshot.ts";
 import { importRepo } from "./tasks.ts";
 import { isSchnitzel } from "./throughput.ts";
-import { ApiError, hmacHex, iso } from "./util.ts";
+import { ApiError, hmacHex, iso, notFound } from "./util.ts";
 
 export { PUBLIC_BODY_LIMIT, INTERNAL_BODY_LIMIT } from "./http-boundary.ts";
 const CACHE_MS = 15_000;
@@ -48,12 +49,28 @@ const CACHE_PARAMS_BY_PATH = new Map<string, readonly string[]>([
 ]);
 
 /** Route path plus only the parameters this route reads, in a fixed order, so ignored query strings share one entry. */
+const VALID_TASK_KINDS = new Set([
+  "area-review", "finding-review", "object-review", "reproduce", "refute-attempt", "crosstest-vectors",
+  "crosstest-adapter", "model-section", "proof-recheck", "proof-new", "statement-check", "lead-research",
+  "explainer-module", "graph-curation", "triage", "baseline-update", "unsolicited-finding",
+]);
+const VALID_TASK_STATES = new Set([
+  "proposed", "open", "backlog", "full", "awaiting-outcome", "done", "stale-baseline", "paused", "retired",
+]);
+
 export function cacheKey(path: string, query: URLSearchParams): string {
   const allowed = CACHE_PARAMS_BY_PATH.get(path);
   if (!allowed) return path;
   const parts: string[] = [];
   for (const p of allowed) {
-    if (query.has(p)) parts.push(`${p}=${encodeURIComponent(query.get(p) ?? "")}`);
+    if (!query.has(p)) continue;
+    let val = query.get(p) ?? "";
+    if (path === "/api/v1/tasks") {
+      if (p === "claimable") val = val === "true" || val === "1" ? "1" : "0";
+      else if (p === "kind" && val && !VALID_TASK_KINDS.has(val)) val = "__none__";
+      else if (p === "state" && val && !VALID_TASK_STATES.has(val)) val = "__none__";
+    }
+    parts.push(`${p}=${encodeURIComponent(val)}`);
   }
   return parts.length > 0 ? `${path}?${parts.join("&")}` : path;
 }
@@ -191,6 +208,7 @@ export function createApp(deps: Deps): App {
       settle: !isSupersededBootSha(ctx.db, deps.bootSha),
     });
   }
+  const ipLimiter = new RateLimiter();
   const limiter = new RateLimiter();
   const cache = new SnapshotCache();
   const getRates = () => ctx.policy.rates as unknown as Record<string, number>;
@@ -242,13 +260,13 @@ export function createApp(deps: Deps): App {
 
   function publicRead(c: Pick<TaskRequest, "headers">): void {
     if (isSchnitzelBearer(c.headers.authorization)) return;
-    limiter.take(`read:${addrKey(c)}`, getRates().public_burst ?? 30, (getRates().public_reads_per_minute ?? 120) / 60_000, nowMs(), "public-reads");
+    ipLimiter.take(`read:${addrKey(c)}`, getRates().public_burst ?? 30, (getRates().public_reads_per_minute ?? 120) / 60_000, nowMs(), "public-reads");
   }
 
   /** Unauthenticated routes outside publicRead (OAuth start, HMAC-gated internal calls): per-address bucket. */
   function unauthCall(c: TaskRequest, kind: string): void {
     const perMin = getRates()[`${kind}_per_minute_per_address`] ?? 60;
-    limiter.take(`${kind}:${addrKey(c)}`, perMin, perMin / 60_000, nowMs(), `${kind.replace(/_/g, "-")}-per-address`);
+    ipLimiter.take(`${kind}:${addrKey(c)}`, perMin, perMin / 60_000, nowMs(), `${kind.replace(/_/g, "-")}-per-address`);
   }
 
   /** Public reads are served from a 15 s snapshot cache (REQ-604): bounded LRU, stale entries dropped on access. */
@@ -339,7 +357,7 @@ export function createApp(deps: Deps): App {
       if (!isSchnitzelBearer(c.headers.authorization)) {
         publicRead(c);
         const perMin = getRates().mcp_calls_per_minute_per_address ?? 60;
-        limiter.take(`mcp:${addrKey(c)}`, getRates().mcp_burst ?? 20, perMin / 60_000, nowMs(), "mcp-calls-per-address");
+        ipLimiter.take(`mcp:${addrKey(c)}`, getRates().mcp_burst ?? 20, perMin / 60_000, nowMs(), "mcp-calls-per-address");
       }
     }).pipe(
       Effect.andThen(() => readBody(c, getRates().mcp_body_limit_bytes ?? 131_072)),
@@ -402,8 +420,88 @@ export function createApp(deps: Deps): App {
       headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
     });
   });
+  const optionalPerson = (c: TaskRequest): number | null => {
+    const a = authenticate(ctx, c.headers.authorization, c.headers.cookie);
+    if (!a || a.session.role === "orchestrator") return null;
+    const p = personRow(ctx, a.person);
+    if (p) syncException(ctx, p, "auth-sync");
+    return a.person;
+  };
+  const parseListParam = (q: URLSearchParams, name: string): string[] | null => {
+    const all = q.getAll(name).flatMap((v) => v.split(",")).map((s) => s.trim()).filter(Boolean);
+    return all.length > 0 ? all : null;
+  };
+  const tasksMapRoute = taskHandler((c) => {
+    publicRead(c);
+    const personId = optionalPerson(c);
+    const body = buildOpenTasksMap(ctx, {
+      personId,
+      model: c.query.get("model"),
+      tools: parseListParam(c.query, "tools") ?? parseListParam(c.query, "tool"),
+      tracks: parseListParam(c.query, "tracks") ?? parseListParam(c.query, "track"),
+      viewerSeed: personId !== null ? `u${personId}` : addrKey(c),
+    });
+    return jsonResponse(body, { headers: { "Cache-Control": "no-store", Vary: "Authorization, Cookie" } });
+  });
+  const tasksSearchRoute = taskHandler((c) => {
+    publicRead(c);
+    const personId = optionalPerson(c);
+    const rawStatus = c.query.get("status");
+    const allowedStatuses = new Set(["available", "reserved", "leased", "queue-window", "all"]);
+    if (rawStatus && !allowedStatuses.has(rawStatus)) {
+      throw new ApiError("invalid-input", "status: must be available | reserved | leased | queue-window | all");
+    }
+    const rawLimit = c.query.get("limit");
+    let limit: number | undefined;
+    if (rawLimit !== null && rawLimit !== "") {
+      const n = Number(rawLimit);
+      if (!Number.isInteger(n) || n < 1 || n > 50) throw new ApiError("invalid-input", "limit: integer 1..50");
+      limit = n;
+    }
+    const availParam = c.query.get("available_only");
+    const eligParam = c.query.get("eligible_only");
+    const body = searchOpenTasks(ctx, {
+      personId,
+      q: c.query.get("q"),
+      area: c.query.get("area"),
+      stratum: c.query.get("stratum"),
+      sublayer: c.query.get("sublayer"),
+      topic: c.query.get("topic"),
+      target: c.query.get("target"),
+      pin: c.query.get("pin"),
+      kind: c.query.get("kind"),
+      track: c.query.get("track"),
+      tool: c.query.get("tool"),
+      tools: parseListParam(c.query, "tools"),
+      tracks: parseListParam(c.query, "tracks"),
+      model: c.query.get("model"),
+      status: (rawStatus as SearchOpenTasksOptions["status"]) ?? null,
+      ...(availParam !== null ? { available_only: availParam !== "false" && availParam !== "0" } : {}),
+      ...(eligParam !== null ? { eligible_only: eligParam === "true" || eligParam === "1" } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+      cursor: c.query.get("cursor"),
+      viewerSeed: c.query.get("seed") || (personId !== null ? `u${personId}` : addrKey(c)),
+    });
+    return jsonResponse(body, { headers: { "Cache-Control": "no-store", Vary: "Authorization, Cookie" } });
+  });
+  const taskClaimabilityRoute = taskHandler((c, { id }) => {
+    publicRead(c);
+    const personId = optionalPerson(c);
+    const body = checkTaskClaimability(ctx, id!, {
+      personId,
+      model: c.query.get("model"),
+      tools: parseListParam(c.query, "tools") ?? parseListParam(c.query, "tool"),
+      tracks: parseListParam(c.query, "tracks") ?? parseListParam(c.query, "track"),
+      viewerSeed: personId !== null ? `u${personId}` : addrKey(c),
+    });
+    if (!body) throw notFound("task");
+    return jsonResponse(body, { headers: { "Cache-Control": "no-store", Vary: "Authorization, Cookie" } });
+  });
   const publicRoutes = HttpRouter.addAll([
     HttpRouter.route("GET", "/api/v1/status/live", liveStatus),
+    HttpRouter.route("GET", "/api/v1/tasks/map", tasksMapRoute),
+    HttpRouter.route("GET", "/api/v1/tasks/search", tasksSearchRoute),
+    HttpRouter.route("GET", "/api/v1/tasks/:id/claimability", taskClaimabilityRoute),
     HttpRouter.route("GET", "/api/v1/implementer/watch", watch),
     HttpRouter.route("POST", "/api/v1/mcp", mcp),
     ...(["GET", "DELETE", "PUT", "PATCH"] as const).map((method) => HttpRouter.route(method, "/api/v1/mcp", mcpMethodError)),

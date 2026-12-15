@@ -37,11 +37,11 @@ const Account = Schema.Struct({
   tier_inputs: Schema.JsonObject,
   probation: Schema.Boolean,
   limits: Schema.Struct({
-    leases: Schema.Number, open_prs: Schema.Number, submissions_per_day: Schema.NullOr(Schema.Number),
+    leases: Schema.Number, max_picked_leases: Schema.Number, open_prs: Schema.Number, submissions_per_day: Schema.NullOr(Schema.Number),
     lease_penalty: Schema.Boolean,
     throughput: Schema.Struct({
       profile: Schema.NullOr(Schema.Struct({
-        name: Schema.String, expires: Schema.String, source: Schema.Literals(["governance", "control"]),
+        name: Schema.String, expires: Schema.String, source: Schema.Literals(["governance", "control", "earned"]),
       })),
       limits: Schema.Record(Schema.Literals(THROUGHPUT_KEYS), Schema.NullOr(Schema.Number)),
     }),

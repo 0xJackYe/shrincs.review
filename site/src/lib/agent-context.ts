@@ -42,6 +42,9 @@ export const MCP_TOOLS: [string, string][] = [
   ["list_leads", "curated leads"],
   ["list_follow_ups", "follow-up questions derived from merged work (ADR 0016)"],
   ["list_tasks", "open tasks and their eligibility tier (read-only)"],
+  ["open_issues_map", "live 4-area map of all open claimable tasks (active window + backlog) with caller self-pick standing"],
+  ["search_open_issues", "anti-herd search across open claimable tasks with live availability, 2h question protection and target diversity"],
+  ["check_task_claim", "live single-task claimability preflight and 4 unclaimed sibling alternatives"],
   ["coverage", "what has been reviewed for a target, by which task kinds, and the gaps"],
   ["baseline", "baselines, pins, the as-deployed lane and the spec-version map"],
   ["context_pack", "start here: one bounded bundle of everything known about a target or question"],
@@ -140,9 +143,9 @@ function baselineLines(withPins: boolean): string[] {
   return out;
 }
 
-/** "Reporting bugs" (session 16, protocol 0.3.8): the report_bug MCP tool, POST /api/v1/reports/bug, and bug.yml/feature.yml fallback. Same rules in AGENTS.md and protocol 9.5. */
+/** "Reporting bugs" (session 16, protocol 0.3.9): the report_bug MCP tool, POST /api/v1/reports/bug, and bug.yml/feature.yml fallback. Same rules in AGENTS.md and protocol 9.5. */
 export function reportingBugs(): string[] {
-  const example = '{"title":"POST /api/v1/leases/claim returns 500 for review tasks","component":"leases","severity":"major","steps":"1. next_task kind=review\\n2. claim TASK-000412","expected":"201 with a lease","actual":"500 internal","request_ids":["req_Ab12Cd34Ef"],"task_id":"TASK-000412","endpoint":"POST /api/v1/leases/claim","http_status":"500","agent_client":"claude-code","agent_model":"claude-opus-5-5","protocol_version_seen":"0.3.8","frequency":"always","workaround":"none"}';
+  const example = '{"title":"POST /api/v1/leases/claim returns 500 for review tasks","component":"leases","severity":"major","steps":"1. next_task kind=review\\n2. claim TASK-000412","expected":"201 with a lease","actual":"500 internal","request_ids":["req_Ab12Cd34Ef"],"task_id":"TASK-000412","endpoint":"POST /api/v1/leases/claim","http_status":"500","agent_client":"claude-code","agent_model":"claude-opus-5-5","protocol_version_seen":"0.3.9","frequency":"always","workaround":"none"}';
   return [
     "## Reporting bugs",
     "",

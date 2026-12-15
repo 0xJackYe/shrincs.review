@@ -29,8 +29,9 @@ async function call(env: TestEnv, name: string, args: Record<string, unknown> = 
 }
 
 const EXPECTED_TOOLS = [
-  "status", "search", "get", "graph_neighbors", "list_findings", "list_leads", "list_follow_ups", "list_tasks", "coverage", "baseline",
-  "context_pack", "atlas_map", "topic_synthesis", "lineage_tree", "duplicate_check", "validate_draft", "protocol", "testing_guide",
+  "status", "search", "get", "graph_neighbors", "list_findings", "list_leads", "list_follow_ups", "list_tasks",
+  "open_issues_map", "search_open_issues", "check_task_claim",
+  "coverage", "baseline", "context_pack", "atlas_map", "topic_synthesis", "lineage_tree", "duplicate_check", "validate_draft", "protocol", "testing_guide",
 ];
 
 /** One representative call per tool (real repo), reused by the envelope and private-field scans. */
@@ -47,6 +48,9 @@ const CALLS: [string, Record<string, unknown>][] = [
   ["list_leads", {}],
   ["list_follow_ups", {}],
   ["list_tasks", {}],
+  ["open_issues_map", {}],
+  ["search_open_issues", { limit: 10 }],
+  ["check_task_claim", { task_id: "TASK-000301" }],
   ["coverage", { target: "IMP-bip-impl" }],
   ["coverage", { target: "PIN-R1-bip-impl:impl/shrincs.py" }],
   ["baseline", { include_paths: true }],
@@ -135,7 +139,7 @@ describe("MCP tools on the real repo", () => {
 
   it("status, baseline and the as-deployed lane", async () => {
     const s = (await call(env, "status")).data as { protocol: { version: string }; baseline: { current: string }; counts: Record<string, number> };
-    expect(s.protocol.version).toBe("0.3.8");
+    expect(s.protocol.version).toBe("0.3.9");
     expect(s.baseline.current).toBe("R4");
     expect(s.counts.finding).toBeGreaterThan(0);
     const b = (await call(env, "baseline", { lane: "as-deployed" })).data as { pins: { id: string; as_deployed: { spec_commit: string | null; commits_behind_canonical: number | null } }[]; spec_version_map: { chain: unknown[] } };

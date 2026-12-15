@@ -1,4 +1,4 @@
-version: leases-6
+version: leases-7
 heartbeat_interval_minutes: 10
 heartbeat_min_interval_minutes: 5
 expire_after_silence_minutes: 60
@@ -87,3 +87,17 @@ reassign_priority_bump: 0
 # decision 2026-12-11: the owner's agent keeps working from the owner account for the time being). The list and the
 # check stay; set true to refuse claims and next_task for those accounts.
 refuse_org_admin_claims: true
+# Power-user task selection & atomic reservation limits (owner decision 2026-12-15, protocol 0.3.9):
+# - Contributors may self-pick up to half (`pick_lease_fraction: 0.5`) of their concurrent lease allowance (`6` of `12`
+#   at base, scaling 50/50 up earned and high-clip throughput rungs); the remaining half stays open for `/leases/next`.
+# - A signed-in operator or supervised agent may place at most 1 ephemeral 180-second atomic reservation (`POST /leases/reserve`)
+#   before confirming with `POST /leases/claim` (or `POST /leases/confirm`); picking a different task replaces their
+#   previous pending reservation.
+# - After an unconfirmed/expired reservation, a `no-progress` sweep release, an expiry, or a non-submitted release on a
+#   self-picked lease, the same contributor cannot re-reserve or self-pick that exact task for `pick_cooldown_hours_same_task`.
+pick_lease_fraction: 0.5
+pick_cooldown_hours_same_task: 24
+reservations:
+  ttl_seconds: 180
+  max_active_per_person: 1
+  max_per_person_per_hour: 15

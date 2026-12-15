@@ -20,6 +20,7 @@ const NEWLY_ALLOWLISTED_TABLES = [
   "auto_review_jobs",
   "bug_reports",
   "operator_audit",
+  "lease_reservations",
 ] as const;
 
 describe("sqlite-reads diagnostic table allowlist", () => {
@@ -30,7 +31,7 @@ describe("sqlite-reads diagnostic table allowlist", () => {
       const schemaTables = db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
         .all() as Array<{ name: string }>;
-      expect(schemaTables).toHaveLength(43);
+      expect(schemaTables).toHaveLength(44);
 
       const warn = diag.warn;
       let now = 1_000;

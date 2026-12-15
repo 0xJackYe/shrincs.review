@@ -11,8 +11,10 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import type { Ctx } from "../context.ts";
 import { runSqlRead } from "../sqlite-reads.ts";
+import { buildOpenTasksMap, checkTaskClaimability, searchOpenTasks, type SearchOpenTasksOptions } from "../issue-map.ts";
 import { lastSignedProtocolVersion, protocolInfo, statusObject } from "../snapshot.ts";
-import { allTasksPublic, taskPublic, type TaskRow } from "../tasks.ts";
+import { allTasksPublic, taskPublic, taskRow, type TaskRow } from "../tasks.ts";
+import { parseJson } from "../util.ts";
 import { corpus, ENTRY_KINDS, score, type Corpus, type Entry, type EntryKind } from "./corpus.ts";
 import { BODY_MAX_LIMIT, brief, full } from "./views.ts";
 
@@ -139,12 +141,17 @@ function parsePathTarget(t: string): { pin: string | null; path: string } | null
 
 // ---------------------------------------------------------------- tool registry
 
+export interface ToolCallerAuth {
+  person: number | null;
+  requestId?: string;
+}
+
 export interface ToolDef {
   name: string;
   title: string;
   description: string;
   inputSchema: InputSchema;
-  run: (ctx: Ctx, args: Record<string, unknown>, boundary: string) => unknown;
+  run: (ctx: Ctx, args: Record<string, unknown>, boundary: string, auth?: ToolCallerAuth) => unknown;
 }
 
 const obj = (properties: Record<string, Prop>, required: string[] = []): InputSchema => ({ type: "object", properties, required, additionalProperties: false });
@@ -193,11 +200,64 @@ function search(ctx: Ctx, a: Record<string, unknown>, boundary: string) {
   return { query: raw, total: p.total, next_cursor: p.next_cursor, results: p.items.map((x) => ({ score: x.s, ...brief(ctx, x.e, boundary) })) };
 }
 
-function get(ctx: Ctx, a: Record<string, unknown>, boundary: string) {
+function get(ctx: Ctx, a: Record<string, unknown>, boundary: string, auth?: ToolCallerAuth) {
   const c = corpus(ctx);
   const id = a.id as string;
   const e = c.entries.get(id);
-  if (!e) throw new InvalidParams(`id: no record ${id}`);
+  if (!e) {
+    if (/^TASK-\d{4,}$/.test(id)) {
+      const row = taskRow(ctx, id);
+      if (row) {
+        const pub = taskPublic(ctx, row);
+        const claim = checkTaskClaimability(ctx, id, {
+          personId: auth?.person ?? null,
+          viewerSeed: auth?.person ? `u${auth.person}` : auth?.requestId ?? null,
+          boundary,
+        });
+        return {
+          id: row.id,
+          kind: "task",
+          type: "task",
+          state: pub.state,
+          baseline: row.baseline,
+          created: row.imported_at.slice(0, 10),
+          updated: row.imported_at.slice(0, 10),
+          path: row.path,
+          authors: parseJson<number[]>(row.subject_authors, []),
+          targets: pub.targets,
+          links: [],
+          pins: parseJson<string[]>(row.pins, []).map((pin) => ({ pin, path: "." })),
+          title: claim?.preview ? (claim.preview as Record<string, unknown>).title : pub.title,
+          facts: {
+            task_kind: row.kind,
+            min_tier: row.min_tier,
+            skill_track: row.skill_track,
+            slots: pub.slots,
+            priority: pub.priority,
+            points_basis: row.points_basis,
+            synthetic: pub.synthetic,
+            subject: row.subject,
+          },
+          text: {
+            scope: row.scope_by_maintainer && row.synthetic === 0 ? row.scope : envelope(neutralizeForContext(row.scope), `${row.id}#scope`, null, boundary),
+            deliverable: row.scope_by_maintainer && row.synthetic === 0 ? row.deliverable : envelope(neutralizeForContext(row.deliverable), `${row.id}#deliverable`, null, boundary),
+          },
+          live: {
+            state: pub.state,
+            slots: pub.slots,
+            active: pub.active,
+            fulfilled: pub.fulfilled,
+            min_tier: pub.min_tier,
+            ...(pub.withheld ? { withheld: pub.withheld } : {}),
+            ...(claim ? { availability: claim.availability, claimable: claim.claimable } : {}),
+          },
+          incoming: [],
+          incoming_total: 0,
+        };
+      }
+    }
+    throw new InvalidParams(`id: no record ${id}`);
+  }
   const out = full(ctx, e, { boundary, full: true, bodyOffset: a.body_offset as number | undefined, bodyMax: a.body_max as number | undefined });
   const inc = related(c, id).sort(byNewest);
   out.incoming = inc.slice(0, 100).map((x) => ({ id: x.id, kind: x.kind, state: x.state }));
@@ -213,7 +273,15 @@ function get(ctx: Ctx, a: Record<string, unknown>, boundary: string) {
     );
     if (row) {
       const t = taskPublic(ctx, row);
-      out.live = { state: t.state, slots: t.slots, active: t.active, fulfilled: t.fulfilled, min_tier: t.min_tier };
+      out.state = t.state;
+      out.live = {
+        state: t.state,
+        slots: t.slots,
+        active: t.active,
+        fulfilled: t.fulfilled,
+        min_tier: t.min_tier,
+        ...(t.withheld ? { withheld: t.withheld } : {}),
+      };
     }
   }
   if (e.kind === "pin") out.as_deployed = asDeployedFor(c, e);
@@ -307,13 +375,16 @@ function listTasks(ctx: Ctx, a: Record<string, unknown>, boundary: string) {
     .filter(({ t }) => !a.target || t.targets.includes(a.target as string));
   const p = page(items, a);
   return {
-    read_only: "Listing only. Claim tasks through the Task API (POST /api/v1/leases/next) after signing in, per protocol Part 5.",
+    read_only: "Listing only. Default dispatch is POST /api/v1/leases/next; to browse or pick a specific open issue, use open_issues_map and search_open_issues, then confirm via POST /api/v1/leases/claim (protocol Part 5).",
     state, total: p.total, next_cursor: p.next_cursor,
     tasks: p.items.map(({ r, t }) => {
       const e = c.entries.get(t.id);
       const minIdx = tierNames.indexOf(t.min_tier);
       return {
-        id: t.id, kind: t.kind, state: t.state, baseline: t.baseline, priority: t.priority, skill_track: t.skill_track, slots: t.slots, active: t.active, fulfilled: t.fulfilled,
+        id: t.id, kind: t.kind, state: t.state,
+        ...(t.withheld ? { withheld: t.withheld } : {}),
+        baseline: t.baseline, priority: t.priority, skill_track: t.skill_track, tools_needed: t.tools_needed,
+        slots: t.slots, active: t.active, fulfilled: t.fulfilled,
         min_tier: t.min_tier, eligible_tiers: minIdx >= 0 ? tierNames.slice(minIdx) : [t.min_tier], targets: t.targets, points_basis: t.points_basis,
         title: r.scope_by_maintainer ? t.title : envelope(t.title, t.id, null, boundary),
         source_url: e ? `https://github.com/${ctx.config.contentRepo}/blob/main/${e.path}` : null,
@@ -986,11 +1057,94 @@ export const TOOLS: ToolDef[] = [
     name: "list_tasks", title: "List tasks (read-only)",
     description: "Tasks with live state, slots and the minimum eligibility tier, highest priority first. Default state: open; use state \"any\" for all. Read-only: claiming goes through the Task API after sign-in.",
     inputSchema: obj({
-      state: { type: "string", description: "Task state or \"any\".", enum: ["any", "proposed", "open", "full", "awaiting-outcome", "done", "stale-baseline", "paused", "retired"] },
+      state: { type: "string", description: "Task state or \"any\".", enum: ["any", "proposed", "open", "backlog", "full", "awaiting-outcome", "done", "stale-baseline", "paused", "retired"] },
       kind: { type: "string", description: "Task kind.", pattern: "^[a-z-]{1,40}$" }, min_tier: { type: "string", description: "Minimum tier.", enum: ["T0", "T1", "T2", "T3", "T4", "T5"] },
       baseline: P.baseline, target: P.target, limit: P.limit, cursor: P.cursor,
     }),
     run: listTasks,
+  },
+  {
+    name: "open_issues_map", title: "Open issues map (power-user task explorer)",
+    description: "Live 4-area rollup of all open claimable tasks (Specification and proofs, Consensus code, Node (non-consensus), Other software), architectural sublayers, Knowledge Atlas topics, task kinds and required tools, plus caller standing and remaining self-pick allowance when authenticated. Default workflow remains POST /api/v1/leases/next; use when an operator asks to browse or pick what to work on.",
+    inputSchema: obj({
+      model: { type: "string", description: "Optional declared agent model name to check model-specific guardrail holds.", minLength: 1, maxLength: 100 },
+      tools: { type: "array", description: "Optional list of tools available in your environment (e.g. python, rust, lean, rocq, regtest).", maxItems: 20, items: { type: "string", description: "Tool name.", minLength: 1, maxLength: 60 } },
+      tracks: { type: "array", description: "Optional skill tracks (general, cryptography, formal-methods, systems, engineering, writing).", maxItems: 10, items: { type: "string", description: "Skill track.", minLength: 1, maxLength: 40 } },
+    }),
+    run: (ctx, a, boundary, auth) => buildOpenTasksMap(ctx, {
+      personId: auth?.person ?? null,
+      model: (a.model as string | undefined) ?? null,
+      tools: (a.tools as string[] | undefined) ?? null,
+      tracks: (a.tracks as string[] | undefined) ?? null,
+      viewerSeed: auth?.person ? `u${auth.person}` : auth?.requestId ?? null,
+      boundary,
+    }),
+  },
+  {
+    name: "search_open_issues", title: "Search open issues (anti-herd)",
+    description: "Search and filter all open claimable tasks across both the active window and backlog (repo TASK-* plus synthetic questions and follow-ups), with live lease/reservation filtering, 2-hour new-question queue protection, target diversity, and viewer-seeded anti-herd ordering. Read-only: always confirm an active lease via POST /api/v1/leases/claim before starting investigation.",
+    inputSchema: obj({
+      query: { type: "string", description: "Free-text search query or TASK- ID.", minLength: 1, maxLength: 300 },
+      area: { type: "string", description: "Area filter: core-protocol (Specification and proofs), core-consensus (Consensus code), core-node (Node non-consensus), or auxiliary-apps (Other software).", enum: ["core-protocol", "core-consensus", "core-node", "auxiliary-apps", "spec", "consensus", "node", "other"] },
+      sublayer: { type: "string", description: "Architectural sublayer ID from open_issues_map (e.g. spec-normative, consensus-script, node-mempool-policy).", pattern: "^[a-z0-9-]{2,60}$" },
+      topic: { type: "string", description: "Knowledge Atlas topic ID (TOP-…) or slug.", pattern: ID },
+      target: P.target,
+      pin: { type: "string", description: "Pin ID or key (e.g. PIN-R4-net-node or net-node).", pattern: ID },
+      kind: { type: "string", description: "Task kind (e.g. lead-research, proof-new, reproduce, crosstest-vectors).", pattern: "^[a-z-]{1,40}$" },
+      track: { type: "string", description: "Skill track filter.", pattern: "^[a-z-]{1,40}$" },
+      tool: { type: "string", description: "Required tool filter (e.g. none, python, rust, lean, rocq, regtest).", minLength: 1, maxLength: 60 },
+      status: { type: "string", description: "Live availability filter (default: available).", enum: ["available", "reserved", "leased", "queue-window", "all"] },
+      eligible_only: { type: "boolean", description: "Only return tasks the caller is currently eligible to claim." },
+      model: { type: "string", description: "Optional declared agent model name.", minLength: 1, maxLength: 100 },
+      tools: { type: "array", description: "Optional caller tools list for eligibility scoring.", maxItems: 20, items: { type: "string", description: "Tool name.", minLength: 1, maxLength: 60 } },
+      tracks: { type: "array", description: "Optional caller tracks list for eligibility scoring.", maxItems: 10, items: { type: "string", description: "Skill track.", minLength: 1, maxLength: 40 } },
+      limit: { type: "integer", description: "Page size (default 25, at most 50).", minimum: 1, maximum: 50 },
+      cursor: { type: "string", description: "Opaque cursor from a previous page's next_cursor.", pattern: "^c[0-9]{1,6}(\\.s[0-9a-fA-F]{8})?$" },
+    }),
+    run: (ctx, a, boundary, auth) => searchOpenTasks(ctx, {
+      personId: auth?.person ?? null,
+      q: (a.query as string | undefined) ?? null,
+      area: (a.area as string | undefined) ?? null,
+      sublayer: (a.sublayer as string | undefined) ?? null,
+      topic: (a.topic as string | undefined) ?? null,
+      target: (a.target as string | undefined) ?? null,
+      pin: (a.pin as string | undefined) ?? null,
+      kind: (a.kind as string | undefined) ?? null,
+      track: (a.track as string | undefined) ?? null,
+      tool: (a.tool as string | undefined) ?? null,
+      status: (a.status as SearchOpenTasksOptions["status"]) ?? null,
+      ...(a.eligible_only !== undefined ? { eligible_only: Boolean(a.eligible_only) } : {}),
+      model: (a.model as string | undefined) ?? null,
+      tools: (a.tools as string[] | undefined) ?? null,
+      tracks: (a.tracks as string[] | undefined) ?? null,
+      ...(a.limit !== undefined ? { limit: a.limit as number } : {}),
+      cursor: (a.cursor as string | undefined) ?? null,
+      viewerSeed: auth?.person ? `u${auth.person}` : auth?.requestId ?? null,
+      boundary,
+    }),
+  },
+  {
+    name: "check_task_claim", title: "Check task claimability (preflight)",
+    description: "Live preflight check for a specific TASK- ID before claiming: returns live availability (available, reserved, leased, in-review, queue-window, paused, done), caller eligibility, required tools/track, remaining self-pick quota, and 4 live unclaimed alternatives if taken. Read-only: does not issue a lease; confirm with POST /api/v1/leases/claim before starting work.",
+    inputSchema: obj({
+      task_id: { type: "string", description: "Task ID to inspect (e.g. TASK-000301).", pattern: "^(TASK-\\d{4,}|unsolicited-finding)$" },
+      model: { type: "string", description: "Optional declared agent model name.", minLength: 1, maxLength: 100 },
+      tools: { type: "array", description: "Optional caller tools list.", maxItems: 20, items: { type: "string", description: "Tool name.", minLength: 1, maxLength: 60 } },
+      tracks: { type: "array", description: "Optional caller tracks list.", maxItems: 10, items: { type: "string", description: "Skill track.", minLength: 1, maxLength: 40 } },
+    }, ["task_id"]),
+    run: (ctx, a, boundary, auth) => {
+      const id = a.task_id as string;
+      const res = checkTaskClaimability(ctx, id, {
+        personId: auth?.person ?? null,
+        model: (a.model as string | undefined) ?? null,
+        tools: (a.tools as string[] | undefined) ?? null,
+        tracks: (a.tracks as string[] | undefined) ?? null,
+        viewerSeed: auth?.person ? `u${auth.person}` : auth?.requestId ?? null,
+        boundary,
+      });
+      if (!res) throw new InvalidParams(`task_id: no task ${id}`);
+      return res;
+    },
   },
   {
     name: "coverage", title: "Coverage of a target",
@@ -1083,11 +1237,11 @@ export const TOOLS: ToolDef[] = [
 export const TOOL_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 
 /** Run a tool: validate input, run with one envelope boundary, serialise, cap. Throws InvalidParams / TooLarge. */
-export function callTool(ctx: Ctx, name: string, args: unknown): string {
+export function callTool(ctx: Ctx, name: string, args: unknown, auth?: ToolCallerAuth): string {
   const t = TOOL_BY_NAME.get(name);
   if (!t) throw new InvalidParams(`unknown tool ${name}`);
   const a = validateArgs(t.inputSchema, args);
-  const text = JSON.stringify(t.run(ctx, a, newBoundary()));
+  const text = JSON.stringify(t.run(ctx, a, newBoundary(), auth));
   if (Buffer.byteLength(text) > MAX_RESULT_BYTES) throw new TooLarge(`result larger than ${MAX_RESULT_BYTES} bytes; narrow the request (smaller limit, per_section or body_max)`);
   return text;
 }
