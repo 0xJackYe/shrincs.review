@@ -78,13 +78,18 @@ describe("systemd units", () => {
     expect(api.Unit!.StartLimitIntervalSec).toEqual(["0"]);
   });
 
-  it("timers run every 15 minutes and are persistent", () => {
+  it("timers run every 15 minutes, have headroom for 1G+ databases, and clean up snapshot temp files on failure", () => {
     for (const n of ["shrincs-snapshot.timer", "shrincs-export.timer"]) {
       const t = units[n]!.unit.Timer!;
       expect(t.OnCalendar?.[0]).toMatch(/^\*:\d{2}\/15$/);
       expect(t.Persistent).toEqual(["yes"]);
       expect(t.Unit).toEqual([n.replace(".timer", ".service")]);
     }
+    expect(units["shrincs-snapshot.service"]!.unit.Service!.MemoryMax).toEqual(["4G"]);
+    expect(units["shrincs-export.service"]!.unit.Service!.MemoryMax).toEqual(["4G"]);
+    expect(units["shrincs-snapshot.service"]!.unit.Service!.ExecStopPost).toEqual([
+      '-/usr/bin/find /var/lib/shrincs/tmp -maxdepth 1 -type f -name "snapshot-*.sqlite*" -delete',
+    ]);
   });
 });
 

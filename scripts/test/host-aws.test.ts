@@ -1,6 +1,6 @@
 // infra/host/src: SigV4 against AWS's published vectors, proxy selection, secrets env file, S3 put headers,
 // snapshot (VACUUM INTO + zstd) and data export upload ordering, all with a fake transport.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,7 +10,7 @@ import * as Cause from "effect/Cause";
 import { afterAll, describe, expect, it } from "vitest";
 import { bypassProxy, getCredentials, proxyFor, s3ObjectUrl, s3Put, type Fetch } from "../../infra/host/src/aws.ts";
 import { parseEnvFile, parseSecretArns, renderSecretsEnv } from "../../infra/host/src/envfile.ts";
-import { exportAndUpload, fetchSecrets, planUploads, retainUntil, secretsBackoffMs, snapshot, snapshotKey } from "../../infra/host/src/hostctl.ts";
+import { cleanSnapshotTmp, exportAndUpload, fetchSecrets, makeSnapshot, planUploads, retainUntil, secretsBackoffMs, snapshot, snapshotKey } from "../../infra/host/src/hostctl.ts";
 import { sign, signingKey } from "../../infra/host/src/sigv4.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
@@ -193,6 +193,35 @@ describe("hostctl", () => {
     const r = new DatabaseSync(restored, { readOnly: true });
     expect(r.prepare("SELECT COUNT(*) AS n FROM t").get()).toEqual({ n: 2 });
     r.close();
+    expect(readdirSync(join(dataDir, "tmp"))).toEqual([]);
+  });
+
+  it("sweeps leftover snapshot files before running and cleans up scratch files when snapshot creation fails", async () => {
+    const dataDir = join(tmp, "cleanup-data");
+    const tmpDir = join(dataDir, "tmp");
+    mkdirSync(tmpDir, { recursive: true });
+    for (const stale of ["snapshot-1000.sqlite", "snapshot-1000.sqlite-journal", "snapshot-1001.sqlite-wal", "snapshot-1001.sqlite-shm"]) {
+      writeFileSync(join(tmpDir, stale), "leftover");
+    }
+    writeFileSync(join(tmpDir, "keep.txt"), "unrelated");
+
+    const badDb = join(dataDir, "corrupt.sqlite");
+    writeFileSync(badDb, "not-a-sqlite-db");
+    const scratch = join(tmpDir, "snapshot-2000.sqlite");
+    writeFileSync(scratch, "partial");
+    writeFileSync(`${scratch}-journal`, "partial-journal");
+    await expect(makeSnapshot(badDb, scratch)).rejects.toThrow();
+    expect(existsSync(scratch)).toBe(false);
+    expect(existsSync(`${scratch}-journal`)).toBe(false);
+
+    const dbPath = join(dataDir, "api.sqlite");
+    const db = new DatabaseSync(dbPath);
+    db.exec("PRAGMA journal_mode = WAL; CREATE TABLE items (id INTEGER PRIMARY KEY); INSERT INTO items VALUES (1);");
+    const { f } = fakeAws();
+    await snapshot({ AWS_REGION: "us-east-1", DB_PATH: dbPath, BACKUP_BUCKET: "shrincs-review-backups-123" }, f, new Date("2026-12-15T13:15:00Z"));
+    db.close();
+    expect(readdirSync(tmpDir)).toEqual(["keep.txt"]);
+    expect(cleanSnapshotTmp(join(dataDir, "missing-tmp"))).toBe(0);
   });
 
   it("checkpoints each successful segment before the next PUT and stops before publishing on failure", async () => {

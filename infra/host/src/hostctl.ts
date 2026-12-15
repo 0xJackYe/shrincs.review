@@ -6,10 +6,12 @@
 //   hostctl controls                                          the controls listing (private; prints JSON)
 //   hostctl auto-review status|backfill|retry|confirm|clear          automatic AI review (ADR 0035)
 // Configuration comes from /etc/shrincs/api.env (see infra/host/README.md).
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
-import { zstdCompressSync } from "node:zlib";
+import { Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { createZstdCompress } from "node:zlib";
 import * as Effect from "effect/Effect";
 import { defaultConfig, makeCtx } from "../../../api/src/context.ts";
 import type { GitHubClient } from "../../../api/src/github.ts";
@@ -103,20 +105,55 @@ export function retainUntil(now: Date, lockDays: number): Date {
 }
 
 const SAFE_PATH = /^\/[A-Za-z0-9._/-]+$/;
+const SNAPSHOT_TMP_FILE = /^snapshot-.*\.sqlite(?:-(?:journal|wal|shm))?$/;
 
-/** `VACUUM INTO` an atomic copy, check it, return the zstd-compressed bytes. */
-export function makeSnapshot(dbPath: string, tmpPath: string): Buffer {
-  if (!SAFE_PATH.test(tmpPath)) throw new Error(`unsafe snapshot path ${tmpPath}`);
-  rmSync(tmpPath, { force: true });
-  mkdirSync(dirname(tmpPath), { recursive: true });
-  const db = new DatabaseSync(dbPath);
-  try {
-    db.exec("PRAGMA busy_timeout = 5000");
-    db.exec(`VACUUM INTO '${tmpPath}'`);
-  } finally {
-    db.close();
+function removeSnapshotFiles(tmpPath: string): void {
+  for (const suffix of ["", "-journal", "-wal", "-shm"]) {
+    rmSync(`${tmpPath}${suffix}`, { force: true });
   }
+}
+
+/** Sweep leftover snapshot scratch files from prior OOM-killed or failed runs. */
+export function cleanSnapshotTmp(tmpDir: string): number {
+  if (!existsSync(tmpDir)) return 0;
+  let removed = 0;
+  for (const name of readdirSync(tmpDir)) {
+    if (SNAPSHOT_TMP_FILE.test(name)) {
+      rmSync(join(tmpDir, name), { force: true });
+      removed++;
+    }
+  }
+  return removed;
+}
+
+async function compressFileZstd(path: string): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  await pipeline(
+    createReadStream(path),
+    createZstdCompress(),
+    new Writable({
+      write(chunk: Buffer, _encoding, callback) {
+        chunks.push(chunk);
+        callback();
+      },
+    }),
+  );
+  return Buffer.concat(chunks);
+}
+
+/** `VACUUM INTO` an atomic copy, check it, stream-compress with zstd, and always remove scratch files. */
+export async function makeSnapshot(dbPath: string, tmpPath: string): Promise<Buffer> {
+  if (!SAFE_PATH.test(tmpPath)) throw new Error(`unsafe snapshot path ${tmpPath}`);
+  removeSnapshotFiles(tmpPath);
+  mkdirSync(dirname(tmpPath), { recursive: true });
   try {
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec("PRAGMA busy_timeout = 5000");
+      db.exec(`VACUUM INTO '${tmpPath}'`);
+    } finally {
+      db.close();
+    }
     const check = new DatabaseSync(tmpPath, { readOnly: true });
     try {
       const r = check.prepare("PRAGMA integrity_check").get() as Record<string, unknown> | undefined;
@@ -124,9 +161,9 @@ export function makeSnapshot(dbPath: string, tmpPath: string): Buffer {
     } finally {
       check.close();
     }
-    return zstdCompressSync(readFileSync(tmpPath));
+    return await compressFileZstd(tmpPath);
   } finally {
-    rmSync(tmpPath, { force: true });
+    removeSnapshotFiles(tmpPath);
   }
 }
 
@@ -135,7 +172,9 @@ export async function snapshot(env: Env, f: Fetch, now = new Date()): Promise<st
   const bucket = req(env, "BACKUP_BUCKET");
   const lockDays = Number(env.SNAPSHOT_LOCK_DAYS ?? 30);
   if (!Number.isInteger(lockDays) || lockDays < 1) throw new Error("SNAPSHOT_LOCK_DAYS must be a positive integer");
-  const body = makeSnapshot(dbPath, join(dirname(dbPath), "tmp", `snapshot-${now.getTime()}.sqlite`));
+  const tmpDir = join(dirname(dbPath), "tmp");
+  cleanSnapshotTmp(tmpDir);
+  const body = await makeSnapshot(dbPath, join(tmpDir, `snapshot-${now.getTime()}.sqlite`));
   const key = snapshotKey(now);
   await s3Put(await aws(env, f), bucket, key, body, {
     contentType: "application/zstd", lock: { mode: "GOVERNANCE", retainUntil: retainUntil(now, lockDays) }, ifNoneMatch: true,
