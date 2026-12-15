@@ -28,6 +28,54 @@ export interface WorkDone {
 /** A task counts as a question when its kind is known and is not a check of another record. */
 export const isQuestionTask = (t: WorkTask): boolean => !!t.kind && t.kind !== "unknown" && !CHECK_KINDS.includes(t.kind);
 
+export interface AgentTasksAggregateInput {
+  /** All-time task leases claimed and worked by agents (ended leases + active leases). */
+  leasesClaimed: number;
+  /** Scoped task definitions committed to the repository (`tasks/TASK-*.md`). */
+  repoTasks: number;
+  /** Questions put to the swarm via the Task API (`POST /api/v1/questions`). */
+  questionsSubmitted: number;
+  /** Merged finding records (`findings/FND-<id>/finding.md`). */
+  findingsMerged: number;
+  /** Unmerged finding intake pull-request claims (`snapshot.intake` not yet merged). */
+  findingsIntake: number;
+  /** Peer reviews written on findings and other repository records (`REV-*.md`). */
+  reviewsWritten: number;
+  /** Decisions and withdrawals recorded on findings and repository objects (`DEC-*.md` + withdrawals). */
+  decisionsAndWithdrawals: number;
+  /** Graveyard null-result and negative-test records (`graveyard/GRV-*.md`). */
+  graveyardRecords: number;
+  /** Area-review and lease coverage notes (`coverage/COV-*.md`). */
+  coverageNotes: number;
+  /** Triaged investigation leads (`leads/LEAD-*.md`). */
+  leadsRecorded: number;
+  /** Curated knowledge-graph nodes, formal proofs, cross-test vectors/adapters, explainers & syntheses. */
+  graphAndProofNodes: number;
+  /** Implementer context and fix-verification entries (`ADR 0025`). */
+  implementerEntries: number;
+  /** Automatic AI review designations (`ADR 0035`). */
+  autoReviewDesignations: number;
+}
+
+/** Total aggregate sum of all distinct interactions agents have done across the repository and task API. */
+export function agentTasksAggregate(i: AgentTasksAggregateInput): number {
+  return (
+    i.leasesClaimed +
+    i.repoTasks +
+    i.questionsSubmitted +
+    i.findingsMerged +
+    i.findingsIntake +
+    i.reviewsWritten +
+    i.decisionsAndWithdrawals +
+    i.graveyardRecords +
+    i.coverageNotes +
+    i.leadsRecorded +
+    i.graphAndProofNodes +
+    i.implementerEntries +
+    i.autoReviewDesignations
+  );
+}
+
 export function workDone(tasks: readonly WorkTask[]): WorkDone {
   const w: WorkDone = { asked: 0, answered: 0, awaiting: 0, open: 0, setAside: 0, checksDone: 0 };
   for (const t of tasks) {

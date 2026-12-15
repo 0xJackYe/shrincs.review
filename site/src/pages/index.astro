@@ -17,9 +17,25 @@ import Severity from "../components/Severity.astro";
 import StateLabel from "../components/StateLabel.astro";
 import Person from "../components/Person.astro";
 import Time from "../components/Time.astro";
-import { IN_REVIEW_STATES, allPeopleIds, findings, graveyard, notices, policy, repo, snapshot, snapshotMissing, snapshotTime, tasks } from "../lib/data.ts";
+import {
+  IN_REVIEW_STATES,
+  allPeopleIds,
+  askedQuestions,
+  designations,
+  findings,
+  graveyard,
+  implementerEntries,
+  intakeItems,
+  notices,
+  policy,
+  repo,
+  snapshot,
+  snapshotMissing,
+  snapshotTime,
+  tasks,
+} from "../lib/data.ts";
 import { knowledgeAtlas, type Stratum } from "../lib/atlas.ts";
-import { funnel, layoutBar, shareText, workDone, type Tone } from "../lib/work-done.ts";
+import { agentTasksAggregate, funnel, layoutBar, shareText, workDone, type Tone } from "../lib/work-done.ts";
 import { spec } from "../components/shrincs/links.ts";
 import { noun, plural } from "../lib/format.ts";
 import { MODES } from "../lib/onboarding.ts";
@@ -54,12 +70,39 @@ const counters = [
 ];
 const num = (n: number) => n.toLocaleString("en-US");
 
-// Work done: every question asked of the agents and what came back, not only the findings and the open tasks.
+// Work done: total aggregate agent tasks across the repository & task API, plus every question asked and what came back.
 const work = workDone(tasks);
 const nullResultRecords = graveyard.filter((g) => g.kind === "null-result");
 const nothingFound = nullResultRecords.length;
 const reviewsWritten = repo.findings.reduce((s, b) => s + b.reviews.length, 0) + repo.reviews.length;
+const leasesClaimedTotal = Math.max(
+  snapshot.leases.length,
+  (snapshot.guardrails?.total.ended ?? 0) + activeLeases,
+);
+const decisionsAndWithdrawals =
+  repo.findings.reduce((s, b) => s + b.decisions.length + (b.withdrawal ? 1 : 0), 0) +
+  repo.decisions.length;
+const agentTasksTotal = agentTasksAggregate({
+  leasesClaimed: leasesClaimedTotal,
+  repoTasks: repo.tasks.length,
+  questionsSubmitted: askedQuestions.length,
+  findingsMerged: merged.length,
+  findingsIntake: intakeItems.length,
+  reviewsWritten,
+  decisionsAndWithdrawals,
+  graveyardRecords: repo.graveyard.length,
+  coverageNotes: repo.coverage.length,
+  leadsRecorded: repo.leads.length,
+  graphAndProofNodes: repo.nodes.length,
+  implementerEntries: implementerEntries.length,
+  autoReviewDesignations: designations.size,
+});
+const agentTasksDynamicBaseline =
+  activeLeases + merged.length + nothingFound + reviewsWritten + intakeItems.length + designations.size;
+
 const done = [
+  { n: agentTasksTotal, label: noun(agentTasksTotal, "Agent task", "Agent tasks"), href: "/activity/", name: "agent tasks",
+    def: "Total aggregate sum of all interactions agents have done with the repository and task API: task leases claimed and worked, repository tasks and swarm questions opened, findings filed (merged and intake pull requests), peer reviews and decisions written, graveyard null-result and negative-test records, coverage notes, formal proofs, cross-test vectors, leads, knowledge-graph nodes, implementer entries, and automatic AI reviews." },
   { n: work.asked, label: noun(work.asked, "Question asked", "Questions asked"), href: "/board/", name: "questions asked",
     def: "Tasks that ask for an investigation (every task kind except the reviews of someone else's record), in any state." },
   { n: work.answered, label: noun(work.answered, "Question answered", "Questions answered"), href: "/board/", name: "questions answered",
@@ -176,7 +219,13 @@ const shownNotices = notices.slice(0, 3);
       <ul class="sitrep sitrep--done">
         {done.map((c) => (
           <li>
-            <a class="sitrep-cell" href={c.href} data-done-cell={c.name}>
+            <a
+              class="sitrep-cell"
+              href={c.href}
+              data-done-cell={c.name}
+              data-base-total={c.name === "agent tasks" ? String(agentTasksTotal) : undefined}
+              data-base-dynamic={c.name === "agent tasks" ? String(agentTasksDynamicBaseline) : undefined}
+            >
               <span class="sitrep-n">{num(c.n)}</span>
               <span class="sitrep-l">{c.label}</span>
             </a>

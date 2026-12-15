@@ -1,6 +1,6 @@
 import { HttpServerResponse } from "effect/http";
 import { expect, it } from "vitest";
-import { SnapshotCache, storeSnapshot } from "../src/app.ts";
+import { CACHE_MAX_BYTES, SnapshotCache, storeSnapshot } from "../src/app.ts";
 import { makeEnv } from "./helpers.ts";
 
 it("varies cache entries only by parameters read on that route", async () => {
@@ -28,7 +28,7 @@ it("never serves a cached path suffix as a query string", async () => {
 
 it("charges keys and backing buffers, evicts oldest first and skips oversized snapshots", () => {
   const cache: SnapshotCache = new SnapshotCache();
-  const budget = 64 * 1024 * 1024;
+  const budget = CACHE_MAX_BYTES;
   const large = new Uint8Array(budget - 6).subarray(0, 1);
   const response = HttpServerResponse.raw(large);
   const small = HttpServerResponse.raw(new Uint8Array(2));

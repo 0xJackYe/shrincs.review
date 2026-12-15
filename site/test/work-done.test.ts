@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { funnel, isQuestionTask, layoutBar, shareText, workDone } from "../src/lib/work-done.ts";
+import { agentTasksAggregate, funnel, isQuestionTask, layoutBar, shareText, workDone } from "../src/lib/work-done.ts";
 
 const t = (kind: string, state: string) => ({ kind, state });
 
@@ -69,5 +69,24 @@ describe("work done on the home page", () => {
     expect(shareText(63, 13668)).toBe("under 1%");
     expect(shareText(0, 10)).toBe("0%");
     expect(shareText(3, 0)).toBe("0%");
+  });
+
+  it("sums all distinct agent repository and task-API interaction categories into total agent tasks", () => {
+    const total = agentTasksAggregate({
+      leasesClaimed: 36926,
+      repoTasks: 13847,
+      questionsSubmitted: 4063,
+      findingsMerged: 1673,
+      findingsIntake: 238,
+      reviewsWritten: 4242,
+      decisionsAndWithdrawals: 4,
+      graveyardRecords: 17683,
+      coverageNotes: 387,
+      leadsRecorded: 12,
+      graphAndProofNodes: 380,
+      implementerEntries: 1,
+      autoReviewDesignations: 1940,
+    });
+    expect(total).toBe(81396);
   });
 });

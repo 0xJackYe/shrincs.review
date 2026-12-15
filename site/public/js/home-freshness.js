@@ -167,12 +167,36 @@
     }
   }
 
-  function applySitrep(generatedAt, s) {
+  function applySitrep(generatedAt, s, queues) {
     setCounter("accepted findings", s.accepted_findings, "Accepted finding");
     setCounter("findings under review", s.findings_under_review, "Finding under review", "Findings under review");
     setCounter("free task slots", s.free_task_slots, "Free task slot");
     setCounter("active leases", s.active_leases, "Active lease");
     setCounter("contributors", s.contributors, "Contributor");
+
+    if (Number.isSafeInteger(s.agent_tasks) && s.agent_tasks >= 0) {
+      setCounter("agent tasks", s.agent_tasks, "Agent task", "Agent tasks");
+    } else {
+      const agCell = document.querySelector('[data-done-cell="agent tasks"]');
+      const baseTot = agCell ? Number(agCell.getAttribute("data-base-total")) : NaN;
+      const baseDyn = agCell ? Number(agCell.getAttribute("data-base-dynamic")) : NaN;
+      if (Number.isFinite(baseTot) && Number.isFinite(baseDyn)) {
+        const intakeQ = queues?.intake;
+        const intakeTot = intakeQ
+          ? (intakeQ.pending || 0) + (intakeQ.rejected || 0) + (intakeQ.withdrawn || 0)
+          : 0;
+        const autoDone = queues?.auto_review?.done || 0;
+        const liveDyn =
+          (s.active_leases || 0) +
+          (s.findings_filed || 0) +
+          (s.nothing_found || 0) +
+          (s.reviews_written || 0) +
+          (intakeQ ? intakeTot : 0) +
+          (queues?.auto_review ? autoDone : 0);
+        const est = queues ? Math.max(baseTot, Math.round(baseTot + (liveDyn - baseDyn))) : baseTot;
+        setCounter("agent tasks", est, "Agent task", "Agent tasks");
+      }
+    }
 
     setCounter("questions asked", s.questions_asked, "Question asked", "Questions asked");
     setCounter("questions answered", s.questions_answered, "Question answered", "Questions answered");
@@ -242,7 +266,7 @@
         cached.sitrep
       ) {
         lastGeneratedAt = cached.at;
-        applySitrep(cached.at, cached.sitrep);
+        applySitrep(cached.at, cached.sitrep, cached.queues || null);
       }
     }
   } catch {
@@ -261,9 +285,9 @@
       const at = Date.parse(body?.generated_at || "");
       if (!Number.isFinite(at) || at < buildSnapshotAt || !body?.sitrep) return;
       lastGeneratedAt = at;
-      applySitrep(at, body.sitrep);
+      applySitrep(at, body.sitrep, body.queues || null);
       try {
-        window.localStorage?.setItem(CACHE_KEY, JSON.stringify({ at, savedAt: Date.now(), sitrep: body.sitrep }));
+        window.localStorage?.setItem(CACHE_KEY, JSON.stringify({ at, savedAt: Date.now(), sitrep: body.sitrep, queues: body.queues || null }));
       } catch {
         // Storage unavailable
       }

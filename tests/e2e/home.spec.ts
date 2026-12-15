@@ -293,20 +293,21 @@ test("situation report: five counters that link onward, plural-correct labels, d
   await expect(defs.locator("[data-counter]")).toHaveCount(5);
 });
 
-test("work done: questions asked and answered, and what came back, with the split shown as a bar and as text", async ({ page }) => {
+test("work done: total agent tasks plus questions asked and answered, and what came back, with the split shown as a bar and as text", async ({ page }) => {
   await page.goto("/");
   const sec = page.locator("section[aria-labelledby='work-done']");
   await expect(sec.locator("h2")).toHaveText("Work done");
   const cells = sec.locator(".sitrep-cell");
-  await expect(cells).toHaveCount(5);
-  expect(await cells.evaluateAll((els) => els.map((a) => a.getAttribute("data-done-cell")))).toEqual(["questions asked", "questions answered", "findings filed", "nothing-found results", "reviews written"]);
-  expect(await cells.evaluateAll((els) => els.map((a) => a.getAttribute("href")))).toEqual(["/board/", "/board/", "/findings/", "/graveyard/", "/findings/"]);
+  await expect(cells).toHaveCount(6);
+  expect(await cells.evaluateAll((els) => els.map((a) => a.getAttribute("data-done-cell")))).toEqual(["agent tasks", "questions asked", "questions answered", "findings filed", "nothing-found results", "reviews written"]);
+  expect(await cells.evaluateAll((els) => els.map((a) => a.getAttribute("href")))).toEqual(["/activity/", "/board/", "/board/", "/findings/", "/graveyard/", "/findings/"]);
   const n = (await cells.locator(".sitrep-n").allTextContents()).map((t) => Number(t.replace(/,/g, "")));
-  expect(n).toHaveLength(5);
+  expect(n).toHaveLength(6);
   expect(n.every((v) => Number.isInteger(v) && v >= 0)).toBe(true);
-  const asked = n[0]!, answered = n[1]!;
+  const agentTasks = n[0]!, asked = n[1]!, answered = n[2]!;
   expect(asked).toBeGreaterThan(0);
   expect(answered).toBeLessThanOrEqual(asked);
+  expect(agentTasks).toBeGreaterThanOrEqual(asked + n[3]! + n[4]! + n[5]!);
   // The funnel: up to four rows; in each the written parts add up to the row's total, and the first row is the questions asked.
   const rows = sec.locator("[data-funnel-row]");
   const keys = await rows.evaluateAll((els) => els.map((li) => li.getAttribute("data-funnel-row")));
@@ -338,7 +339,7 @@ test("work done: questions asked and answered, and what came back, with the spli
   expect(tops[0]).toBeLessThan(sitrepTop);
   const defs = sec.locator("details");
   await expect(defs).toHaveJSProperty("open", false);
-  await expect(defs.locator("[data-counter]")).toHaveCount(5);
+  await expect(defs.locator("[data-counter]")).toHaveCount(6);
 });
 
 test("sections follow the topline-first order: Work done, Situation report, Topological breakdown, then findings & onboarding", async ({ page }) => {
@@ -417,19 +418,28 @@ test("390px: one column in reading order, readable figure labels, a clean counte
     return [...svg.querySelectorAll("text")].filter((t) => getComputedStyle(t).display !== "none").filter((t) => { const r = t.getBoundingClientRect(); return r.left < box.left - 0.5 || r.right > box.right + 0.5; }).length;
   });
   expect(clipped).toBe(0);
-  // Both counter grids use two columns and a full-width fifth cell on phones.
-  for (const section of ["counters", "work-done"]) {
-    const cells = await page.locator(`section[aria-labelledby="${section}"] .sitrep > li`).evaluateAll((els) => els.map((li) => {
-      const rect = li.getBoundingClientRect();
-      return { left: Math.round(rect.left), width: Math.round(rect.width) };
-    }));
-    expect(cells).toHaveLength(5);
-    expect(cells[0]!.left).toBeLessThan(cells[1]!.left);
-    expect(cells[2]!.left).toBe(cells[0]!.left);
-    expect(cells[3]!.left).toBe(cells[1]!.left);
-    expect(cells[4]!.left).toBe(cells[0]!.left);
-    expect(cells[4]!.width).toBeGreaterThan(cells[0]!.width * 1.9);
-  }
+  // Counter grids use two columns on phones: Work done (6 cells = 3x2), Situation report (5 cells = 2x2 + full-width 5th).
+  const workCells = await page.locator('section[aria-labelledby="work-done"] .sitrep > li').evaluateAll((els) => els.map((li) => {
+    const rect = li.getBoundingClientRect();
+    return { left: Math.round(rect.left), width: Math.round(rect.width) };
+  }));
+  expect(workCells).toHaveLength(6);
+  expect(workCells[0]!.left).toBeLessThan(workCells[1]!.left);
+  expect(workCells[2]!.left).toBe(workCells[0]!.left);
+  expect(workCells[3]!.left).toBe(workCells[1]!.left);
+  expect(workCells[4]!.left).toBe(workCells[0]!.left);
+  expect(workCells[5]!.left).toBe(workCells[1]!.left);
+
+  const sitCells = await page.locator('section[aria-labelledby="counters"] .sitrep > li').evaluateAll((els) => els.map((li) => {
+    const rect = li.getBoundingClientRect();
+    return { left: Math.round(rect.left), width: Math.round(rect.width) };
+  }));
+  expect(sitCells).toHaveLength(5);
+  expect(sitCells[0]!.left).toBeLessThan(sitCells[1]!.left);
+  expect(sitCells[2]!.left).toBe(sitCells[0]!.left);
+  expect(sitCells[3]!.left).toBe(sitCells[1]!.left);
+  expect(sitCells[4]!.left).toBe(sitCells[0]!.left);
+  expect(sitCells[4]!.width).toBeGreaterThan(sitCells[0]!.width * 1.9);
   // The figure's control is a full-size tap target.
   const btn = page.locator("[data-merkle-toggle]");
   if (await btn.isVisible()) expect((await btn.boundingBox())!.height).toBeGreaterThanOrEqual(44);

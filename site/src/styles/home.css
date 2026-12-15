@@ -35,15 +35,19 @@
   .home .section-head { gap: 8px 24px; margin-bottom: 20px; }
   .home-col h2.label { margin-bottom: 16px; }
 
-  /* Situation report: five counters in one bordered row; the hairlines between cells are the grid's own gaps. */
+  /* Situation report: five counters in one bordered row; Work done: six counters headed by total Agent tasks. */
   .sitrep { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; margin: 0; padding: 0; list-style: none;
     border: 1px solid var(--color-line); border-radius: 2px; background: var(--color-line); }
+  .sitrep.sitrep--done { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .sitrep > li { display: flex; background: var(--color-paper); }
   .sitrep-cell { display: flex; flex: 1; flex-direction: column; gap: 6px; padding: 18px 20px; color: var(--color-ink); text-decoration: none; }
+  .sitrep--done .sitrep-cell { padding: 18px 15px; }
+  .sitrep-cell[data-done-cell="agent tasks"] { background: var(--color-panel); box-shadow: inset 0 2px 0 var(--color-accent); }
   .sitrep-cell:hover { background: var(--color-panel); color: var(--color-ink); }
   .sitrep-cell:hover .sitrep-l { text-decoration: underline; text-decoration-color: var(--color-accent); text-decoration-thickness: 2px; text-underline-offset: 4px; }
   .sitrep-cell:focus-visible { outline-offset: -2px; }
   .sitrep-n { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 34px; line-height: 1.1; font-weight: 600; }
+  .sitrep--done .sitrep-n { font-size: clamp(26px, 2.25vw, 33px); }
   .sitrep-l { font-size: 15px; line-height: 1.5; font-weight: 600; }
   /* Work done: the same counter row, then the funnel. Four bars, each breaking down the accent (amber) part of the
      bar above and indented one step further, so the block narrows as it goes down. One accent only: amber is the
@@ -467,8 +471,9 @@
   .home .home-empty { margin: 0; padding: 14px 0; border-top: 1px solid var(--color-line); border-bottom: 1px solid var(--color-line); font-size: 15.5px; line-height: 1.55; color: var(--color-muted); }
 
   @media (max-width: 900px) {
-    /* Counters wrap to two columns; the fifth spans the row so the grid stays whole. */
-    .sitrep { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    /* Counters wrap to two columns; an odd last cell spans the row so the grid stays whole. */
+    .sitrep,
+    .sitrep.sitrep--done { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .sitrep > li:last-child:nth-child(odd) { grid-column: 1 / -1; }
   }
   @media (max-width: 640px) {
