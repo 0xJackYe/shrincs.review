@@ -1,0 +1,6 @@
+lock_inode_A=137936368
+lock_inode_B=137936369
+A=Some(0)
+B=Some(0)
+final_state=next=1
+duplicate_counter=0
