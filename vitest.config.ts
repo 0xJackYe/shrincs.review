@@ -52,7 +52,7 @@ const IS_BUN = Boolean(process.versions.bun);
 // of dead objects across `isolate: false` suites. Distinct `groupOrder` values prevent projects from overlapping.
 const WORKER_EXEC_ARGV = IS_BUN
   ? ["--smol"]
-  : ["--max-old-space-size=192", "--max-semi-space-size=4"];
+  : ["--max-old-space-size=512", "--max-semi-space-size=8"];
 const REAL_REPO_EXEC_ARGV = IS_BUN
   ? ["--smol"]
   : [
