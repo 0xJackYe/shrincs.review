@@ -1,8 +1,12 @@
 // `unverified: true` on maintainer/badge entries marks values awaiting owner confirmation (ADR 0006).
 // Governance roster YAML (governance/*.yaml): maintainers, badge grants, eligibility exceptions, conflicts register.
+import { parse as parseYaml } from "yaml";
 import { array, bool, checkControlChars, date, int, object, oneOf, opt, req, str, type VCtx } from "./fields.ts";
 import { err, type Issue } from "./issues.ts";
-import { BUG_CREDIT_KINDS, BUG_CREDIT_SEVERITIES, TIERS, type GovernanceRoster, type Implementer, type TierException, type UnrankedAccount } from "./model.ts";
+import {
+  BUG_CREDIT_GRADES, BUG_CREDIT_KINDS, BUG_CREDIT_LEGACY_CUTOFF, BUG_CREDIT_LEGACY_SEVERITIES, GHSA_ID_RE, TIERS,
+  type BugCreditEntry, type BugCreditKind, type GovernanceRoster, type Implementer, type TierException, type UnrankedAccount,
+} from "./model.ts";
 
 const LOGIN = str;
 
@@ -81,9 +85,18 @@ export function validateGovernance(g: GovernanceRoster): Issue[] {
   return out;
 }
 
-const BUG_CREDIT_FIELDS = new Set(["issue", "reporter", "login", "kind", "severity", "pr", "reason", "granted_by", "granted_at"]);
+const BUG_CREDIT_FIELDS = new Set(["issue", "reporter", "login", "kind", "severity", "advisory", "pr", "reason", "granted_by", "granted_at"]);
 
-/** Rules bug-credit.*: platform bug and workflow feature report credits in governance/bug-credits.yaml. */
+/**
+ * Dedupe key and ledger subject of a bug credit (points-11): `ISSUE-<issue>` for bug/feature, the advisory ID for
+ * security. Only the original reporter is credited, once: the validator rejects a second entry with the same subject
+ * (whoever the reporter) and a second entry naming the same issue number under any kind.
+ */
+export function bugCreditSubject(e: Pick<BugCreditEntry, "kind" | "issue" | "advisory">): string {
+  return e.kind === "security" ? String(e.advisory) : `ISSUE-${e.issue}`;
+}
+
+/** Rules bug-credit.*: platform bug, workflow feature and platform security report credits in governance/bug-credits.yaml. */
 export function validateBugCredits(g: GovernanceRoster): Issue[] {
   const out: Issue[] = [];
   const path = "governance/bug-credits.yaml";
@@ -96,8 +109,14 @@ export function validateBugCredits(g: GovernanceRoster): Issue[] {
     return out;
   }
   const maintainers = new Set((g.maintainers ?? []).map((m) => m.login));
+  /** First entry for each subject, and for each issue number under any kind (one credit per report). */
   const seen = new Map<string, number>();
+  const seenIssue = new Map<number, number>();
   const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const grades = BUG_CREDIT_GRADES as readonly string[];
+  const legacy = BUG_CREDIT_LEGACY_SEVERITIES as readonly string[];
+  /** Latest valid granted_at so far, for bug-credit.order (no backdating: entries are appended in date order). */
+  let latest: { day: string; i: number } | undefined;
   list.forEach((raw: unknown, i) => {
     const prefix = `bug_credits[${i}]`;
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -108,18 +127,33 @@ export function validateBugCredits(g: GovernanceRoster): Issue[] {
     for (const k of Object.keys(e)) {
       if (!BUG_CREDIT_FIELDS.has(k)) out.push(err(path, "bug-credit.unknown-field", `${prefix}.${k}: is not a known field`));
     }
+    const kind = typeof e.kind === "string" && (BUG_CREDIT_KINDS as readonly string[]).includes(e.kind) ? (e.kind as BugCreditKind) : undefined;
+    if (kind === undefined) out.push(err(path, "bug-credit.kind", `${prefix}.kind: must be one of ${BUG_CREDIT_KINDS.join(", ")}`));
+    const security = kind === "security";
+    const issuePresent = e.issue !== undefined && e.issue !== null;
     const validIssue = typeof e.issue === "number" && Number.isInteger(e.issue) && e.issue >= 1;
-    if (!validIssue) out.push(err(path, "bug-credit.issue", `${prefix}.issue: must be a positive integer`));
+    if (issuePresent ? !validIssue : !security) out.push(err(path, "bug-credit.issue", `${prefix}.issue: must be a positive integer`));
     const validReporter = typeof e.reporter === "number" && Number.isInteger(e.reporter) && e.reporter >= 1;
     if (!validReporter) out.push(err(path, "bug-credit.reporter", `${prefix}.reporter: must be a positive integer`));
     if (e.login !== undefined && e.login !== null && (typeof e.login !== "string" || e.login.trim() === "")) {
       out.push(err(path, "bug-credit.login", `${prefix}.login: must be a non-empty string`));
     }
-    if (typeof e.kind !== "string" || !(BUG_CREDIT_KINDS as readonly string[]).includes(e.kind)) {
-      out.push(err(path, "bug-credit.kind", `${prefix}.kind: must be one of ${BUG_CREDIT_KINDS.join(", ")}`));
+    const advisoryPresent = e.advisory !== undefined && e.advisory !== null;
+    const validAdvisory = typeof e.advisory === "string" && GHSA_ID_RE.test(e.advisory);
+    if (security && !validAdvisory) {
+      out.push(err(path, "bug-credit.advisory", `${prefix}.advisory: kind security needs a GitHub advisory ID (GHSA-xxxx-xxxx-xxxx)`));
+    } else if (kind !== undefined && !security && advisoryPresent) {
+      out.push(err(path, "bug-credit.advisory", `${prefix}.advisory: only allowed when kind is security`));
     }
-    if (typeof e.severity !== "string" || !(BUG_CREDIT_SEVERITIES as readonly string[]).includes(e.severity)) {
-      out.push(err(path, "bug-credit.severity", `${prefix}.severity: must be one of ${BUG_CREDIT_SEVERITIES.join(", ")}`));
+    const validDate = typeof e.granted_at === "string" && DAY_RE.test(e.granted_at) && !Number.isNaN(Date.parse(`${e.granted_at}T00:00:00Z`));
+    if (typeof e.severity !== "string" || !(grades.includes(e.severity) || legacy.includes(e.severity))) {
+      out.push(err(path, "bug-credit.severity", `${prefix}.severity: must be one of ${BUG_CREDIT_GRADES.join(", ")}`));
+    } else if (legacy.includes(e.severity)) {
+      if (security) {
+        out.push(err(path, "bug-credit.severity", `${prefix}.severity: security credits use ${BUG_CREDIT_GRADES.join(", ")}`));
+      } else if (validDate && (e.granted_at as string) >= BUG_CREDIT_LEGACY_CUTOFF) {
+        out.push(err(path, "bug-credit.severity", `${prefix}.severity: "${e.severity}" is a legacy grade, only valid for entries granted before ${BUG_CREDIT_LEGACY_CUTOFF}; use one of ${BUG_CREDIT_GRADES.join(", ")}`));
+      }
     }
     if (e.pr !== undefined && e.pr !== null && (typeof e.pr !== "number" || !Number.isInteger(e.pr) || e.pr < 1)) {
       out.push(err(path, "bug-credit.pr", `${prefix}.pr: must be a positive integer`));
@@ -132,17 +166,101 @@ export function validateBugCredits(g: GovernanceRoster): Issue[] {
     } else if (!maintainers.has(e.granted_by)) {
       out.push(err(path, "bug-credit.maintainer", `${prefix}.granted_by: "${e.granted_by}" is not a maintainer in governance/maintainers.yaml`));
     }
-    if (typeof e.granted_at !== "string" || !DAY_RE.test(e.granted_at) || Number.isNaN(Date.parse(`${e.granted_at}T00:00:00Z`))) {
+    if (!validDate) {
       out.push(err(path, "bug-credit.date", `${prefix}.granted_at: must be a UTC date YYYY-MM-DD`));
-    }
-    if (validIssue && validReporter) {
-      const key = `${e.issue}|${e.reporter}`;
-      const prior = seen.get(key);
-      if (prior !== undefined) {
-        out.push(err(path, "bug-credit.duplicate", `${prefix}: duplicate entry for issue ${e.issue} and reporter ${e.reporter} (already at bug_credits[${prior}])`));
+    } else {
+      const day = e.granted_at as string;
+      if (latest !== undefined && day < latest.day) {
+        out.push(err(path, "bug-credit.order", `${prefix}.granted_at: "${day}" is before bug_credits[${latest.i}].granted_at "${latest.day}"; entries are in granted_at order and a new credit is dated the day it is granted (no backdating)`));
       } else {
-        seen.set(key, i);
+        latest = { day, i };
       }
+    }
+    if (kind !== undefined && validReporter && (security ? validAdvisory : validIssue)) {
+      const subject = bugCreditSubject({ kind, issue: e.issue as number, advisory: e.advisory as string });
+      const prior = seen.get(subject);
+      const priorIssue = validIssue ? seenIssue.get(e.issue as number) : undefined;
+      if (prior !== undefined) {
+        const what = security ? `advisory ${e.advisory}` : `issue ${e.issue}`;
+        out.push(err(path, "bug-credit.duplicate", `${prefix}: ${what} is already credited at bug_credits[${prior}]; only the original reporter is credited, once`));
+      } else if (priorIssue !== undefined) {
+        out.push(err(path, "bug-credit.duplicate", `${prefix}: issue ${e.issue} is already credited at bug_credits[${priorIssue}]; one report earns one credit, under one kind`));
+      } else {
+        seen.set(subject, i);
+        if (validIssue) seenIssue.set(e.issue as number, i);
+      }
+    }
+  });
+  return out;
+}
+
+export const BUG_CREDITS_PATH = "governance/bug-credits.yaml";
+
+/**
+ * How many days before the gate's clock a new bug credit may be dated: time for review and the merge queue. Kept well
+ * under the 7-day cap window so a credit cannot be dated into an emptier window.
+ */
+export const BUG_CREDIT_DATE_SLACK_DAYS = 2;
+
+/** Parsed `bug_credits` list of a bug-credits.yaml text; undefined when the text is absent or does not parse. */
+function creditList(text: string | undefined): Record<string, unknown>[] | undefined {
+  if (text === undefined) return undefined;
+  let doc: unknown;
+  try {
+    doc = parseYaml(text, { schema: "core", uniqueKeys: true, maxAliasCount: 0 });
+  } catch {
+    return undefined;
+  }
+  const list = doc && typeof doc === "object" ? (doc as Record<string, unknown>).bug_credits : undefined;
+  if (list === undefined || list === null) return [];
+  return Array.isArray(list) ? list.filter((e): e is Record<string, unknown> => !!e && typeof e === "object" && !Array.isArray(e)) : undefined;
+}
+
+/** Subject of a parsed entry, or undefined when the entry is too malformed to have one (the validator reports it). */
+function subjectOf(e: Record<string, unknown>): string | undefined {
+  if (e.kind === "security") return typeof e.advisory === "string" ? e.advisory : undefined;
+  if (e.kind === "bug" || e.kind === "feature") return typeof e.issue === "number" ? bugCreditSubject({ kind: e.kind, issue: e.issue }) : undefined;
+  return undefined;
+}
+
+/**
+ * Gate rule for a pull request that changes governance/bug-credits.yaml (ADR 0047: no backdating). `validateBugCredits`
+ * sees one file and so can only check order; this compares the head file with the base branch's and the gate's clock:
+ * - bug-credit.redated: an entry already on the base keeps its `granted_at`;
+ * - bug-credit.backdated: a new entry (a subject the base does not credit) is dated no later than `now`'s UTC day and
+ *   no more than BUG_CREDIT_DATE_SLACK_DAYS before it, and uses a points-11 grade, never a legacy one.
+ * Returns nothing when the head file is unchanged or either text does not parse (the tree validation reports that).
+ */
+export function checkBugCreditChanges(baseText: string | undefined, headText: string | undefined, now: string): Issue[] {
+  const head = creditList(headText);
+  const base = baseText === undefined ? [] : creditList(baseText);
+  const t = Date.parse(now);
+  if (!head || !base || Number.isNaN(t)) return [];
+  const today = new Date(t).toISOString().slice(0, 10);
+  const earliest = new Date(t - BUG_CREDIT_DATE_SLACK_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const baseDates = new Map<string, unknown>();
+  for (const e of base) {
+    const s = subjectOf(e);
+    if (s !== undefined && !baseDates.has(s)) baseDates.set(s, e.granted_at);
+  }
+  const grades = BUG_CREDIT_GRADES as readonly string[];
+  const out: Issue[] = [];
+  head.forEach((e, i) => {
+    const s = subjectOf(e);
+    if (s === undefined) return;
+    const prefix = `bug_credits[${i}]`;
+    if (baseDates.has(s)) {
+      if (e.granted_at !== baseDates.get(s)) {
+        out.push(err(BUG_CREDITS_PATH, "bug-credit.redated", `${prefix}.granted_at: ${s} is already credited on the base branch, dated ${JSON.stringify(baseDates.get(s))}; an existing credit keeps its date`));
+      }
+      return;
+    }
+    const day = e.granted_at;
+    if (typeof day !== "string" || day > today || day < earliest) {
+      out.push(err(BUG_CREDITS_PATH, "bug-credit.backdated", `${prefix}.granted_at: a new credit is dated the day it is granted (${earliest} to ${today} for this pull request), not ${JSON.stringify(day)}; run scripts/bug-credit/grant.ts again`));
+    }
+    if (typeof e.severity === "string" && !grades.includes(e.severity)) {
+      out.push(err(BUG_CREDITS_PATH, "bug-credit.backdated", `${prefix}.severity: a new credit uses one of ${BUG_CREDIT_GRADES.join(", ")}; "${e.severity}" is a legacy grade`));
     }
   });
   return out;
