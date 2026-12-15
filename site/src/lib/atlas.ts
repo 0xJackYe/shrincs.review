@@ -670,6 +670,11 @@ export interface ConstellationZoneBand {
   perimeter: "core" | "auxiliary";
   title: string;
   short_title: string;
+  /** Disc room: centre and radius in world units. */
+  cx: number;
+  cy: number;
+  r: number;
+  /** Bounding box of the disc. */
   x0: number;
   x1: number;
   y0: number;
@@ -683,6 +688,13 @@ export interface ConstellationSublayerBand {
   stratum: Stratum;
   zone_idx: number;
   short_title: string;
+  /** Pie slice of the zone disc: centre, radius and angles (radians, clockwise from +x). */
+  cx: number;
+  cy: number;
+  r: number;
+  a0: number;
+  a1: number;
+  /** Bounding box of the slice. */
   x0: number;
   x1: number;
   y0: number;
@@ -809,8 +821,8 @@ function formatRecordAgents(id: string, authors: readonly number[]): string {
 }
 
 function computeFullConstellation(): ConstellationPayload {
-  const WIDTH = 22000;
-  const HEIGHT = 14400;
+  const WIDTH = 20000;
+  const HEIGHT = 16000;
 
   const flatSubs: { def: SublayerDef; stratum: Stratum; zoneIdx: number; idx: number }[] = [];
   const subKeyToIdx = new Map<string, number>();
@@ -1315,11 +1327,16 @@ function computeFullConstellation(): ConstellationPayload {
     }
   }
 
-  // ---- Topographical 2x2 Quadrant Territory Allocation (4 Distinct Wide-Spread Rooms) ----
-  // Zone 0 (Top-Left):     1. SHRINCS Spec, Reference & Formal Proofs [CORE]
-  // Zone 1 (Top-Right):    2. Core Consensus-Touching Code            [CORE]
-  // Zone 2 (Bottom-Left):  3. Core Node Implementation                [CORE]
-  // Zone 3 (Bottom-Right): 4. Auxiliary Applications                  [OUTSIDE CORE / ISOLATED]
+  // ---- Topographical Circular Territory Allocation (4 Distinct Disc Rooms) ----
+  // Each of the 4 main topological groups is a disc. Inside a disc, every architectural sub-layer owns a pie slice
+  // (angle), and every record's distance from the centre follows its topological stage: proofs, papers and
+  // implementations at the core -> questions -> holds and findings -> reviews and agents -> follow-ups at the rim.
+  // Points fill each slice with uniform area density (sqrt radial spacing + golden-ratio jitter), so nothing piles up
+  // against a boundary.
+  //   Zone 0 (top-left):     1. SHRINCS Spec, Reference & Formal Proofs [CORE]
+  //   Zone 1 (top-right):    2. Core Consensus-Touching Code            [CORE]
+  //   Zone 2 (bottom-left):  3. Core Node Implementation                [CORE]
+  //   Zone 3 (bottom-right): 4. Auxiliary Applications                  [OUTSIDE CORE / ISOLATED]
   const zoneCounts = [0, 0, 0, 0];
   const subCounts = Array.from({ length: flatSubs.length }, () => 0);
   for (const d of rawDots) {
@@ -1327,18 +1344,22 @@ function computeFullConstellation(): ConstellationPayload {
     subCounts[d.subIdx]!++;
   }
 
-  const QUAD_BOXES: readonly { x0: number; x1: number; y0: number; y1: number }[] = [
-    { x0: 320, x1: 10360, y0: 320, y1: 6560 },
-    { x0: 11640, x1: 21680, y0: 320, y1: 6560 },
-    { x0: 320, x1: 10360, y0: 7840, y1: 14080 },
-    { x0: 11640, x1: 21680, y0: 7840, y1: 14080 },
+  const ZONE_CENTERS: readonly [number, number][] = [
+    [5000, 4100],
+    [15000, 4100],
+    [5000, 11900],
+    [15000, 11900],
   ];
-  const isolationX = 11000;
-  const isolationY = 7200;
+  const R_MIN = 2300;
+  const R_MAX = 3350;
+  const maxZoneCount = Math.max(1, ...zoneCounts);
+  const isolationX = 10000;
+  const isolationY = 8000;
 
   const zones: ConstellationZoneBand[] = STRATA.map((st, z) => {
     const info = knowledgeAtlas.strata[st];
-    const qb = QUAD_BOXES[z]!;
+    const [cx, cy] = ZONE_CENTERS[z]!;
+    const r = Math.round(R_MIN + (R_MAX - R_MIN) * Math.sqrt(zoneCounts[z]! / maxZoneCount));
     return {
       id: st,
       idx: z,
@@ -1346,77 +1367,68 @@ function computeFullConstellation(): ConstellationPayload {
       perimeter: info.perimeter,
       title: info.title,
       short_title: info.short_title,
-      x0: qb.x0,
-      x1: qb.x1,
-      y0: qb.y0,
-      y1: qb.y1,
+      cx,
+      cy,
+      r,
+      x0: cx - r,
+      x1: cx + r,
+      y0: cy - r,
+      y1: cy + r,
       dot_count: zoneCounts[z]!,
     };
   });
 
+  // Pie slices: share of the full circle by sqrt(count) with a floor, so a small sub-layer stays readable.
+  const SECTOR_GAP = 0.05;
   const sublayers: ConstellationSublayerBand[] = [];
   for (let z = 0; z < STRATA.length; z++) {
     const zBand = zones[z]!;
     const zSubs = flatSubs.filter((s) => s.zoneIdx === z);
-    const sx0 = zBand.x0 + 180;
-    const sx1 = zBand.x1 - 180;
-    const innerTop = zBand.y0 + 360;
-    const innerBot = zBand.y1 - 160;
-    const subGap = 90;
-    const availH = Math.max(400, innerBot - innerTop - subGap * Math.max(0, zSubs.length - 1));
-    const weights = zSubs.map((s) => Math.sqrt(Math.max(10, subCounts[s.idx]!)) + 16);
+    const weights = zSubs.map((s) => Math.sqrt(Math.max(4, subCounts[s.idx]!)) + 6);
     const wSum = weights.reduce((a, b) => a + b, 0) || 1;
-    let sy = innerTop;
+    const usable = Math.PI * 2 - SECTOR_GAP * zSubs.length;
+    let a = -Math.PI / 2 + SECTOR_GAP / 2; // first slice starts at 12 o'clock
     zSubs.forEach((s, k) => {
-      const sh =
-        k === zSubs.length - 1
-          ? Math.max(220, innerBot - sy)
-          : Math.max(220, Math.round((weights[k]! / wSum) * availH));
+      const span = zSubs.length === 1 ? Math.PI * 2 - SECTOR_GAP : (weights[k]! / wSum) * usable;
+      const a0 = a;
+      const a1 = a + span;
+      // Bounding box of the slice (centre + arc samples), used to frame a sub-layer from a deep link.
+      let bx0 = zBand.cx;
+      let bx1 = zBand.cx;
+      let by0 = zBand.cy;
+      let by1 = zBand.cy;
+      for (let t = 0; t <= 16; t++) {
+        const ang = a0 + ((a1 - a0) * t) / 16;
+        const px = zBand.cx + Math.cos(ang) * zBand.r;
+        const py = zBand.cy + Math.sin(ang) * zBand.r;
+        bx0 = Math.min(bx0, px);
+        bx1 = Math.max(bx1, px);
+        by0 = Math.min(by0, py);
+        by1 = Math.max(by1, py);
+      }
       sublayers.push({
         id: s.def.id,
         idx: s.idx,
         stratum: s.stratum,
         zone_idx: z,
         short_title: s.def.short_title,
-        x0: sx0,
-        x1: sx1,
-        y0: sy,
-        y1: sy + sh,
+        cx: zBand.cx,
+        cy: zBand.cy,
+        r: zBand.r,
+        a0: Math.round(a0 * 10000) / 10000,
+        a1: Math.round(a1 * 10000) / 10000,
+        x0: Math.round(bx0),
+        x1: Math.round(bx1),
+        y0: Math.round(by0),
+        y1: Math.round(by1),
         dot_count: subCounts[s.idx]!,
       });
-      sy += sh + subGap;
+      a = a1 + SECTOR_GAP;
     });
   }
   sublayers.sort((a, b) => a.idx - b.idx);
 
-  const streamCenterY = new Map<string, { cy: number; ry: number }>();
-  for (const sb of sublayers) {
-    const streamMap = new Map<string, number>();
-    for (const d of rawDots) {
-      if (d.subIdx !== sb.idx) continue;
-      const sk = `${sb.idx}|${d.streamKey}`;
-      streamMap.set(sk, (streamMap.get(sk) ?? 0) + 1);
-    }
-    const entries = [...streamMap.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    if (entries.length === 0) continue;
-    const topHeadroom = 72;
-    const botPad = 48;
-    const yStart = sb.y0 + topHeadroom;
-    const avail = Math.max(120, sb.y1 - sb.y0 - topHeadroom - botPad);
-    const sWeights = entries.map(([, cnt]) => Math.sqrt(cnt) + 2.2);
-    const swSum = sWeights.reduce((a, b) => a + b, 0) || 1;
-    let cursor = yStart;
-    entries.forEach(([sk, _cnt], idx) => {
-      const span = idx === entries.length - 1 ? Math.max(40, sb.y1 - botPad - cursor) : (sWeights[idx]! / swSum) * avail;
-      streamCenterY.set(sk, {
-        cy: cursor + span * 0.5,
-        ry: Math.max(28, span * 0.46),
-      });
-      cursor += span;
-    });
-  }
-
-  // Topological Stage Fractions inside each Zone's Sub-Room [sb.x0 .. sb.x1]
+  // Topological stage: 0 at the core of the disc, 6 at the rim.
   function stageOfCat(cat: number): number {
     if (cat === 0 || cat === 1) return 0; // Proofs, Papers & Implementations
     if (cat === 3) return 1; // Answered Questions
@@ -1427,89 +1439,64 @@ function computeFullConstellation(): ConstellationPayload {
     return 6; // Follow-Ups
   }
 
-  const STAGE_FRAC: readonly [number, number][] = [
-    [0.025, 0.165],
-    [0.185, 0.375],
-    [0.395, 0.505],
-    [0.525, 0.735],
-    [0.545, 0.785],
-    [0.805, 0.915],
-    [0.925, 0.985],
-  ];
+  const GOLDEN = 0.6180339887498949;
+  const frac = (v: number) => v - Math.floor(v);
+  const R_IN = 0.07;
+  const R_OUT = 0.93;
 
-  const groups = new Map<string, number[]>();
+  const bySub = new Map<number, number[]>();
   for (let i = 0; i < rawDots.length; i++) {
-    const d = rawDots[i]!;
-    const stg = stageOfCat(d.cat);
-    const gk = `${d.subIdx}|${d.streamKey}|${stg}`;
-    let arr = groups.get(gk);
+    const s = rawDots[i]!.subIdx;
+    let arr = bySub.get(s);
     if (!arr) {
       arr = [];
-      groups.set(gk, arr);
+      bySub.set(s, arr);
     }
     arr.push(i);
   }
 
-  const GOLDEN_ANGLE = 2.399963229728653;
-
-  for (const [gk, idxs] of groups.entries()) {
-    const parts = gk.split("|");
-    const stg = Number(parts[parts.length - 1]);
-    const sk = parts.slice(0, -1).join("|");
-    const sb = sublayers[rawDots[idxs[0]!]!.subIdx]!;
-    const subW = sb.x1 - sb.x0;
-    const stream = streamCenterY.get(sk) ?? {
-      cy: (sb.y0 + 72 + sb.y1 - 48) * 0.5,
-      ry: Math.max(48, (sb.y1 - sb.y0 - 120) * 0.42),
-    };
-    const [f0, f1] = STAGE_FRAC[stg]!;
-    const xMin = sb.x0 + subW * f0;
-    const xMax = sb.x0 + subW * f1;
-    const xCenter = (xMin + xMax) * 0.5;
-    const rxMax = (xMax - xMin) * 0.48;
-    const count = idxs.length;
-    const scaleX = Math.min(1, Math.sqrt(count / 14) + 0.38);
-    const scaleY = Math.min(1, Math.sqrt(count / 6) + 0.45);
-    const rx = Math.max(55, rxMax * scaleX);
-    const ry = Math.max(32, stream.ry * scaleY);
-
-    for (let k = 0; k < count; k++) {
-      const idx = idxs[k]!;
-      const d = rawDots[idx]!;
-      const frac = count === 1 ? 0 : Math.sqrt((k + 0.5) / count);
-      const theta = k * GOLDEN_ANGLE + (idx % 13) * 0.17;
-      let px = xCenter + Math.cos(theta) * rx * frac;
-      const py = stream.cy + Math.sin(theta) * ry * frac;
-
-      if (citeHop[idx]! > 0) {
-        px = Math.min(xMax + 90, px + citeHop[idx]! * 110);
+  for (const [subIdx, idxs] of bySub.entries()) {
+    const sb = sublayers[subIdx]!;
+    // Keep each slice's own edges clear: points stay a few percent inside the slice's angular range.
+    const pad = Math.min(0.08, (sb.a1 - sb.a0) * 0.06);
+    const a0 = sb.a0 + pad;
+    const a1 = sb.a1 - pad;
+    const rIn = sb.r * R_IN;
+    const rOut = sb.r * R_OUT;
+    // Order by stage (radial), then topic stream (angular, so a topic forms a coherent wedge), then id.
+    idxs.sort((p, q) => {
+      const dp = rawDots[p]!;
+      const dq = rawDots[q]!;
+      return (
+        stageOfCat(dp.cat) - stageOfCat(dq.cat) ||
+        (dp.streamKey < dq.streamKey ? -1 : dp.streamKey > dq.streamKey ? 1 : 0) ||
+        (dp.id < dq.id ? -1 : dp.id > dq.id ? 1 : 0)
+      );
+    });
+    const total = idxs.length;
+    // Split the slice into stage bands with area proportional to their counts (uniform density end to end).
+    let start = 0;
+    while (start < total) {
+      const stg = stageOfCat(rawDots[idxs[start]!]!.cat);
+      let end = start;
+      while (end < total && stageOfCat(rawDots[idxs[end]!]!.cat) === stg) end++;
+      const u0 = start / total;
+      const u1 = end / total;
+      const rb0sq = rIn * rIn + (rOut * rOut - rIn * rIn) * u0;
+      const rb1sq = rIn * rIn + (rOut * rOut - rIn * rIn) * u1;
+      const m = end - start;
+      for (let j = 0; j < m; j++) {
+        const idx = idxs[start + j]!;
+        const d = rawDots[idx]!;
+        const t = (j + 0.5) / m; // angular position follows stream order
+        const jitterA = (frac((idx * 2654435761) / 4294967296) - 0.5) * (1 / Math.max(6, m)) * 0.9;
+        const ang = a0 + (a1 - a0) * Math.min(1, Math.max(0, t + jitterA));
+        const v = frac(j * GOLDEN + (idx % 97) * 0.0103);
+        const rr = Math.sqrt(rb0sq + (rb1sq - rb0sq) * v);
+        d.x = Math.round(sb.cx + Math.cos(ang) * rr);
+        d.y = Math.round(sb.cy + Math.sin(ang) * rr);
       }
-      d.x = Math.max(sb.x0 + 80, Math.min(sb.x1 - 80, Math.round(px)));
-      d.y = Math.max(sb.y0 + 68, Math.min(sb.y1 - 44, Math.round(py)));
-    }
-  }
-
-  for (let pass = 0; pass < 2; pass++) {
-    for (let i = 0; i < rawDots.length; i++) {
-      const pIdx = primaryPred[i]!;
-      if (pIdx < 0) continue;
-      const d = rawDots[i]!;
-      if (d.cat === 10) continue;
-      const p = rawDots[pIdx]!;
-      if (d.zoneIdx !== p.zoneIdx || d.subIdx !== p.subIdx) continue;
-      const sb = sublayers[d.subIdx]!;
-      const stg = stageOfCat(d.cat);
-      if (stg >= 5) {
-        const hashJitter = (((i * 2654435761) >>> 0) % 71) - 35;
-        const blendedY = Math.round(p.y * 0.62 + d.y * 0.38 + hashJitter);
-        d.y = Math.max(sb.y0 + 68, Math.min(sb.y1 - 44, blendedY));
-      } else if (stg === 3 || stg === 4) {
-        const blendedY = Math.round(p.y * 0.35 + d.y * 0.65);
-        d.y = Math.max(sb.y0 + 68, Math.min(sb.y1 - 44, blendedY));
-      }
-      if (stageOfCat(p.cat) < stg && d.x < p.x + 190) {
-        d.x = Math.min(sb.x1 - 80, p.x + 190 + (i % 110));
-      }
+      start = end;
     }
   }
 

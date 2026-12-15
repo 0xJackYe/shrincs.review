@@ -118,7 +118,7 @@ export function isUpgradeHazardFinding(
   if (isCorePerimeter && (f.finding_type === "discrepancy" || f.finding_type === "ambiguity")) return true;
   if (
     cls.stratum === "core-node" &&
-    (cls.sublayer === "node-p2p-propagation" || cls.sublayer === "node-resource-monitoring" || cls.sublayer === "node-reference-wallet")
+    (cls.sublayer === "node-resource-monitoring" || cls.sublayer === "node-reference-wallet")
   ) {
     return true;
   }

@@ -66,15 +66,14 @@ describe("mission-aligned points overhaul & fact-checking engine (points-8, stra
     ]);
   });
 
-  it("classifies Core Node P2P/propagation, resource monitoring, and Core reference wallet sublayers and Core Libraries vs Inventory-only tiers", () => {
+  it("classifies Core Node resource monitoring and Core reference wallet sublayers and Core Libraries vs Inventory-only tiers", () => {
     expect(SUBLAYERS_BY_STRATUM["core-node"].map((s) => s.id)).toEqual([
-      "node-p2p-propagation",
       "node-resource-monitoring",
       "node-reference-wallet",
       "node-mempool-policy",
       "node-tests-vectors",
     ]);
-    expect(classifySublayer("core-node", { pins: [{ pin: "PIN-R1-net-node", path: "src/net_processing.cpp", blob: BLOB }] })).toBe("node-p2p-propagation");
+    expect(classifySublayer("core-node", { pins: [{ pin: "PIN-R1-net-node", path: "src/net_processing.cpp", blob: BLOB }] })).toBe("node-resource-monitoring");
     expect(classifySublayer("core-node", { pins: [{ pin: "PIN-R1-net-node", path: "src/script/sigcache.cpp", blob: BLOB }] })).toBe("node-resource-monitoring");
     expect(classifySublayer("core-node", { pins: [{ pin: "PIN-R1-net-node", path: "src/wallet/spend.cpp", blob: BLOB }] })).toBe("node-reference-wallet");
 

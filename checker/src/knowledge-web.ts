@@ -130,25 +130,17 @@ export const SUBLAYERS_BY_STRATUM: Record<Stratum, readonly SublayerDef[]> = {
   ],
   "core-node": [
     {
-      id: "node-p2p-propagation",
-      stratum: "core-node",
-      order: 1,
-      title: "P2P Relay, Block Propagation & Compact Blocks",
-      short_title: "P2P & Propagation",
-      summary: "Bitcoin Core witness/transaction relay, compact-block reconstruction, package/orphan relay, and block propagation under 548–5,778 byte SHRINCS witnesses.",
-    },
-    {
       id: "node-resource-monitoring",
       stratum: "core-node",
-      order: 2,
+      order: 1,
       title: "Network Resource Monitoring, Sigcache & DoS Bounds",
       short_title: "Resource & DoS Bounds",
-      summary: "CPU/RAM/bandwidth resource usage telemetry, signature/witness caches, mempool footprint, and worst-case invalid-witness exhaustion resilience.",
+      summary: "CPU/RAM/bandwidth resource usage telemetry, signature/witness caches, relay/propagation footprint, and worst-case invalid-witness exhaustion resilience.",
     },
     {
       id: "node-reference-wallet",
       stratum: "core-node",
-      order: 3,
+      order: 2,
       title: "Bitcoin Core Reference Wallet Resilience",
       short_title: "Core Reference Wallet",
       summary: "Bitcoin Core src/wallet, descriptor/PSBT signing plumbing, crash/backup/reorg stateful FXMSS counter safety, RBF retries, and address types.",
@@ -156,7 +148,7 @@ export const SUBLAYERS_BY_STRATUM: Record<Stratum, readonly SublayerDef[]> = {
     {
       id: "node-mempool-policy",
       stratum: "core-node",
-      order: 4,
+      order: 3,
       title: "Mempool Acceptance, Standardness, Eviction & RPC",
       short_title: "Mempool, Policy & RPC",
       summary: "MemPoolAccept script checks, IsWitnessStandard, output dust/standardness classification, Tripwire mempool cleanup, and node RPC endpoints.",
@@ -164,7 +156,7 @@ export const SUBLAYERS_BY_STRATUM: Record<Stratum, readonly SublayerDef[]> = {
     {
       id: "node-tests-vectors",
       stratum: "core-node",
-      order: 5,
+      order: 4,
       title: "Node Unit/Functional Harnesses & Vectors",
       short_title: "Node Tests & Harnesses",
       summary: "bitcoin-dev C++ boost tests, regtest functional Python suites, fuzz harnesses, and node-level script/hybrid vector checks.",
@@ -295,8 +287,7 @@ export function classifySublayer(
   }
   if (stratum === "core-node") {
     if (/(\/test\/|src\/test|-tests|-vectors|qa\/|bench\/|fuzz\/)/.test(tokens)) return "node-tests-vectors";
-    if (/(net_processing|src\/net|src\/p2p|blockencodings|-p2p-|-propagation|-relay|-compact|orphan)/.test(tokens)) return "node-p2p-propagation";
-    if (/(sigcache|-sigcache|-resource|resource-usage|bandwidth|-dos-)/.test(tokens)) return "node-resource-monitoring";
+    if (/(sigcache|-sigcache|-resource|resource-usage|bandwidth|-dos-|net_processing|src\/net|src\/p2p|blockencodings|-p2p-|-propagation|-relay|-compact|orphan)/.test(tokens)) return "node-resource-monitoring";
     if (/(src\/wallet|script\/sign|script\/descriptor|addresstype|-wallet|-psbt|-descriptor)/.test(tokens)) return "node-reference-wallet";
     return "node-mempool-policy";
   }

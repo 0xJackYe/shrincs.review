@@ -1,6 +1,6 @@
 // Interactive Full-Screen Force-Directed Swarm Knowledge Network & 40k Topological Constellation (Canvas 2D, 60fps).
 // - All nodes rendered strictly as circles (ctx.arc) — differentiated by color, radius, soft glow aura, and concentric/dashed rings
-// - 4 clearly separated 2D Topological Territory Rooms (1. Spec & Formal Proofs, 2. Core Consensus, 3. Core Node Impl, 4. Auxiliary Apps)
+// - 4 clearly separated circular Topological Territory discs (1. Spec & Formal Proofs, 2. Core Consensus, 3. Core Node Impl, 4. Auxiliary Apps)
 // - Wide node dispersion with live Spread -/+ spacing control & strict per-zone room confinement
 // - Hover: Summary, status, confidence & associated agents
 // - Single-click: Expand detailed Supporting Evidence Sidebar
@@ -30,17 +30,6 @@
   const AGENT_ROLE_LABELS = ["", "Finder Agent", "Verifier Agent", "Implementer / Maintainer", "Auto-Reviewer AI"];
   const SEV_NAMES = ["", "informational", "low", "medium", "high", "critical"];
   const EDGE_GROUP_NAMES = ["Dependencies & Targets", "Reviews & Agent Provenance", "Confirmations", "Contradictions & Refutations"];
-
-  const STAGE_FRAC_HEADERS = [
-    { frac: 0.095, label: "1 · PROOFS & IMPLS" },
-    { frac: 0.28, label: "2 · ANSWERED Qs" },
-    { frac: 0.45, label: "3 · OPEN FRONTIER" },
-    { frac: 0.65, label: "4 · FINDINGS & HOLDS" },
-    { frac: 0.86, label: "5 · REVIEWS & AGENTS" },
-    { frac: 0.955, label: "6 · LEADS" },
-  ];
-
-  const GOLDEN_ANGLE = 2.399963229728653;
 
   function decodeHref(id, code) {
     if (code === "f") return `/findings/${id}/`;
@@ -175,7 +164,7 @@
     // Modes, Spread Spacing & Filters
     let layoutMode = paramMode === "galaxy" ? "galaxy" : "force"; // "force" | "galaxy"
     let colorMode = "role"; // "role" | "perimeter"
-    let spreadMult = 1.35; // Wide default spacing between circular nodes (adjustable 0.75 .. 2.40)
+    let spreadMult = 1.0; // Spacing between circular nodes (adjustable 0.75 .. 2.40)
     const paramZoneIdx = paramZoneSlug ? ZONE_IDS.indexOf(paramZoneSlug) : -1;
     let activeZone = paramZoneIdx >= 0 ? paramZoneIdx : typeof cfg.focusZoneIdx === "number" ? cfg.focusZoneIdx : -1;
     const enabledCats = new Uint8Array(11).fill(1);
@@ -216,8 +205,8 @@
     let cssW = 1360;
     let cssH = 720;
     let dpr = 1;
-    let camX = 11000;
-    let camY = 7200;
+    let camX = 10000;
+    let camY = 8000;
     let camScale = 0.06;
     let minScale = 0.03;
     const maxScale = 5.5;
@@ -286,25 +275,25 @@
       return palette.perimAux;
     }
 
-    // Strict inner bounds for a node's assigned Topological Room so nodes never cross into another group
-    function roomBoundsForZone(zIdx) {
-      if (data && data.zones && data.zones[zIdx]) {
-        const z = data.zones[zIdx];
-        return {
-          minX: z.x0 + 280,
-          maxX: z.x1 - 280,
-          minY: z.y0 + 420,
-          maxY: z.y1 - 240,
-        };
-      }
-      const w = (data && data.width) || 22000;
-      const h = (data && data.height) || 14400;
-      return { minX: 360, maxX: w - 360, minY: 420, maxY: h - 300 };
+    // Disc room of a topological group: centre and radius. Nodes never leave their group's disc.
+    function zoneDisc(zIdx) {
+      const z = data && data.zones && data.zones[zIdx];
+      if (z && typeof z.r === "number") return { cx: z.cx, cy: z.cy, r: z.r };
+      if (z) return { cx: (z.x0 + z.x1) / 2, cy: (z.y0 + z.y1) / 2, r: Math.min(z.x1 - z.x0, z.y1 - z.y0) / 2 };
+      const w = (data && data.width) || 20000;
+      const h = (data && data.height) || 16000;
+      return { cx: w / 2, cy: h / 2, r: Math.min(w, h) / 2 };
     }
 
+    // Hard safety limit only (soft radial containment in the physics keeps nodes well inside this).
     function clampToZoneRoom(idx, x, y) {
-      const b = roomBoundsForZone(zones[idx]);
-      return [Math.max(b.minX, Math.min(b.maxX, x)), Math.max(b.minY, Math.min(b.maxY, y))];
+      const d = zoneDisc(zones[idx]);
+      const lim = d.r * 0.96;
+      const dx = x - d.cx;
+      const dy = y - d.cy;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist <= lim || dist === 0) return [x, y];
+      return [d.cx + (dx / dist) * lim, d.cy + (dy / dist) * lim];
     }
 
     function ingestPayload(payload, preserveSelectedId, expandedIdsSnapshot) {
@@ -335,18 +324,8 @@
       idToIdx = new Map();
 
       galaxyGrid = Array.from({ length: GRID_COLS * GRID_ROWS }, () => []);
-      const w = payload.width || 22000;
-      const h = payload.height || 14400;
-
-      // Count seeds per zone so initial force coordinates disperse widely across the entire 2D room
-      const zoneSeedTotals = [0, 0, 0, 0];
-      for (let i = 0; i < dotCount; i++) {
-        const d = payload.dots[i];
-        if (d[15] || dotCount <= 220) {
-          zoneSeedTotals[d[2]] = (zoneSeedTotals[d[2]] || 0) + 1;
-        }
-      }
-      const zoneSeedSeen = [0, 0, 0, 0];
+      const w = payload.width || 20000;
+      const h = payload.height || 16000;
 
       for (let i = 0; i < dotCount; i++) {
         const d = payload.dots[i];
@@ -372,28 +351,10 @@
           forceX[i] = cx;
           forceY[i] = cy;
         } else {
-          const zIdx = zones[i];
-          const b = roomBoundsForZone(zIdx);
-          const rcx = (b.minX + b.maxX) * 0.5;
-          const rcy = (b.minY + b.maxY) * 0.5;
-          const rx = (b.maxX - b.minX) * 0.46;
-          const ry = (b.maxY - b.minY) * 0.46;
-          if (inForceSet[i]) {
-            const k = zoneSeedSeen[zIdx]++;
-            const tot = Math.max(1, zoneSeedTotals[zIdx]);
-            const frac = tot === 1 ? 0 : Math.sqrt((k + 0.5) / tot);
-            const theta = k * GOLDEN_ANGLE + zIdx * 1.1;
-            const spiralX = rcx + Math.cos(theta) * rx * frac;
-            const spiralY = rcy + Math.sin(theta) * ry * frac;
-            // Blend wide 2D room-filling spiral (58%) with topological sub-layer position (42%) for wide, uncluttered start
-            const [cx, cy] = clampToZoneRoom(i, spiralX * 0.58 + d[4] * 0.42, spiralY * 0.58 + d[5] * 0.42);
-            forceX[i] = cx;
-            forceY[i] = cy;
-          } else {
-            const [cx, cy] = clampToZoneRoom(i, d[4], d[5]);
-            forceX[i] = cx;
-            forceY[i] = cy;
-          }
+          // Start every node at its place in the topological disc (already evenly spread, centre -> rim by stage).
+          const [cx, cy] = clampToZoneRoom(i, d[4], d[5]);
+          forceX[i] = cx;
+          forceY[i] = cy;
         }
 
         const gx = Math.max(0, Math.min(GRID_COLS - 1, Math.floor((d[4] / w) * GRID_COLS)));
@@ -523,10 +484,9 @@
 
       // 1. Spatial-grid accelerated Coulomb Many-Body Repulsion + Wide Circle Separation strictly per Topological Room
       const CELL = 760;
-      const COLS = 30;
-      const ROWS = 20;
+      const COLS = 28;
+      const ROWS = 22;
       const buckets = new Map();
-      const cellMass = new Map();
 
       for (let k = 0; k < n; k++) {
         const i = forceNodes[k];
@@ -539,28 +499,10 @@
           buckets.set(key, b);
         }
         b.push(i);
-
-        const zIdx = zones[i];
-        const massKey = zIdx * 10000 + key;
-        let cm = cellMass.get(massKey);
-        const m = 1 + (importances[i] || 4) * 0.16;
-        if (!cm) cellMass.set(massKey, { wx: forceX[i] * m, wy: forceY[i] * m, m, gx, gy, zIdx });
-        else {
-          cm.wx += forceX[i] * m;
-          cm.wy += forceY[i] * m;
-          cm.m += m;
-        }
       }
 
-      const massCellsByZone = [[], [], [], []];
-      for (const cm of cellMass.values()) {
-        cm.cx = cm.wx / cm.m;
-        cm.cy = cm.wy / cm.m;
-        if (massCellsByZone[cm.zIdx]) massCellsByZone[cm.zIdx].push(cm);
-      }
-
-      const repulseStrength = 34000 * spreadMult * spreadMult * simAlpha;
-      const minGapPad = 125 * spreadMult;
+      const repulseStrength = 16000 * spreadMult * spreadMult * simAlpha;
+      const minGapPad = 90 * spreadMult;
 
       for (let k = 0; k < n; k++) {
         const i = forceNodes[k];
@@ -611,37 +553,30 @@
           }
         }
 
-        // Far-field monopole repulsion inside the same Topological Room so circles disperse wall-to-wall
-        const zMassCells = massCellsByZone[zi] || [];
-        for (let c = 0; c < zMassCells.length; c++) {
-          const cm = zMassCells[c];
-          if (Math.abs(cm.gx - gx) <= 1 && Math.abs(cm.gy - gy) <= 1) continue;
-          const dx = xi - cm.cx;
-          const dy = yi - cm.cy;
-          const d2 = dx * dx + dy * dy + 6400;
-          const inv = (repulseStrength * cm.m * 0.85) / d2;
-          fxAcc += dx * inv;
-          fyAcc += dy * inv;
+        // Soft radial containment: beyond 82% of the disc radius a spring pulls nodes back toward the centre, so the
+        // simulation never crushes nodes against the rim of their group's circle.
+        const disc = zoneDisc(zi);
+        const ddx = xi - disc.cx;
+        const ddy = yi - disc.cy;
+        const ddist = Math.sqrt(ddx * ddx + ddy * ddy) || 1;
+        const soft = disc.r * 0.82;
+        if (ddist > soft) {
+          const over = (ddist - soft) / (disc.r * 0.18);
+          const pull = Math.min(3, over) * 34 * Math.max(0.35, simAlpha);
+          fxAcc -= (ddx / ddist) * pull;
+          fyAcc -= (ddy / ddist) * pull;
         }
 
-        // Gentle inward wall cushion inside the Zone Room so circles don't flatten along room borders
-        const rb = roomBoundsForZone(zi);
-        const cushion = 420;
-        if (xi < rb.minX + cushion) fxAcc += ((rb.minX + cushion - xi) / cushion) * 28 * simAlpha;
-        else if (xi > rb.maxX - cushion) fxAcc -= ((xi - (rb.maxX - cushion)) / cushion) * 28 * simAlpha;
-        if (yi < rb.minY + cushion) fyAcc += ((rb.minY + cushion - yi) / cushion) * 28 * simAlpha;
-        else if (yi > rb.maxY - cushion) fyAcc -= ((yi - (rb.maxY - cushion)) / cushion) * 28 * simAlpha;
-
-        // Subtle topological sub-layer anchor so architectural ordering stays coherent without clumping
-        fxAcc += (topoX[i] - xi) * 0.0085 * simAlpha;
-        fyAcc += (topoY[i] - yi) * 0.011 * simAlpha;
+        // Home anchor: each node stays near its topological spot (sub-layer slice, stage ring), relaxing only locally.
+        fxAcc += (topoX[i] - xi) * 0.05 * simAlpha;
+        fyAcc += (topoY[i] - yi) * 0.05 * simAlpha;
 
         velX[i] = (velX[i] + fxAcc) * 0.6;
         velY[i] = (velY[i] + fyAcc) * 0.6;
       }
 
       // 2. Hooke Spring Link Tension along active edges (long rest distance; cross-room links gently tensioned)
-      const baseLinkK = 0.075 * Math.max(0.24, simAlpha);
+      const baseLinkK = 0.035 * Math.max(0.24, simAlpha);
       for (let e = 0; e < forceEdges.length; e += 3) {
         const u = forceEdges[e];
         const v = forceEdges[e + 1];
@@ -808,8 +743,8 @@
       if (canvas.width !== bw) canvas.width = bw;
       if (canvas.height !== bh) canvas.height = bh;
 
-      const worldW = (data && data.width) || 22000;
-      const worldH = (data && data.height) || 14400;
+      const worldW = (data && data.width) || 20000;
+      const worldH = (data && data.height) || 16000;
       minScale = Math.min(cssW / (worldW * 1.03), cssH / (worldH * 1.04));
 
       if (resetCam || !cameraInitialized) {
@@ -836,8 +771,8 @@
     }
 
     function fitZoneCamera(zoneIdx, animate) {
-      const worldW = (data && data.width) || 22000;
-      const worldH = (data && data.height) || 14400;
+      const worldW = (data && data.width) || 20000;
+      const worldH = (data && data.height) || 16000;
       let x0 = 140;
       let x1 = worldW - 140;
       let y0 = 140;
@@ -1253,8 +1188,8 @@
 
       const wx = screenToWorldX(sx);
       const wy = screenToWorldY(sy);
-      const w = data.width || 22000;
-      const h = data.height || 14400;
+      const w = data.width || 20000;
+      const h = data.height || 16000;
       const hitPx = 15;
       const wr = hitPx / camScale;
       const cw = w / GRID_COLS;
@@ -1312,158 +1247,127 @@
 
     function drawTerritoryBackdrop() {
       if (!data || !data.zones) return;
+      const TWO_PI = Math.PI * 2;
 
-      // 1. Draw the 4 Main Topological Rooms (2x2 Distinct Quadrants)
       for (const z of data.zones) {
         if (activeZone >= 0 && z.idx !== activeZone) continue;
-        const zx0 = typeof z.x0 === "number" ? z.x0 : 200;
-        const zx1 = typeof z.x1 === "number" ? z.x1 : (data.width || 22000) - 200;
-        const sx0 = worldToScreenX(zx0);
-        const sx1 = worldToScreenX(zx1);
-        const sy0 = worldToScreenY(z.y0);
-        const sy1 = worldToScreenY(z.y1);
-        if (sx1 < -20 || sx0 > cssW + 20 || sy1 < -20 || sy0 > cssH + 20) continue;
+        const disc = zoneDisc(z.idx);
+        const scx = worldToScreenX(disc.cx);
+        const scy = worldToScreenY(disc.cy);
+        const sr = disc.r * camScale;
+        if (scx + sr < -40 || scx - sr > cssW + 40 || scy + sr < -40 || scy - sr > cssH + 40) continue;
 
-        const sw = sx1 - sx0;
-        const sh = sy1 - sy0;
         const zCol = zoneAccentColor(z.idx);
         const isCore = z.perimeter === "core";
 
-        // Room interior surface
+        // Disc surface
         ctx.fillStyle = isCore ? palette.roomCoreBg : palette.roomAuxBg;
-        ctx.fillRect(sx0, sy0, sw, sh);
+        ctx.beginPath();
+        ctx.arc(scx, scy, sr, 0, TWO_PI);
+        ctx.fill();
 
-        // Outer Isolation Boundary moat around Zone 4 (Auxiliary Applications)
-        if (!isCore && activeZone === -1) {
-          const moatPad = Math.max(8, 260 * camScale);
+        // Isolation moat: a dashed outer ring around the Auxiliary Applications disc
+        if (!isCore) {
+          const moat = sr + Math.max(10, 240 * camScale);
           ctx.save();
           ctx.strokeStyle = palette.accent;
-          ctx.lineWidth = 1.8;
+          ctx.lineWidth = 1.6;
           ctx.setLineDash([9, 6]);
-          ctx.strokeRect(sx0 - moatPad, sy0 - moatPad, sw + moatPad * 2, sh + moatPad * 2);
+          ctx.beginPath();
+          ctx.arc(scx, scy, moat, 0, TWO_PI);
+          ctx.stroke();
           ctx.setLineDash([]);
-
-          if (sw > 220 && sy0 - moatPad > 12 && sy0 - moatPad < cssH - 18) {
-            const isoTag = "ISOLATION BOUNDARY · OUTSIDE CORE SECURITY PERIMETER";
-            ctx.font = '600 10.5px "IBM Plex Mono", ui-monospace, monospace';
-            const tw = Math.min(sw - 16, ctx.measureText(isoTag).width + 18);
-            const bx = sx0 + (sw - tw) * 0.5;
-            const by = sy0 - moatPad - 9;
-            ctx.fillStyle = palette.panel;
-            ctx.fillRect(bx, by, tw, 18);
-            ctx.strokeStyle = palette.accent;
-            ctx.lineWidth = 1;
-            ctx.strokeRect(bx + 0.5, by + 0.5, tw - 1, 17);
-            ctx.fillStyle = palette.accent;
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(isoTag, bx + tw * 0.5, by + 9.5);
-          }
           ctx.restore();
         }
 
-        // Crisp 2D Room Border + Colored Top Architectural Accent Bar
+        // Disc rim in the group's colour
         ctx.save();
         ctx.strokeStyle = zCol;
-        ctx.globalAlpha = isCore ? 0.62 : 0.72;
-        ctx.lineWidth = 1.75;
-        ctx.strokeRect(Math.round(sx0) + 0.5, Math.round(sy0) + 0.5, Math.round(sw) - 1, Math.round(sh) - 1);
-        ctx.globalAlpha = 0.88;
-        ctx.fillStyle = zCol;
-        ctx.fillRect(sx0, sy0, sw, Math.min(5, Math.max(3, sh * 0.015)));
+        ctx.globalAlpha = 0.7;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(scx, scy, sr, 0, TWO_PI);
+        ctx.stroke();
         ctx.restore();
 
-        // Sub-layer Architectural Tiles inside the Room
-        if (data.sublayers && sh > 130 && sw > 180) {
-          for (const sb of data.sublayers) {
-            if (sb.zone_idx !== z.idx) continue;
-            const sbx0 = worldToScreenX(typeof sb.x0 === "number" ? sb.x0 : zx0 + 180);
-            const sbx1 = worldToScreenX(typeof sb.x1 === "number" ? sb.x1 : zx1 - 180);
-            const sby0 = worldToScreenY(sb.y0);
-            const sby1 = worldToScreenY(sb.y1);
-            if (sby1 < 0 || sby0 > cssH || sbx1 < 0 || sbx0 > cssW) continue;
-            const sbH = sby1 - sby0;
-            const sbW = sbx1 - sbx0;
-            if (sbH < 32) continue;
-
-            ctx.save();
-            ctx.strokeStyle = palette.line;
-            ctx.lineWidth = 1;
-            ctx.setLineDash([4, 4]);
-            ctx.strokeRect(Math.round(sbx0) + 0.5, Math.round(sby0) + 0.5, Math.round(sbW) - 1, Math.round(sbH) - 1);
-            ctx.setLineDash([]);
-
-            const lx = Math.max(10, sbx0 + 8);
-            const ly = Math.max(34, sby0 + 12);
-            if (ly < sby1 - 12 && lx < sbx1 - 110) {
-              ctx.font = '500 10.5px "IBM Plex Mono", ui-monospace, monospace';
-              ctx.fillStyle = palette.muted;
-              ctx.textAlign = "left";
-              ctx.textBaseline = "middle";
-              ctx.fillText(`↳ ${sb.short_title.toUpperCase()} (${fmt(sb.dot_count)})`, lx, ly);
-            }
-            ctx.restore();
-          }
-        }
-
-        // Bold Room Header Banner (sticks cleanly inside visible top of the room when zoomed in!)
-        if (sh > 36 && sw > 120) {
-          const visLeft = Math.max(6, sx0 + 6);
-          const visRight = Math.min(cssW - 6, sx1 - 6);
-          const visW = visRight - visLeft;
-          const bannerY = Math.max(8, Math.min(sy1 - 30, sy0 + 8));
-
-          if (visW > 110 && bannerY >= sy0 + 4 && bannerY <= cssH - 26) {
-            ctx.save();
-            ctx.fillStyle = palette.roomHeaderBg;
-            ctx.fillRect(visLeft, bannerY, visW, 24);
-            ctx.strokeStyle = zCol;
-            ctx.lineWidth = 1.2;
-            ctx.strokeRect(visLeft + 0.5, bannerY + 0.5, visW - 1, 23);
-
-            // Colored circular zone badge dot inside header
-            ctx.fillStyle = zCol;
-            ctx.beginPath();
-            ctx.arc(visLeft + 13, bannerY + 12, 4.5, 0, Math.PI * 2);
-            ctx.fill();
-
-            ctx.font = '600 11.5px "IBM Plex Mono", ui-monospace, monospace';
-            ctx.fillStyle = palette.ink;
-            ctx.textAlign = "left";
-            ctx.textBaseline = "middle";
-            const perimTag = isCore ? "CORE PERIMETER" : "AUXILIARY · ISOLATED";
-            const fullHeader = `GROUP ${z.order} · ${z.title.toUpperCase()}`;
-            const shortHeader = `${z.order}. ${z.short_title.toUpperCase()}`;
-            const titleText = visW > 460 ? fullHeader : shortHeader;
-            ctx.fillText(titleText, visLeft + 24, bannerY + 12.5);
-
-            if (visW > 330) {
-              ctx.font = '600 10.5px "IBM Plex Mono", ui-monospace, monospace';
-              ctx.fillStyle = zCol;
-              ctx.textAlign = "right";
-              ctx.fillText(`${perimTag} · ${fmt(z.dot_count)} NODES`, visRight - 10, bannerY + 12.5);
-            }
-            ctx.restore();
-          }
-        }
-
-        // Topological left-to-right stage markers inside each room in Galaxy 40k view
-        if (layoutMode === "galaxy" && sw > 420 && sy0 + 42 > 8 && sy0 + 42 < cssH - 16) {
+        // Faint concentric guides: the topological stages run from the core (proofs, implementations) to the rim (follow-ups)
+        if (sr > 120) {
           ctx.save();
-          ctx.font = '600 9.5px "IBM Plex Mono", ui-monospace, monospace';
+          ctx.strokeStyle = palette.line;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([2, 5]);
+          for (const f of [0.35, 0.62, 0.82]) {
+            ctx.beginPath();
+            ctx.arc(scx, scy, sr * f, 0, TWO_PI);
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+
+        // Sub-layer pie slices: radial dividers and labels around the rim
+        const subs = (data.sublayers || []).filter((sb) => sb.zone_idx === z.idx && typeof sb.a0 === "number");
+        if (subs.length > 1 && sr > 70) {
+          ctx.save();
+          ctx.strokeStyle = palette.lineStrong;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 4]);
+          for (const sb of subs) {
+            const ang = sb.a0 - 0.025;
+            ctx.beginPath();
+            ctx.moveTo(scx + Math.cos(ang) * sr * 0.06, scy + Math.sin(ang) * sr * 0.06);
+            ctx.lineTo(scx + Math.cos(ang) * sr, scy + Math.sin(ang) * sr);
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+        if (sr > 110) {
+          ctx.save();
+          ctx.font = '500 10.5px "IBM Plex Mono", ui-monospace, monospace';
           ctx.fillStyle = palette.muted;
-          ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          const innerX0 = zx0 + 180;
-          const innerW = zx1 - zx0 - 360;
-          for (const stg of STAGE_FRAC_HEADERS) {
-            const stgSx = worldToScreenX(innerX0 + innerW * stg.frac);
-            if (stgSx > sx0 + 45 && stgSx < sx1 - 45 && stgSx > 30 && stgSx < cssW - 30) {
-              ctx.fillText(stg.label, stgSx, sy0 + 40);
-            }
+          for (const sb of subs) {
+            const mid = (sb.a0 + sb.a1) / 2;
+            const lr = sr + 12;
+            const lx = scx + Math.cos(mid) * lr;
+            const ly = scy + Math.sin(mid) * lr;
+            if (lx < 4 || lx > cssW - 4 || ly < 30 || ly > cssH - 8) continue;
+            const c = Math.cos(mid);
+            ctx.textAlign = c > 0.25 ? "left" : c < -0.25 ? "right" : "center";
+            ctx.fillText(`${sb.short_title.toUpperCase()} (${fmt(sb.dot_count)})`, lx, ly);
           }
           ctx.restore();
         }
+
+        // Group header pill, centred above the disc (kept on screen while the disc is in view)
+        ctx.save();
+        ctx.font = '600 11.5px "IBM Plex Mono", ui-monospace, monospace';
+        const perimTag = isCore ? "CORE PERIMETER" : "AUXILIARY · ISOLATED";
+        const longText = `GROUP ${z.order} · ${z.title.toUpperCase()} · ${perimTag} · ${fmt(z.dot_count)}`;
+        const shortText = `${z.order}. ${z.short_title.toUpperCase()} · ${fmt(z.dot_count)}`;
+        let text = longText;
+        if (ctx.measureText(longText).width + 40 > Math.max(sr * 2.2, 260)) text = shortText;
+        const tw = ctx.measureText(text).width + 34;
+        const topOffset = (isCore ? 0 : Math.max(10, 240 * camScale)) + 30;
+        const bx = Math.max(6, Math.min(cssW - tw - 6, scx - tw / 2));
+        const by = Math.max(6, Math.min(scy + sr - 30, scy - sr - topOffset));
+        if (by < cssH - 20) {
+          ctx.fillStyle = palette.roomHeaderBg;
+          ctx.fillRect(bx, by, tw, 24);
+          ctx.strokeStyle = zCol;
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(bx + 0.5, by + 0.5, tw - 1, 23);
+          ctx.fillStyle = zCol;
+          ctx.beginPath();
+          ctx.arc(bx + 13, by + 12, 4.5, 0, TWO_PI);
+          ctx.fill();
+          ctx.fillStyle = palette.ink;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(text, bx + 24, by + 12.5);
+        }
+        ctx.restore();
       }
     }
 

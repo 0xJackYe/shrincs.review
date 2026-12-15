@@ -258,7 +258,7 @@ function sublayerBarRects(sub: SublayerSummary): { x: number; w: number; cls: st
             <li><strong>{num(coreNodeZone.counts.graveyard_active_holds)}</strong> tested holds</li>
             <li><strong>{num(coreNodeZone.counts.tasks)}</strong> tasks</li>
           </ul>
-          <div class="topo-sublayers topo-sublayers--1">
+          <div class="topo-sublayers topo-sublayers--2">
             {topologyOverview.sublayers_by_stratum["core-node"].map((sub) => {
               const rects = sublayerBarRects(sub);
               return (

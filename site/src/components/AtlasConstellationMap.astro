@@ -32,7 +32,7 @@ const {
   focusStratum,
   fullPage = false,
   heading = "Swarm Knowledge Network",
-  subheading = "Wide-spread circular relationship graph partitioned into the 4 isolated topological rooms. Drag circles, hover for confidence & agent provenance, click for supporting evidence, or double-click any circle to expand its underlying tickets.",
+  subheading = "Circular relationship graph: each of the 4 topological groups is its own disc, split into sub-layer slices. Drag circles, hover for confidence & agent provenance, click for supporting evidence, or double-click any circle to expand its underlying tickets.",
 } = Astro.props;
 
 const num = (n: number) => n.toLocaleString("en-US");
@@ -260,7 +260,7 @@ const EDGE_TOGGLES = [
       <div class="fig-strip ac-axis-strip">
         <span>Circle radius = importance &amp; relationship count</span>
         <span>Dashed orbit ring = underlying tickets (double-click circle to expand)</span>
-        <span>4 isolated rooms: Zones 1–3 Core Perimeter vs. Zone 4 Auxiliary</span>
+        <span>Each group is a circle: sub-layers are slices; centre = proofs &amp; impls → rim = reviews &amp; follow-ups</span>
       </div>
     </div>
 

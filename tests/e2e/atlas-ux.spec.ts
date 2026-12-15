@@ -61,7 +61,7 @@ test("zero-JS dedicated graph page shows accessible static fallback with links b
   await expect(page.locator("[data-ac-fallback] a[href='/atlas/']")).toBeVisible();
 });
 
-test("dedicated full-screen /atlas/graph/ renders full viewport width, strictly circular nodes across 4 isolated 2x2 rooms, live spread, hover HUD, evidence sidebar, and ?zone deep-linking", async ({ page, request, javaScriptEnabled }) => {
+test("dedicated full-screen /atlas/graph/ renders full viewport width, strictly circular nodes inside 4 circular group discs, live spread, hover HUD, evidence sidebar, and ?zone deep-linking", async ({ page, request, javaScriptEnabled }) => {
   test.skip(!javaScriptEnabled, "interactive canvas force network requires JS");
 
   // 1. Verify staticJS source & CSS strictly enforce circles (zero fillRect/strokeRect node shapes, 50% swatch radius)
@@ -73,36 +73,40 @@ test("dedicated full-screen /atlas/graph/ renders full viewport width, strictly 
   expect(galaxyFnBody).not.toContain("fillRect");
   expect(galaxyFnBody).not.toContain("strokeRect");
 
-  // 2. Verify /atlas/graph/constellation.json partitions all nodes strictly into 4 non-overlapping 2x2 topological rooms
+  // 2. Verify /atlas/graph/constellation.json lays every node out inside one of 4 separate circular discs
   const shardRes = await request.get("/atlas/graph/constellation.json");
   expect(shardRes.status()).toBe(200);
   const shard = await shardRes.json();
-  expect(shard.width).toBe(22000);
-  expect(shard.height).toBe(14400);
+  expect(shard.width).toBe(20000);
+  expect(shard.height).toBe(16000);
   expect(Array.isArray(shard.zones)).toBe(true);
   expect(shard.zones).toHaveLength(4);
 
-  // Verify the 4 rooms do not overlap and are separated by wide corridors
+  // The 4 discs never overlap and keep a clear channel between them
   for (let a = 0; a < 4; a++) {
     const za = shard.zones[a];
-    expect(za.x1 - za.x0).toBeGreaterThan(8000);
-    expect(za.y1 - za.y0).toBeGreaterThan(5000);
+    expect(za.r).toBeGreaterThan(2000);
     for (let b = a + 1; b < 4; b++) {
       const zb = shard.zones[b];
-      const separatedX = za.x1 + 800 <= zb.x0 || zb.x1 + 800 <= za.x0;
-      const separatedY = za.y1 + 800 <= zb.y0 || zb.y1 + 800 <= za.y0;
-      expect(separatedX || separatedY).toBe(true);
+      const gap = Math.hypot(za.cx - zb.cx, za.cy - zb.cy) - za.r - zb.r;
+      expect(gap).toBeGreaterThan(600);
     }
   }
 
-  // Every dot's coordinates [x=d[4], y=d[5]] lie strictly inside its assigned zone room d[2]
+  // Every sub-layer is a pie slice of its zone's disc
+  for (const sb of shard.sublayers as { zone_idx: number; a0: number; a1: number }[]) {
+    expect(sb.a1).toBeGreaterThan(sb.a0);
+  }
+
+  // Every dot lies strictly inside its zone's disc (not piled on the rim), and the disc is filled, not hollow
+  let nearRim = 0;
   for (const d of shard.dots as [string, number, number, number, number, number][]) {
     const z = shard.zones[d[2]];
-    expect(d[4]).toBeGreaterThanOrEqual(z.x0);
-    expect(d[4]).toBeLessThanOrEqual(z.x1);
-    expect(d[5]).toBeGreaterThanOrEqual(z.y0);
-    expect(d[5]).toBeLessThanOrEqual(z.y1);
+    const dist = Math.hypot(d[4] - z.cx, d[5] - z.cy);
+    expect(dist).toBeLessThanOrEqual(z.r * 0.95);
+    if (dist > z.r * 0.9) nearRim++;
   }
+  expect(nearRim / shard.dots.length).toBeLessThan(0.15);
 
   // 3. Verify full-screen width breakout on a 1920x1080 desktop display (> 1800px content width, breaking out of 1440px wrap)
   await page.setViewportSize({ width: 1920, height: 1080 });
@@ -130,7 +134,7 @@ test("dedicated full-screen /atlas/graph/ renders full viewport width, strictly 
 
   // Verify live Spread + control increases node spread multiplier cleanly
   await constellation.locator("[data-ac-spread='wider']").click();
-  await expect(constellation.locator("[data-ac-badge]")).toContainText("spread 1.60×");
+  await expect(constellation.locator("[data-ac-badge]")).toContainText("spread 1.25×");
 
   // Search for FND-000002 (carries automatic AI review confidence 72% in fixture!) and verify Supporting Evidence Sidebar
   const searchInput = constellation.locator("input[data-ac-search]");
