@@ -1,0 +1,44 @@
+diff --git i/src/policy/policy.cpp w/src/policy/policy.cpp
+index 21202533e2..f3f371b146 100644
+--- i/src/policy/policy.cpp
++++ w/src/policy/policy.cpp
+@@ -276,7 +276,7 @@ static unsigned int TapscriptStackItemLimit(std::span<const unsigned char> scrip
+     opcodetype opcode;
+     while (pc < script.end()) {
+         if (!script.GetOp(pc, opcode)) break;
+-        if (opcode == OP_CHECKSHRINCS || opcode == OP_CHECKSHRINCSVERIFY || opcode == OP_CHECKSHRINCSADD) {
++        if (opcode == OP_CHECKSHRINCS) {
+             return MAX_STANDARD_CHECKSHRINCS_STACK_ITEM_SIZE;
+         }
+     }
+@@ -348,7 +348,7 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
+         if (witnessversion == 2 && witnessprogram.size() == WITNESS_V2_P2MR_SIZE && !p2sh) {
+             // P2MR spend (non-P2SH-wrapped, version 2, witness program size 32; see BIP 360)
+             std::span stack{tx.vin[i].scriptWitness.stack};
+-            if (stack.size() >= 3 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
++            if (stack.size() >= 4 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
+                 // Annexes are nonstandard as long as no semantics are defined for them.
+                 return false;
+             }
+diff --git i/src/script/p2mr.cpp w/src/script/p2mr.cpp
+index 278cd0967b..748fa611d1 100644
+--- i/src/script/p2mr.cpp
++++ w/src/script/p2mr.cpp
+@@ -44,14 +44,14 @@ const COutPoint& GetP2MRTripwireMarker()
+ 
+ bool MaySpendP2MREccLeaf(const CTransaction& tx)
+ {
+-    for (const CTxIn& txin : tx.vin) {
++    for (const CTxIn& txin : std::span{tx.vin}.first(1)) {
+         std::span stack{txin.scriptWitness.stack};
+         if (stack.size() >= 3 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
+             stack = stack.first(stack.size() - 1);
+         }
+-        if (stack.size() < 2) continue;
++        if (stack.size() < 2) return false;
+         const auto& control{stack.back()};
+-        if (control.size() % TAPROOT_CONTROL_NODE_SIZE != P2MR_CONTROL_BASE_SIZE) continue;
++        if (control.size() % TAPROOT_CONTROL_NODE_SIZE != P2MR_CONTROL_BASE_SIZE) return false;
+         if ((control[0] & TAPROOT_LEAF_MASK) == P2MR_LEAF_ECC) return true;
+     }
+     return false;

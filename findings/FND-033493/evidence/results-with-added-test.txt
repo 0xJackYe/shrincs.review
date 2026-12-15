@@ -1,0 +1,23 @@
+# One line per planted change, with added-test.diff applied; ctest -E secp256k1 only (NOFUNC=1). 'func: 0 passed' = not run.
+base | unit: 100% tests passed out of 159   | func: 0 passed; no failures
+PA | unit: 99% tests passed, 1 tests failed out of 159 (Failed)  p2mr_tests/witness_standard  | func: 0 passed; no failures
+PB | unit: 99% tests passed, 1 tests failed out of 159 (Failed)  p2mr_tests/witness_standard  | func: 0 passed; no failures
+PC | unit: 99% tests passed, 1 tests failed out of 159 (Failed)  p2mr_tests/witness_standard  | func: 0 passed; no failures
+PD | unit: 99% tests passed, 1 tests failed out of 159 (Failed)  p2mr_tests/witness_standard  | func: 0 passed; no failures
+PE | unit: 99% tests passed, 1 tests failed out of 159 (Failed)  p2mr_tests/tapscript_stack_item_limit  | func: 0 passed; no failures
+PF | unit: 99% tests passed, 1 tests failed out of 159 (Failed)  p2mr_tests/tapscript_stack_item_limit  | func: 0 passed; no failures
+PG | unit: 99% tests passed, 1 tests failed out of 159 (Failed)  p2mr_tests/tapscript_stack_item_limit  | func: 0 passed; no failures
+PH | unit: 99% tests passed, 1 tests failed out of 159 (Failed)  p2mr_tests/tapscript_stack_item_limit  | func: 0 passed; no failures
+PI | unit: 99% tests passed, 1 tests failed out of 159 (Failed)  p2mr_tests/tapscript_stack_item_limit  | func: 0 passed; no failures
+PJ | unit: 99% tests passed, 1 tests failed out of 159 (Failed)  p2mr_tests/tapscript_stack_item_limit  | func: 0 passed; no failures
+PK | unit: 99% tests passed, 1 tests failed out of 159 (Failed)  p2mr_tests/tapscript_stack_item_limit  | func: 0 passed; no failures
+PL | unit: 99% tests passed, 1 tests failed out of 159   | func: 0 passed; no failures
+PM | unit: 99% tests passed, 1 tests failed out of 159 (Failed)  p2mr_tests/witness_standard  | func: 0 passed; no failures
+PN | unit: 99% tests passed, 1 tests failed out of 159 (Failed)  p2mr_tests/tapscript_stack_item_limit  | func: 0 passed; no failures
+TA | unit: 99% tests passed, 1 tests failed out of 159 (Failed)  p2mr_tests/may_spend_ecc_leaf_every_input  | func: 0 passed; no failures
+TB | unit: 99% tests passed, 1 tests failed out of 159 (Failed)  p2mr_tests/may_spend_ecc_leaf_every_input  | func: 0 passed; no failures
+TE | unit: 99% tests passed, 1 tests failed out of 159 (Failed)  p2mr_tests/may_spend_ecc_leaf_every_input  | func: 0 passed; no failures
+VA | unit: 100% tests passed out of 159   | func: 0 passed; no failures
+VB | unit: 100% tests passed out of 159   | func: 0 passed; no failures
+VC | unit: 100% tests passed out of 159   | func: 0 passed; no failures
+# PL: '77 - p2mr_tests (SEGFAULT)' in its ctest log (IsWitnessStandard reads the first byte of the empty control block).
