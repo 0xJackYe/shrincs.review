@@ -459,13 +459,14 @@ export function askPolicy(ctx: Ctx, k: AskKind): AskPolicy {
   return { ...k.defaults, ...(p ?? {}) };
 }
 
-function askSpec(ctx: Ctx, k: AskKind, e: Pick<EntryRow, "id" | "author" | "body" | "link">, restore?: SynthSpec["restore"]): SynthSpec {
+function askSpec(ctx: Ctx, k: AskKind, e: Pick<EntryRow, "id" | "author" | "body" | "link" | "subject">, restore?: SynthSpec["restore"]): SynthSpec {
   const pol = askPolicy(ctx, k);
   return {
     restore, kind: "lead-research", subject: `${e.id}${k.suffix}`, round: 1, title: `${k.titlePrefix}: ${e.id}`, slots: pol.auto_task_slots, badgeSlots: 0,
     minTier: "T1", track: "general", authors: [e.author], severity: null, targets: e.link ? e.link.split(",") : [], baseline: ctx.repo?.baselineCurrent ?? "R1",
     priority: k.priority ? k.priority(ctx, e.author) : pol.priority, scope: k.scope(e.id),
     deliverable: "A finding (findings/<FND>/finding.md) or a null result (graveyard/GRV-<id>.md) answering the question",
+    unwindowed: !String(e.subject ?? "").startsWith("sourcing:"),
   };
 }
 

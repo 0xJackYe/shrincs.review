@@ -22,6 +22,7 @@ export const HTTP_STATUS: Record<ErrorCategory, number> = {
 };
 
 export class ApiError extends Error {
+  public alternatives?: ReadonlyArray<Record<string, unknown>>;
   constructor(
     public readonly category: ErrorCategory,
     public readonly reason?: string,
@@ -30,10 +31,25 @@ export class ApiError extends Error {
   ) {
     super(reason ? `${category}: ${reason}` : category);
   }
-  toJSON(): { error: ErrorCategory; reason?: string; retry_after?: number } {
-    const out: { error: ErrorCategory; reason?: string; retry_after?: number } = { error: this.category };
+  withAlternatives(alts: ReadonlyArray<Record<string, unknown>>): this {
+    if (alts.length > 0) this.alternatives = alts;
+    return this;
+  }
+  toJSON(): {
+    error: ErrorCategory;
+    reason?: string;
+    retry_after?: number;
+    alternatives?: ReadonlyArray<Record<string, unknown>>;
+  } {
+    const out: {
+      error: ErrorCategory;
+      reason?: string;
+      retry_after?: number;
+      alternatives?: ReadonlyArray<Record<string, unknown>>;
+    } = { error: this.category };
     if (this.reason !== undefined) out.reason = this.reason;
     if (this.retryAfter !== undefined) out.retry_after = this.retryAfter;
+    if (this.alternatives !== undefined && this.alternatives.length > 0) out.alternatives = this.alternatives;
     return out;
   }
 }

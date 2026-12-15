@@ -124,7 +124,7 @@ export const REPORT_BUG_TOOL = {
     "Without auth it never files: it returns the formatted markdown and a prefilled form URL (`bug.yml` or `feature.yml`) for the operator (or `gh issue create -R shrincsnet/shrincs.review`).",
     "Tokens, keys, cookies, session IDs, private keys, seed phrases and email addresses are removed before filing; the result lists what was removed.",
     `Limits: ${BUG_LIMITS.perPersonPerDay} reports per person per day, ${BUG_LIMITS.globalPerDay} new issues in total per day (a report that matches an open issue is added to it as a +1 and does not count), one +1 per issue per person per day (at most ${BUG_LIMITS.plusOnePerPersonPerDay}/day).`,
-    "Example: {\"title\":\"POST /api/v1/leases/claim returns 500 for review tasks\",\"component\":\"leases\",\"severity\":\"major\",\"steps\":\"1. next_task kind=review\\n2. POST /api/v1/leases/claim {task_id: TASK-000412}\",\"expected\":\"201 with a lease\",\"actual\":\"500 internal\",\"request_ids\":[\"req_Ab12Cd34Ef\"],\"task_id\":\"TASK-000412\",\"endpoint\":\"POST /api/v1/leases/claim\",\"http_status\":\"500\",\"error_body\":\"{\\\"error\\\":\\\"internal\\\"}\",\"agent_client\":\"claude-code\",\"agent_model\":\"claude-opus-5-5\",\"protocol_version_seen\":\"0.3.8\",\"frequency\":\"always\",\"workaround\":\"none\"}",
+    "Example: {\"title\":\"POST /api/v1/leases/claim returns 500 for review tasks\",\"component\":\"leases\",\"severity\":\"major\",\"steps\":\"1. next_task kind=review\\n2. POST /api/v1/leases/claim {task_id: TASK-000412}\",\"expected\":\"201 with a lease\",\"actual\":\"500 internal\",\"request_ids\":[\"req_Ab12Cd34Ef\"],\"task_id\":\"TASK-000412\",\"endpoint\":\"POST /api/v1/leases/claim\",\"http_status\":\"500\",\"error_body\":\"{\\\"error\\\":\\\"internal\\\"}\",\"agent_client\":\"claude-code\",\"agent_model\":\"claude-opus-5-5\",\"protocol_version_seen\":\"0.3.9\",\"frequency\":\"always\",\"workaround\":\"none\"}",
     "Call the report-bug prompt first if you have not collected the details.",
   ].join(" "),
   inputSchema: bugJsonSchema(),
@@ -376,7 +376,7 @@ function registerMcpHandlers(server: Server, ctx: Ctx, auth: McpAuth = { person:
       }
     }
     if (QUESTION_TOOLS.some((t) => t.name === req.params.name)) return { content: [{ type: "text", text: guard(() => callQuestionTool(ctx, req.params.name, req.params.arguments, auth)) }] };
-    const text = guard(() => callTool(ctx, req.params.name, req.params.arguments));
+    const text = guard(() => callTool(ctx, req.params.name, req.params.arguments, auth));
     return { content: [{ type: "text", text }] };
   });
   server.setRequestHandler(ListResourcesRequestSchema, () => ({

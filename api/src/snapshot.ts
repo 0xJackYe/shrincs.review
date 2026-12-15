@@ -401,9 +401,11 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
             }
             case "lease.issue": {
               const pointsLockedVal = d.points_locked === null || d.points_locked === undefined ? null : Number(d.points_locked);
-              yield* sql`INSERT INTO leases (id, task, slot, holder, kind, agent, issued_at, last_heartbeat_at, expires_at, hard_deadline, points_locked, state, last_checkpoint_at)
+              const exclusiveVal = d.exclusive === true ? 1 : 0;
+              const pickedVal = d.picked === true ? 1 : 0;
+              yield* sql`INSERT INTO leases (id, task, slot, holder, kind, agent, issued_at, last_heartbeat_at, expires_at, hard_deadline, points_locked, state, last_checkpoint_at, exclusive, picked)
                 VALUES (${e.object}, ${s("task")}, ${Number(d.slot)}, ${Number(d.holder)}, ${s("kind")}, ${JSON.stringify(d.agent ?? {})},
-                  ${s("issued_at")}, ${s("issued_at")}, ${s("expires_at")}, ${s("hard_deadline")}, ${pointsLockedVal}, 'active', ${s("issued_at")})`;
+                  ${s("issued_at")}, ${s("issued_at")}, ${s("expires_at")}, ${s("hard_deadline")}, ${pointsLockedVal}, 'active', ${s("issued_at")}, ${exclusiveVal}, ${pickedVal})`;
               for (const rid of (d.reserved_ids as string[]) ?? []) {
                 yield* sql`INSERT INTO lease_ids (id, lease, prefix, person, at, preallocated) VALUES (${rid}, ${e.object}, ${rid.split("-")[0] as string}, ${Number(d.holder)}, ${e.at}, 1)`;
               }

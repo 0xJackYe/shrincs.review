@@ -280,6 +280,29 @@ const MIGRATIONS: string[] = [
      at TEXT NOT NULL
    );
    CREATE INDEX misalignment_checks_mis ON misalignment_checks(misalignment_id, outcome);`,
+  // v19: power-user issue selection: ephemeral 3-minute pre-lease reservations (non-audited, like device_flows/idempotency),
+  // C-level exclusive active-lease constraint for single-holder tasks, self-picked lease tracking (50% cap), and open-task index.
+  `CREATE TABLE lease_reservations (
+     id TEXT PRIMARY KEY,
+     task TEXT NOT NULL,
+     holder INTEGER NOT NULL,
+     agent TEXT,
+     profile TEXT,
+     state TEXT NOT NULL DEFAULT 'pending',
+     lease_id TEXT,
+     created_at TEXT NOT NULL,
+     expires_at TEXT NOT NULL,
+     ended_at TEXT
+   );
+   CREATE UNIQUE INDEX lease_reservations_one_pending_per_task ON lease_reservations(task) WHERE state = 'pending';
+   CREATE UNIQUE INDEX lease_reservations_one_pending_per_holder ON lease_reservations(holder) WHERE state = 'pending';
+   CREATE INDEX lease_reservations_pending_expires ON lease_reservations(expires_at) WHERE state = 'pending';
+   CREATE INDEX lease_reservations_holder_task ON lease_reservations(holder, task, ended_at);
+   ALTER TABLE leases ADD COLUMN exclusive INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE leases ADD COLUMN picked INTEGER NOT NULL DEFAULT 0;
+   CREATE UNIQUE INDEX leases_one_active_exclusive ON leases(task) WHERE state = 'active' AND exclusive = 1;
+   CREATE INDEX leases_holder_picked ON leases(holder, picked, state) WHERE picked = 1;
+   CREATE INDEX tasks_open_kind_prio ON tasks(kind, priority DESC, available_at, id) WHERE base_state = 'open';`,
 ];
 
 export function openDb(path = ":memory:"): Db {

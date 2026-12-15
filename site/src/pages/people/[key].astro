@@ -50,9 +50,9 @@ const tpGrant = (repo.governance.throughput ?? []).find((t) => t.id === id);
 const tpDay = (snapshotTime || "1970-01-01").slice(0, 10);
 const day = (iso: string) => iso.slice(0, 10);
 const tp = tpLive
-  ? { state: "active" as const, profile: tpLive.profile, expires: day(tpLive.expires), temporary: tpLive.source === "control", grant: null }
+  ? { state: "active" as const, profile: tpLive.profile, expires: day(tpLive.expires), temporary: tpLive.source === "control", earned: tpLive.source === "earned", grant: null }
   : tpGrant && day(tpGrant.granted_at) <= tpDay
-    ? { state: day(tpGrant.expires) > tpDay ? ("active" as const) : ("expired" as const), profile: tpGrant.profile, expires: day(tpGrant.expires), temporary: false, grant: tpGrant }
+    ? { state: day(tpGrant.expires) > tpDay ? ("active" as const) : ("expired" as const), profile: tpGrant.profile, expires: day(tpGrant.expires), temporary: false, earned: false, grant: tpGrant }
     : null;
 ---
 {redirect ? (
@@ -86,7 +86,7 @@ const tp = tpLive
     <div><dt>Throughput profile</dt><dd data-throughput>
       {tp === null ? "None"
         : tp.state === "expired" ? <>None ({tp.profile} expired <Time iso={tp.expires} />)</>
-        : <>{tp.profile}, expires <Time iso={tp.expires} />{tp.temporary && " (temporary maintainer grant)"}{tp.grant && <> (granted <Time iso={day(tp.grant.granted_at)} /> by {tp.grant.granted_by}: {tp.grant.reason})</>} (higher capacity limits only; no effect on review, points or eligibility)</>}
+        : <>{tp.profile}, expires <Time iso={tp.expires} />{tp.temporary && " (temporary maintainer grant)"}{tp.earned && " (automatically earned from reputation and productive clip)"}{tp.grant && <> (granted <Time iso={day(tp.grant.granted_at)} /> by {tp.grant.granted_by}: {tp.grant.reason})</>} (higher capacity limits only; no effect on review, points or eligibility)</>}
     </dd></div>
     <div><dt>Points</dt><dd data-points><span class="mono">{formatPoints(pointsOf(id))}</span> (sum of ledger entries)</dd></div>
     <div><dt>Declared agents and models</dt><dd>{agentsOf(id).length ? <span class="mono">{agentsOf(id).join("; ")}</span> : "None declared"}</dd></div>

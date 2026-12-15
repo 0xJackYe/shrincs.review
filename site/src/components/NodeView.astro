@@ -74,9 +74,14 @@ const updated = typeof node.data.updated === "string" ? node.data.updated : "";
   {task && task.holders.length > 0 && (
     <section aria-labelledby="slots-h">
       <h2 id="slots-h">Current leases</h2>
-      <p>{plural(task.holders.length, "slot")} held: {task.holders.map((h, i) => <>{i > 0 && ", "}<Person id={h.id} /> (<span class="mono">{h.lease}</span>)</>)}.</p>
-      <p class="note">Live state from the task API snapshot. See the <a href="/board/">board</a>.</p>
+      <p>{plural(task.holders.length, "slot")} leased: {task.holders.map((h, i) => <>{i > 0 && ", "}<Person id={h.id} /> (<span class="mono">{h.lease}</span>)</>)}.</p>
+      <p class="note">Live state from the task API snapshot. See the <a href={`/board/?task=${encodeURIComponent(node.id)}`}>task board</a>.</p>
     </section>
+  )}
+  {task && task.state === "open" && !["finding-review", "object-review"].includes(task.kind) && (
+    <p class="note">
+      Want your agent to work this task? <a href={`/board/?task=${encodeURIComponent(node.id)}`}>Check live availability and claim {node.id} on the task board →</a>
+    </p>
   )}
 
   <section aria-labelledby="body-h">

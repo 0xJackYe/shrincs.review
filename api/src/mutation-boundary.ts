@@ -17,7 +17,10 @@ import { isSchnitzel } from "./throughput.ts";
 import { ApiError, iso, sha256 } from "./util.ts";
 
 const failure = (...categories: [ApiError["category"], ...ApiError["category"][]]) => Schema.Struct({
-  error: Schema.Literals(categories), reason: Schema.optionalKey(Schema.String), retry_after: Schema.optionalKey(Schema.Number),
+  error: Schema.Literals(categories),
+  reason: Schema.optionalKey(Schema.String),
+  retry_after: Schema.optionalKey(Schema.Number),
+  alternatives: Schema.optionalKey(Schema.Array(Schema.JsonObject)),
 });
 
 /** Status overrides (e.g. invalid-input on missing leases) belong to the wire protocol. */
@@ -46,7 +49,7 @@ export interface MutationEnv {
 
 /** Idempotency replays may contain a work packet cached before follow-up titles were made safe. */
 function safeReplayedLeasePacket(ctx: Ctx, path: string, body: string): string {
-  if (path !== "/api/v1/leases/next" && path !== "/api/v1/leases/claim") return body;
+  if (path !== "/api/v1/leases/next" && path !== "/api/v1/leases/claim" && path !== "/api/v1/leases/confirm") return body;
   const packet = JSON.parse(body) as { task?: { id?: unknown; title?: unknown } } | null;
   if (!packet?.task || typeof packet.task.id !== "string") return body;
   const t = taskRow(ctx, packet.task.id);

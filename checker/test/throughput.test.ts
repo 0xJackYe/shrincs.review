@@ -31,7 +31,7 @@ describe("throughput validation (rules throughput.*)", () => {
     const floor = profileFloor(POLICY);
     expect(floor.open_prs).toBe(Math.max(...["T1", "T2", "T3", "E"].map((t) => POLICY.tiers.tiers[t]!.open_prs)));
     expect(floor.follow_ups_per_window).toBe(500);
-    expect(POLICY.throughput.version).toBe("throughput-7");
+    expect(POLICY.throughput.version).toBe("throughput-8");
     expect(POLICY.throughput.profiles).toMatchObject({
       partner: { follow_ups_per_window: 1000 },
       backlog: { follow_ups_per_window: 1000 },

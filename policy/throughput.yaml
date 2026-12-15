@@ -13,7 +13,7 @@
 #   job_quota_per_day, follow_ups_per_window  defaults in policy/rates.yaml
 # Validation (`bun run validate`, rules throughput.*): every count must be >= the highest default among T1, T2, T3
 # and E, and every *_interval_seconds must be <= its default (and >= 1), so a profile never lowers anyone's limits.
-version: throughput-7
+version: throughput-8
 # ADR 0037 (launch-phase limits): the tier and rate defaults rose, so the counts below rose with them to stay at or
 # above the floor (rule throughput.below-default), keeping the earlier ratio to the default (2x, 2x, 3x, 3x).
 # throughput-3 (2026-12-13): adds the `high-volume` profile.
@@ -25,7 +25,54 @@ version: throughput-7
 # follow_ups.per_person_window = 500 in rates-12).
 # throughput-7 (owner decision 2026-12-15): adds the `leases-20` profile (concurrent active-lease cap 20; all other
 # tier and rate limits unchanged).
+# throughput-8 (owner decision 2026-12-15): adds self-driving earned reputation rungs (`earned-proven` .. `earned-hyper`)
+# and dynamic high-clip / elastic headroom scaling (`auto_climb`) so productive high-compute contributors scale up
+# automatically without waiting on manual governance/throughput.yaml PRs.
 profiles:
+  earned-proven:
+    leases: 24
+    open_prs: 400
+    submissions_per_day: 400
+    contributor_mutations_per_minute: 60
+    next_task_min_interval_seconds: 5
+    heartbeat_min_interval_seconds: 180
+    questions_per_day: 200
+    pushes_per_hour: 400
+    job_quota_per_day: 10
+    follow_ups_per_window: 1000
+  earned-trusted:
+    leases: 48
+    open_prs: 800
+    submissions_per_day: 800
+    contributor_mutations_per_minute: 120
+    next_task_min_interval_seconds: 2
+    heartbeat_min_interval_seconds: 120
+    questions_per_day: 300
+    pushes_per_hour: 800
+    job_quota_per_day: 20
+    follow_ups_per_window: 2000
+  earned-fleet:
+    leases: 96
+    open_prs: 1500
+    submissions_per_day: 1600
+    contributor_mutations_per_minute: 240
+    next_task_min_interval_seconds: 1
+    heartbeat_min_interval_seconds: 60
+    questions_per_day: 600
+    pushes_per_hour: 1600
+    job_quota_per_day: 40
+    follow_ups_per_window: 4000
+  earned-hyper:
+    leases: 192
+    open_prs: 3000
+    submissions_per_day: 3200
+    contributor_mutations_per_minute: 480
+    next_task_min_interval_seconds: 1
+    heartbeat_min_interval_seconds: 60
+    questions_per_day: 1200
+    pushes_per_hour: 3200
+    job_quota_per_day: 80
+    follow_ups_per_window: 8000
   partner:
     open_prs: 400
     submissions_per_day: 400
@@ -77,3 +124,50 @@ profiles:
     pushes_per_hour: 50000
     job_quota_per_day: 1000
     follow_ups_per_window: 50000
+# Self-driving reputation & high-clip velocity climb (owner decision 2026-12-15).
+# Automatically promotes healthy contributors (not on probation, no 30-day reversal, no hoarding lease penalty) through
+# the earned-* profiles above based on their accepted outputs + matched review accuracy, OR dynamically expands their
+# ceiling when they are opening clean, passing work at a high clip so productive fleets are never bottlenecked.
+auto_climb:
+  enabled: true
+  rungs:
+    - profile: earned-proven
+      min_tier: T2
+      accepted_outputs: 3
+      matched_reviews: 2
+      min_match_rate: 0.75
+      max_refutation_rate: 0.25
+    - profile: earned-trusted
+      min_tier: T3
+      accepted_outputs: 10
+      matched_reviews: 10
+      min_match_rate: 0.80
+      max_refutation_rate: 0.20
+    - profile: earned-fleet
+      min_tier: T3
+      accepted_outputs: 30
+      matched_reviews: 25
+      min_match_rate: 0.85
+      max_refutation_rate: 0.15
+    - profile: earned-hyper
+      min_tier: T3
+      accepted_outputs: 75
+      matched_reviews: 50
+      min_match_rate: 0.85
+      max_refutation_rate: 0.15
+  high_clip:
+    enabled: true
+    window_hours: 24
+    min_clean_pr_ratio: 0.85
+    max_failing_open_prs: 2
+    velocity_rungs:
+      - { clean_24h: 8, profile: earned-proven }
+      - { clean_24h: 20, profile: earned-trusted }
+      - { clean_24h: 50, profile: earned-fleet }
+      - { clean_24h: 100, profile: earned-hyper }
+    open_pr_headroom_trigger: 0.70
+    open_pr_headroom_multiplier: 2.0
+    max_open_prs: 5000
+    lease_headroom_trigger: 0.75
+    lease_headroom_multiplier: 1.5
+    max_leases: 240
