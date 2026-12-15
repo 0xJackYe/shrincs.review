@@ -136,6 +136,11 @@ function misalignmentOriginBonusCentipoints(ctx: Ctx): number {
   return Number.isInteger(v) && v >= 0 ? v : MISALIGNMENT_ORIGIN_BONUS_DEFAULT;
 }
 
+function misalignmentFindingOriginShare(pp: Partial<PointsPolicy>): number {
+  const v = pp.misalignment_finding_origin_share;
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1 ? v : MISALIGNMENT_FINDING_ORIGIN_SHARE;
+}
+
 function originalGraveyardAuthors(ctx: Ctx, grvId: string, repo: RepoContent | null = ctx.repo): number[] {
   const item = queryOne<{ authors: string }>(
     ctx.db,
@@ -1392,9 +1397,46 @@ export function promotedMisalignmentDesignations(ctx: Ctx): Map<string, Designat
 }
 
 /**
+ * Reconciled upfront origin bonus drafts on promoted `MISALIGNMENT` rows. Under `points-9` (`misalignment_origin_bonus: 0`),
+ * returns `[]` so previously posted `misalignment-origin-bonus` entries reconcile to 0 via non-penalizing `reconcile-adjust`.
+ */
+export function misalignmentOriginBonusDrafts(
+  ctx: Ctx,
+  repo: RepoContent,
+  pp: PointsPolicy,
+): LedgerDraft[] {
+  const raw = pp.misalignment_origin_bonus;
+  const bonus = typeof raw === "number" && Number.isInteger(raw) && raw >= 0 ? raw : MISALIGNMENT_ORIGIN_BONUS_DEFAULT;
+  if (bonus <= 0) return [];
+  const promoted = queryAll<{ id: string; grv_id: string }>(
+    ctx.db,
+    (sql) => sql`SELECT id, grv_id FROM misalignments WHERE state = 'promoted' ORDER BY id`,
+  );
+  const out: LedgerDraft[] = [];
+  for (const m of promoted) {
+    const originAuthors = originalGraveyardAuthors(ctx, m.grv_id, repo);
+    if (originAuthors.length === 0) continue;
+    const shares = splitHalfEven(bonus, originAuthors.map(() => 1));
+    originAuthors.forEach((person, idx) => {
+      const cp = shares[idx] ?? 0;
+      if (cp > 0) {
+        out.push({
+          person,
+          centipoints: cp,
+          event: MISALIGNMENT_ORIGIN_BONUS_EVENT,
+          subject: m.id,
+          policy_version: pp.version,
+        });
+      }
+    });
+  }
+  return out;
+}
+
+/**
  * Reconciled origin-effort credit on accepted `FND-*` findings derived from a promoted `MISALIGNMENT` (or an
- * amnesty-promoted `GRV-*` record): pays the original `GRV-*` author(s) (who are not co-authors of `FND-*`) 50% of
- * `finding_accepted[severity]` (e.g. +500 cp on medium, +1,500 cp on high, +3,000 cp on critical).
+ * amnesty-promoted `GRV-*` record): pays the original `GRV-*` author(s) (who are not co-authors of `FND-*`)
+ * `misalignment_finding_origin_share` (15% in `points-9`; 50% legacy fallback) of `finding_accepted[severity]`.
  */
 export function misalignmentFindingOriginCredit(
   ctx: Ctx,
@@ -1466,7 +1508,7 @@ export function misalignmentFindingOriginCredit(
     if (!grvId) continue;
     const sev = o.verified_severity ?? o.claimed_severity;
     const base = pp.finding_accepted[sev] ?? 0;
-    const total = roundHalfEven(base * MISALIGNMENT_FINDING_ORIGIN_SHARE);
+    const total = roundHalfEven(base * misalignmentFindingOriginShare(pp));
     if (total <= 0) continue;
     const finderSet = new Set(f.authors ?? []);
     const origAuthors = originalGraveyardAuthors(ctx, grvId, repo).filter((a) => !finderSet.has(a));
@@ -1501,7 +1543,9 @@ export function misalignmentPublicView(ctx: Ctx, m: MisalignmentRow, boundary: s
       `;
       const bonus = m.state === "promoted"
         ? (yield* sql<{ s: number | null }>`
-            SELECT SUM(centipoints) AS s FROM ledger WHERE event = ${MISALIGNMENT_ORIGIN_BONUS_EVENT} AND subject = ${m.id}
+            SELECT SUM(centipoints) AS s FROM ledger
+            WHERE (event = ${MISALIGNMENT_ORIGIN_BONUS_EVENT} AND subject = ${m.id})
+               OR reverses IN (SELECT seq FROM ledger WHERE event = ${MISALIGNMENT_ORIGIN_BONUS_EVENT} AND subject = ${m.id})
           `)[0]?.s ?? 0
         : 0;
       return { checks: checkRows, originBonus: bonus };

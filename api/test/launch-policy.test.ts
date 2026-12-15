@@ -49,16 +49,17 @@ describe("launch policy (ADR 0032)", () => {
     });
     const p = POLICY.points as unknown as Record<string, unknown>;
     expect(p).toMatchObject({
-      version: "points-8",
+      version: "points-9",
       graph_daily_cap: 2500,
       null_result_daily_cap: 600,
-      pair_cap_per_30d: 10,
+      deliverable_daily_cap: 2400,
+      pair_cap_per_30d: 3,
       graph_node: 60,
       graph_link: 25,
       review_matched_object: 25,
       review_matched_deliverable: 75,
       review_matched_object_refute: 150,
-      vectors_by_outcome: 1500,
+      vectors_by_outcome: 800,
       adapter_by_outcome: 2500,
     });
     expect(POLICY.leases.version).toBe("leases-5");

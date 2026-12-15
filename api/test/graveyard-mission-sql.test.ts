@@ -31,6 +31,8 @@ import {
   type MissionLeaseRow,
 } from "../src/graveyard-mission.ts";
 import { claimTask } from "../src/leases.ts";
+import { postLedger } from "../src/ops.ts";
+import { settleLedger } from "../src/settle.ts";
 import { rebuildFromAudit } from "../src/snapshot.ts";
 import { SCHNITZEL_ID } from "../src/throughput.ts";
 import { ApiError, HOUR } from "../src/util.ts";
@@ -439,7 +441,7 @@ describe("graveyard-mission effect/sql migration regressions", () => {
       [m3!.misalignment_id, "verifying"],
       [m2!.misalignment_id, "rejected"],
     ]);
-    expect(pubAll.misalignments[0]!.origin_bonus_centipoints).toBe(500);
+    expect(pubAll.misalignments[0]!.origin_bonus_centipoints).toBe(0);
 
     // Filtered public list + detail + 404.
     const pubRejected = listMisalignmentsPublic(env.ctx, "rejected") as {
@@ -462,7 +464,7 @@ describe("graveyard-mission effect/sql migration regressions", () => {
     expect([...desigs.keys()]).toEqual(["GRV-000001"]);
     expect(desigs.get("GRV-000001")?.verdict).toBe("invalid");
 
-    // Ledger received promotion bonus (300cp) and split origin bonus (250cp each to ORIG_AUTHOR_A and ORIG_AUTHOR_B).
+    // Ledger received promotion bonus (300cp) to proposer and 0 upfront origin bonus under points-9.
     const bonusRows = all<{ person: number; centipoints: number; event: string }>(
       env.ctx.db,
       "SELECT person, centipoints, event FROM ledger WHERE event IN (?, ?, ?) ORDER BY seq ASC",
@@ -473,10 +475,21 @@ describe("graveyard-mission effect/sql migration regressions", () => {
     expect(bonusRows.filter((r) => r.event === MISALIGNMENT_PROMOTED_EVENT)).toEqual([
       { person: SCHNITZEL_ID, centipoints: 300, event: MISALIGNMENT_PROMOTED_EVENT },
     ]);
-    expect(bonusRows.filter((r) => r.event === MISALIGNMENT_ORIGIN_BONUS_EVENT)).toEqual([
+    expect(bonusRows.filter((r) => r.event === MISALIGNMENT_ORIGIN_BONUS_EVENT)).toEqual([]);
+
+    // Any legacy points-8 misalignment-origin-bonus row reconciles to 0 via non-penalizing reconcile-adjust under points-9.
+    postLedger(env.ctx, { person: ORIG_AUTHOR_A, centipoints: 250, event: MISALIGNMENT_ORIGIN_BONUS_EVENT, subject: "MIS-000001" }, "test", "legacy-origin-bonus");
+    expect(settleLedger(env.ctx, env.ctx.repo!, "settle-points-9")).toBeGreaterThanOrEqual(1);
+    const adjRows = all<{ person: number; centipoints: number; event: string }>(
+      env.ctx.db,
+      "SELECT person, centipoints, event FROM ledger WHERE subject = 'MIS-000001' AND person = ? ORDER BY seq ASC",
+      ORIG_AUTHOR_A,
+    );
+    expect(adjRows).toEqual([
       { person: ORIG_AUTHOR_A, centipoints: 250, event: MISALIGNMENT_ORIGIN_BONUS_EVENT },
-      { person: ORIG_AUTHOR_B, centipoints: 250, event: MISALIGNMENT_ORIGIN_BONUS_EVENT },
+      { person: ORIG_AUTHOR_A, centipoints: -250, event: "reconcile-adjust" },
     ]);
+    expect((misalignmentDetailPublic(env.ctx, "MIS-000001").misalignment as { origin_bonus_centipoints: number }).origin_bonus_centipoints).toBe(0);
 
     // Origin finding credit for an accepted FND-000099 linked via misalignment_checks.record_id.
     const fakeRepo: RepoContent = {
@@ -511,7 +524,10 @@ describe("graveyard-mission effect/sql migration regressions", () => {
     const drafts = misalignmentFindingOriginCredit(env.ctx, fakeRepo, outcomes, POLICY.points as PointsPolicy);
     expect(drafts).toHaveLength(2);
     expect(drafts.every((d) => d.event === MISALIGNMENT_FINDING_ORIGIN_EVENT && d.note === "GRV-000001")).toBe(true);
-    expect(drafts.map((d) => d.person)).toEqual([ORIG_AUTHOR_A, ORIG_AUTHOR_B]);
+    expect(drafts.map((d) => [d.person, d.centipoints])).toEqual([
+      [ORIG_AUTHOR_A, 375],
+      [ORIG_AUTHOR_B, 375],
+    ]);
 
     // Full audit replay into a fresh DB reproduces all tables identically.
     const freshDb = openDb(":memory:");

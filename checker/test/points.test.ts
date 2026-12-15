@@ -103,23 +103,27 @@ describe("finding points (§9.2)", () => {
   });
 });
 
-describe("mission-aligned policy (points-8)", () => {
-  it("the repository policy is points-8: mission-tier multipliers, steeper severity & fact-checking curve, frontier null-result decay & daily cap, public-good boosts, and cross-stratum breadth milestones", () => {
+describe("mission-aligned & cash-prize hardened policy (points-9)", () => {
+  it("the repository policy is points-9: mission-tier multipliers, steeper severity & fact-checking curve, frontier null-result & low-finding decay, deliverable caps, and anti-collusion pair cap", () => {
     expect(real).toMatchObject({
-      version: "points-8",
+      version: "points-9",
       graph_daily_cap: 2500,
       null_result_daily_cap: 600,
       failed_refutation_daily_cap: 1000,
-      pair_cap_per_30d: 10,
+      deliverable_daily_cap: 2400,
+      accept_review_pool_max_multiples: 3,
+      pair_cap_per_30d: 3,
       graph_node: 60,
       graph_link: 25,
       review_matched_object: 25,
       review_matched_deliverable: 75,
       review_matched_object_refute: 150,
       review_matched_deliverable_refute: 300,
-      review_mismatched_object: -50,
-      vectors_by_outcome: 1500,
+      review_mismatched_object: -75,
+      vectors_by_outcome: 800,
       adapter_by_outcome: 2500,
+      misalignment_origin_bonus: 0,
+      misalignment_finding_origin_share: 0.15,
       mission_multipliers: {
         "core-protocol": 1.5,
         "core-consensus": 1.5,
@@ -136,11 +140,11 @@ describe("mission-aligned policy (points-8)", () => {
     // 100 nodes of 85 cp in one day (8500 uncapped) pay 2500.
     const items = Array.from({ length: 100 }, (_, i) => ({ subject: `CON-n${i}`, authors: [1], links: 1, day: "2026-12-10" }));
     expect(sum(graphPoints(items, real))).toBe(2500);
-    // The pair cap stops the 11th paid review of the same author, not the 4th.
+    // The 30-day pair cap stops the 4th paid review of the same author.
     const b = bundle(findingData(F), [reviewRec(F, 2, "valid"), reviewRec(F, 3, "valid"), reviewRec(F, 4, "valid")]);
     const paid = (prior: number) => of(findingPoints(b, deriveFinding(b, ctx()), real, { ctx: ctx(), history: { pairPaid: (r) => (r === 2 ? prior : 0) } })).map((x) => x[0]);
-    expect(paid(9)).toEqual([1, 2, 3, 4]);
-    expect(paid(10)).toEqual([1, 3, 4]);
+    expect(paid(2)).toEqual([1, 2, 3, 4]);
+    expect(paid(3)).toEqual([1, 3, 4]);
   });
 });
 

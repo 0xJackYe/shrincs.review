@@ -46,10 +46,10 @@ describe("settlement of matched object reviews", () => {
     importRepo(env.ctx, "r1", "system:import", withObjects([node], [one]));
     expect(reviewRows(env.ctx)).toEqual([]); // one supporting review: still a draft
     const decided = withObjects([node], [one, review("CON-a", R2), review("CON-a", R3, "2026-12-05", "invalid")]);
-    // The author's graph points, the two matching reviewers (+25 each), and the mismatched opposing reviewer (-50).
+    // The author's graph points, the two matching reviewers (+25 each), and the mismatched opposing reviewer (-75).
     expect(importRepo(env.ctx, "r2", "system:import", decided).ledger_posted).toBe(4);
     expect(reviewRows(env.ctx)).toEqual([[R1, "CON-a", CP], [R2, "CON-a", CP]]);
-    expect(netOf(env.ctx, R3)).toBe(-50);
+    expect(netOf(env.ctx, R3)).toBe(-75);
     expect(importRepo(env.ctx, "r3", "system:import", decided).ledger_posted).toBe(0);
     expect((POLICY.points as unknown as PointsPolicy).review_matched_object).toBe(CP);
   });
@@ -203,12 +203,21 @@ describe("T3 without T2 (owner decision 2026-12-12)", () => {
     const env = makeEnv({ root: CONTENT });
     await env.signIn(R1, "reviewer-one");
     expect(personRow(env.ctx, R1)?.tier).toBe("T1");
-    const nodes = Array.from({ length: 10 }, (_, i) => con(`n${i}`));
+    const nodes = Array.from({ length: 10 }, (_, i) => con(`n${i}`, [A + i]));
     const reviews = nodes.flatMap((n, i) => [review(n.data.id, R1, i < 5 ? "2026-12-05" : "2026-12-06"), review(n.data.id, R2)]);
     importRepo(env.ctx, "r1", "system:import", withObjects(nodes, reviews));
     const p = personRow(env.ctx, R1);
     expect(p?.tier).toBe("T3");
     expect(JSON.parse(p?.tier_inputs ?? "{}")).toMatchObject({ accepted_outputs: 0, matched_reviews: 10, matched_distinct_days: 2, computed_tier: "T3" });
     expect(netOf(env.ctx, R1)).toBe(10 * CP);
+
+    // Same-author collusion guard (points-9): 10 object reviews of a single author still count for T3 accuracy but cap ledger payout at pair_cap_per_30d (3).
+    const sameAuthorEnv = makeEnv({ root: CONTENT });
+    await sameAuthorEnv.signIn(R1, "reviewer-one");
+    const sameAuthorNodes = Array.from({ length: 10 }, (_, i) => con(`same${i}`, [A]));
+    const sameAuthorReviews = sameAuthorNodes.flatMap((n, i) => [review(n.data.id, R1, i < 5 ? "2026-12-05" : "2026-12-06"), review(n.data.id, R2)]);
+    importRepo(sameAuthorEnv.ctx, "r1", "system:import", withObjects(sameAuthorNodes, sameAuthorReviews));
+    expect(personRow(sameAuthorEnv.ctx, R1)?.tier).toBe("T3");
+    expect(netOf(sameAuthorEnv.ctx, R1)).toBe(3 * CP);
   });
 });

@@ -409,6 +409,12 @@ export interface NullResultDecayTier {
   centipoints: number;
 }
 
+export interface LowFindingDecayTier {
+  /** Exclusive upper bound on prior accepted informational/low findings by the same author on the same anchor target; null = unbounded tail. */
+  max_prior: number | null;
+  multiplier: number;
+}
+
 export interface UpgradeHazardBonusPolicy {
   multiplier: number;
   min_severity?: Severity;
@@ -421,6 +427,8 @@ export interface BreadthBonusPolicy {
   deep_min_per_stratum?: number;
   deep_three_strata?: number;
   deep_four_strata?: number;
+  /** Minimum verified finding severity counted toward cross-stratum breadth milestones (points-9). */
+  min_finding_severity?: Severity;
 }
 
 export interface ObjectRejectedPenaltyPolicy {
@@ -437,6 +445,8 @@ export interface PointsPolicy {
   duplicate_free_count_30d: number;
   corroboration_window_hours: number;
   review_matched_accept: Record<Severity, number>;
+  /** Maximum multiples of base matching-review award pooled across counted supporting reviewers on an accepted finding (points-9). Optional. */
+  accept_review_pool_max_multiples?: number;
   review_matched_duplicate: number;
   /** Penalty on counted reviewers who voted "valid" on a finding that is ultimately refuted (points-8). Optional. */
   review_mismatched_accept?: Record<Severity, number>;
@@ -464,6 +474,10 @@ export interface PointsPolicy {
   graveyard_mission_check?: number;
   /** Bonus paid on promoted graveyard misalignment (graveyard-mission.ts). Optional. */
   misalignment_promoted?: number;
+  /** Upfront bonus to original GRV- authors on misalignment promotion (0 in points-9). Optional. */
+  misalignment_origin_bonus?: number;
+  /** Share of base finding_accepted paid to original GRV- authors when a promoted misalignment produces an accepted finding (points-9). Optional. */
+  misalignment_finding_origin_share?: number;
   base_refute_rate: Record<Severity, number>;
   /** Bounded mission-tier priority multipliers (points-8). Absent = 1.0x everywhere. */
   mission_multipliers?: Partial<Record<MissionTier, number>>;
@@ -478,6 +492,8 @@ export interface PointsPolicy {
   null_result_accepted: number;
   null_result_daily_cap?: number;
   null_result_target_decay?: NullResultDecayTier[];
+  /** Per-author, per-anchor-target saturation decay on accepted informational & low findings (points-9). Optional. */
+  low_finding_target_decay?: LowFindingDecayTier[];
   /** ADR 0043 (points-6): lease released with reason `guardrail`. */
   guardrail_release?: number;
   deliverable_range: [number, number];
@@ -488,6 +504,8 @@ export interface PointsPolicy {
   vectors_by_outcome?: number;
   adapter_by_outcome?: number;
   explainer_module: number;
+  /** Per-person, per-UTC-day cap on unleased / by-outcome deliverables (points-9). Optional. */
+  deliverable_daily_cap?: number;
   graph_node: number;
   graph_link: number;
   graph_daily_cap: number;

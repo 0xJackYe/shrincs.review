@@ -64,6 +64,8 @@ const nullBase = credit(policy.points.null_result_accepted);
 const nullCap = credit(policy.points.null_result_daily_cap);
 const vectorsPay = credit(policy.points.vectors_by_outcome);
 const adapterPay = credit(policy.points.adapter_by_outcome);
+const deliverableCap = credit(policy.points.deliverable_daily_cap);
+const acceptPoolCap = credit(policy.points.accept_review_pool_max_multiples);
 const sentence = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 ---
 <Base title="Leaderboard" scripts={["/js/board-freshness.js"]} description="Who has earned points in the open security review of SHRINCS, and everyone who has taken part.">
@@ -223,13 +225,13 @@ const sentence = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
           </table>
         </div>
         <p class="note">Amounts are base 1.00x points before mission-perimeter multipliers (1.50x Spec &amp; Core Consensus, 1.35x Core Node P2P/propagation/resource/wallet, 1.10x Core Libraries, 0.75x External Ecosystem, 0.35x inventory-only; +20% on accepted medium+ Bitcoin upgrade blockers).
-          Finders share the award at the verified severity or the un-discounted penalty at the claimed severity.
-          The matching review column uses the verified severity for each counted review supporting an accepted finding.
+          Finders share the award at the verified severity (with repeated Low and Informational micro-findings by the same author on the same target decaying 100% → 50% → 25%; Medium and above never decay) or the un-discounted penalty at the claimed severity.
+          The matching review column uses the verified severity for each counted review supporting an accepted finding{acceptPoolCap !== null && <>, pooled up to {acceptPoolCap}x the base award across counted supporters</>}.
           {duplicateReview !== null && <>A counted review of a duplicate earns <span data-score-duplicate>{formatPoints(duplicateReview)}</span> if it names the same original as the decision. </>}
           If the finding is refuted, a separate pool goes to reviewers whose refutations counted, boosted when fact-checkers overturn false approvals while rubber-stamp reviews on the wrong side lose points.
           {objectReview !== null && <>A review that matches the outcome of a graph node or deliverable, including a null result or a failed refutation, earns <span data-score-object-review>{formatPoints(objectReview)}</span>{deliverableReview !== null && <> ({formatPoints(deliverableReview)} on test vectors, adapters, explainers and syntheses)</>}{objectRefuteBounty !== null && <>, rising to {formatPoints(objectRefuteBounty)}{deliverableRefuteBounty !== null && <>–{formatPoints(deliverableRefuteBounty)}</>} when fact-checkers disprove a rejected claim while the disproven submission loses points</>}. </>}
           {nullBase !== null && <>Accepted null results start at {formatPoints(nullBase)} on frontier targets and decay as a target saturates{nullCap !== null && <>, capped at {formatPoints(nullCap)} per UTC day</>}. </>}
-          {vectorsPay !== null && adapterPay !== null && <>By-outcome vector sets and cross-test adapters earn {formatPoints(vectorsPay)} and {formatPoints(adapterPay)}. </>}
+          {vectorsPay !== null && adapterPay !== null && <>By-outcome vector sets and cross-test adapters earn {formatPoints(vectorsPay)} and {formatPoints(adapterPay)} base (scaled by mission perimeter{deliverableCap !== null && <> and capped at {formatPoints(deliverableCap)} per UTC day across unleased deliverables</>}). </>}
           {askerCredit !== null && <>When a question or follow-up leads to an accepted finding, the askers who did not author it share <span data-score-question>{formatPoints(askerCredit)}</span> points under Questions. </>}
           Proofs, explainers, syntheses, graph nodes, answers and cross-stratum breadth milestones score too.
           The numbers are read from <a href={blobUrl("policy/points.yaml")}><span class="mono">policy/points.yaml</span></a>.</p>

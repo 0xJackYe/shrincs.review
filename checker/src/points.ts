@@ -146,6 +146,16 @@ export function nullResultBaseAmount(priorOnTarget: number, pp: PointsPolicy): n
   return tiers[tiers.length - 1]?.centipoints ?? pp.null_result_accepted;
 }
 
+/** Per-author, per-anchor-target multiplier on accepted `informational` and `low` findings (`points-9`). */
+export function lowFindingDecayMultiplier(priorOnTarget: number, pp: Partial<PointsPolicy>): number {
+  const tiers = pp.low_finding_target_decay;
+  if (!Array.isArray(tiers) || tiers.length === 0) return 1;
+  for (const t of tiers) {
+    if (t.max_prior === null || priorOnTarget < t.max_prior) return t.multiplier;
+  }
+  return tiers[tiers.length - 1]?.multiplier ?? 1;
+}
+
 export interface FindingPointsOptions {
   ctx: Pick<DeriveContext, "people"> & { policy?: DeriveContext["policy"] };
   history?: PointsHistory;
@@ -154,6 +164,8 @@ export interface FindingPointsOptions {
   /** Optional repo or precomputed locus index for mission-tier attribution. */
   repo?: RepoContent;
   locusIndex?: LocusIndex;
+  /** Shared per-(author|anchorTarget) counter of prior accepted informational/low findings (`points-9`). */
+  priorLowByAuthorAnchor?: Map<string, number>;
 }
 
 /**
@@ -196,14 +208,19 @@ export function findingPoints(bundle: FindingBundle, outcome: FindingOutcome, pp
   const isLinked = (reviewer: number) => {
     return authors.some((a) => h.linked?.(reviewer, a) === true);
   };
-  /** Whether a payout to `reviewer` is allowed; records it against the pair when it is. */
+  /** Whether a payout to `reviewer` is allowed; records it against every co-author pair when it is. */
   const mayPay = (reviewer: number): string | undefined => {
     if (isLinked(reviewer)) return "linked";
-    const author = authors[0] ?? 0;
-    const key = `${reviewer}|${author}`;
-    const prior = (h.pairPaid?.(reviewer, author) ?? 0) + (paidInCall.get(key) ?? 0);
-    if (prior >= pp.pair_cap_per_30d) return "pair-cap";
-    paidInCall.set(key, (paidInCall.get(key) ?? 0) + 1);
+    const targetAuthors = authors.length > 0 ? authors : [0];
+    for (const author of targetAuthors) {
+      const key = `${reviewer}|${author}`;
+      const prior = (h.pairPaid?.(reviewer, author) ?? 0) + (paidInCall.get(key) ?? 0);
+      if (prior >= pp.pair_cap_per_30d) return "pair-cap";
+    }
+    for (const author of targetAuthors) {
+      const key = `${reviewer}|${author}`;
+      paidInCall.set(key, (paidInCall.get(key) ?? 0) + 1);
+    }
     return undefined;
   };
   const counted = outcome.reviews.filter((r) => r.counted);
@@ -255,15 +272,33 @@ export function findingPoints(bundle: FindingBundle, outcome: FindingOutcome, pp
       const calibBonus = overclaimed && typeof pp.review_calibration_bonus === "number" && pp.review_calibration_bonus > 0
         ? roundHalfEven(pp.review_calibration_bonus * mMult)
         : 0;
-      toFinders(finderAward, "finding-accepted");
-      for (const r of supporters) {
-        if (!mayPay(r.reviewer)) {
-          const calibrated = overclaimed && (r.verdict === "valid-narrower" || r.level === s);
-          const reviewAward = baseReviewAward + (calibrated ? calibBonus : 0);
-          if (reviewAward !== 0) {
-            out.push({ person: r.reviewer, centipoints: reviewAward, event: "review-matched", subject: f.id, policy_version: v, note: r.id });
-          }
+      const isLowOrInfo = (SEV_RANK[s] ?? 0) <= SEV_RANK.low;
+      splitHalfEven(finderAward, shares.map((sh) => sh.weight)).forEach((baseCp, i) => {
+        const person = shares[i]?.person;
+        if (person === undefined || baseCp === 0) return;
+        let cp = baseCp;
+        if (isLowOrInfo && opts.priorLowByAuthorAnchor) {
+          const key = `${person}|${cls.anchorTarget}`;
+          const prior = opts.priorLowByAuthorAnchor.get(key) ?? 0;
+          opts.priorLowByAuthorAnchor.set(key, prior + 1);
+          cp = roundHalfEven(baseCp * lowFindingDecayMultiplier(prior, pp));
         }
+        if (cp !== 0) out.push({ person, centipoints: cp, event: "finding-accepted", subject: f.id, policy_version: v });
+      });
+      if (supporters.length > 0) {
+        const poolMult = typeof pp.accept_review_pool_max_multiples === "number" && pp.accept_review_pool_max_multiples > 0
+          ? Math.min(supporters.length, pp.accept_review_pool_max_multiples)
+          : supporters.length;
+        const reviewShares = splitHalfEven(poolMult * baseReviewAward, supporters.map(() => 1));
+        supporters.forEach((r, i) => {
+          if (!mayPay(r.reviewer)) {
+            const calibrated = overclaimed && (r.verdict === "valid-narrower" || r.level === s);
+            const reviewAward = (reviewShares[i] ?? 0) + (calibrated ? calibBonus : 0);
+            if (reviewAward !== 0) {
+              out.push({ person: r.reviewer, centipoints: reviewAward, event: "review-matched", subject: f.id, policy_version: v, note: r.id });
+            }
+          }
+        });
       }
       const wrongRefutePenalty = pp.review_mismatched_refute?.[s] ?? 0;
       if (wrongRefutePenalty < 0) {
@@ -524,6 +559,10 @@ export interface ObjectPointsFacts {
   pointsLocked?: (subjectId: string) => number | null | undefined;
   /** Optional pre-derived finding outcomes so settlement does not re-derive findings for breadth milestones. */
   findingOutcomes?: FindingOutcome[];
+  /** Optional ledger/link history for pair-cap and linked-account checks on object reviews (`points-9`). */
+  history?: PointsHistory;
+  /** Optional shared `(reviewer|author)` payout counter across finding reviews and object reviews in one settlement pass. */
+  paidInCall?: Map<string, number>;
 }
 
 /** One accepted object and what `objectPoints` makes of it (for the public explanation and the dry run). */
@@ -618,11 +657,14 @@ export function breadthBonusPoints(
     for (const author of a.authors) addOutput(author, st);
   }
 
+  const minFindingRank = cfg.min_finding_severity ? (SEV_RANK[cfg.min_finding_severity] ?? 0) : 0;
   const outcomesById = findingOutcomes ? new Map(findingOutcomes.map((o) => [o.id, o])) : null;
   for (const b of repo.findings) {
     const o = outcomesById ? outcomesById.get(b.finding.data.id) : deriveFinding(b, ctx);
     if (o?.state !== "accepted") continue;
     const f = b.finding.data;
+    const verifiedSev = o.verified_severity ?? f.claimed_severity;
+    if ((SEV_RANK[verifiedSev] ?? 0) < minFindingRank) continue;
     const cls = classifyRecordMission(
       {
         id: f.id,
@@ -716,8 +758,22 @@ export function objectPoints(repo: RepoContent, ctx: DeriveContext, pp: PointsPo
   const priorNullByAnchor = new Map<string, number>();
   const usedNullToday = new Map<string, number>();
   const usedFailedRefToday = new Map<string, number>();
+  const usedDeliverableToday = new Map<string, number>();
   const nullDailyCap = typeof pp.null_result_daily_cap === "number" ? pp.null_result_daily_cap : Number.MAX_SAFE_INTEGER;
   const failedRefDailyCap = typeof pp.failed_refutation_daily_cap === "number" ? pp.failed_refutation_daily_cap : Number.MAX_SAFE_INTEGER;
+  const deliverableDailyCap = typeof pp.deliverable_daily_cap === "number" ? pp.deliverable_daily_cap : Number.MAX_SAFE_INTEGER;
+
+  const payCappedDeliverable = (a: AcceptedObject, total: number) => {
+    splitHalfEven(total, a.authors.map(() => 1)).forEach((cp, i) => {
+      const person = a.authors[i];
+      if (person === undefined || cp <= 0) return;
+      const key = `${person}|${a.day}`;
+      const already = usedDeliverableToday.get(key) ?? 0;
+      const pay = Math.max(0, Math.min(cp, deliverableDailyCap - already));
+      usedDeliverableToday.set(key, already + pay);
+      if (pay > 0) out.push({ person, centipoints: pay, event: a.event, subject: a.subject, policy_version: pp.version });
+    });
+  };
 
   for (const a of accepted) {
     const kind = DELIVERABLE_KIND[a.event];
@@ -751,15 +807,51 @@ export function objectPoints(repo: RepoContent, ctx: DeriveContext, pp: PointsPo
       });
     } else if (kind === "vectors" || kind === "adapter") {
       // REQ-904: the amount fixed at lease time when the lease locked one. A lease on a `by-outcome` task (or no
-      // lease) fixed nothing; then the policy's by-outcome amount applies (owner decision 2026-12-12, issue #584).
+      // lease) fixed nothing; then the policy's by-outcome amount applies, scaled by mission tier and capped at
+      // deliverable_daily_cap per contributor per UTC acceptance day (points-9).
       const locked = facts.pointsLocked?.(a.subject);
-      const amount = typeof locked === "number" ? locked : kind === "vectors" ? pp.vectors_by_outcome : pp.adapter_by_outcome;
-      if (typeof amount !== "number") continue;
-      out.push(...deliverablePoints({ kind, subject: a.subject, authors: a.authors, points_locked: amount }, pp));
+      if (typeof locked === "number") {
+        out.push(...deliverablePoints({ kind, subject: a.subject, authors: a.authors, points_locked: locked }, pp));
+        continue;
+      }
+      const byOutcome = kind === "vectors" ? pp.vectors_by_outcome : pp.adapter_by_outcome;
+      if (typeof byOutcome !== "number") continue;
+      const [lo, hi] = pp.deliverable_range;
+      const baseCp = Math.min(hi, Math.max(lo, byOutcome));
+      const cls = objectClass.get(a.subject)!;
+      const total = roundHalfEven(baseCp * missionMultiplier(pp, cls.missionTier));
+      payCappedDeliverable(a, total);
     } else {
-      out.push(...deliverablePoints({ kind, subject: a.subject, authors: a.authors }, pp));
+      const cls = objectClass.get(a.subject)!;
+      const baseCp = kind === "explainer"
+        ? pp.explainer_module
+        : kind === "web-digest"
+          ? (pp.web_digest_accepted ?? 200)
+          : (pp.web_topic_accepted ?? 600);
+      const total = roundHalfEven(baseCp * missionMultiplier(pp, cls.missionTier));
+      payCappedDeliverable(a, total);
     }
   }
+
+  const h = facts.history ?? {};
+  const paidInCall = facts.paidInCall ?? new Map<string, number>();
+  const pairCap = typeof pp.pair_cap_per_30d === "number" ? pp.pair_cap_per_30d : Number.MAX_SAFE_INTEGER;
+  const mayPayObjectReview = (reviewer: number, subjectId: string): boolean => {
+    const rec = recordById.get(subjectId);
+    const authors = cleanAuthors(rec?.data.authors);
+    if (authors.some((a) => h.linked?.(reviewer, a) === true)) return false;
+    const targetAuthors = authors.length > 0 ? authors : [0];
+    for (const author of targetAuthors) {
+      const key = `${reviewer}|${author}`;
+      const prior = (h.pairPaid?.(reviewer, author) ?? 0) + (paidInCall.get(key) ?? 0);
+      if (prior >= pairCap) return false;
+    }
+    for (const author of targetAuthors) {
+      const key = `${reviewer}|${author}`;
+      paidInCall.set(key, (paidInCall.get(key) ?? 0) + 1);
+    }
+    return true;
+  };
 
   const baseObjReview = pp.review_matched_object ?? 0;
   const delivObjReview = typeof pp.review_matched_deliverable === "number" && pp.review_matched_deliverable > 0
@@ -786,7 +878,7 @@ export function objectPoints(repo: RepoContent, ctx: DeriveContext, pp: PointsPo
           ? 0
           : (isDeliv ? delivObjReview : baseObjReview);
       }
-      if (cp > 0) {
+      if (cp > 0 && mayPayObjectReview(m.reviewer, m.subject)) {
         out.push({ person: m.reviewer, centipoints: cp, event: OBJECT_REVIEW_MATCHED_EVENT, subject: m.subject, policy_version: pp.version, note: m.review });
       }
     }
@@ -841,23 +933,29 @@ export function answerPoints(answerer: number, badge: boolean, subject: string, 
   return pay > 0 ? [{ person: answerer, centipoints: pay, event: "answer-accepted", subject, policy_version: pp.version }] : [];
 }
 
-/** All finding ledger drafts for a set of outcomes, sharing one pair-cap counter (REQ-909). */
+/** All finding ledger drafts for a set of outcomes, sharing one pair-cap counter (REQ-909) and per-target Low/Info decay (`points-9`). */
 export function pointsForOutcomes(
   bundles: FindingBundle[],
   outcomes: FindingOutcome[],
   pp: PointsPolicy,
   opts: Omit<FindingPointsOptions, "canonicalReceivedAt">,
+  paid = new Map<string, number>(),
 ): LedgerDraft[] {
   const byId = new Map(bundles.map((b) => [b.finding.data.id, b]));
-  const paid = new Map<string, number>();
   const sp = strataPolicy(opts.ctx.policy);
   const locusIndex = opts.locusIndex ?? (opts.repo ? buildLocusIndex(opts.repo, sp) : undefined);
+  const priorLowByAuthorAnchor = opts.priorLowByAuthorAnchor ?? new Map<string, number>();
+  const ordered = [...outcomes].sort((a, b) => {
+    const ba = byId.get(a.id)?.finding.data;
+    const bb = byId.get(b.id)?.finding.data;
+    return String(ba?.created ?? "").localeCompare(String(bb?.created ?? "")) || a.id.localeCompare(b.id);
+  });
   const out: LedgerDraft[] = [];
-  for (const o of outcomes) {
+  for (const o of ordered) {
     const b = byId.get(o.id);
     if (!b) continue;
     const canon = o.duplicate_of ? byId.get(o.duplicate_of)?.finding.data.created : undefined;
-    out.push(...findingPoints(b, o, pp, { ...opts, locusIndex, canonicalReceivedAt: canon }, paid));
+    out.push(...findingPoints(b, o, pp, { ...opts, locusIndex, priorLowByAuthorAnchor, canonicalReceivedAt: canon }, paid));
   }
   return out;
 }

@@ -20,7 +20,7 @@ describe("replenish policy", () => {
     });
     // The knob this block replaces is gone; no code ever read it.
     expect(policy.dispatch).not.toHaveProperty("seed_autospawn_when_general_slots_below");
-    expect(policy.points).toMatchObject({ version: "points-8", question_batch_full: 125 });
+    expect(policy.points).toMatchObject({ version: "points-9", question_batch_full: 125 });
     expect(policy.points.question_batch_full).toBeLessThan(policy.points.answer_accepted as number);
   });
   it("is off without the block, and only `enabled: true` turns it on", () => {

@@ -326,6 +326,18 @@ export function classifyCuratedNode(n: RecordFile<CommonFrontMatter>, sp: Strata
     return "core-protocol";
   }
   if (pins[0]) return classifyPinKey(pins[0].pin.replace(/^PIN-R\d+-/, ""), pins[0].path ?? "", sp, pins[0].symbol ?? "");
+  if (/^(TVS|ADP|EXP|DIG|TOP)-/.test(id)) {
+    const rawTargets = (n.data as unknown as { targets?: unknown }).targets;
+    const refs = [
+      ...(Array.isArray(rawTargets) ? rawTargets.filter((t): t is string => typeof t === "string") : []),
+      ...(n.data.links ?? []).map((l) => l.target),
+      ...(id.startsWith("ADP-") ? [`IMP-${id.slice(4)}`] : []),
+    ];
+    const nonCore = refs.map((r) => classifyTargetIdStratum(r, sp)).filter((s) => s !== "core-protocol");
+    if (nonCore.length > 0) {
+      return [...nonCore].sort((a, b) => CONCRETE_LOCUS_PRIORITY[a] - CONCRETE_LOCUS_PRIORITY[b])[0]!;
+    }
+  }
   return "core-protocol";
 }
 
@@ -621,7 +633,9 @@ export function classifyRecordMission(
     ...effectiveTargets,
     ...(opts.links ?? []).map((l) => l.target),
   ].filter((t) => /^(SPC|COD|CON|IMP|PIN)-/.test(t));
-  const anchorTarget = anchorCandidates[0] ?? effectiveSubject ?? opts.id ?? "unanchored";
+  const firstPin = opts.pins?.[0];
+  const pinAnchor = firstPin?.pin ? `${firstPin.pin}${firstPin.path ? `:${firstPin.path}` : ""}` : undefined;
+  const anchorTarget = anchorCandidates[0] ?? pinAnchor ?? effectiveSubject ?? opts.id ?? "unanchored";
 
   return { stratum, sublayer, missionTier, anchorTarget };
 }

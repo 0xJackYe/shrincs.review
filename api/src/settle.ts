@@ -14,7 +14,10 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { designationLookup } from "./autoreview.ts";
 import type { Ctx } from "./context.ts";
-import { misalignmentFindingOriginCredit } from "./graveyard-mission.ts";
+import {
+  misalignmentFindingOriginCredit,
+  misalignmentOriginBonusDrafts,
+} from "./graveyard-mission.ts";
 import { QUESTION_SUFFIX } from "./implementers.ts";
 import { postLedger } from "./ops.ts";
 import { runSqlRead } from "./sqlite-reads.ts";
@@ -46,7 +49,8 @@ function postedDrafts(rows: readonly LedgerRow[]): LedgerDraft[] {
   });
 }
 
-const OBJECT_EVENTS = new Set(OBJECT_POINT_EVENTS);
+const OBJECT_EVENTS = new Set([...OBJECT_POINT_EVENTS, "misalignment-origin-bonus"]);
+const DEFAULT_MISALIGNMENT_ORIGIN_BONUS = 500;
 
 /**
  * Entries this settlement owns: everything on a finding, and the graph, deliverable and matched-object-review
@@ -125,7 +129,9 @@ export function standingKeys(ctx: Ctx, repo: RepoContent): Set<string> {
     graph_daily_cap: Number.MAX_SAFE_INTEGER,
     null_result_daily_cap: Number.MAX_SAFE_INTEGER,
     failed_refutation_daily_cap: Number.MAX_SAFE_INTEGER,
+    deliverable_daily_cap: Number.MAX_SAFE_INTEGER,
     pair_cap_per_30d: Number.MAX_SAFE_INTEGER,
+    misalignment_origin_bonus: Math.max(pp.misalignment_origin_bonus ?? 0, DEFAULT_MISALIGNMENT_ORIGIN_BONUS),
   };
   return new Set(desiredFor(ctx, repo, uncapped).filter((d) => d.centipoints !== 0).map(ledgerKey));
 }
@@ -147,11 +153,13 @@ function desiredFor(ctx: Ctx, repo: RepoContent, pp: PointsPolicy): LedgerDraft[
     },
   };
   const outcomes = repo.findings.map((b) => deriveFinding(b, dctx));
+  const paidInCall = new Map<string, number>();
   return [
-    ...pointsForOutcomes(repo.findings, outcomes, pp, { ctx: dctx, repo }),
+    ...pointsForOutcomes(repo.findings, outcomes, pp, { ctx: dctx, repo }, paidInCall),
     ...followUpCredit(ctx, repo.findings, outcomes, pp),
+    ...misalignmentOriginBonusDrafts(ctx, repo, pp),
     ...misalignmentFindingOriginCredit(ctx, repo, outcomes, pp),
-    ...objectPoints(repo, dctx, pp, { pointsLocked: pointsLocked(ctx), findingOutcomes: outcomes }),
+    ...objectPoints(repo, dctx, pp, { pointsLocked: pointsLocked(ctx), findingOutcomes: outcomes, paidInCall }),
   ].filter(isSettled);
 }
 

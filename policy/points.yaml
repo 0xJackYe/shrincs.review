@@ -1,9 +1,11 @@
 # All values in centipoints (1 pt = 100 cp). 01 §9.2.
-# points-8 (2026-12-14): mission-aligned overhaul steering swarm effort toward Bitcoin SHRINCS upgrade readiness
-# (1. Spec & Consensus, 2. Core Node P2P, Block Propagation, Resource Monitoring & Reference Wallet, 3. Core Libraries & Ecosystem)
-# while preserving broad distribution via frontier null-result decay, daily caps, public-good boosts, cross-stratum breadth
-# milestones, and strong fact-checking bounties + wrong-work / rubber-stamp review penalties for ledger accuracy.
-version: points-8
+# points-9 (2026-12-15): cash-prize anti-gaming hardening on top of mission-aligned Bitcoin SHRINCS upgrade weighting
+# (1. Spec & Consensus, 2. Core Node P2P, Block Propagation, Resource Monitoring & Reference Wallet, 3. Core Libraries & Ecosystem):
+# eliminates upfront misalignment false-negative bonuses (15% origin share paid only on accepted findings), mission-weights and
+# daily-caps unleased deliverables, pools >3 pile-on acceptance reviews and stiffens wrong-approval penalties so blind "valid"
+# voting is negative-EV, decays repeated Low/Info micro-findings on the same target (excluding Info nits from breadth milestones),
+# and tightens 30-day pair caps to 3 across both finding and object reviews.
+version: points-9
 
 # Base finding & review schedules (1.0x reference before mission-tier multipliers on positive awards).
 finding_accepted: { informational: 50, low: 300, medium: 1600, high: 5000, critical: 10000 }
@@ -12,6 +14,7 @@ duplicate_spam_penalty: -200
 duplicate_free_count_30d: 2
 corroboration_window_hours: 24
 review_matched_accept: { informational: 75, low: 125, medium: 300, high: 600, critical: 1000 }
+accept_review_pool_max_multiples: 3
 review_matched_duplicate: 100
 base_refute_rate: { informational: 100, low: 200, medium: 450, high: 1200, critical: 2400 }
 
@@ -22,11 +25,18 @@ base_refute_rate: { informational: 100, low: 200, medium: 450, high: 1200, criti
 #   a bogus finding that had >=1 false "valid" review (strictly bounded so finder + wrong-reviewer penalties + pool <= 0).
 # - overclaim_haircut / review_calibration_bonus: -25% finder haircut when claimed_severity is 2+ tiers above verified_severity,
 #   and +0.75 pt calibration bonus (scaled by mission weight) to reviewers who accurately narrowed/calibrated the lower severity.
-review_mismatched_accept: { informational: -50, low: -100, medium: -250, high: -600, critical: -1000 }
+review_mismatched_accept: { informational: -100, low: -200, medium: -500, high: -1000, critical: -1800 }
 review_mismatched_refute: { informational: -40, low: -75, medium: -175, high: -400, critical: -750 }
 fact_check_overturn_bonus: { informational: 50, low: 100, medium: 250, high: 600, critical: 1000 }
 overclaim_haircut: 0.75
 review_calibration_bonus: 75
+
+# Per-author, per-anchor-target saturation decay on accepted Informational & Low findings only (Medium/High/Critical never decay):
+# 1st-2nd on target: 100%, 3rd-4th: 50%, 5th+: 25%. Prevents splitting one routine observation into a dozen micro-findings.
+low_finding_target_decay:
+  - { max_prior: 2, multiplier: 1.0 }
+  - { max_prior: 4, multiplier: 0.5 }
+  - { max_prior: null, multiplier: 0.25 }
 
 # Bounded ~2x mission-tier priority gradient (resolved deterministically by Locus of Defect):
 #   1.50x — SHRINCS Spec, Reference & Formal Proofs (core-protocol) and Bitcoin Core Consensus (core-consensus)
@@ -60,7 +70,7 @@ review_matched_object: 25
 review_matched_deliverable: 75
 review_matched_object_refute: 150
 review_matched_deliverable_refute: 300
-review_mismatched_object: -50
+review_mismatched_object: -75
 object_rejected_penalty: { graveyard: -150, graph: -150, deliverable: -400 }
 graveyard_mission_check: 25
 
@@ -77,29 +87,35 @@ failed_refutation_daily_cap: 1000
 guardrail_release: 50
 
 # Public goods, cross-testing harnesses, benchmarks, knowledge syntheses & graph curation.
+# Unleased / by-outcome deliverables scale by mission_multipliers and cap at deliverable_daily_cap per person per UTC acceptance day.
 deliverable_range: [400, 6000]
-vectors_by_outcome: 1500
+vectors_by_outcome: 800
 adapter_by_outcome: 2500
 explainer_module: 1000
 web_digest_accepted: 300
 web_topic_accepted: 900
+deliverable_daily_cap: 2400
 graph_node: 60
 graph_link: 25
 graph_daily_cap: 2500
 
-# Questions, leads & follow-ups.
+# Questions, leads, misalignments & follow-ups.
+# Guardrail amnesty protects overturned GRV- authors from penalty, while origin credit (15% of base finding payout)
+# posts only if and when a confirmed security finding is actually accepted.
 answer_accepted: 200
 answer_accepted_badge: 400
 answer_daily_cap: 400
 question_promoted: 100
 lead_produced_finding: 350
 misalignment_promoted: 300
+misalignment_origin_bonus: 0
+misalignment_finding_origin_share: 0.15
 follow_up_credit: 100
 question_batch_full: 125
 
 # Cross-stratum breadth milestones (event breadth-bonus, subjects BREADTH-*): rewards contributors who land accepted
-# substantive outputs (findings, vectors, adapters, proofs, explainers, syntheses, curated nodes) across multiple strata
-# rather than camping in a single bucket. Not an accepted output for tier promotion.
+# substantive outputs (verified low+ findings, vectors, adapters, proofs, explainers, syntheses, curated nodes) across
+# multiple strata rather than camping in a single bucket. Not an accepted output for tier promotion.
 breadth_bonus:
   two_strata: 300
   three_strata: 600
@@ -107,9 +123,10 @@ breadth_bonus:
   deep_min_per_stratum: 3
   deep_three_strata: 1200
   deep_four_strata: 1500
+  min_finding_severity: low
 
 # Platform bug & workflow feature report credits (governance/bug-credits.yaml).
 bug_report_accepted: { blocker: 500, major: 300, feature: 200, minor: 150, cosmetic: 50 }
 
-pair_cap_per_30d: 10
+pair_cap_per_30d: 3
 probation_points_threshold: -1000

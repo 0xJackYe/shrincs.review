@@ -13,6 +13,7 @@ const pp: PointsPolicy = {
   review_matched_object_refute: undefined,
   review_matched_deliverable_refute: undefined,
   null_result_target_decay: undefined,
+  pair_cap_per_30d: Number.MAX_SAFE_INTEGER,
 };
 const CP = 25;
 const reviewsOnly = (xs: { person: number; event: string; subject: string; centipoints: number }[]) =>

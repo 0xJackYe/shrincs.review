@@ -288,14 +288,28 @@ export function validatePointsPolicy(policy: Policy): Issue[] {
   for (const capKey of [
     "null_result_daily_cap",
     "failed_refutation_daily_cap",
+    "deliverable_daily_cap",
     "review_matched_deliverable",
     "review_matched_object_refute",
     "review_matched_deliverable_refute",
     "review_calibration_bonus",
+    "misalignment_origin_bonus",
   ] as const) {
     const v = raw[capKey];
     if (v !== undefined && (typeof v !== "number" || !Number.isInteger(v) || v < 0)) {
       out.push(err(pPath, "points.policy-shape", `${capKey}: must be a non-negative integer`));
+    }
+  }
+  if (raw.accept_review_pool_max_multiples !== undefined) {
+    const v = raw.accept_review_pool_max_multiples;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 1) {
+      out.push(err(pPath, "points.policy-shape", "accept_review_pool_max_multiples: must be a positive integer"));
+    }
+  }
+  if (raw.misalignment_finding_origin_share !== undefined) {
+    const v = raw.misalignment_finding_origin_share;
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1) {
+      out.push(err(pPath, "points.policy-shape", "misalignment_finding_origin_share: must be a finite number in [0, 1]"));
     }
   }
   if (raw.review_mismatched_object !== undefined) {
@@ -371,14 +385,38 @@ export function validatePointsPolicy(policy: Policy): Issue[] {
       }
     }
   }
+  if (raw.low_finding_target_decay !== undefined) {
+    const tiers = raw.low_finding_target_decay;
+    if (!Array.isArray(tiers) || tiers.length === 0) {
+      out.push(err(pPath, "points.low-finding-decay", "low_finding_target_decay: must be a non-empty list of { max_prior, multiplier }"));
+    } else {
+      for (let i = 0; i < tiers.length; i++) {
+        const t = tiers[i] as Record<string, unknown> | null;
+        if (!t || typeof t !== "object") {
+          out.push(err(pPath, "points.low-finding-decay", `low_finding_target_decay[${i}]: must be an object`));
+          continue;
+        }
+        if (t.max_prior !== null && (typeof t.max_prior !== "number" || !Number.isInteger(t.max_prior) || t.max_prior < 1)) {
+          out.push(err(pPath, "points.low-finding-decay", `low_finding_target_decay[${i}].max_prior: must be a positive integer or null`));
+        }
+        if (typeof t.multiplier !== "number" || !Number.isFinite(t.multiplier) || t.multiplier <= 0 || t.multiplier > 1) {
+          out.push(err(pPath, "points.low-finding-decay", `low_finding_target_decay[${i}].multiplier: must be a finite number in (0, 1]`));
+        }
+      }
+    }
+  }
   if (raw.breadth_bonus !== undefined) {
     const bb = raw.breadth_bonus;
     if (!bb || typeof bb !== "object" || Array.isArray(bb)) {
       out.push(err(pPath, "points.breadth-bonus", "breadth_bonus: must be a mapping of milestone keys to non-negative integers"));
     } else {
-      const allowed = new Set(["two_strata", "three_strata", "four_strata", "deep_min_per_stratum", "deep_three_strata", "deep_four_strata"]);
+      const intAllowed = new Set(["two_strata", "three_strata", "four_strata", "deep_min_per_stratum", "deep_three_strata", "deep_four_strata"]);
       for (const [k, v] of Object.entries(bb as Record<string, unknown>)) {
-        if (!allowed.has(k)) {
+        if (k === "min_finding_severity") {
+          if (!(SEVERITIES as readonly string[]).includes(String(v))) {
+            out.push(err(pPath, "points.breadth-bonus", `breadth_bonus.min_finding_severity: must be one of ${SEVERITIES.join(", ")}`));
+          }
+        } else if (!intAllowed.has(k)) {
           out.push(err(pPath, "points.breadth-bonus", `breadth_bonus.${k}: unknown key`));
         } else if (typeof v !== "number" || !Number.isInteger(v) || v < 0) {
           out.push(err(pPath, "points.breadth-bonus", `breadth_bonus.${k}: must be a non-negative integer`));

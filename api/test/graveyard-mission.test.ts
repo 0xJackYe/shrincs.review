@@ -590,11 +590,12 @@ describe("Schnitzel graveyard cross-check mission & 5-agent MISALIGNMENT pipelin
     ]);
 
     // Original GRV-000001 author (ORIG_AUTHOR) retains 60cp (40cp * 1.5x core-protocol) null-result-accepted under full guardrail amnesty
-    // (ZERO reversal or object-rejected penalty despite deriveNodeStatus === "rejected"!), PLUS +500cp misalignment-origin-bonus on promotion,
-    // PLUS +2,500cp (50% of finding_accepted.high = 5,000cp) misalignment-finding-origin-credit on accepted FND-000999!
+    // (ZERO reversal or object-rejected penalty despite deriveNodeStatus === "rejected"!), receives 0 upfront misalignment-origin-bonus
+    // (points-9 closes false-negative bonus farming), and earns +750cp (15% of finding_accepted.high = 5,000cp) misalignment-finding-origin-credit
+    // once FND-000999 is accepted!
     expect(feed.misalignments[0]).toMatchObject({
       origin_authors: [ORIG_AUTHOR],
-      origin_bonus_centipoints: 500,
+      origin_bonus_centipoints: 0,
     });
     const origAuthorLedger = all<{ event: string; subject: string; centipoints: number }>(
       env.ctx.db,
@@ -604,8 +605,7 @@ describe("Schnitzel graveyard cross-check mission & 5-agent MISALIGNMENT pipelin
     expect(origAuthorLedger).toEqual([
       { event: "null-result-accepted", subject: "GRV-000001", centipoints: 60 },
       { event: "null-result-accepted", subject: "GRV-000002", centipoints: 60 },
-      { event: MISALIGNMENT_ORIGIN_BONUS_EVENT, subject: "MIS-000001", centipoints: 500 },
-      { event: MISALIGNMENT_FINDING_ORIGIN_EVENT, subject: "FND-000999", centipoints: 2500 },
+      { event: MISALIGNMENT_FINDING_ORIGIN_EVENT, subject: "FND-000999", centipoints: 750 },
     ]);
 
     // Step 7: Also test a misalignment on GRV-000002 that does NOT survive (2 confirm, 3 refute -> rejected)

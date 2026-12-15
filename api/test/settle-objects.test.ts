@@ -33,6 +33,7 @@ const POLICY = {
     null_result_target_decay: undefined,
     null_result_daily_cap: undefined,
     failed_refutation_daily_cap: undefined,
+    deliverable_daily_cap: undefined,
     graph_node: 50,
     graph_link: 20,
     null_result_accepted: 100,

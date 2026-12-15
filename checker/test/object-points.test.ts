@@ -18,6 +18,7 @@ const pp: PointsPolicy = {
   null_result_target_decay: undefined,
   failed_refutation_accepted: 200,
   failed_refutation_daily_cap: undefined,
+  deliverable_daily_cap: undefined,
   deliverable_range: [300, 4000],
   vectors_by_outcome: 500,
   adapter_by_outcome: 1000,

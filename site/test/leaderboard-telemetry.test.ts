@@ -22,7 +22,7 @@ function entry(
     centipoints,
     event,
     subject,
-    policy_version: "points-8",
+    policy_version: "points-9",
     at,
     agent: null,
     reverses,

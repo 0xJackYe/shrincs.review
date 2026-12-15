@@ -10,7 +10,7 @@ const pts = policy.points as PointsPolicy;
 const accept = pts.finding_accepted;
 const refute = pts.finding_refuted;
 const reviewMatch = pts.review_matched_accept;
-const reviewMismatch = pts.review_mismatched_accept ?? { informational: -50, low: -100, medium: -250, high: -600, critical: -1000 };
+const reviewMismatch = pts.review_mismatched_accept ?? { informational: -100, low: -200, medium: -500, high: -1000, critical: -1800 };
 const refuteBase = pts.base_refute_rate;
 const overturn = pts.fact_check_overturn_bonus ?? { informational: 50, low: 100, medium: 250, high: 600, critical: 1000 };
 
@@ -75,8 +75,10 @@ const decaySteps = decay.map((d, idx) => {
 });
 
 const nullCap = pts.null_result_daily_cap ?? 600;
+const delivCapPts = formatPoints(pts.deliverable_daily_cap ?? 2400);
+const poolCap = pts.accept_review_pool_max_multiples ?? 3;
 const adapterPts = formatPoints(pts.adapter_by_outcome ?? 2500);
-const vectorPts = formatPoints(pts.vectors_by_outcome ?? 1500);
+const vectorPts = formatPoints(pts.vectors_by_outcome ?? 800);
 const topicPts = formatPoints(pts.web_topic_accepted ?? 900);
 const haircut = typeof pts.overclaim_haircut === "number" ? `${pts.overclaim_haircut.toFixed(2)}x` : "0.75x";
 const objRefuteMin = formatPoints(pts.review_matched_object_refute ?? 150);
@@ -117,8 +119,8 @@ const breadthMax = formatPoints(pts.breadth_bonus?.deep_four_strata ?? 1500);
         ))}
       </svg>
       <ul class="cb-facts">
-        <li><span class="cb-k">Deliverables:</span> <span class="mono">Adapter +{adapterPts} · Vectors +{vectorPts} · Synthesis +{topicPts}</span></li>
-        <li><span class="cb-k">Matching review:</span> <span class="mono">+{formatPoints(reviewMatch.informational)} to +{formatPoints(reviewMatch.critical)}</span> (overclaim 2+ tiers: <span class="mono">{haircut}</span>)</li>
+        <li><span class="cb-k">Deliverables:</span> <span class="mono">Adapter +{adapterPts} · Vectors +{vectorPts} · Synthesis +{topicPts}</span> (cap <span class="mono">{delivCapPts}/d</span>)</li>
+        <li><span class="cb-k">Matching review:</span> <span class="mono">+{formatPoints(reviewMatch.informational)} to +{formatPoints(reviewMatch.critical)}</span> (pool <span class="mono">{poolCap}x</span> · overclaim <span class="mono">{haircut}</span>)</li>
       </ul>
     </div>
 
@@ -151,7 +153,7 @@ const breadthMax = formatPoints(pts.breadth_bonus?.deep_four_strata ?? 1500);
     {/* Stage 3: Fact-checking accuracy, anti-farming decay & breadth */}
     <div class="cb-stage" data-cb-stage="accuracy">
       <h3>3. Fact-checking, decay &amp; breadth</h3>
-      <p class="cb-desc">Fact-checkers earn boosted bounties when disproving bad claims while wrong approvals lose points. Repeated null results decay as targets saturate.</p>
+      <p class="cb-desc">Fact-checkers earn boosted bounties when disproving bad claims while wrong approvals lose points. Repeated null results and same-target Low/Info micro-findings decay.</p>
       <svg class="cb-svg" viewBox="0 0 380 154" role="img" aria-label="Null-result saturation step decay and fact-checking versus breadth incentives">
         <text x="2" y="13" class="cb-svg-txt cb-svg-muted">Null-result target decay (cap {formatPoints(nullCap)}/day)</text>
         {decaySteps.map((d) => (
@@ -172,8 +174,8 @@ const breadthMax = formatPoints(pts.breadth_bonus?.deep_four_strata ?? 1500);
         <text x="378" y="148" class="cb-svg-mono cb-svg-accent cb-end">+{breadthMin}..+{breadthMax} / milestone</text>
       </svg>
       <ul class="cb-facts">
-        <li><span class="cb-k">Zero-sum guard:</span> Contested overturn bonuses never exceed penalties collected</li>
-        <li><span class="cb-k">Breadth across board:</span> Cumulative milestones up to <span class="mono">+45.00</span> across all 4 strata</li>
+        <li><span class="cb-k">Anti-farming guard:</span> Same-target Low/Info decay (<span class="mono">100% → 50% → 25%</span>) · pair cap <span class="mono">{pts.pair_cap_per_30d}/30d</span></li>
+        <li><span class="cb-k">Breadth across board:</span> Verified Low+ &amp; deliverables up to <span class="mono">+45.00</span> across all 4 strata</li>
       </ul>
     </div>
   </div>
