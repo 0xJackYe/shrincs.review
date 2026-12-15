@@ -71,9 +71,13 @@ describe("evaluate: the merge-queue Lambda's rules plus the train's (ADR 5098)",
     expect(evaluate(pull())).not.toHaveProperty("gateUnverified");
   });
 
-  it("any failed check on the head refuses it, and record-pr must have passed", () => {
+  it("any failed check on the head refuses it, and record-pr must have passed unless no Actions suite ran past the grace period", () => {
     expect(evaluate(pull({}, [{ app: "shrincs-review-bot", runs: [run("shrincs-gate", "SUCCESS", "pr:7")] }, { app: "github-actions", runs: [run("record-pr", "SUCCESS"), run("check", "FAILURE")] }]))).toMatchObject({ skip: "check-failed", detail: "check" });
     expect(evaluate(pull({}, [{ app: "shrincs-review-bot", runs: [run("shrincs-gate", "SUCCESS", "pr:7")] }, { app: "github-actions", runs: [run("check", "SUCCESS")] }]))).toMatchObject({ skip: "record-pr-missing" });
+    const noActions = pull({}, [{ app: "shrincs-review-bot", runs: [run("shrincs-gate", "SUCCESS", "pr:7")] }]);
+    expect(evaluate(noActions)).toMatchObject({ skip: "record-pr-missing" });
+    expect(evaluate(noActions, "main", { allowMissingActionsAfterMs: 10 * 60_000, nowMs: Date.parse("2026-12-14T10:05:00Z") })).toMatchObject({ skip: "record-pr-missing" });
+    expect(evaluate(noActions, "main", { allowMissingActionsAfterMs: 10 * 60_000, nowMs: Date.parse("2026-12-14T10:15:00Z") })).toMatchObject({ ok: true, number: 7 });
   });
 
   it("pre-filters non-record PRs when the file list is complete", () => {

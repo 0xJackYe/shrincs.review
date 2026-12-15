@@ -625,7 +625,7 @@ export function makeGithubPort(gh: GitHubClient, trees: HeadTrees, trusted: Trus
       headRepoFullName: p.head.repo?.full_name,
       headRepoOwner: p.head.repo?.owner,
     });
-    return { number: p.number, head_sha: p.head.sha, head_ref: p.head.ref, sameRepository, title: p.title, body: p.body, author_id, author_login, state: p.state, changed_files: p.changed_files };
+    return { number: p.number, head_sha: p.head.sha, head_ref: p.head.ref, sameRepository, title: p.title, body: p.body, author_id, author_login, state: p.state, draft: Boolean(p.draft), changed_files: p.changed_files };
   });
 
   const listCommitsEffect = Effect.fn("hygiene.github.listCommits")(function* (n: number): Effect.fn.Return<CommitInput[], unknown> {
@@ -748,8 +748,11 @@ export function makeGithubPort(gh: GitHubClient, trees: HeadTrees, trusted: Trus
   });
 
   const closeEffect = Effect.fn("hygiene.github.close")(function* (n: number): Effect.fn.Return<void, unknown> {
-    // The reason code is in the shrincs-gate check-run output (REQ-742); no comment is posted (REQ-762).
     yield* port(() => gh.closePr(n));
+  });
+
+  const commentOnPrEffect = Effect.fn("hygiene.github.commentOnPr")(function* (n: number, body: string): Effect.fn.Return<void, unknown> {
+    yield* port(() => gh.commentOnPr(n, body));
   });
 
   const listOpenPrsByAuthorEffect = Effect.fn("hygiene.github.listOpenPrsByAuthor")(function* (
@@ -774,6 +777,7 @@ export function makeGithubPort(gh: GitHubClient, trees: HeadTrees, trusted: Trus
     postCheckRun: (run) => Effect.runPromise(postCheckRunEffect(gh, run)),
     setLabels: (n, change) => Effect.runPromise(setLabelsEffect(n, change)),
     close: (n) => Effect.runPromise(closeEffect(n)),
+    commentOnPr: (n, body) => Effect.runPromise(commentOnPrEffect(n, body)),
     listOpenPrsByAuthor: (login, label) => Effect.runPromise(listOpenPrsByAuthorEffect(login, label)),
   };
 }

@@ -603,6 +603,10 @@ export class GitHubClient {
   async closePr(n: number): Promise<void> {
     await this.request("PATCH", this.r(`/pulls/${n}`), { body: { state: "closed" } });
   }
+  /** Post a review comment (`event: "COMMENT"`) on a PR; requires `pull_requests: write` only. */
+  async commentOnPr(n: number, body: string): Promise<void> {
+    await this.request("POST", this.r(`/pulls/${n}/reviews`), { body: { event: "COMMENT", body } });
+  }
   /** Open PRs associated with a commit. */
   listCommitPulls(sha: string): Promise<{ number: number; state: string }[]> {
     return this.paginate(this.r(`/commits/${sha}/pulls`), {}, undefined, 2);

@@ -41,7 +41,7 @@ import { nodeKindOf, type RecordKind } from "./schema.ts";
 import { type PrecheckedRecord, streamChecksWhileLoading } from "./validate.ts";
 import { gitCommonDir } from "./validation-slot.ts";
 
-const CACHE_SCHEMA_VERSION = "v1";
+const CACHE_SCHEMA_VERSION = "v2";
 const PIN_FILE = /^PIN-R\d+-.+\.md$/;
 const IO_CONCURRENCY = 64;
 const UNCACHED_CHUNK = 128;
@@ -140,6 +140,9 @@ interface SerializedIssues {
   u?: Issue[];
   w?: Issue[];
   p?: Issue[];
+  h?: string;
+  b?: string;
+  m?: string[];
 }
 
 function serializePrechecked(pre: PrecheckedRecord | undefined): string | null {
@@ -152,6 +155,9 @@ function serializePrechecked(pre: PrecheckedRecord | undefined): string | null {
   if (pre.subagents.length) { obj.u = pre.subagents; any = true; }
   if (pre.plainWriting && pre.plainWriting.length) { obj.w = pre.plainWriting; any = true; }
   if (pre.pinCitations && pre.pinCitations.length) { obj.p = pre.pinCitations; any = true; }
+  if (pre.sha256 !== undefined) { obj.h = pre.sha256; any = true; }
+  if (pre.webBody !== undefined) { obj.b = pre.webBody; any = true; }
+  if (pre.mentionedPriorIds !== undefined) { obj.m = pre.mentionedPriorIds; any = true; }
   return any ? JSON.stringify(obj) : null;
 }
 
@@ -165,6 +171,9 @@ function deserializePrechecked(json: string | null): PrecheckedRecord {
     subagents: obj.u ?? EMPTY_ISSUES,
     plainWriting: obj.w ?? EMPTY_ISSUES,
     pinCitations: obj.p ?? EMPTY_ISSUES,
+    sha256: obj.h,
+    webBody: obj.b,
+    mentionedPriorIds: obj.m,
   };
 }
 

@@ -13,7 +13,7 @@ import { parseBranch, parsePrForm, type CommitInput, type PrFile } from "../../.
 import type { TaskKind, Tier } from "../../../checker/src/model.ts";
 import { BudgetExhaustedError } from "../lib/github.ts";
 import type { NormalizedEvent } from "../webhook-ingest/core.ts";
-import { OPEN_PR_LIMIT_LABEL, evaluateGate, waitsOnOthers, type Approval, type GateDecision, type LeaseVerification } from "./gate.ts";
+import { OPEN_PR_LIMIT_LABEL, evaluateGate, formatGateCloseComment, formatRecordPrCloseComment, waitsOnOthers, type Approval, type GateDecision, type LeaseVerification } from "./gate.ts";
 
 export const CHECK_NAME = "shrincs-gate";
 
@@ -28,6 +28,7 @@ export interface PrDetails {
   author_login: string;
   /** `open` / `closed` from GitHub; review events carry no PR state, so they check this. */
   state?: string;
+  draft?: boolean;
   /** GitHub's count of changed files; the file listing stops at 3000. Unknown counts as incomplete. */
   changed_files?: number;
 }
@@ -52,6 +53,8 @@ export interface GithubPort {
   postCheckRun(run: { name: string; head_sha: string; external_id: string; conclusion: "success" | "failure"; output: { title: string; summary: string } }): Promise<void>;
   setLabels(number: number, change: { add: string[]; remove: string[] }): Promise<void>;
   close(number: number, reason: string): Promise<void>;
+  /** Optional structured feedback review comment posted before auto-closing a failing PR. */
+  commentOnPr?(number: number, body: string): Promise<void>;
   /**
    * Open PRs of one author that carry `label`, oldest first. Optional: without it, a PR that waits on the open-PR
    * limit is only evaluated again by its own events (push, edit, review).
@@ -241,7 +244,7 @@ export const evaluatePrEffect = Effect.fnUntraced(function* (deps: HygieneDeps, 
   const body = pr.body ?? "";
   const decision = evaluateGate({
     event,
-    pr: { number, head_sha: pr.head_sha, branch: pr.head_ref, title: pr.title, body, author_id: pr.author_id, author_login: pr.author_login },
+    pr: { number, head_sha: pr.head_sha, branch: pr.head_ref, title: pr.title, body, author_id: pr.author_id, author_login: pr.author_login, draft: pr.draft },
     commits, files, filesIncomplete: pr.changed_files === undefined || files.length < pr.changed_files,
     contents, ...(baseContents ? { baseContents } : {}), form: parsePrForm(body), author: { ...author, maintainer, unverified: authorUnverified }, lease, approvals, treeIssues,
     sameRepository: pr.sameRepository,
@@ -249,7 +252,7 @@ export const evaluatePrEffect = Effect.fnUntraced(function* (deps: HygieneDeps, 
     queueHeadChanged,
     now: new Date(deps.nowMs?.() ?? Date.now()).toISOString(),
   }, deps.policy);
-  return { pr, decision };
+  return { pr, decision, lease };
 });
 
 /** Check-run text is built only from structured fields (REQ-577): reason codes, rule IDs and paths. */
@@ -386,6 +389,27 @@ const handleHygieneEffect = Effect.fnUntraced(function* (event: NormalizedEvent,
     }));
     return res;
   }
+  if (
+    event.kind === "check_run.completed" &&
+    event.check?.name === "record-pr" &&
+    event.check.conclusion === "failure" &&
+    event.check.app_slug === "github-actions" &&
+    event.check.pull_requests.length > 0
+  ) {
+    for (const prNum of event.check.pull_requests.slice(0, 5)) {
+      if (!Number.isInteger(prNum) || prNum <= 0) continue;
+      const cur = yield* port(() => deps.github.getPr(prNum));
+      if (cur.state !== "open" || cur.draft || cur.head_ref.startsWith("m/") || cur.head_sha !== event.check.head_sha) continue;
+      res.evaluated.push(prNum);
+      if (deps.github.commentOnPr) {
+        const body = formatRecordPrCloseComment(prNum, cur.head_sha);
+        yield* Effect.ignore(port(() => deps.github.commentOnPr!(prNum, body)));
+      }
+      yield* port(() => deps.github.close(prNum, "check-failed"));
+      res.closed.push(prNum);
+    }
+    return res;
+  }
   if (event.pr && event.kind === "pull_request.closed") return yield* recheckWaiting(deps, event.pr.author_login, res);
   if (!event.pr || !PR_REEVALUATE.test(event.kind)) return res;
   if (event.pr.state !== "open") return res;
@@ -393,7 +417,7 @@ const handleHygieneEffect = Effect.fnUntraced(function* (event: NormalizedEvent,
 });
 
 const handlePrGate = Effect.fnUntraced(function* (deps: HygieneDeps, number: number, kind: string) {
-  const { pr, decision } = yield* evaluatePrEffect(deps, "pull_request", number);
+  const { pr, decision, lease } = yield* evaluatePrEffect(deps, "pull_request", number);
   const res: HygieneResult = { evaluated: [pr.number], closed: [], intake: [] };
   // The open-PR limit is admission-only. All other holds, including an unreachable lease
   // service, are binding on a queued entry. Never issue a queue success from a PR event.
@@ -409,7 +433,21 @@ const handlePrGate = Effect.fnUntraced(function* (deps: HygieneDeps, number: num
   }
   if (decision.labels.add.length || decision.labels.remove.length) yield* port(() => deps.github.setLabels(pr.number, decision.labels));
   const close = decision.close;
-  if (close && !REVIEW_REEVALUATE.test(kind) && kind !== RECHECK_KIND) {
+  // Do not re-close on `pull_request.reopened`: on GitHub, fork contributors fixing a 1-commit PR must reopen first and
+  // then push (`pull_request.synchronize`), because GitHub disables reopening if a branch was force-pushed while closed.
+  const shouldClose = Boolean(close) && !REVIEW_REEVALUATE.test(kind) && kind !== RECHECK_KIND && kind !== "pull_request.reopened" && !pr.draft;
+  if (shouldClose && close) {
+    if (deps.github.commentOnPr) {
+      const comment = formatGateCloseComment({
+        number: pr.number,
+        headSha: pr.head_sha,
+        branchParsed: parseBranch(pr.head_ref) !== undefined,
+        decision,
+        lease: lease.lease,
+        leaseActive: lease.status === "active" || lease.status === "grace",
+      });
+      yield* Effect.ignore(port(() => deps.github.commentOnPr!(pr.number, comment)));
+    }
     yield* port(() => deps.github.close(pr.number, close));
     res.closed.push(pr.number);
   }
@@ -418,13 +456,13 @@ const handlePrGate = Effect.fnUntraced(function* (deps: HygieneDeps, number: num
   // merged meanwhile), nothing is posted, so a late run cannot put it back on the author's attention list as
   // failing (issues 4539, 16785).
   const live = pr.state === undefined || pr.state === "open";
-  if (!close && live && /^pull_request\.(?:opened|reopened|synchronize|edited)$/.test(kind)) {
+  if (!shouldClose && live && /^pull_request\.(?:opened|reopened|synchronize|edited)$/.test(kind)) {
     const ev = yield* intakeEvent(deps, pr, decision);
     if (kind === "pull_request.synchronize") ev.type = "pr.synchronized";
     // The reconciler sweeper retries from GitHub state (REQ-741); never fail the check for this.
     const posted = yield* Effect.isSuccess(port(() => deps.api.postEvent(ev)));
     if (posted && ev.submission_gate === "passed") res.intake.push(decision.intake!.finding_id);
-  } else if (!close && live && kind !== RECHECK_KIND && decision.conclusion === "success") {
+  } else if (!shouldClose && live && kind !== RECHECK_KIND && decision.conclusion === "success") {
     // Any other run of the gate on an open PR (a review, a label, ready for review) that passes tells the Task API
     // so. Without this a PR that failed once and passed later, after an approval, stayed
     // `failing-pr` until its next push and blocked its author's leases (issue 17658). Best effort, like the above.

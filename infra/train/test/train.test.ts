@@ -115,10 +115,10 @@ function fakeGitHubLayer(
           for (const p of pulls()) if (query.includes(`p${p.number}: pullRequest`)) repo[`p${p.number}`] = { ...p, state: "OPEN" };
           return { repository: repo } as T;
         }),
-      rest: <T>(path: string) =>
+      rest: <T>(path: string, restOpts?: { method?: string; body?: unknown }) =>
         Effect.sync(() => {
           if (!opts.rest) throw new Error(`unexpected rest call: ${path}`);
-          return opts.rest(path) as T;
+          return (opts.rest as (p: string, o?: { method?: string; body?: unknown }) => unknown)(path, restOpts) as T;
         }),
       gitEnv: () => Effect.succeed({}),
       stats: () => Effect.succeed({ spent: 0, lastRate: opts.lastRate, rateLimitWaits: 0, restCalls: 0 }),
@@ -732,5 +732,41 @@ describe("Train.cycle (ADR 5098)", () => {
         expect(err.success).toMatchObject({ _tag: "Train.ConfigError" });
       }
     }
+  });
+
+  it("auto-closes PRs dropped for checks-failed with structured feedback when closeDropped is enabled, without closing transient head-missing drops", async () => {
+    setup([1, 2]);
+    const restCalls: { path: string; method?: string; body?: unknown }[] = [];
+    const ghLayer = fakeGitHubLayer(() => [pull(1), pull(2)], {
+      rest: ((path: string, restOpts?: { method?: string; body?: unknown }) => {
+        restCalls.push({ path, method: restOpts?.method, body: restOpts?.body });
+        return {};
+      }) as unknown as (path: string) => unknown,
+    });
+    const checkLayer = Layer.succeed(
+      CheckRunner,
+      CheckRunner.of({
+        run: (batch: Batch) =>
+          Effect.succeed(
+            batch.entries.some((e) => e.number === 1)
+              ? { ok: false, steps: [{ name: "validate", ok: false, code: 1, ms: 1, tail: "error reviews/REV-000001.md: [schema.missing] missing field" }] }
+              : passOutcome,
+          ),
+      }),
+    );
+    const layer = makeTrainLayer(cfg("live", { closeDropped: true }), ghLayer, { checks: checkLayer });
+    const r = await Effect.runPromise(
+      Effect.gen(function* () {
+        const t = yield* Train.Service;
+        yield* t.ensureMirror();
+        return yield* t.cycle();
+      }).pipe(Effect.provide(layer)),
+    );
+    expect(r.pushed?.prs).toEqual([2]);
+    expect(r.batch?.dropped).toContainEqual(expect.objectContaining({ number: 1, reason: "checks-failed" }));
+    expect(restCalls).toEqual([
+      expect.objectContaining({ path: "/repos/o/r/pulls/1/reviews", method: "POST" }),
+      expect.objectContaining({ path: "/repos/o/r/pulls/1", method: "PATCH", body: { state: "closed" } }),
+    ]);
   });
 });

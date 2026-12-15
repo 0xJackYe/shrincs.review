@@ -48,14 +48,14 @@ describe("presubmit", () => {
     expect(run(root)).toEqual({ errors: [], notes: [] });
   });
 
-  it("reports the rules the gate would fail on: commit count, trailers, title, form and paths", () => {
+  it("reports the rules the gate would fail on: trailers, title, form and paths (and commit count > 5)", () => {
     const { root, write, commit } = repo();
     write("graveyard/GRV-000001.md", record);
     commit(`first\n\n${TRAILERS}`);
     write("api/src/extra.ts", "export {};\n");
     commit("second, with no trailers");
     const r = run(root, { title: "TASK-000002 lead-research: other task", body: BODY.replace("lease: 7", "lease: 8").replace("[x]", "[ ]") });
-    expect(new Set(rules(r))).toEqual(new Set(["pr.commit-count", "pr.trailers", "pr.id-mismatch", "pr.org-only-tick", "paths.not-allowed"]));
+    expect(new Set(rules(r))).toEqual(new Set(["pr.trailers", "pr.id-mismatch", "pr.org-only-tick", "paths.not-allowed"]));
     expect(r.errors.filter((e) => e.rule === "pr.id-mismatch").map((e) => e.path).sort()).toEqual(["PR title", "form.lease"]);
     expect(r.errors.find((e) => e.rule === "paths.not-allowed")?.path).toBe("api/src/extra.ts");
   });

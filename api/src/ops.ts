@@ -973,7 +973,22 @@ export function verifyLease(ctx: Ctx, q: { lease?: string; holder?: string; find
   if (!l) return { lease: q.lease, valid: false, reason: "unknown-lease" };
   const now = ctx.now();
   const grace = (l.state === "expired" || (l.state === "released" && l.release_reason === "submitted")) && inGrace(ctx, l, now);
-  let valid = l.state === "active" || l.state === "fulfilled" || grace;
+  const submittedBeforeExpiry =
+    !grace &&
+    (l.state === "expired" || (l.state === "released" && l.release_reason === "submitted")) &&
+    runSqlRead(
+      ctx.db,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const rows = yield* sql<{ x: number }>`SELECT 1 AS x FROM prs WHERE lease = ${l.id} AND author = ${l.holder} AND state IN ('open', 'closed')
+          UNION
+          SELECT 1 AS x FROM submissions WHERE lease = ${l.id}
+          LIMIT 1`;
+        return rows.length > 0;
+      }),
+    );
+  const effectiveGrace = grace || submittedBeforeExpiry;
+  let valid = l.state === "active" || l.state === "fulfilled" || effectiveGrace;
   let reason = valid ? "ok" : `lease-${l.state}`;
   if (valid && q.holder && Number(q.holder) !== l.holder) {
     valid = false;
@@ -1003,5 +1018,5 @@ export function verifyLease(ctx: Ctx, q: { lease?: string; holder?: string; find
     valid = false;
     reason = "finding-id-not-reserved";
   }
-  return { lease: l.id, valid, reason, state: l.state, in_grace: grace, holder: l.holder, holder_tier: holderTier, kind: l.kind, task: l.task, reserved_ids: reserved, holder_reserved_ids: holderReserved };
+  return { lease: l.id, valid, reason, state: l.state, in_grace: effectiveGrace, holder: l.holder, holder_tier: holderTier, kind: l.kind, task: l.task, reserved_ids: reserved, holder_reserved_ids: holderReserved };
 }

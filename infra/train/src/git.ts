@@ -42,7 +42,10 @@ export interface GitRunOptions {
   readonly env?: Record<string, string>;
   readonly input?: string;
   readonly allowFail?: boolean;
+  readonly timeoutMs?: number;
 }
+
+export const DEFAULT_GIT_TIMEOUT_MS = 180_000;
 
 export interface Interface {
   readonly run: (args: readonly string[], opts?: GitRunOptions) => Effect.Effect<GitResult, GitCommandError>;
@@ -57,7 +60,8 @@ export function make(dir: string, baseEnv: Record<string, string | undefined> = 
   const run = Effect.fn("TrainGit.run")(function* (args: readonly string[], opts: GitRunOptions = {}) {
     return yield* Effect.callback<GitResult, GitCommandError>((resume) => {
       const env = { ...baseEnv, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", LC_ALL: "C", ...opts.env } as Record<string, string>;
-      const child = execFile("git", ["-C", dir, ...args], { env, maxBuffer: 256 * 1024 * 1024, encoding: "utf8" }, (err, stdout, stderr) => {
+      const timeout = opts.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS;
+      const child = execFile("git", ["-C", dir, ...args], { env, maxBuffer: 256 * 1024 * 1024, encoding: "utf8", timeout, killSignal: "SIGKILL" }, (err, stdout, stderr) => {
         const code = err ? (typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : 1) : 0;
         if (code !== 0 && !opts.allowFail) {
           resume(Effect.fail(new GitCommandError({
