@@ -16,7 +16,11 @@ export class GitCommandError extends Schema.TaggedError<GitCommandError>()(
     code: Schema.Number,
     stderr: Schema.String,
   },
-) {}
+) {
+  override get message() {
+    return `git ${this.command} exited ${this.code}: ${this.stderr}`;
+  }
+}
 
 export class GitParseError extends Schema.TaggedError<GitParseError>()(
   "TrainGit.ParseError",

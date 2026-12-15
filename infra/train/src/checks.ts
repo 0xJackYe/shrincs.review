@@ -16,10 +16,13 @@ export interface CheckStep {
   readonly argv: readonly string[];
 }
 
-/** Exactly ci.yml's commands. `contextFile` null = the index was unavailable (ci.yml then checks shape only). */
+/**
+ * ci.yml's commands. `contextFile` null = the index was unavailable (ci.yml then checks shape only). `--quiet-flags`
+ * only leaves the warnings out of the output (about 1 MB on main); errors and the exit code are the same.
+ */
 export function recordGroupSteps(contextFile: string | null): ReadonlyArray<CheckStep> {
   return [
-    { name: "validate", argv: ["bun", "run", "validate", ...(contextFile ? [`--implementer-context=${contextFile}`] : [])] },
+    { name: "validate", argv: ["bun", "run", "validate", "--quiet-flags", ...(contextFile ? [`--implementer-context=${contextFile}`] : [])] },
     // `bun x` is `bunx` (ci.yml's command); the release ships bin/bun only, not the bunx alias.
     { name: "seed-baseline", argv: ["bun", "x", "vitest", "run", "scripts/test/seed.test.ts", "scripts/test/baseline-r1.test.ts"] },
   ];
@@ -30,7 +33,7 @@ export const StepResult = Schema.Struct({
   ok: Schema.Boolean,
   code: Schema.Number,
   ms: Schema.Number,
-  /** The last 64 KiB of combined output: the failing record IDs are read from here. */
+  /** The last 512 KiB of combined output: the failing record IDs are read from here. */
   tail: Schema.String,
 });
 export interface StepResult extends Schema.Schema.Type<typeof StepResult> {}
@@ -41,7 +44,8 @@ export const CheckOutcome = Schema.Struct({
 });
 export interface CheckOutcome extends Schema.Schema.Type<typeof CheckOutcome> {}
 
-const TAIL = 64 * 1024;
+// One validate error is about 400 bytes and a batch of 300 can have one per PR.
+const TAIL = 512 * 1024;
 
 export const runStep = Effect.fn("TrainChecks.runStep")(function* (
   step: CheckStep,
@@ -102,9 +106,31 @@ export const runRecordGroupChecks = Effect.fn("TrainChecks.runRecordGroupChecks"
   return { ok: steps.every((s) => s.ok), steps } satisfies CheckOutcome;
 });
 
-/** Record IDs named in failing output (validate prints paths; vitest prints file names): used to drop culprits. */
-export function failingRecordPaths(tail: string, candidates: readonly string[]): string[] {
-  return candidates.filter((p) => tail.includes(p) || tail.includes(p.replace(/^.*\//, "").replace(/\.md$/, "")));
+const ERROR_LINE = /^error ([^\s:]+): (.*)$/gm;
+
+/**
+ * The added paths a failed step blames, each with its reason. `validate` prints `error <path>: [rule] message`; only
+ * that path is at fault. The message can name other records (a citation error lists the earlier ones) and warnings
+ * name records that are fine: matching the whole output refused 38 good PRs on 2026-12-15. Other steps have no such
+ * format, so there a path counts when the output contains it.
+ */
+export function failingRecordPaths(step: Pick<StepResult, "name" | "tail">, added: Iterable<string>): Map<string, string> {
+  const out = new Map<string, string>();
+  const paths = new Set(added);
+  if (step.name === "validate") {
+    for (const [, path, message] of step.tail.matchAll(ERROR_LINE)) {
+      if (paths.has(path!) && !out.has(path!)) out.set(path!, message!.slice(0, 300));
+    }
+  } else {
+    for (const p of paths) if (step.tail.includes(p)) out.set(p, `named in the ${step.name} output`);
+  }
+  return out;
+}
+
+/** One line that says why a step failed, for the batch report: its first error line, else its last line of output. */
+export function failureLine(step: Pick<StepResult, "tail">): string {
+  const lines = step.tail.split("\n").map((l) => l.trim()).filter(Boolean);
+  return (lines.find((l) => l.startsWith("error ")) ?? lines.at(-1) ?? "no output").slice(0, 300);
 }
 
 export * as TrainChecks from "./checks.ts";

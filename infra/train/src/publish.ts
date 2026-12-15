@@ -95,6 +95,7 @@ export class StatusBook {
           prs: b.batch?.prs,
           dropped: b.batch?.dropped,
           checks: b.batch?.checks,
+          failures: b.batch?.failures,
           verdict: b.batch?.verdict,
           rebuilds: b.batch?.rebuilds,
           pushed: b.pushed ?? null,

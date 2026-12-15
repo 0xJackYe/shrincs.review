@@ -528,6 +528,8 @@ export const runDaemon = (env: Record<string, string | undefined> = process.env)
             candidates: r.candidates,
             pushed: r.pushed?.prs.length ?? 0,
             dropped: r.batch?.dropped.length ?? 0,
+            rebuilds: r.batch?.rebuilds ?? 0,
+            failures: r.batch?.failures?.slice(0, 12),
             ms: r.ms,
             points: r.graphqlPoints,
           }),

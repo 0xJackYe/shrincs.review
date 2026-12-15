@@ -1,6 +1,6 @@
 // The merge-train cycle end to end against a local bare repository standing in for GitHub (ADR 5098).
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Cause from "effect/Cause";
@@ -359,7 +359,7 @@ describe("Train.cycle (ADR 5098)", () => {
         run: () => Effect.sync(() => {
           calls++;
           return calls === 1
-            ? { ok: false, steps: [{ name: "validate" as const, ok: false, code: 1, ms: 1, tail: "error reviews/REV-000002.md: bad front matter" }] }
+            ? { ok: false, steps: [{ name: "validate" as const, ok: false, code: 1, ms: 1, tail: "error reviews/REV-000002.md: bad front matter; cite REV-000001\nflag  reviews/REV-000003.md: a warning" }] }
             : passOutcome;
         }),
       }),
@@ -373,8 +373,34 @@ describe("Train.cycle (ADR 5098)", () => {
       }).pipe(Effect.provide(layer)),
     );
     expect(calls).toBe(2);
-    expect(r.batch?.dropped).toEqual([{ number: 2, reason: "checks-failed", detail: "failed the record-group checks" }]);
+    expect(r.batch?.dropped).toEqual([{ number: 2, reason: "checks-failed", detail: "bad front matter; cite REV-000001" }]);
+    expect(r.batch?.failures).toEqual(["validate: error reviews/REV-000002.md: bad front matter; cite REV-000001"]);
     expect(r.pushed).toMatchObject({ prs: [1, 3] });
+  });
+
+  it("offers a PR parked as checks-failed by an earlier release again after a restart, and keeps the other reasons", async () => {
+    setup([1, 2]);
+    const parkFile = join(work, "parked.json");
+    const refuse = Layer.succeed(
+      VerdictProvider,
+      VerdictProvider.of({
+        evaluate: (prs) => Effect.succeed(new Map(prs.map((p) => [p.number, { conclusion: "failure" as const, reasons: ["no-lease"] }]))),
+      }),
+    );
+    const run = (layer: ReturnType<typeof makeTrainLayer>) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const t = yield* Train.Service;
+          yield* t.ensureMirror();
+          return yield* t.cycle();
+        }).pipe(Effect.provide(layer)),
+      );
+    await run(makeTrainLayer(cfg("live", { parkFile }), fakeGitHubLayer(() => [pull(1), pull(2)]), { verdict: refuse }));
+    const rows = JSON.parse(readFileSync(parkFile, "utf8")) as { n: number; key: string; why: string }[];
+    expect(rows.map((r) => r.n).sort()).toEqual([1, 2]);
+    writeFileSync(parkFile, JSON.stringify(rows.map((r) => (r.n === 1 ? { ...r, why: "checks-failed" } : r))));
+    const r = await run(makeTrainLayer(cfg("live", { parkFile }), fakeGitHubLayer(() => [pull(1), pull(2)])));
+    expect(r.pushed?.prs).toEqual([1]);
   });
 
   it("never pushes a head that moved after the batch was built", async () => {

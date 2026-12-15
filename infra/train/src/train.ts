@@ -15,7 +15,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import { buildBatch, type Batch, type Candidate, type DroppedEntry } from "./batch.ts";
 import { evaluate, GATE_APP, GATE_CHECK, OPEN_PRS_QUERY, pullsByNumberQuery, type GqlPull, type Verdict } from "./candidates.ts";
-import { failingRecordPaths, type CheckOutcome } from "./checks.ts";
+import { failingRecordPaths, failureLine, type CheckOutcome } from "./checks.ts";
 import { TrainGit, type GitError, type Identity } from "./git.ts";
 import { TrainGitHub, type GitHubError } from "./github.ts";
 import type { ScopeParseError } from "./scope.ts";
@@ -132,6 +132,8 @@ export interface CycleReport {
     prs: number[];
     dropped: DroppedEntry[];
     checks: { name: string; ok: boolean; ms: number }[];
+    /** Why each failed check run of this cycle failed, one line per failed step. */
+    failures?: string[];
     rebuilds: number;
     verdict?: "passed" | "skipped-local" | { failed: number[]; unavailable: number[] };
   };
@@ -213,6 +215,8 @@ function loadParkedMap(parkFile: string | undefined): Map<number, ParkedEntry> {
     const decoded = decodeParkedFile(raw);
     if (Option.isSome(decoded)) {
       for (const r of decoded.value) {
+        // Releases before 2026-12-15 kept these for good, and most had been refused by mistake: try them again.
+        if (r.why === "checks-failed") continue;
         parked.set(r.n, { key: r.key, until: Infinity, why: r.why });
       }
     }
@@ -286,10 +290,12 @@ export const layer = Layer.effect(
     };
 
     const park = Effect.fn("Train.park")(function* (n: number, why: string, transient = false) {
+      // A PR can fail only because of another PR in the batch that did not merge either: try it again in an hour.
+      const retryMs = transient ? 2 * 60_000 : why === "checks-failed" ? 60 * 60_000 : Infinity;
       const nowMs = yield* Clock.currentTimeMillis;
       const st = yield* Ref.get(stRef);
-      st.parked.set(n, { key: keyOf(st, n), until: transient ? nowMs + 2 * 60_000 : Infinity, why });
-      if (!transient) saveParkedMap(cfg.parkFile, st.parked);
+      st.parked.set(n, { key: keyOf(st, n), until: nowMs + retryMs, why });
+      if (retryMs === Infinity) saveParkedMap(cfg.parkFile, st.parked);
     });
 
     const isParked = (st: TrainInternalState, n: number, nowMs: number): boolean => {
@@ -509,16 +515,18 @@ export const layer = Layer.effect(
         if (result.ok) return Option.some(batch);
         report.rebuilds++;
         const added = yield* addedPaths(batch);
-        const tail = result.steps.filter((s) => !s.ok).map((s) => s.tail).join("\n");
-        const named = new Set(failingRecordPaths(tail, [...added.keys()]).map((p) => added.get(p)!));
+        const failedSteps = result.steps.filter((x) => !x.ok);
+        (report.failures ??= []).push(...failedSteps.map((x) => `${x.name}: ${failureLine(x)}`));
+        const named = new Map<number, string>();
+        for (const x of failedSteps) {
+          for (const [p, why] of failingRecordPaths(x, added.keys())) if (!named.has(added.get(p)!)) named.set(added.get(p)!, why);
+        }
         const entries = batch.entries.map((e) => e.number);
         if (named.size > 0) {
-          for (const n of named) {
-            report.dropped.push({ number: n, reason: "checks-failed", detail: "failed the record-group checks" });
-          }
+          for (const [n, why] of named) report.dropped.push({ number: n, reason: "checks-failed", detail: why });
           pool = pool.filter((c) => entries.includes(c.number) && !named.has(c.number));
         } else if (entries.length === 1) {
-          report.dropped.push({ number: entries[0]!, reason: "checks-failed", detail: "failed the record-group checks" });
+          report.dropped.push({ number: entries[0]!, reason: "checks-failed", detail: report.failures.at(-1)! });
           return Option.none<Batch>();
         } else {
           // Nothing named: keep the older half; the rest waits for the next cycle.
