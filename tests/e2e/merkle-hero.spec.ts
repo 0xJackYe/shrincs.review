@@ -182,7 +182,9 @@ test("the timer stops while the figure is scrolled out of view", async ({ page, 
 test("on a phone the figure starts below the fold: the animation waits until it is scrolled to", async ({ page, javaScriptEnabled }) => {
   test.skip(!javaScriptEnabled, "needs JS");
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.setViewportSize({ width: 390, height: 844 });
+  // A phone's first screen with the browser's toolbars showing: at 390x844 the figure's title row just reaches the
+  // bottom edge (approved home mockup, 2026-12-15), so the animation would start at once there.
+  await page.setViewportSize({ width: 390, height: 664 });
   await page.clock.install();
   await page.goto("/");
   const fig = page.locator("[data-merkle-hero]");

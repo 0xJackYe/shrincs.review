@@ -14,7 +14,7 @@ import sans600 from "@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-nor
 import mono400 from "@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2?url";
 import BackLink from "../components/BackLink.astro";
 import { chatUrl, config } from "../lib/config.ts";
-import { NAV, currentFor } from "../lib/nav.ts";
+import { HEADER_LINKS, JOIN, NAV, currentFor } from "../lib/nav.ts";
 
 interface Props {
   title: string;
@@ -75,19 +75,25 @@ const ogImageAlt = "shrincs.review: Open security review of SHRINCS";
   </head>
   <body class="min-h-screen flex flex-col">
     <a class="skip-link" href="#main">Skip to main content</a>
-    {/* One row: brand, the eight entries of lib/nav.ts, the theme button. Plain links: it works with JavaScript off. */}
+    {/* Brand, the seven plain links of lib/nav.ts, then the theme switch and Join, the header's one amber button.
+        Under 1040px: brand, switch and Join on the first row; the links on one row below that scrolls sideways.
+        Plain links: it works with scripts off. */}
     <header class="site-header">
       <div class="wrap site-bar">
         <a href="/" class="brand" aria-current={path === "/" ? "page" : undefined}>shrincs.review</a>
         <nav aria-label="Main" class="site-nav">
           <ul>
-            {NAV.map((e) => (
+            {HEADER_LINKS.map((e) => (
               <li><a href={e.href} aria-current={currentFor(path, e)} data-nav={e.id} data-label={e.label}>{e.label}</a></li>
             ))}
           </ul>
         </nav>
-        {/* Shown by /js/theme.js; without JavaScript the site stays dark and the button stays hidden. */}
-        <button type="button" class="theme-btn" data-theme-toggle hidden>Light theme</button>
+        <div class="site-tools">
+          {/* Shown by /js/theme.js; without scripts the site stays dark and the switch stays hidden. On the smallest
+              screens only the first word shows ("Light"); the accessible name stays "Light theme". */}
+          <button type="button" class="theme-btn" data-theme-toggle hidden><span data-theme-word>Light</span><span class="theme-rest"> theme</span></button>
+          <a class="btn btn-primary site-join" href={JOIN.href} aria-current={currentFor(path, JOIN)} data-nav={JOIN.id}>{JOIN.label}</a>
+        </div>
       </div>
     </header>
     <main id="main" class="site-main wrap flex-1 w-full" tabindex="-1">

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { profileKeys } from "../src/lib/profile-urls.ts";
-import { NAV, backLinkFor, currentFor, entryFor, isEntryPage } from "../src/lib/nav.ts";
+import { HEADER_LINKS, JOIN, NAV, backLinkFor, currentFor, entryFor, isEntryPage } from "../src/lib/nav.ts";
 
 // The e2e route list, read from the spec so a route added there is checked here too.
 const spec = readFileSync(join(__dirname, "../../tests/e2e/site.spec.ts"), "utf8");
@@ -43,6 +43,14 @@ describe("navigation table", () => {
     expect(NAV.map((e) => e.label)).toEqual(["Findings", "Atlas", "Graph", "Board", "Leaderboard", "What is SHRINCS?", "Join", "About"]);
     expect(NAV.map((e) => e.href)).toEqual(["/findings/", "/atlas/", "/atlas/graph/", "/board/", "/leaderboards/", "/shrincs/", "/join/", "/about/"]);
     expect(new Set(NAV.map((e) => e.id)).size).toBe(8);
+  });
+
+  it("splits the header into seven plain links and Join, its one button; the footer keeps all eight", () => {
+    expect(HEADER_LINKS.map((e) => e.label)).toEqual(["Findings", "Atlas", "Graph", "Board", "Leaderboard", "What is SHRINCS?", "About"]);
+    expect(JOIN).toMatchObject({ id: "join", label: "Join", href: "/join/" });
+    expect([...HEADER_LINKS, JOIN].map((e) => e.id).sort()).toEqual(NAV.map((e) => e.id).sort());
+    expect(currentFor("/join/", JOIN)).toBe("page");
+    for (const e of HEADER_LINKS) expect(currentFor("/join/", e)).toBeUndefined();
   });
 
   it("maps the eight entry pages to themselves, with no back link", () => {

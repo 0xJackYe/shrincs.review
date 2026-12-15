@@ -45,13 +45,19 @@ test("homepage has exactly one short join line naming the same-origin protocol U
   const line = page.locator("[data-join-line]");
   await expect(line).toHaveCount(1);
   await expect(line).toHaveText("Get https://shrincs.review/protocol.txt and tell me the next steps.");
-  // Integrity stays discoverable next to the line, by links: the values are shown on /status/ only (owner amendment 1).
+  // The line is repeated once further down, after the swarm's journey, as the same text.
+  await expect(page.locator("#join-line-again")).toHaveText("Get https://shrincs.review/protocol.txt and tell me the next steps.");
+  await expect(page.getByText("A free, non-commercial public-good resource; editorially independent")).toBeVisible();
+  // Integrity stays discoverable next to the join box on /join/, by links: the values are shown on /status/ only
+  // (owner amendment 1). The home join box is the short one of the approved mockup and leaves them out.
+  await expect(page.locator("[data-join-integrity]")).toHaveCount(0);
+  await page.goto("/join/");
   const integrity = page.locator("[data-join-integrity]");
   await expect(integrity.locator("a[href='/status/']")).toHaveCount(1);
   expect(await integrity.textContent()).not.toMatch(/[0-9a-f]{64}|\d+\.\d+\.\d+|RW[0-9A-Za-z+/]{20,}/);
-  await expect(integrity.locator("a[href='https://github.com/shrincsnet/shrincs.review/blob/protocol-v0.1.0/protocol/protocol.txt']")).toHaveCount(1);
-  await expect(integrity.locator("a[href='/join/#proto']")).toHaveCount(1);
-  await expect(page.getByText("A free, non-commercial public-good resource; editorially independent")).toBeVisible();
+  await expect(integrity.locator("a[href='#proto']")).toHaveCount(1);
+  // The tagged original on GitHub is linked from the page's protocol section.
+  await expect(page.locator("main a[href='https://github.com/shrincsnet/shrincs.review/blob/protocol-v0.1.0/protocol/protocol.txt']")).toHaveCount(1);
 });
 
 test("/join: short consent first, then sign-in and eligibility, then setup; enforced rules; no unverified signature claim", async ({ page }) => {
@@ -95,7 +101,10 @@ test("/join: short consent first, then sign-in and eligibility, then setup; enfo
 test("eligibility sits beside the join line, numbers from policy/tiers.yaml, with both paths and the exception link", async ({ page }) => {
   const bar = parse(readFileSync(resolve(process.cwd(), "policy", "tiers.yaml"), "utf8")).entry_bar as { account_age_days: number; min_contributions: number; min_distinct_months: number; window_days: number[] };
   const exceptionUrl = "https://github.com/shrincsnet/shrincs.review/issues/new?template=eligibility-exception.yml";
-  for (const route of ["/", "/join/"]) {
+  // The home join box is the short one (approved mockup, 2026-12-15): eligibility is on /join/ only.
+  await page.goto("/");
+  await expect(page.locator("[data-eligibility]")).toHaveCount(0);
+  for (const route of ["/join/"]) {
     await page.goto(route);
     const el = page.locator("[data-join] [data-eligibility]");
     await expect(el).toHaveCount(1);
@@ -117,11 +126,9 @@ test("eligibility sits beside the join line, numbers from policy/tiers.yaml, wit
   await page.goto("/join/");
   await expect(page.locator("#bar")).toBeVisible();
   await expect(page.locator("section[aria-labelledby='bar'] [data-exception-line] a").first()).toHaveAttribute("href", exceptionUrl);
+  await expect(page.locator("[data-join]")).not.toContainText(/employer|funder/i);
   await page.goto("/");
-  await expect(page.locator("[data-step='1']")).toContainText("automatic");
-  await expect(page.locator("[data-step='2'] [data-outcome='eligible']")).toContainText("Eligible");
-  await expect(page.locator("[data-step='2'] [data-outcome='observer']")).toContainText("T0 observer");
-  for (const sel of ["[data-join]", "section[aria-labelledby='steps']"]) await expect(page.locator(sel)).not.toContainText(/employer|funder/i);
+  await expect(page.locator("main")).not.toContainText(/employer|funder/i);
   await page.goto("/questions/");
   await expect(page.locator("[data-observer-note] a[href='" + exceptionUrl + "']")).toHaveCount(1);
 });
@@ -152,8 +159,9 @@ test("copy button is progressive enhancement", async ({ page, context, javaScrip
   expect(clip).toBe("Get https://shrincs.review/protocol.txt and tell me the next steps.");
 });
 
-// The button is sized by its idle label; the shorter failed label shares its grid cell, so nothing moves.
-// Checked on the themed home page and on /join, at desktop and phone widths.
+// The button is sized by its idle label (on a phone the home join box's buttons fill the row instead, as in the
+// approved mockup); the shorter failed label shares its grid cell, so nothing moves. Checked on the themed home page
+// and on /join, at desktop and phone widths.
 for (const [path, width] of [["/", 1440], ["/", 390], ["/join/", 1440], ["/join/", 390]] as const) {
 test(`a failed copy shows a visible state without moving the layout (${path} at ${width}px)`, async ({ page, javaScriptEnabled }) => {
   test.skip(!javaScriptEnabled, "copy button needs JS");
@@ -178,7 +186,9 @@ test(`a failed copy shows a visible state without moving the layout (${path} at 
     return parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth)
       + icon + parseFloat(cs.columnGap || "0") + idle;
   });
-  expect(Math.abs(before!.width - content)).toBeLessThan(2);
+  expect(content).toBeLessThanOrEqual(before!.width + 1);
+  if (path === "/" && width <= 640) expect(Math.abs(before!.width - (await page.locator("[data-join-box] .jl-actions").boundingBox())!.width)).toBeLessThan(1);
+  else expect(Math.abs(before!.width - content)).toBeLessThan(2);
   const lineBefore = await page.locator("[data-join-line]").boundingBox();
   await btn.click();
   await expect(btn).toHaveAttribute("data-copy-state", "failed");

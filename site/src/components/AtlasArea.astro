@@ -1,0 +1,85 @@
+---
+// One area of the Atlas (/atlas/): its accepted findings by severity, findings under review, checks held, its most
+// serious topics and the link to all of its topics. Three forms of the same parts: a flat card (the three core areas
+// side by side on wide screens), a closed row (the same three on a phone) and the Other software block, closed until
+// opened at every width. The numbers are links that set the topic list's filters (public/js/atlas.js reads data-filter);
+// with scripts off they open the area's own page (/atlas/<area>/), whose list holds exactly that area's topics.
+import type { AreaSummary } from "../lib/atlas-pages.ts";
+import { AREA_WHAT, gravePart, num, sevText, worst } from "../lib/atlas-view.ts";
+
+interface Props {
+  area: AreaSummary;
+  variant: "card" | "fold" | "other";
+}
+const { area, variant } = Astro.props;
+const grave = gravePart(area.acc);
+const sevLine = sevText(area.acc);
+const href = (status?: string) => `/atlas/${area.id}/${status ? `?status=${status}` : ""}#topics`;
+const filter = (status?: string) => `?area=${area.id}${status ? `&status=${status}` : ""}`;
+const topWord = (t: AreaSummary["top"][number]) => {
+  const w = worst(t.acc);
+  return w ? `${num(w.n)} ${w.sev}` : `${num(t.review)} under review`;
+};
+const headingId = `area-${area.id}`;
+---
+{variant === "card" && (
+  <article class="atlas-area panel" aria-labelledby={headingId} data-area-card={area.id}>
+    <h2 id={headingId} class="atlas-area-name">{area.name}</h2>
+    <p class="atlas-area-fig">
+      <a class="atlas-area-link" href={href("accepted")} data-filter={filter("accepted")}><span class="atlas-area-num">{num(area.accepted)}</span>{" "}<span class="atlas-area-unit">{area.accepted === 1 ? "accepted finding" : "accepted findings"}</span></a>
+    </p>
+    <p class="atlas-area-sev">
+      {area.accepted === 0 ? <span class="atlas-none">None accepted yet.</span> : grave ? <>{sevLine}.</> : <><span class="atlas-none">No critical or high.</span>{` ${sevLine}.`}</>}
+    </p>
+    <p class="atlas-area-more">
+      <a href={href("review")} data-filter={filter("review")}><span><strong>{num(area.review)}</strong>{" under review"}</span></a>
+      <span><strong>{num(area.held)}</strong>{area.held === 1 ? " check held" : " checks held"}</span>
+    </p>
+    {area.top.length > 0 ? (
+      <>
+        <h3 class="label atlas-area-top-label">Most serious topics</h3>
+        <ul class="atlas-rows">
+          {area.top.map((t) => (
+            <li class="atlas-row"><a class="atlas-row-title row-title" href={`/atlas/topic/${t.slug}/`}>{t.title}</a><span class="atlas-row-side">{topWord(t)}</span></li>
+          ))}
+        </ul>
+        <p class="more-link"><a href={href()} data-filter={filter()}>{`All ${num(area.listed)} ${area.listed === 1 ? "topic" : "topics"} with findings →`}</a></p>
+      </>
+    ) : (
+      <p class="atlas-area-sev atlas-none">No topic has a finding yet.</p>
+    )}
+  </article>
+)}
+{variant !== "card" && (
+  <details class:list={["atlas-fold-block", variant === "fold" ? "atlas-area-fold" : "atlas-other"]} id={variant === "other" ? "other" : undefined} data-area-fold={area.id}>
+    <summary>
+      <span class="atlas-fold-title">{area.name}</span>
+      <span class="atlas-fold-meta">{`${num(area.accepted)} accepted${grave ? ` (${grave})` : ""} · ${num(area.review)} under review`}{variant === "other" && <span class="atlas-held-meta">{` · ${num(area.held)} ${area.held === 1 ? "check" : "checks"} held`}</span>}</span>
+    </summary>
+    <div class="atlas-fold-body">
+      {variant === "other" && <p class="atlas-area-what">{AREA_WHAT[area.id]}</p>}
+      <p class="atlas-area-sev">
+        {area.accepted === 0
+          ? <span class="atlas-none">None accepted yet.</span>
+          : variant === "other" || grave
+            ? <>{`${num(area.accepted)} accepted ${area.accepted === 1 ? "finding" : "findings"}: ${sevLine}.`}</>
+            : <><span class="atlas-none">No critical or high.</span>{` ${sevLine}.`}</>}
+      </p>
+      <p class="atlas-area-more">
+        <a href={href("review")} data-filter={filter("review")}><span><strong>{num(area.review)}</strong>{" under review"}</span></a>
+        <span><strong>{num(area.held)}</strong>{area.held === 1 ? " check held" : " checks held"}</span>
+      </p>
+      {area.top.length > 0 && (
+        <>
+          <h3 class="label atlas-area-top-label">Most serious topics</h3>
+          <ul class="atlas-rows">
+            {area.top.map((t) => (
+              <li class="atlas-row"><a class="atlas-row-title row-title" href={`/atlas/topic/${t.slug}/`}>{t.title}</a><span class="atlas-row-side">{topWord(t)}</span></li>
+            ))}
+          </ul>
+          <p class="more-link"><a href={href()} data-filter={filter()}>{`All ${num(area.listed)} ${area.listed === 1 ? "topic" : "topics"} with findings →`}</a></p>
+        </>
+      )}
+    </div>
+  </details>
+)}

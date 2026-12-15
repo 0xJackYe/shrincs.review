@@ -1,0 +1,187 @@
+---
+// The Atlas topic list (/atlas/ and /atlas/<area>/): every topic with an accepted or under-review finding, most
+// serious first, then two closed folds that hold the rest (topics with checks only, topics whose findings were all
+// refuted, duplicates or withdrawn). Every row is in the page. With scripts on, public/js/atlas.js pages the list 25
+// at a time and filters it: four menus (area, sub-area, severity, status), each a button that opens a list of
+// checkboxes, so several values can be ticked at once (OR within a menu, AND across menus and with the search), with
+// a removable chip for every choice and the state in the address. With scripts off the menus, chips and pager are
+// not drawn and the whole list shows.
+import type { Stratum } from "@shrincs/checker";
+import type { AtlasTopic } from "../lib/atlas-pages.ts";
+import { otherKindsOf, subareaOptions } from "../lib/atlas-pages.ts";
+import { AREAS, AREA_NAME, SUBAREA_NAME, SEVERITIES, num, otherKindsWords, sevText, worst } from "../lib/atlas-view.ts";
+
+interface Props {
+  topics: AtlasTopic[];
+  checksOnly: AtlasTopic[];
+  refutedOnly: AtlasTopic[];
+  /** On an area page: the list holds that area only and has no area menu. */
+  area?: Stratum;
+}
+const { topics, checksOnly, refutedOnly, area } = Astro.props;
+const PAGE = 25;
+const menuAreas = area ? [area] : AREAS;
+const subGroups = menuAreas.map((s) => ({ area: s, subs: subareaOptions(topics, s) })).filter((g) => g.subs.length > 0);
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const where = (t: AtlasTopic) => (area ? (t.sub ? SUBAREA_NAME[t.sub] : "") : [AREA_NAME[t.area], t.sub ? SUBAREA_NAME[t.sub] : ""].filter(Boolean).join(" · "));
+const sumParts = (t: AtlasTopic, kind: "listed" | "checks" | "refuted"): string[] => {
+  const parts: string[] = [];
+  if (kind === "listed") {
+    const w = worst(t.acc);
+    if (w) parts.push(`${num(w.n)} ${w.sev} accepted`);
+    if (t.review) parts.push(`${num(t.review)} under review`);
+  } else if (kind === "checks") {
+    parts.push(`${num(t.held)} ${t.held === 1 ? "check" : "checks"} held`);
+  } else {
+    parts.push(`${num(t.other)} ${t.other === 1 ? "finding" : "findings"}`);
+    if (t.held) parts.push(`${num(t.held)} ${t.held === 1 ? "check" : "checks"} held`);
+  }
+  if (!area) parts.push(AREA_NAME[t.area]);
+  return parts;
+};
+const plural = (n: number, one: string, many: string) => `${num(n)} ${n === 1 ? one : many}`;
+// The second fold is named by the kinds that occur in it: "refuted or duplicates", "refuted, duplicates or withdrawn".
+const refutedWords = otherKindsWords(otherKindsOf(refutedOnly));
+const sortNote = area ? "Most serious first: the worst accepted finding leads." : "Core areas first, then other software; inside each, the worst accepted finding leads.";
+---
+<section class="section atlas-topics-sec" id="topics" aria-labelledby="topics-h" data-topic-list data-page-size={PAGE}>
+  <div class="section-head">
+    <h2 id="topics-h" class="label label-strong">Topics with findings</h2>
+    <p id="t-count" class="atlas-count" aria-live="polite">{plural(topics.length, "topic", "topics")}</p>
+  </div>
+  {topics.length === 0 ? (
+    <p class="empty">No topic {area ? "in this area " : ""}has an accepted finding or one under review yet.</p>
+  ) : (
+    <>
+    <p class="note atlas-topics-sort">{sortNote}</p>
+    <form class="atlas-filters needs-js" id="tf" aria-label="Filter topics" action="#topics">
+      <div class="atlas-search-box">
+        <svg class="atlas-search-icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M13 13l5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" /></svg>
+        <input class="atlas-field atlas-field-search" id="t-q" type="search" name="q" placeholder="Search topics or a finding ID" aria-label="Search topics" autocomplete="off" />
+      </div>
+      {!area && (
+        <details class="atlas-menu" data-menu="area" data-none="All areas" data-many="areas">
+          <summary class="atlas-field atlas-menu-btn"><span class="sr-only">Area: </span><span data-menu-label>All areas</span></summary>
+          <div class="atlas-menu-pop" role="group" aria-label="Area">
+            <label class="atlas-check atlas-check-any"><input type="checkbox" data-any checked /><span>All areas</span></label>
+            {menuAreas.map((s) => (
+              <label class="atlas-check"><input type="checkbox" value={s} /><span>{AREA_NAME[s]}</span></label>
+            ))}
+          </div>
+        </details>
+      )}
+      {subGroups.length > 0 && (
+        <details class="atlas-menu" data-menu="sub" data-none="All sub-areas" data-many="sub-areas">
+          <summary class="atlas-field atlas-menu-btn"><span class="sr-only">Sub-area: </span><span data-menu-label>All sub-areas</span></summary>
+          <div class="atlas-menu-pop" role="group" aria-label="Sub-area">
+            <label class="atlas-check atlas-check-any"><input type="checkbox" data-any checked /><span>All sub-areas</span></label>
+            {subGroups.map((g) => (
+              <div class="atlas-menu-group" role="group" aria-labelledby={`tf-g-${g.area}`} data-area={g.area}>
+                {!area && <p class="atlas-menu-group-label" id={`tf-g-${g.area}`}>{AREA_NAME[g.area]}</p>}
+                {area && <p class="sr-only" id={`tf-g-${g.area}`}>{AREA_NAME[g.area]}</p>}
+                {g.subs.map((s) => (
+                  <label class="atlas-check"><input type="checkbox" value={s.id} /><span>{s.name}</span></label>
+                ))}
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+      <details class="atlas-menu" data-menu="sev" data-none="Any severity" data-many="severities" data-list="2">
+        <summary class="atlas-field atlas-menu-btn"><span class="sr-only">Severity: </span><span data-menu-label>Any severity</span></summary>
+        <div class="atlas-menu-pop" role="group" aria-label="Severity">
+          <label class="atlas-check atlas-check-any"><input type="checkbox" data-any checked /><span>Any severity</span></label>
+          {SEVERITIES.map((s) => (
+            <label class="atlas-check"><input type="checkbox" value={s} /><span>{cap(s)}</span></label>
+          ))}
+        </div>
+      </details>
+      <details class="atlas-menu atlas-menu-end" data-menu="status" data-none="Any status" data-many="statuses" data-list="2">
+        <summary class="atlas-field atlas-menu-btn"><span class="sr-only">Status: </span><span data-menu-label>Any status</span></summary>
+        <div class="atlas-menu-pop" role="group" aria-label="Status">
+          <label class="atlas-check atlas-check-any"><input type="checkbox" data-any checked /><span>Any status</span></label>
+          <label class="atlas-check"><input type="checkbox" value="accepted" /><span>Accepted</span></label>
+          <label class="atlas-check"><input type="checkbox" value="review" /><span>Under review</span></label>
+        </div>
+      </details>
+    </form>
+    <ul class="atlas-chip-row atlas-tf-chips needs-js" id="tf-chips" aria-label="Active filters"></ul>
+    <table class="atlas-topics">
+      <colgroup><col class="c-topic" /><col class="c-acc" /><col class="c-num" /><col class="c-num" /></colgroup>
+      <thead><tr><th scope="col">Topic</th><th scope="col">Accepted findings</th><th scope="col" class="num">Under review</th><th scope="col" class="num">Checks held</th></tr></thead>
+      <tbody id="topic-rows">
+        {topics.map((t, i) => (
+          <tr class:list={[i >= PAGE && "pg-later"]} data-area={t.area} data-sub={t.sub ?? ""} data-acc={t.acc.join(",")} data-rev={t.rev.join(",")} data-fnd={t.findingIds.join(" ")}>
+            <td class="atlas-tmain"><a class="row-title" href={`/atlas/topic/${t.slug}/`}>{t.title}</a>{where(t) && <span class="atlas-where">{where(t)}</span>}<span class="atlas-sum">{sumParts(t, "listed").map((p, j) => <>{j > 0 && " · "}<span class="nowrap">{p}</span></>)}</span></td>
+            <td class="atlas-acc">{sevText(t.acc) || <span class="atlas-zero"><span aria-hidden="true">–</span><span class="sr-only">0</span></span>}</td>
+            <td class="num">{t.review ? num(t.review) : <span class="atlas-zero"><span aria-hidden="true">–</span><span class="sr-only">0</span></span>}</td>
+            <td class="num">{t.held ? num(t.held) : <span class="atlas-zero"><span aria-hidden="true">–</span><span class="sr-only">0</span></span>}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+    <p class="empty atlas-t-empty" id="t-empty" hidden>No topic matches these filters.</p>
+    {topics.length > 0 && (
+      <nav class="atlas-pager needs-js" id="t-pager" aria-label="Pages of topics" hidden={topics.length <= PAGE}>
+        <p class="atlas-pager-range" id="t-range" aria-live="polite"><strong>1 to {num(Math.min(PAGE, topics.length))}</strong>{` of ${plural(topics.length, "topic", "topics")}`}</p>
+        <button type="button" class="btn" id="t-prev" aria-disabled="true" disabled>Previous</button>
+        <button type="button" class="btn" id="t-next">Next</button>
+      </nav>
+    )}
+    </>
+  )}
+
+  {(checksOnly.length > 0 || refutedOnly.length > 0) && (
+    <div class="atlas-topic-folds">
+      {checksOnly.length > 0 && (
+        <details class="fold atlas-checks-only" id="checks-only">
+          <summary>{plural(checksOnly.length, "topic", "topics")} with checks only (no findings)</summary>
+          <table class="atlas-topics atlas-topics-2">
+            <colgroup><col class="c-topic" /><col class="c-num" /></colgroup>
+            <thead><tr><th scope="col">Topic</th><th scope="col" class="num">Checks held</th></tr></thead>
+            <tbody id="checks-rows">
+              {checksOnly.map((t, i) => (
+                <tr class:list={[i >= PAGE && "pg-later"]}>
+                  <td class="atlas-tmain"><a class="row-title" href={`/atlas/topic/${t.slug}/`}>{t.title}</a>{where(t) && <span class="atlas-where">{where(t)}</span>}<span class="atlas-sum">{sumParts(t, "checks").map((p, j) => <>{j > 0 && " · "}<span class="nowrap">{p}</span></>)}</span></td>
+                  <td class="num">{num(t.held)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {checksOnly.length > 0 && (
+            <nav hidden={checksOnly.length <= PAGE} class="atlas-pager needs-js" data-pager="checks-rows" data-size={PAGE} data-noun="topics" data-scroll="checks-only" aria-label="Pages of topics with checks only">
+              <p class="atlas-pager-range"><strong>1 to {num(Math.min(PAGE, checksOnly.length))}</strong>{` of ${plural(checksOnly.length, "topic", "topics")}`}</p>
+              <button type="button" class="btn" data-prev aria-disabled="true" disabled>Previous</button>
+              <button type="button" class="btn" data-next>Next</button>
+            </nav>
+          )}
+        </details>
+      )}
+      {refutedOnly.length > 0 && (
+        <details class="fold atlas-refuted-only" id="refuted-only">
+          <summary>{`${plural(refutedOnly.length, "topic", "topics")} whose findings were all ${refutedWords}`}</summary>
+          <table class="atlas-topics atlas-topics-3">
+            <colgroup><col class="c-topic" /><col class="c-num" /><col class="c-num" /></colgroup>
+            <thead><tr><th scope="col">Topic</th><th scope="col" class="num">Findings</th><th scope="col" class="num">Checks held</th></tr></thead>
+            <tbody id="refuted-rows">
+              {refutedOnly.map((t, i) => (
+                <tr class:list={[i >= PAGE && "pg-later"]}>
+                  <td class="atlas-tmain"><a class="row-title" href={`/atlas/topic/${t.slug}/`}>{t.title}</a>{where(t) && <span class="atlas-where">{where(t)}</span>}<span class="atlas-sum">{sumParts(t, "refuted").map((p, j) => <>{j > 0 && " · "}<span class="nowrap">{p}</span></>)}</span></td>
+                  <td class="num">{num(t.other)}</td>
+                  <td class="num">{t.held ? num(t.held) : <span class="atlas-zero"><span aria-hidden="true">–</span><span class="sr-only">0</span></span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {refutedOnly.length > 0 && (
+            <nav hidden={refutedOnly.length <= PAGE} class="atlas-pager needs-js" data-pager="refuted-rows" data-size={PAGE} data-noun="topics" data-scroll="refuted-only" aria-label={`Pages of topics whose findings were all ${refutedWords}`}>
+              <p class="atlas-pager-range"><strong>1 to {num(Math.min(PAGE, refutedOnly.length))}</strong>{` of ${plural(refutedOnly.length, "topic", "topics")}`}</p>
+              <button type="button" class="btn" data-prev aria-disabled="true" disabled>Previous</button>
+              <button type="button" class="btn" data-next>Next</button>
+            </nav>
+          )}
+        </details>
+      )}
+    </div>
+  )}
+</section>

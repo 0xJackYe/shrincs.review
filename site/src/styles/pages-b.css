@@ -173,7 +173,7 @@
   .tally { display: flex; flex-wrap: wrap; gap: 0 22px; list-style: none; margin: 0; padding: 0; }
   .tally > li { white-space: nowrap; }
 
-  /* ---- Multi-facet, multi-value interactive filters (Atlas, Wiki topics, Findings, Graveyard) ----------------- */
+  /* ---- Multi-facet, multi-value interactive filters (Findings, Graveyard) ----------------------------------- */
 
   .mf-panel {
     display: flex;
@@ -198,25 +198,11 @@
     color: var(--color-muted);
     white-space: nowrap;
   }
-  .mf-pills-col {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    min-width: 0;
-  }
   .mf-pills {
     display: flex;
     flex-wrap: wrap;
     gap: 6px 8px;
     align-items: center;
-  }
-  .mf-more-themes > summary {
-    font-size: 13.5px;
-    color: var(--color-muted);
-    cursor: pointer;
-  }
-  .mf-more-themes > .mf-pills {
-    margin-top: 8px;
   }
   .mf-pill {
     display: inline-flex;
@@ -281,22 +267,6 @@
   .mf-search::placeholder {
     color: var(--color-muted);
   }
-  .mf-sort-wrap {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 14px;
-    color: var(--color-muted);
-  }
-  .mf-select {
-    min-height: 38px;
-    padding: 6px 10px;
-    border: 1px solid var(--color-line-strong);
-    border-radius: 2px;
-    background: var(--color-paper);
-    color: var(--color-ink);
-    font-size: 14.5px;
-  }
   .mf-count {
     font-family: var(--font-mono);
     font-size: 13.5px;
@@ -333,15 +303,6 @@
   .mf-active-tag:hover {
     background: var(--color-primary);
     color: var(--color-on-accent);
-  }
-  .mf-inline-tag {
-    cursor: pointer;
-    background: var(--color-paper);
-    color: var(--color-ink);
-    border: 1px solid var(--color-line-strong);
-  }
-  .mf-inline-tag:hover {
-    border-color: var(--color-accent);
   }
   .mf-findings-pills {
     flex: 1 0 100%;
@@ -416,7 +377,6 @@
   .rowlist > li[hidden],
   .entry[hidden],
   [data-mf-item][hidden],
-  [data-mf-section][hidden],
   [data-mf-empty][hidden] {
     display: none;
   }
@@ -426,7 +386,7 @@
     .mf-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
     .mf-group-label { line-height: 1.4; }
     .mf-pill, .mf-active-tag, .mf-stack-btn, .mf-open-btn { min-height: 44px; padding: 8px 12px; }
-    .mf-search, .mf-select { min-height: 44px; }
+    .mf-search { min-height: 44px; }
   }
 
   /* ---- Phones: a link outside prose is a 44px target, and no text moves ---------------------------------------- */

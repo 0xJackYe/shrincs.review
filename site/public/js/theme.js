@@ -1,6 +1,8 @@
-// Theme: dark unless the reader chose light. One button in the header switches and stores the choice.
-// Loaded synchronously from <head>, so the stored theme is applied before the first paint (the CSP allows no
-// inline script). Without JavaScript the page stays dark and the button stays hidden.
+// The header's behaviour.
+// 1. Theme: dark unless the reader chose light. One button in the header switches and stores the choice.
+//    Loaded synchronously from <head>, so the stored theme is applied before the first paint (the CSP allows no
+//    inline script). Without JavaScript the page stays dark and the button stays hidden.
+// 2. Under 1040px the header links are one row that scrolls sideways: the current link is scrolled into view.
 (function () {
   var KEY = "shrincs-theme";
   var root = document.documentElement;
@@ -39,9 +41,14 @@
     var btn = document.querySelector("[data-theme-toggle]");
     if (!btn) return;
 
-    // The button names what it does: "Light theme" while the page is dark, "Dark theme" while it is light.
+    var word = btn.querySelector("[data-theme-word]");
+    // The button names what it does: "Light theme" while the page is dark, "Dark theme" while it is light. The
+    // first word is its own span, so the smallest screens can show "Light" alone (the name stays whole).
     function label() {
-      btn.textContent = current === "dark" ? "Light theme" : "Dark theme";
+      var next = current === "dark" ? "Light" : "Dark";
+      if (word) word.textContent = next;
+      else btn.textContent = next + " theme";
+      btn.setAttribute("aria-label", next + " theme");
     }
 
     label();
@@ -63,6 +70,23 @@
     });
   }
 
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
-  else init();
+  // The scrolling link row: bring the current link into view without moving the page.
+  function showCurrent() {
+    var link = document.querySelector(".site-nav a[aria-current]");
+    var row = link ? link.closest("ul") : null;
+    if (!row || row.scrollWidth <= row.clientWidth) return;
+    var pad = parseFloat(getComputedStyle(row).paddingLeft) || 0;
+    var box = row.getBoundingClientRect();
+    var at = link.getBoundingClientRect();
+    var over = at.right - (box.right - pad);
+    if (over > 0) row.scrollLeft += Math.min(over, at.left - box.left - pad);
+  }
+
+  function start() {
+    init();
+    showCurrent();
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
 })();

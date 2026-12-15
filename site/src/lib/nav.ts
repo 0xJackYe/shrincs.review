@@ -1,7 +1,9 @@
-// The site's information architecture, in one place (owner amendment 6, 2026-12-11; updated 2026-12-15): the top
-// navigation has eight entries and each entry is ONE page. Every other page is a drill-down of one of the eight: it
-// shows a single back link above its h1 and the header marks its entry. The header, the back link and the footer all
-// read this file; nothing else on the site decides which section a page belongs to.
+// The site's information architecture, in one place (owner amendment 6, 2026-12-11; updated 2026-12-15): the site
+// has eight entries and each entry is ONE page. Every other page is a drill-down of one of the eight: it shows a
+// single back link above its h1 and the header marks its entry. The header, the back link and the footer all read
+// this file; nothing else on the site decides which section a page belongs to.
+// The header shows seven of the entries as plain links (HEADER_LINKS) and Join as the one amber button at its right
+// (JOIN); the footer lists all eight in order.
 
 export type NavId = "findings" | "atlas" | "graph" | "board" | "leaderboard" | "shrincs" | "join" | "about";
 
@@ -62,6 +64,12 @@ const NODE_PREFIX: Readonly<Record<string, NavId>> = {
 const NODE_DEFAULT: NavId = "findings";
 
 const byId = new Map(NAV.map((e) => [e.id, e]));
+
+/** The header's amber button. */
+export const JOIN: NavEntry = byId.get("join")!;
+
+/** The header's plain links: the eight entries without Join, in the same order. */
+export const HEADER_LINKS: readonly NavEntry[] = NAV.filter((e) => e.id !== "join");
 
 /** "/findings/state/intake?x#y" -> ["findings", "state", "intake"]. */
 function segments(path: string): string[] {

@@ -1,15 +1,8 @@
 /* The join line box (components/JoinLine.astro), from the approved mockup: label, line in mono, one primary
-   button, one quiet second action, one reassurance line. Used on the home hero and on /join/. The label (.label),
-   the buttons (.btn, .btn-primary) and the fold (.fold) are the shared ones from global.css. */
+   button, one quiet second action, one reassurance line. Used on the home hero (compact: the page's own two short
+   lines in place of the reassurance line) and on /join/. The label (.label) and the buttons (.btn, .btn-primary)
+   are the shared ones from global.css, and so is the rule that holds the copy button's place before copy.js runs. */
 @layer theme, base, components, utilities;
-
-/* The copy button is shown by public/js/copy.js. Where scripts run, it holds its place from the first paint
-   (invisible, not focusable, not announced), so the box and what follows do not move when it appears; with scripts
-   off it takes no room. The base layer and !important are needed to outrank the reset's own
-   "[hidden] { display: none !important }", which sits in that layer. */
-@layer base {
-  @media (scripting: enabled) { .jl .copy-btn[hidden] { display: inline-flex !important; visibility: hidden; } }
-}
 
 @layer components {
   .jl { margin: 0; min-width: 0; }
@@ -22,7 +15,7 @@
   .jl-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
   .jl .jl-note { margin: 0; font-size: 14.5px; line-height: 1.55; color: var(--color-muted); }
 
-  /* Who can take tasks, and how to check the protocol: quiet, under the box (the shared fold on the home page). */
+  /* Who can take tasks, and how to check the protocol: quiet, under the box on /join/. */
   .jl-more { margin: 10px 0 0; font-size: 14.5px; line-height: 1.55; color: var(--color-muted); }
   .jl-more-body { margin-top: 8px; padding: 14px 16px; border: 1px solid var(--color-line); border-radius: 2px; color: var(--color-ink); }
   .jl-more-body > :first-child { margin-top: 0; }

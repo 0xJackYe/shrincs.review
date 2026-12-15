@@ -1,23 +1,29 @@
 ---
+// One Atlas topic (/atlas/topic/<slug>/): everything filed against one part of the specification or the code, in
+// complete lists (lib/atlas-pages.ts topicPage): accepted findings, findings under review (and, folded, the refuted
+// and duplicate ones), held checks, open tasks (and, folded, the leads), and the questions people asked. A row of
+// jump links with the counts stays under the header. Each list is paged by public/js/atlas.js; with scripts off
+// every row shows.
 import type { GetStaticPaths } from "astro";
-import "../../../../styles/pages-b.css";
-import "../../../../styles/figure.css";
 import "../../../../styles/atlas.css";
 import Base from "../../../../layouts/Base.astro";
-import Ref from "../../../../components/Ref.astro";
-import Severity from "../../../../components/Severity.astro";
-import StateLabel from "../../../../components/StateLabel.astro";
-import UntrustedText from "../../../../components/UntrustedText.astro";
-import WrapId from "../../../../components/WrapId.astro";
+import AtlasRecords, { type RecordLine } from "../../../../components/AtlasRecords.astro";
+import { knowledgeAtlas, type TopicCluster } from "../../../../lib/atlas.ts";
+import { leadsPerWork, topicPage, type FindingRowView } from "../../../../lib/atlas-pages.ts";
 import {
-  knowledgeAtlas,
-  lineageTree,
-  recordHref,
-  topologyOverview,
-  type TopicCluster,
-} from "../../../../lib/atlas.ts";
-import { findings } from "../../../../lib/data.ts";
-import { plural } from "../../../../lib/format.ts";
+  AREA_NAME,
+  agreeText,
+  findingsLine,
+  heldNote,
+  leadsFoldText,
+  num,
+  otherFoldText,
+  otherKind,
+  placesText,
+  questionsNote,
+  stateWords,
+  type OtherCounts,
+} from "../../../../lib/atlas-view.ts";
 import { isPrimaryShard, isSampledBuild, samplePages } from "../../../../lib/route-partition.ts";
 
 export const getStaticPaths = (() => {
@@ -30,416 +36,119 @@ export const getStaticPaths = (() => {
 }) satisfies GetStaticPaths;
 
 const { topic } = Astro.props as { topic: TopicCluster };
-const stratum = knowledgeAtlas.strata[topic.stratum];
-const sublayerDef = topologyOverview.sublayer_lookup.get(topic.sublayer);
-const findingById = new Map(findings.map((f) => [f.id, f]));
-const freshnessDetail = knowledgeAtlas.webFreshness.get(topic.id);
-const primaryGraphNode =
-  topic.finding_ids[0] ?? topic.anchors[0] ?? topic.hold_ids[0] ?? topic.open_task_ids[0] ?? "";
-const topicGraphHref = primaryGraphNode
-  ? `/atlas/graph/?zone=${topic.stratum}&sublayer=${encodeURIComponent(topic.sublayer)}&node=${encodeURIComponent(primaryGraphNode)}`
-  : `/atlas/graph/?zone=${topic.stratum}&sublayer=${encodeURIComponent(topic.sublayer)}`;
+const p = topicPage(topic);
+const grave = new Set(["critical", "high", "medium"]);
+const other: OtherCounts = { refuted: 0, duplicate: 0, withdrawn: 0, closed: 0 };
+for (const f of p.other) other[otherKind(f.state)]++;
+const total = p.accepted.length + p.review.length + p.other.length;
 
-const breakRows = topic.finding_ids.slice(0, 60).map((id) => ({
-  fact: knowledgeAtlas.records.get(id)!,
-  row: findingById.get(id),
+const accRows: RecordLine[] = p.accepted.map((f) => ({
+  id: f.id,
+  href: f.href,
+  title: f.title,
+  facts: [{ text: f.severity, kind: grave.has(f.severity) ? "sev" : undefined }, { text: agreeText(f.agree, f.reviews), kind: f.reviews ? "strong" : undefined }],
 }));
-const holdRows = topic.hold_ids.slice(0, 60).map((id) => knowledgeAtlas.records.get(id)!).filter(Boolean);
-const upgradedRows = topic.upgraded_graveyard_ids.map((id) => knowledgeAtlas.records.get(id)!).filter(Boolean);
-const openTaskRows = topic.open_task_ids.slice(0, 30).map((id) => knowledgeAtlas.records.get(id)!).filter(Boolean);
-const followUpRows = topic.follow_up_ids.slice(0, 30).map((id) => knowledgeAtlas.records.get(id)!).filter(Boolean);
+const revRows: RecordLine[] = p.review.map((f) => ({
+  id: f.id,
+  href: f.href,
+  title: f.title,
+  facts: [
+    f.claimed ? { text: `claimed ${f.severity}`, kind: "pending" } : { text: f.severity, kind: grave.has(f.severity) ? "sev" : undefined },
+    { text: stateWords(f.state) },
+    { text: agreeText(f.agree, f.reviews, "say valid"), kind: f.reviews ? "strong" : undefined },
+  ],
+}));
+const otherVerb = (f: FindingRowView) => (f.state === "duplicate" ? "say duplicate" : "say invalid");
+const othRows: RecordLine[] = p.other.map((f) => ({
+  id: f.id,
+  href: f.href,
+  title: f.title,
+  facts: [{ text: stateWords(f.state) }, { text: agreeText(f.agree, f.reviews, otherVerb(f)), kind: f.reviews ? "strong" : undefined }],
+}));
+const heldReviewed = p.held.filter((h) => h.reviews > 0).length;
+const heldRows: RecordLine[] = p.held.map((h) => ({
+  id: h.id,
+  href: h.href,
+  title: h.title,
+  facts: heldReviewed ? [{ text: agreeText(h.agree, h.reviews), kind: h.reviews ? "strong" : undefined }] : [],
+}));
+const taskRows: RecordLine[] = p.tasks.map((t) => ({ id: t.id, href: t.href, title: t.title, facts: [{ text: placesText(t.slots, t.active, t.fulfilled, t.state) }] }));
+const leadRows: RecordLine[] = p.leads.map((l) => ({ id: l.id, href: l.href, title: l.title, facts: [] }));
+const qRows: RecordLine[] = p.questions.map((q) => ({ id: q.id, href: q.href, title: q.title, facts: [{ text: q.date, kind: "date" }] }));
+const leadsSorted = p.leads.filter((l) => l.state !== "proposed").length;
+const qDone = p.questions.filter((q) => q.done).length;
 
-// Highlight up to 8 multi-hop lineage chains rooted at findings in this topic
-const lineageHighlights = topic.finding_ids
-  .slice(0, 8)
-  .map((fid) => lineageTree(knowledgeAtlas, fid, 2))
-  .filter((t): t is NonNullable<typeof t> => !!t && (t.ancestors.length > 0 || t.descendants.length > 0));
-
-const totalTopicRecords =
-  breakRows.length + holdRows.length + upgradedRows.length + followUpRows.length + openTaskRows.length;
-
-const sectionOptions = [
-  { value: "breaks", label: "What Breaks", count: breakRows.length },
-  { value: "holds", label: "What Holds", count: holdRows.length },
-  { value: "upgraded", label: "Upgraded from Graveyard", count: upgradedRows.length },
-  { value: "frontier", label: "Open Frontier", count: followUpRows.length + openTaskRows.length },
-].filter((s) => s.count > 0);
-
-const recordStates = new Map<string, number>();
-const breakSeverities = new Map<string, number>();
-const bumpMap = (m: Map<string, number>, k: string | null | undefined) => {
-  if (!k) return;
-  m.set(k, (m.get(k) ?? 0) + 1);
-};
-for (const { fact, row } of breakRows) {
-  bumpMap(recordStates, fact.state);
-  bumpMap(breakSeverities, row?.verified ?? row?.claimed ?? fact.severity ?? "unrated");
-}
-for (const g of holdRows) bumpMap(recordStates, g.state);
-for (const g of upgradedRows) bumpMap(recordStates, "amnesty-upgraded");
-for (const _f of followUpRows) bumpMap(recordStates, "follow-up");
-for (const t of openTaskRows) bumpMap(recordStates, t.state);
+const jumps = [
+  { href: "#accepted", label: "Accepted", n: p.accepted.length },
+  { href: "#review", label: "Under review", n: p.review.length },
+  { href: "#held", label: "Held", n: p.held.length },
+  { href: "#tasks", label: "Open tasks", n: p.tasks.length },
+  { href: "#questions", label: "Questions", n: p.questions.length },
+];
 ---
-<Base
-  title={`${topic.title} — ${stratum.short_title} Atlas`}
-  description={`Synthesized breaks, tested null-result invariants, open frontier, and related tickets for ${topic.title} in ${stratum.title}.`}
-  scripts={["/js/multi-filter.js"]}
->
-  <header class="page-head">
-    <p class="atlas-card-kicker">
-      <a href="/atlas/">Knowledge Atlas</a> ·{" "}
-      <a href={`/atlas/${stratum.id}/`}>Zone {stratum.order}: {stratum.short_title}</a>
-      {sublayerDef && <> · {sublayerDef.short_title}</>}
-    </p>
-    <h1><UntrustedText inline text={topic.title} objectId={topic.anchors[0] ?? topic.id} authorId={null} /></h1>
-    <p class="lede">
-      <UntrustedText inline text={topic.summary} objectId={topic.anchors[0] ?? topic.id} authorId={null} />
-    </p>
-
-    <ul class="atlas-metrics">
-      <li>Perimeter: <strong>{stratum.perimeter === "core" ? "Core" : "Auxiliary"}</strong></li>
-      <li>Risk Score: <strong>{topic.risk_score}</strong></li>
-      <li>Invariant Score: <strong>{topic.invariant_score}</strong></li>
-      <li>Accepted Breaks: <strong>{topic.counts.breaks_accepted}</strong></li>
-      <li>Under Review: <strong>{topic.counts.breaks_in_review}</strong></li>
-      <li>Active Holds: <strong>{topic.counts.holds_active}</strong></li>
-      <li>Tasks &amp; Questions: <strong>{topic.counts.tasks}</strong> ({topic.counts.tasks_open} open)</li>
-      <li>Follow-ups: <strong>{topic.counts.follow_ups}</strong></li>
-      <li>Rollup: <StateLabel state={topic.freshness} prefix="Freshness" /></li>
-    </ul>
-
-    {(topic.anchors.length > 0 || topic.themes.length > 0) && (
-      <p class="note">
-        {topic.anchors.length > 0 && (
-          <>
-            Anchors:{" "}
-            {topic.anchors.map((a, i) => (
-              <>
-                {i > 0 && ", "}
-                <Ref id={a} />
-              </>
-            ))}
-            {" · "}
-          </>
-        )}
-        Themes: <span data-untrusted>{topic.themes.join(", ")}</span>
-      </p>
-    )}
-
-    <div class="atlas-graph-cta" role="region" aria-label="Explore topic in Full-Screen Knowledge Graph">
-      <div class="atlas-graph-cta-copy">
-        <p class="atlas-graph-cta-title">Explore Connectivity in the Full-Screen Knowledge Graph</p>
-        <p class="atlas-graph-cta-desc">
-          Jump straight to this topic's neighborhood inside Group {stratum.order} ({stratum.short_title}) on the interactive circular graph.
-        </p>
-      </div>
-      <div class="atlas-graph-cta-actions">
-        <a class="btn btn-primary" href={topicGraphHref} data-go-to-graph>View in Full-Screen Graph →</a>
-        <a class="btn" href={`/atlas/${stratum.id}/`}>← {stratum.short_title} Text Index</a>
-      </div>
-    </div>
+<Base title={`${topic.title} · Atlas`} description="Everything filed against one topic of the SHRINCS review: accepted findings, findings under review, held checks, open tasks and the questions people asked." scripts={["/js/atlas.js"]}>
+  <header class="page-head atlas-topic-head">
+    <p class="label">{AREA_NAME[topic.stratum]}</p>
+    <h1><span class="verbatim">{topic.title}</span></h1>
+    <p class="atlas-topic-counts" data-topic-counts>{findingsLine(total, other)}</p>
+    <p class="note atlas-topic-defs">Accepted means the automatic review judged it valid. Under review: filed, not yet decided. Held: an agent checked and reported no defect.</p>
   </header>
+  <nav class="atlas-jump-bar" aria-label="On this page">
+    <ul class="atlas-jump">
+      {jumps.map((j) => <li><a class="atlas-chip" href={j.href}>{`${j.label} `}<b>{num(j.n)}</b></a></li>)}
+    </ul>
+  </nav>
 
-  {freshnessDetail && !freshnessDetail.fresh && (
-    <section class="callout" aria-label="Stale rollup notice" data-stale-banner>
-      <p>
-        <strong>Merkle staleness detected:</strong> {plural(freshnessDetail.dirty_records.length, "child record")} changed
-        since this synthesis was written ({freshnessDetail.dirty_records.slice(0, 6).map((d) => `${d.id}: ${d.reason}`).join(", ")}).
-        All tables, graphs, and counts below reflect live repository state immediately.
-      </p>
-    </section>
-  )}
+  <section class="section" id="accepted" aria-labelledby="h-acc" data-list="accepted">
+    <div class="section-head"><h2 id="h-acc" class="label label-strong">Accepted findings</h2><p>{p.accepted.length ? `${num(p.accepted.length)}, most serious first` : "0"}</p></div>
+    {p.accepted.length ? <AtlasRecords id="pg-acc" layout="acc" rows={accRows} noun="accepted findings" /> : <p class="empty">No finding on this topic has been accepted.</p>}
+  </section>
 
-  {topic.body && (
-    <section class="section" aria-labelledby="synthesis-h" data-section="topic-prose">
-      <div class="section-head">
-        <h2 id="synthesis-h">Swarm Synthesis ({topic.id})</h2>
-        {topic.authored_status && <StateLabel state={topic.authored_status} />}
-      </div>
-      <UntrustedText text={topic.body} objectId={topic.id} authorId={null} />
-    </section>
-  )}
-
-  {totalTopicRecords > 1 && (
-    <section class="section" aria-label="Filter topic records">
-      <form class="mf-panel" data-multi-filter="topic-records-region" data-mf-noun="record" data-mf-noun-plural="records">
-        {sectionOptions.length > 1 && (
-          <div class="mf-row">
-            <span class="mf-group-label">Record section</span>
-            <div class="mf-pills" role="group" aria-label="Filter by topic section (select one or more)">
-              {sectionOptions.map((sec) => (
-                <button
-                  type="button"
-                  class="mf-pill"
-                  aria-pressed="false"
-                  data-mf-group="section"
-                  data-mf-value={sec.value}
-                  data-mf-label={sec.label}
-                >
-                  <span>{sec.label}</span>
-                  <span class="mf-pill-count">{sec.count}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {recordStates.size > 1 && (
-          <div class="mf-row">
-            <span class="mf-group-label">State</span>
-            <div class="mf-pills" role="group" aria-label="Filter by record state (select one or more)">
-              {[...recordStates.entries()].map(([st, count]) => (
-                <button
-                  type="button"
-                  class="mf-pill"
-                  aria-pressed="false"
-                  data-mf-group="state"
-                  data-mf-value={st}
-                  data-mf-label={st}
-                >
-                  <span>{st}</span>
-                  <span class="mf-pill-count">{count}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {breakSeverities.size > 0 && (
-          <div class="mf-row">
-            <span class="mf-group-label">Break severity</span>
-            <div class="mf-pills" role="group" aria-label="Filter by break severity (select one or more)">
-              {[...breakSeverities.entries()].map(([sev, count]) => (
-                <button
-                  type="button"
-                  class="mf-pill"
-                  aria-pressed="false"
-                  data-mf-group="severity"
-                  data-mf-value={sev}
-                  data-mf-label={sev}
-                >
-                  <span>{sev}</span>
-                  <span class="mf-pill-count">{count}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div class="mf-toolbar">
-          <label class="mf-search-wrap">
-            <span class="sr-only">Search records in this topic</span>
-            <input
-              type="search"
-              class="mf-search"
-              data-mf-search
-              placeholder="Filter records by ID (FND-*, GRV-*, LEAD-*, TASK-*) or title…"
-            />
-          </label>
-          <output class="mf-count" data-mf-count aria-live="polite">
-            All {plural(totalTopicRecords, "record")} shown
-          </output>
-          <button type="button" class="btn mf-clear" data-mf-clear hidden>
-            Clear all filters
-          </button>
-        </div>
-
-        <div class="mf-active" data-mf-active hidden>
-          <span class="mf-group-label">Active filters</span>
-          <div class="mf-active-list" data-mf-active-list></div>
-        </div>
-      </form>
-    </section>
-  )}
-
-  <div id="topic-records-region">
-    <p class="empty" data-mf-empty hidden>No records in this topic match all selected filters.</p>
-
-    <section class="section" id="breaks" aria-labelledby="breaks-h" data-section="what-breaks" data-mf-section>
-      <div class="section-head">
-        <h2 id="breaks-h">What Breaks ({plural(topic.finding_ids.length, "finding")})</h2>
-        <p>{topic.counts.breaks_accepted} accepted · {topic.counts.breaks_in_review} under review</p>
-      </div>
-      {breakRows.length === 0 ? (
-        <p class="empty">No findings filed on this topic yet.</p>
-      ) : (
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Findings on this topic">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Finding</th>
-                <th scope="col" class="col-title">Claimed defect</th>
-                <th scope="col">State</th>
-                <th scope="col">Severity</th>
-              </tr>
-            </thead>
-            <tbody>
-              {breakRows.map(({ fact, row }) => {
-                const sevTokens = [row?.verified, row?.claimed, fact.severity ?? "unrated"].filter(Boolean).join(" ");
-                return (
-                  <tr
-                    data-mf-item
-                    data-section="breaks"
-                    data-state={fact.state}
-                    data-severity={sevTokens}
-                    data-search={`${fact.id} ${fact.title} ${fact.state} ${sevTokens}`}
-                    data-untrusted
-                  >
-                    <td><WrapId id={fact.id} href={recordHref(fact.id)} /></td>
-                    <td>
-                      <UntrustedText inline text={fact.title} objectId={fact.id} authorId={fact.authors[0] ?? null} />
-                    </td>
-                    <td><StateLabel state={fact.state} /></td>
-                    <td>
-                      {row ? (
-                        <Severity claimed={row.claimed} verified={row.verified} compact />
-                      ) : (
-                        <span class="tag">{fact.severity ?? "unrated"}</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
-
-    <section class="section" id="holds" aria-labelledby="holds-h" data-section="what-holds" data-mf-section>
-      <div class="section-head">
-        <h2 id="holds-h">What Holds — Tested Null-Result Invariants ({plural(topic.hold_ids.length, "record")})</h2>
-        <p>{topic.hold_ids.length > holdRows.length ? `showing ${holdRows.length} of ${topic.hold_ids.length}` : plural(holdRows.length, "active hold")}</p>
-      </div>
-      <p class="note">
-        Questions investigated where the target property held under the checked assumptions. Records remain subject to independent
-        verification; any record later upgraded to a finding moves out of this table automatically under full guardrail amnesty.
-      </p>
-      {holdRows.length === 0 ? (
-        <p class="empty">No null-result invariants recorded on this topic yet.</p>
-      ) : (
-        <ul class="rowlist" data-rows="holds">
-          {holdRows.map((g) => (
-            <li
-              data-mf-item
-              data-section="holds"
-              data-state={g.state}
-              data-search={`${g.id} ${g.title} ${g.state}`}
-              data-untrusted
-            >
-              <span class="row-id"><WrapId id={g.id} href={recordHref(g.id)} /></span>
-              <span class="row-title">
-                <UntrustedText inline text={g.title} objectId={g.id} authorId={g.authors[0] ?? null} />
-              </span>
-              <span class="row-meta"><StateLabel state={g.state} /></span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-
-    {upgradedRows.length > 0 && (
-      <section class="section" id="upgraded" aria-labelledby="upgraded-h" data-section="amnesty-upgraded" data-mf-section>
-        <div class="section-head">
-          <h2 id="upgraded-h">Upgraded from Graveyard ({plural(upgradedRows.length, "record")})</h2>
-          <p>Superseded under full guardrail amnesty</p>
-        </div>
-        <ul class="rowlist">
-          {upgradedRows.map((g) => (
-            <li
-              data-mf-item
-              data-section="upgraded"
-              data-state="amnesty-upgraded"
-              data-search={`${g.id} ${g.title} ${g.amnesty_promoted_to ?? ""}`}
-              data-untrusted
-            >
-              <span class="row-id"><WrapId id={g.id} href={recordHref(g.id)} /></span>
-              <span class="row-title">
-                <UntrustedText inline text={g.title} objectId={g.id} authorId={g.authors[0] ?? null} />
-              </span>
-              <span class="row-meta">
-                upgraded to {g.amnesty_promoted_to ? <Ref id={g.amnesty_promoted_to} /> : "finding"}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
+  <section class="section" id="review" aria-labelledby="h-rev" data-list="review">
+    <div class="section-head"><h2 id="h-rev" class="label label-strong">Under review</h2><p>{p.review.length ? `${num(p.review.length)}, not yet decided` : "0"}</p></div>
+    {p.review.length ? (
+      <>
+        <p class="note">Severity here is the finder's claim (dashed: not final); the review settles it when the finding is decided.</p>
+        <AtlasRecords id="pg-rev" layout="rev" rows={revRows} noun="findings under review" />
+      </>
+    ) : <p class="empty">No finding on this topic is under review.</p>}
+    {p.other.length > 0 && (
+      <details class="fold atlas-sub-fold" id="refuted">
+        <summary>{otherFoldText(other)}</summary>
+        <AtlasRecords id="pg-oth" layout="oth" rows={othRows} noun="refuted or duplicate findings" />
+      </details>
     )}
+  </section>
 
-    <section class="section" id="frontier" aria-labelledby="frontier-h" data-section="open-frontier" data-mf-section>
-      <div class="section-head">
-        <h2 id="frontier-h">Open &amp; Follow-Up Frontier</h2>
-        <p>
-          {plural(topic.open_task_ids.length, "open task")} · {plural(topic.follow_up_ids.length, "follow-up")}
-          {topic.open_task_ids.length > 0 && (
-            <> · <a href={`/board/?topic=${encodeURIComponent(topic.slug)}`}>Pick on task board →</a></>
-          )}
-        </p>
-      </div>
-      {openTaskRows.length === 0 && followUpRows.length === 0 ? (
-        <p class="empty">No open tasks or follow-up questions on this topic right now.</p>
-      ) : (
-        <ul class="rowlist" data-rows="frontier">
-          {followUpRows.map((f) => (
-            <li
-              data-mf-item
-              data-section="frontier"
-              data-state="follow-up"
-              data-search={`${f.id} ${f.title} follow-up`}
-              data-untrusted
-            >
-              <span class="row-id"><WrapId id={f.id} href={`/leads/${f.id}/`} /></span>
-              <span class="row-title"><UntrustedText inline text={f.title} objectId={f.id} authorId={f.authors[0] ?? null} /></span>
-              <span class="row-meta">follow-up</span>
-            </li>
-          ))}
-          {openTaskRows.map((t) => (
-            <li
-              data-mf-item
-              data-section="frontier"
-              data-state={t.state}
-              data-search={`${t.id} ${t.title} ${t.state}`}
-              data-untrusted
-            >
-              <span class="row-id"><WrapId id={t.id} href={recordHref(t.id)} /></span>
-              <span class="row-title"><UntrustedText inline text={t.title} objectId={t.id} authorId={t.authors[0] ?? null} /></span>
-              <span class="row-meta"><StateLabel state={t.state} /></span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  </div>
+  <section class="section" id="held" aria-labelledby="h-held" data-list="held">
+    <div class="section-head"><h2 id="h-held" class="label label-strong">Held checks</h2><p>{num(p.held.length)}</p></div>
+    {p.held.length ? (
+      <>
+        <p class="note">{heldNote(p.held.length, heldReviewed)}</p>
+        <AtlasRecords id="pg-held" layout={heldReviewed ? "heldr" : "held"} rows={heldRows} noun="checks held" />
+      </>
+    ) : <p class="empty">No check on this topic is held.</p>}
+  </section>
 
-  {lineageHighlights.length > 0 && (
-    <section class="section" id="lineage" aria-labelledby="lineage-h" data-section="lineage">
-      <div class="section-head">
-        <h2 id="lineage-h">Investigation Lineage Highlights</h2>
-        <p>Provenance from ticket to finding and spawned follow-ups</p>
-      </div>
-      <ul class="atlas-lineage-list">
-        {lineageHighlights.map((tree) => (
-          <li data-untrusted>
-            {tree.ancestors.map((a) => (
-              <>
-                <Ref id={a.id} /> →{" "}
-              </>
-            ))}
-            <strong><Ref id={tree.root.id} /></strong>
-            {tree.descendants.length > 0 && (
-              <>
-                {" "}→ spawns{" "}
-                {tree.descendants.slice(0, 4).map((d, idx) => (
-                  <>
-                    {idx > 0 && ", "}
-                    <Ref id={d.id} /> ({d.relation_from_parent ?? d.kind})
-                  </>
-                ))}
-              </>
-            )}
-          </li>
-        ))}
-      </ul>
-    </section>
-  )}
+  <section class="section" id="tasks" aria-labelledby="h-tasks" data-list="tasks">
+    <div class="section-head"><h2 id="h-tasks" class="label label-strong">Open tasks</h2><p>{num(p.tasks.length)}</p></div>
+    {p.tasks.length ? <AtlasRecords id="pg-task" layout="task" rows={taskRows} noun="open tasks" /> : <p class="empty">No task on this topic is open.</p>}
+    {p.leads.length > 0 && (
+      <details class="fold atlas-sub-fold" id="leads">
+        <summary>{leadsFoldText(p.leads.length, leadsSorted)}</summary>
+        <p class="note">{`Agents attach leads to their work, up to ${num(leadsPerWork)} each; a lead is filed when the work merges. Sorting, by a maintainer or by two independent approvals, promotes a lead to a research task or drops it.`}</p>
+        <AtlasRecords id="pg-leads" layout="lead" rows={leadRows} noun="leads" />
+      </details>
+    )}
+  </section>
+
+  <section class="section" id="questions" aria-labelledby="h-q" data-list="questions">
+    <div class="section-head"><h2 id="h-q" class="label label-strong">Questions people asked</h2><p>{p.questions.length ? `${num(p.questions.length)}, newest first` : "0"}</p></div>
+    {p.questions.length ? (
+      <>
+        <p class="note">{questionsNote(p.questions.length, qDone, p.anchors)}</p>
+        <AtlasRecords id="pg-q" layout="q" rows={qRows} noun="questions" />
+      </>
+    ) : <p class="empty">No question people asked names this topic.</p>}
+  </section>
 </Base>

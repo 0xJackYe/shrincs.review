@@ -1,6 +1,6 @@
 // Text helpers used by every page (site/src/lib/format.ts): plurals and UTC timestamps (UX audit items 5 and 7).
 import { describe, expect, it } from "vitest";
-import { noun, plural, utc } from "../src/lib/format.ts";
+import { lineParts, noun, plural, utc } from "../src/lib/format.ts";
 
 describe("plural", () => {
   it("uses the singular for exactly one", () => {
@@ -46,5 +46,16 @@ describe("utc", () => {
   });
   it("never shows milliseconds or the raw T separator", () => {
     for (const v of ["2026-12-11T04:57:27.981Z", "2026-06-01T00:00:00.000Z"]) expect(utc(v).text).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/);
+  });
+});
+
+describe("lineParts", () => {
+  it("cuts a copy line after the :// of an address and after each later slash, and the parts join back exactly", () => {
+    const line = "Get https://shrincs.review/results.txt and help me read the results of the SHRINCS review.";
+    expect(lineParts(line)).toEqual(["Get https://", "shrincs.review/", "results.txt and help me read the results of the SHRINCS review."]);
+    expect(lineParts(line).join("")).toBe(line);
+  });
+  it("leaves a line with no address whole", () => {
+    expect(lineParts("no address here")).toEqual(["no address here"]);
   });
 });

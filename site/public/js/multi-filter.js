@@ -1,5 +1,5 @@
-// Multi-facet, multi-value client-side filter & sort engine for Knowledge Atlas, Wiki topic pages, and Graveyard.
-// Semantics: OR within the same facet group (e.g. Stratum = Core BIP OR Consensus; Severity = High OR Medium),
+// Multi-facet, multi-value client-side filter for the Graveyard (form[data-multi-filter]; the Atlas has its own, atlas.js).
+// Semantics: OR within the same facet group (e.g. Kind = null-result OR refuted-finding; Source = submitted OR derived),
 // AND across distinct facet groups and the search input. Syncs state to URL query parameters for shareable links.
 // Strict CSP compliance: external script only, zero inline styles.
 (() => {
@@ -23,13 +23,11 @@
 
     const pills = [...root.querySelectorAll("button[data-mf-group][data-mf-value]")];
     const searchInput = root.querySelector("input[data-mf-search]");
-    const sortSelect = root.querySelector("select[data-mf-sort]");
     const clearBtn = root.querySelector("button[data-mf-clear]");
     const countOut = root.querySelector("output[data-mf-count]");
     const activeWrap = root.querySelector("[data-mf-active]");
     const activeList = root.querySelector("[data-mf-active-list]");
     const emptyMsg = scope.querySelector("[data-mf-empty]") || document.querySelector(`[data-mf-empty-for="${targetId}"]`);
-    const sections = [...scope.querySelectorAll("[data-mf-section]")];
 
     // Map<group, Set<value>>
     const selected = new Map();
@@ -50,10 +48,6 @@
       }
       const q = params.get("q");
       if (q && searchInput) searchInput.value = q;
-      const sort = params.get("sort");
-      if (sort && sortSelect && [...sortSelect.options].some((o) => o.value === sort)) {
-        sortSelect.value = sort;
-      }
     }
 
     function writeToUrl() {
@@ -64,9 +58,6 @@
       }
       const q = (searchInput?.value || "").trim();
       if (q) params.set("q", q);
-      if (sortSelect && sortSelect.value && sortSelect.value !== sortSelect.options[0]?.value) {
-        params.set("sort", sortSelect.value);
-      }
       const qs = params.toString();
       const next = qs ? `${window.location.pathname}?${qs}${window.location.hash}` : `${window.location.pathname}${window.location.hash}`;
       window.history.replaceState(null, "", next);
@@ -83,29 +74,6 @@
       if (shouldHave) set.add(value);
       else set.delete(value);
       if (set.size === 0) selected.delete(group);
-    }
-
-    function applySort() {
-      if (!sortSelect || !sortSelect.value) return;
-      const key = sortSelect.value;
-      const parentMap = new Map();
-      for (const row of rows) {
-        const p = row.parentElement;
-        if (!p) continue;
-        if (!parentMap.has(p)) parentMap.set(p, []);
-        parentMap.get(p).push(row);
-      }
-      for (const [parent, list] of parentMap.entries()) {
-        list.sort((a, b) => {
-          const av = Number(a.getAttribute(`data-sort-${key}`) || "0");
-          const bv = Number(b.getAttribute(`data-sort-${key}`) || "0");
-          if (bv !== av) return bv - av;
-          const ai = Number(a.getAttribute("data-mf-idx") || "0");
-          const bi = Number(b.getAttribute("data-mf-idx") || "0");
-          return ai - bi;
-        });
-        for (const r of list) parent.appendChild(r);
-      }
     }
 
     function renderActiveSummary(totalActive) {
@@ -140,7 +108,6 @@
     }
 
     function apply() {
-      applySort();
       const qTokens = (searchInput?.value || "")
         .toLowerCase()
         .trim()
@@ -178,14 +145,6 @@
         if (ok) shown++;
       }
 
-      // Hide section wrappers when all their items are filtered out (used on multi-section Wiki topic pages)
-      for (const sec of sections) {
-        const secItems = [...sec.querySelectorAll("[data-mf-item]")];
-        if (secItems.length > 0) {
-          sec.hidden = secItems.every((el) => el.hidden);
-        }
-      }
-
       const activeGroupCount = [...selected.values()].reduce((s, set) => s + set.size, 0) + (qTokens.length > 0 ? 1 : 0);
       renderActiveSummary(activeGroupCount);
 
@@ -199,8 +158,6 @@
       writeToUrl();
     }
 
-    rows.forEach((r, idx) => r.setAttribute("data-mf-idx", String(idx)));
-
     for (const btn of pills) {
       btn.addEventListener("click", () => {
         toggleValue(btn.getAttribute("data-mf-group"), btn.getAttribute("data-mf-value"));
@@ -208,21 +165,8 @@
       });
     }
 
-    // Inline row tags (e.g. clicking an emergent theme tag inside a topic row toggles that filter)
-    scope.addEventListener("click", (e) => {
-      const target = e.target instanceof Element ? e.target.closest("button[data-mf-add-group][data-mf-add-value]") : null;
-      if (!target) return;
-      const g = target.getAttribute("data-mf-add-group");
-      const v = target.getAttribute("data-mf-add-value");
-      toggleValue(g, v);
-      apply();
-    });
-
     if (searchInput) {
       searchInput.addEventListener("input", apply);
-    }
-    if (sortSelect) {
-      sortSelect.addEventListener("change", apply);
     }
     if (clearBtn) {
       clearBtn.addEventListener("click", () => {

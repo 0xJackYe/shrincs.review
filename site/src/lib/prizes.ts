@@ -265,56 +265,6 @@ export function formatBtc(sats: number): string {
   return `${trimmed} BTC`;
 }
 
-export const BTC_PRICE_POLL_MS = 12_000;
-
-const USD_CENTS_FMT = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-/** Format a satoshi amount in USD at `btcUsd` per 1 BTC (`10_000_000` sats at `95_432.10` -> `"$9,543.21"`), or `null` for invalid inputs. */
-export function formatUsdFromSats(sats: number, btcUsd: number): string | null {
-  if (!Number.isFinite(sats) || !Number.isFinite(btcUsd) || sats < 0 || btcUsd <= 0 || btcUsd >= 100_000_000) {
-    return null;
-  }
-  return USD_CENTS_FMT.format((sats / SATS_PER_BTC) * btcUsd);
-}
-
-const BUILD_SPOT_SOURCES: ReadonlyArray<{ url: string; parse: (body: unknown) => number }> = [
-  {
-    url: "https://api.coinbase.com/v2/prices/BTC-USD/spot",
-    parse: (body) => Number((body as { data?: { amount?: unknown } } | null)?.data?.amount),
-  },
-  {
-    url: "https://mempool.space/api/v1/prices",
-    parse: (body) => Number((body as { USD?: unknown } | null)?.USD),
-  },
-];
-
-/**
- * Fetch live BTC/USD spot at Astro build time so the homepage renders an immediate USD value
- * on first byte (even before client JS executes or when browser privacy shields block cross-origin fetches).
- * Skipped during deterministic fixture E2E builds (`SITE_OUT_DIR=dist-e2e`).
- */
-export async function fetchBuildTimeBtcUsd(): Promise<number | null> {
-  if (process.env.SITE_OUT_DIR === "dist-e2e" || (process.env.CONTENT_ROOT ?? "").includes("tests/fixtures")) {
-    return null;
-  }
-  for (const src of BUILD_SPOT_SOURCES) {
-    try {
-      const res = await fetch(src.url, { signal: AbortSignal.timeout(4_000) });
-      if (!res.ok) continue;
-      const usd = src.parse(await res.json());
-      if (Number.isFinite(usd) && usd > 0 && usd < 100_000_000) return usd;
-    } catch {
-      // Try fallback build-time spot source
-    }
-  }
-  return null;
-}
-
 /**
  * Compute the next cycle's discretionary proposal pool in satoshis when `awardedSats` (0..availablePoolSats)
  * are awarded in the current cycle and any remaining satoshis roll over to the following week.

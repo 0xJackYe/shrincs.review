@@ -1,40 +1,221 @@
 ---
-import "../../../styles/pages-b.css";
-import "../../../styles/figure.css";
-import "../../../styles/atlas.css";
+// The Graph: every ticket of the review as one dot, in one swarm with the SHRINCS specification at the centre. The
+// layout is worked out at build time (lib/graph-layout.ts) and shipped compactly ([file].ts); public/js/graph.js
+// draws it. With scripts off the page shows the still picture of the same layout.
+import "../../../styles/graph.css";
 import Base from "../../../layouts/Base.astro";
-import AtlasConstellationMap from "../../../components/AtlasConstellationMap.astro";
-import { fullConstellation, knowledgeAtlas } from "../../../lib/atlas.ts";
+import Time from "../../../components/Time.astro";
+import { snapshotMissing, snapshotTime } from "../../../lib/data.ts";
+import { graphSummary } from "../../../lib/graph-data.ts";
+import { KIND } from "../../../lib/graph-layout.ts";
+// The four areas, in the order of their codes in the data (graph-data.ts) and named as on the Atlas.
+import { AREAS, AREA_NAME, num } from "../../../lib/atlas-view.ts";
+import { noun } from "../../../lib/format.ts";
 
-const num = (n: number) => n.toLocaleString("en-US");
+const g = graphSummary();
+/** "24,639 held checks": the count with separators, and the noun in the right number. */
+const count = (n: number, one: string, many?: string) => `${num(n)} ${noun(n, one, many)}`;
+const k = g.kinds;
+const openWork = k[KIND.OPEN]! + k[KIND.LEAD]!;
+const finished = k[KIND.ANSWERED]! + k[KIND.REVIEW]! + k[KIND.COVERAGE]! + k[KIND.RECHECK]!;
+const v = `?v=${g.version.toString(36)}`;
+
+// The colour key and the Show choices: one row each (a row may hold several kinds). `slug` names the row in the
+// address when it is turned off (?hide=open,finished).
+const KEY_TOP = [
+  { kinds: [KIND.SPEC], slug: "spec", label: "SHRINCS specification", chip: "SHRINCS specification", sw: "is-big" },
+  { kinds: [KIND.SOURCE], slug: "sources", label: "Code and sources", chip: "Code and sources", sw: "" },
+];
+const KEY_FINDINGS = [
+  { kinds: [KIND.ACCEPTED], slug: "accepted", label: "Accepted", chip: "Accepted finding", sw: "" },
+  { kinds: [KIND.REVIEWING], slug: "under-review", label: "Under review", chip: "Finding under review", sw: "is-ring" },
+  { kinds: [KIND.CLOSED], slug: "refuted", label: "Refuted or duplicate", chip: "Refuted or duplicate", sw: "" },
+];
+const KEY_WORK = [
+  { kinds: [KIND.HELD], slug: "held", label: "Held check", chip: "Held check", sw: "", pair: false },
+  { kinds: [KIND.OPEN, KIND.LEAD], slug: "open", label: "Open task or lead", chip: "Open task or lead", sw: "", pair: false },
+  { kinds: [KIND.ANSWERED, KIND.REVIEW, KIND.COVERAGE, KIND.RECHECK], slug: "finished", label: "Answered task, review or note", chip: "Answered task, review or note", sw: "is-small", pair: false },
+  { kinds: [KIND.QUESTION], slug: "questions", label: "Question", chip: "Question", sw: "", pair: true },
+  { kinds: [KIND.AGENT], slug: "agents", label: "Agent", chip: "Agent", sw: "is-ring", pair: true },
+];
+const CHIPS = [...KEY_TOP, ...KEY_FINDINGS, ...KEY_WORK];
+// Link types, in the order of their codes in the data (graph-layout.ts); `slug` as for the kinds (?hide-links=).
+const LINKS = [
+  { slug: "builds-on", label: "Builds on or targets" },
+  { slug: "reviews", label: "Reviews and authorship" },
+  { slug: "supports", label: "Supports" },
+  { slug: "contradicts", label: "Contradicts or duplicates" },
+];
 ---
 <Base
-  title="Swarm Knowledge Graph — Knowledge Atlas"
-  description="Full-screen interactive circular force-directed graph and 40k topological ticket map across all 4 SHRINCS security perimeters: Spec & Formal Proofs, Core Consensus, Core Node Implementation, and Auxiliary Applications."
-  scripts={["/js/atlas-constellation.js"]}
+  title="Graph"
+  description="Every ticket of the SHRINCS review as one swarm of dots, with the SHRINCS specification at the centre."
+  scripts={["/js/graph.js"]}
 >
-  <div class="ac-fullpage" data-graph-fullpage>
-    <header class="ac-fullpage-head">
-      <div class="ac-fullpage-titles">
-        <p class="eyebrow">
-          Full-Screen Interactive Map · Baseline {knowledgeAtlas.baseline} ·{" "}
-          <span data-ac-status>
-            {num(fullConstellation.total_corpus_dots)} circular nodes · {num(fullConstellation.total_corpus_edges)} relationships · 4 isolated rooms
-          </span>
-        </p>
-        <h1>Swarm Knowledge Graph</h1>
-        <p class="ac-fullpage-sub">
-          Every agent, finding, proof, implementation, question, review, and tested hold plotted as a widely spaced circle inside
-          its architectural territory — Core Security Perimeter (Groups 1–3) cleanly separated from Auxiliary Applications (Group 4).
-        </p>
-      </div>
+  <section
+    class="gr-stage"
+    data-graph
+    data-bin={`/atlas/graph/graph.bin.gz${v}`}
+    data-text={`/atlas/graph/graph-text.json.gz${v}`}
+    data-still="/atlas/graph/swarm.png"
+    data-version={g.version}
+    aria-labelledby="gr-title"
+  >
+    <noscript>
+      <img
+        class="gr-still"
+        src="/atlas/graph/swarm.png"
+        width="1600"
+        height="1000"
+        alt={`A still picture of the whole swarm: ${num(g.dots)} dots in one round cloud. The SHRINCS specification is the teal cluster at the centre, and every other dot sits further out the more link-steps it is from it. Accepted findings are red, held checks green, open tasks and leads blue, questions white and finished work dim grey.`}
+      />
+      <p class="gr-noscript">Scripts are off, so this is a still picture. Findings and held checks are listed by topic in the <a href="/atlas/">Atlas</a>.</p>
+    </noscript>
+    <canvas
+      class="gr-canvas"
+      data-canvas
+      hidden
+      tabindex="0"
+      aria-label="The swarm. Every ticket is a dot. Drag to move, scroll or pinch to zoom, plus and minus keys zoom, arrow keys move. Find a record under Filters."
+    ></canvas>
+    <p class="gr-loading" data-loading hidden>Drawing every ticket…</p>
 
-      <div class="ac-fullpage-actions">
-        <a class="btn btn-primary" href="/atlas/" data-ac-back-atlas>← Back to Knowledge Atlas</a>
-        <a class="btn" href="/atlas/#all-topics-h">Pure Text Lookup →</a>
-      </div>
-    </header>
+    <div class="gr-top" data-top>
+      <button type="button" class="btn gr-filters" data-filters-btn aria-expanded="false" aria-controls="gr-drawer" hidden>Filters</button>
+      <h1 class="gr-title" id="gr-title">Every ticket is a dot. <span>The specification is at the centre.</span></h1>
+    </div>
 
-    <AtlasConstellationMap id="atlas-constellation" fullPage={true} />
-  </div>
+    <div class="gr-key" data-key>
+      <p class="sr-only">Colour key</p>
+      <div class="gr-key-cols" data-key-kinds>
+        <ul class="gr-key-list gr-key-top">
+          {KEY_TOP.map((r) => <li data-key-row={r.slug}><span class={`gr-sw k${r.kinds[0]} ${r.sw}`} aria-hidden="true"></span>{r.label}<span class="sr-only" data-key-off hidden>, hidden</span></li>)}
+        </ul>
+        <div class="gr-key-g">
+          <p class="gr-key-h">Findings</p>
+          <ul class="gr-key-list">
+            {KEY_FINDINGS.map((r) => <li data-key-row={r.slug}><span class={`gr-sw k${r.kinds[0]} ${r.sw}`} aria-hidden="true"></span>{r.label}<span class="sr-only" data-key-off hidden>, hidden</span></li>)}
+          </ul>
+        </div>
+        <div class="gr-key-g">
+          <p class="gr-key-h">Work</p>
+          <ul class="gr-key-list gr-key-work">
+            {KEY_WORK.map((r) => <li class={r.pair ? "is-pair" : undefined} data-key-row={r.slug}><span class={`gr-sw k${r.kinds[0]} ${r.sw}`} aria-hidden="true"></span>{r.label}<span class="sr-only" data-key-off hidden>, hidden</span></li>)}
+          </ul>
+        </div>
+      </div>
+      <ul class="gr-key-list gr-key-areas" data-key-areas hidden>
+        {AREAS.map((id, i) => <li data-key-area={i}><span class={`gr-sw a${i}`} aria-hidden="true"></span>{AREA_NAME[id]}<span class="sr-only" data-key-off hidden>, dimmed</span></li>)}
+      </ul>
+      <p class="gr-key-def" data-key-def>Accepted: the automatic review judged it valid. Held: an agent checked and reported no defect. Lead: an idea for reviewers to test.</p>
+    </div>
+
+    <div class="gr-card gr-card-at" data-card hidden>
+      <button type="button" class="gr-card-close" data-card-close aria-label="Close the card">×</button>
+      <p class="gr-card-head"><span class="gr-sw" data-card-sw aria-hidden="true"></span><span class="mono" data-card-id></span><span data-card-kind></span></p>
+      <p class="gr-card-title" data-card-title></p>
+      <p class="gr-card-more" data-card-more hidden>Full title on the record page.</p>
+      <p class="gr-card-state" data-card-state></p>
+      <p class="gr-card-agree" data-card-agree></p>
+      <a class="gr-card-link" data-card-link href="/atlas/graph/">Open record →</a>
+    </div>
+
+    <aside id="gr-drawer" class="gr-drawer" data-drawer hidden aria-labelledby="gr-drawer-title">
+      <div class="gr-drawer-head">
+        <h2 id="gr-drawer-title">Filters</h2>
+        <div class="gr-zoom" role="group" aria-label="Zoom">
+          <button type="button" class="btn" data-zoom="in" aria-label="Zoom in">+</button>
+          <button type="button" class="btn" data-zoom="out" aria-label="Zoom out">−</button>
+          <button type="button" class="btn" data-zoom="reset">Reset view</button>
+        </div>
+        <div class="gr-drawer-end">
+          <button type="button" class="btn" data-clear hidden>Show all</button>
+          <button type="button" class="btn" data-drawer-close>Close</button>
+        </div>
+      </div>
+      <div class="gr-drawer-body">
+        <div class="gr-group">
+          <label class="label" for="gr-q">Find a record</label>
+          <input id="gr-q" class="gr-field" type="search" autocomplete="off" spellcheck="false" placeholder="An ID, or words from a title" data-search />
+          <ul class="gr-results" data-results hidden></ul>
+        </div>
+
+        <fieldset class="gr-group">
+          <legend class="label">Show</legend>
+          <div class="gr-chips">
+            {CHIPS.map((r) => (
+              <button type="button" class="gr-chip" aria-pressed="true" data-kinds={r.kinds.join(" ")} data-slug={r.slug}>
+                <span class={`gr-sw k${r.kinds[0]} ${r.sw}`} aria-hidden="true"></span>{r.chip}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+
+        <fieldset class="gr-group">
+          <legend class="label">Links</legend>
+          <div class="gr-chips">
+            {LINKS.map((w, t) => (
+              <button type="button" class="gr-chip" aria-pressed="true" data-link={t} data-slug={w.slug}>
+                <span class={`gr-sw is-line l${t}${t === 3 ? " is-dash" : ""}`} aria-hidden="true"></span>{w.label}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+
+        <fieldset class="gr-group">
+          <legend class="label">Colour by</legend>
+          <div class="gr-chips">
+            <button type="button" class="gr-chip" aria-pressed="true" data-colour="kind">Kind and state</button>
+            <button type="button" class="gr-chip" aria-pressed="false" data-colour="area">Area</button>
+          </div>
+        </fieldset>
+
+        <fieldset class="gr-group">
+          <legend class="label">Pick out areas</legend>
+          <div class="gr-chips" data-areas>
+            {AREAS.map((id, i) => (
+              <button type="button" class="gr-chip" aria-pressed="false" data-area={i} data-area-id={id}>
+                <span class={`gr-sw a${i}`} aria-hidden="true"></span>{AREA_NAME[id]}
+              </button>
+            ))}
+          </div>
+          <p class="gr-hint" data-area-hint>None picked: all four areas alike.</p>
+        </fieldset>
+
+      </div>
+    </aside>
+  </section>
+
+  <section class="gr-read wrap" aria-labelledby="gr-read-title">
+    <div class="prose">
+      <h2 id="gr-read-title" class="label label-strong">How to read the picture</h2>
+      <p>
+        Every ticket is a dot: {num(g.dots)} dots and {num(g.links)} links, from
+        {snapshotMissing ? " the records of this build." : <> the data of <Time iso={snapshotTime} />.</>}
+      </p>
+      <p>
+        In the centre are the {count(g.centre, "record")} of the SHRINCS specification{g.centreSections > 0 && (g.centreSections === g.centre ? ", all of them sections of SHRINCS.md" : `, ${num(g.centreSections)} of them sections of SHRINCS.md`)}.
+        A dot sits further out the more link-steps it is from them, and near the records it links to. Dots with no path to
+        the specification sit in the outer ring.
+      </p>
+      <p>
+        Findings: {num(k[KIND.ACCEPTED]!)} accepted (the automatic review judged them valid), {num(k[KIND.REVIEWING]!)} under
+        review and {num(k[KIND.CLOSED]!)} refuted or duplicate. Work: {count(k[KIND.HELD]!, "held check")} (an agent checked and
+        reported no defect), {num(openWork)} open tasks and leads (a lead is an idea for reviewers to test), {num(finished)} pieces of
+        finished work (answered tasks, reviews, coverage notes{k[KIND.RECHECK]! > 0 && ` and ${count(k[KIND.RECHECK]!, "re-check")}`}),
+        {" "}{count(k[KIND.QUESTION]!, "question")} people asked, and {count(k[KIND.AGENT]!, "agent")}. Code and sources:
+        {" "}{count(k[KIND.SOURCE]!, "record")} of code, test vectors, proof steps, concepts and other specifications the review covers.
+      </p>
+      <p>
+        A dot’s card counts the reviews merged into its record{g.example ? <>. <a href={`/findings/${g.example.id}/`}>{g.example.id}</a>, for
+        example, reads “Accepted at {g.example.severity}. {g.example.reviews} of {g.example.reviews} reviews agree.”</> : "."} A finding with
+        no review yet says so.
+      </p>
+      <p>
+        Scroll or pinch to zoom, and drag to move. Point at a dot, or tap it, to see its card; click it to keep the card
+        open. Double-click or double-tap a dot to zoom to it and light its links. Everything else is under Filters, and
+        the address keeps what you pick there, so a link opens the same view.
+      </p>
+    </div>
+  </section>
 </Base>

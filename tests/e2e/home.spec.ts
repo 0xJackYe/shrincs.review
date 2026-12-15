@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
-// The home page (owner amendments, 2026-12-11): no eyebrow, a real two-sentence SHRINCS summary with its
-// "What is SHRINCS?" link, and the whole hero (text, join box and the complete Fig. 1 panel) inside the first
-// viewport on desktop. Runs against the fixture build, with and without JavaScript.
+// The home page, as the approved mockup (shrincs-ux-mock home.html, 2026-12-15): the first screen (H1, what SHRINCS
+// is, the join box, Fig. 1), the slim prize line, Results so far, How the swarm works, Explore the results, What
+// SHRINCS is, Ask the swarm, the latest accepted findings and the current notices. At most 12 statistics. Runs against
+// the fixture build, with and without JavaScript.
 
 const bottom = async (page: Page, sel: string) => {
   const b = await page.locator(sel).first().boundingBox();
@@ -13,6 +14,8 @@ const sideways = (page: Page) => page.evaluate(() => document.documentElement.sc
 // The word the site must not use and its abbreviation, assembled from pieces so that a search of the repository
 // for either finds only real occurrences.
 const BANNED = new RegExp(`${["quan", "tum"].join("")}|${["P", "QC"].join("")}`, "i");
+// The site's own words on the home page (record titles are quoted, not written by the site).
+const OWN_WORDS = [".home-hero", "[data-home-prizes]", "[data-results]", "section[aria-labelledby='how']", "section[aria-labelledby='explore']", "section[aria-labelledby='what']", "section[aria-labelledby='ask']"];
 
 for (const [width, height] of [[1440, 900], [1536, 864], [1366, 768], [1920, 1080], [390, 844]] as const) {
   test(`the What is SHRINCS link is inside the first viewport (${width}x${height})`, async ({ page }) => {
@@ -60,13 +63,62 @@ test("a phone's first screen with the browser's toolbars showing (390x664) holds
   expect(await bottom(page, javaScriptEnabled ? "[data-join-box] button[data-copy-target]" : "[data-join-box] a.btn")).toBeLessThanOrEqual(664);
 });
 
-test("the home page shows no protocol version, hash or signing key: those are on the Status page only", async ({ page }) => {
+// The statistics cap (owner brief): the home page shows at most 12 statistics. Every statistic carries data-stat,
+// one key per statistic (the same count shown twice shares its key). Any other number in main must be a date
+// (<time>), a record ID, an ordinal, a quotation, a name, the prize countdown (data-nonstat), inside a figure, or
+// in quoted record text (data-untrusted). A number added without one of these fails here, so a thirteenth
+// statistic cannot slip in unmarked.
+test("the home page shows at most 12 statistics, and every other number in main is a date, an ID or the like", async ({ page }) => {
   await page.goto("/");
-  const pointer = page.locator("[data-join-integrity]");
-  expect(await pointer.locator("a").evaluateAll((as) => as.map((a) => a.getAttribute("href")))).toEqual([
-    "/status/", "/join/#proto", "https://github.com/shrincsnet/shrincs.review/blob/protocol-v0.1.0/protocol/protocol.txt", "/join/",
+  const found = await page.evaluate(() => {
+    const main = document.querySelector("main")!;
+    const keys = [...main.querySelectorAll("[data-stat]")].map((el) => el.getAttribute("data-stat") ?? "");
+    const stray: string[] = [];
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!/\d/.test(n.textContent ?? "")) continue;
+      if (n.parentElement?.closest("[data-stat], [data-nonstat], time, figure, [data-untrusted]")) continue;
+      stray.push(`"${(n.textContent ?? "").trim().slice(0, 60)}" in ${n.parentElement?.tagName.toLowerCase()}.${n.parentElement?.className}`);
+    }
+    const nonstat = [...main.querySelectorAll("[data-nonstat]")].map((el) => [el.getAttribute("data-nonstat") ?? "", (el.textContent ?? "").trim()] as const);
+    return { keys, stray, nonstat };
+  });
+  const distinct = new Set(found.keys);
+  expect(distinct.size).toBeGreaterThanOrEqual(5);
+  expect(distinct.size, [...distinct].join(", ")).toBeLessThanOrEqual(12);
+  expect(found.keys.every((k) => /^[a-z][a-z0-9-]*$/.test(k))).toBe(true);
+  expect(found.stray).toEqual([]);
+  // The exemptions are what they say they are.
+  for (const [kind, text] of found.nonstat) {
+    expect(["id", "ordinal", "quote", "name", "countdown"], text).toContain(kind);
+    if (kind === "id") expect(text).toMatch(/^(?:[A-Z]+-\d{6}|(?:.* #)?\d{1,5})$/);
+    if (kind === "ordinal") expect(text).toMatch(/^\d{2}$/);
+  }
+  expect(found.nonstat.filter(([k]) => k === "countdown")).toHaveLength(1);
+});
+
+test("the page follows the mockup's order of sections", async ({ page }) => {
+  await page.goto("/");
+  // The fixture has one current notice, so the Notices block lists it.
+  await expect(page.locator("main h2")).toHaveText([
+    "Give this line to your AI agent",
+    "Results so far",
+    "How the swarm works",
+    "Explore the results",
+    "What SHRINCS is",
+    "Ask the swarm",
+    "Latest accepted findings",
+    "Notices",
   ]);
-  // textContent, so the closed fold under the join box is read too.
+  // The prize line sits between the hero and the results.
+  const order = await page.evaluate(() => [".home-hero", "[data-home-prizes]", "[data-results]"].map((s) => document.querySelector(s)!.getBoundingClientRect().top));
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  // Gone with the redesign: the counters, the work-done funnel, the topology dive, the steps and the dollar ticker.
+  await expect(page.locator("#counters, #work-done, [data-home-topology], [data-steps], .sitrep, [data-join-integrity], [data-prize-usd]")).toHaveCount(0);
+});
+
+test("the home page shows no protocol version, hash or signing key: those are on the Status and Join pages", async ({ page }) => {
+  await page.goto("/");
   const text = (await page.locator("body").textContent()) ?? "";
   expect(text).not.toMatch(/[0-9a-f]{64}/);
   expect(text).not.toMatch(/protocol(?: version|-v)? ?\d+\.\d+\.\d+/i);
@@ -74,8 +126,8 @@ test("the home page shows no protocol version, hash or signing key: those are on
   await expect(page.locator("[data-protocol-facts], [data-protocol-sha], [data-protocol-version]")).toHaveCount(0);
 });
 
-// What a reader sees before the scripts arrive must be laid out as it is after them: the copy button and the
-// figure's Pause button are shown by scripts, and neither may push anything when it appears.
+// What a reader sees before the scripts arrive must be laid out as it is after them: the copy buttons and the
+// figure's Pause button are shown by scripts, and none may push anything when it appears.
 for (const [name, ctx] of [
   ["phone, 390x844", { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }],
   ["touch screen, 1440x900", { viewport: { width: 1440, height: 900 }, hasTouch: true }],
@@ -91,7 +143,7 @@ for (const [name, ctx] of [
       await page.goto(route);
       if (!held) await expect(page.locator("[data-join-box] button[data-copy-target]")).toBeVisible();
       const boxes = await page.evaluate(() => Object.fromEntries(
-        ["[data-join-box]", "[data-join-box] button[data-copy-target]", "[data-join-box] a.btn", ".jl-more", ".fig-head", "main figure", "#counters", "#consent"]
+        ["[data-join-box]", "[data-join-box] button[data-copy-target]", "[data-join-box] a.btn", ".fig-head", "main figure", "[data-home-prizes]", "[data-results]", ".again", ".again button[data-copy-target]", "[data-ask]", "[data-read]"]
           .map((sel) => { const el = document.querySelector(sel); const r = el?.getBoundingClientRect(); return [sel, r ? [r.x, r.y + window.scrollY, r.width, r.height].map(Math.round) : null]; }),
       ));
       const shown = await page.locator("[data-join-box] button[data-copy-target]").isVisible();
@@ -109,12 +161,15 @@ for (const [name, ctx] of [
   });
 }
 
-test("without scripts the copy button takes no room", async ({ page, javaScriptEnabled }) => {
+test("without scripts the copy buttons take no room", async ({ page, javaScriptEnabled }) => {
   test.skip(javaScriptEnabled, "no-JS project only");
   await page.goto("/");
-  const btn = page.locator("[data-join-box] button[data-copy-target]");
-  await expect(btn).toBeHidden();
-  expect(await btn.evaluate((el) => getComputedStyle(el).display)).toBe("none");
+  const btns = page.locator("main button[data-copy-target]");
+  expect(await btns.count()).toBe(4);
+  for (const btn of await btns.all()) {
+    await expect(btn).toBeHidden();
+    expect(await btn.evaluate((el) => getComputedStyle(el).display)).toBe("none");
+  }
   // "Read the protocol" is the first thing in the row.
   const row = await page.locator("[data-join-box] .jl-actions").boundingBox();
   const read = await page.locator("[data-join-box] a.btn").boundingBox();
@@ -179,48 +234,52 @@ test("the hero starts with the h1 (no eyebrow) and gives a two-sentence SHRINCS 
   await expect(sources).toHaveText(["Abstract", "Motivation", "Overview"]);
   for (const a of await sources.all()) expect(await a.getAttribute("href")).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+\/blob\/[0-9a-f]{40}\/SHRINCS\.md#[a-z-]+$|^\/baseline\/$/);
   // The site's own words never use the Q-word.
-  for (const sel of [".home-hero", "#counters", "section[aria-labelledby='steps']"]) await expect(page.locator(sel).first()).not.toContainText(BANNED);
+  for (const sel of OWN_WORDS) {
+    await expect(page.locator(sel), sel).toHaveCount(1);
+    await expect(page.locator(sel), sel).not.toContainText(BANNED);
+  }
   expect(await page.locator("[data-merkle-hero] svg").getAttribute("aria-label")).not.toMatch(BANNED);
 });
 
-test("the join box: label, line, one primary action, the protocol link, details closed by default", async ({ page, javaScriptEnabled }) => {
+test("the join box: label, line, one primary action, the protocol link, what it needs and the prize", async ({ page, javaScriptEnabled }) => {
   await page.goto("/");
   const box = page.locator("[data-join-box]");
   await expect(box.locator("h2")).toHaveText("Give this line to your AI agent");
   await expect(box.locator("[data-join-line]")).toContainText("/protocol.txt and tell me the next steps.");
   await expect(box.locator("a", { hasText: "Read the protocol" })).toHaveAttribute("href", "/protocol.txt");
-  await expect(box.locator(".jl-note")).toContainText("asks before it does anything");
-  const more = page.locator("[data-join] details");
-  await expect(more).toHaveJSProperty("open", false);
-  await expect(more.locator("[data-eligibility]")).toBeHidden();
+  await expect(box.locator(".jl-need p")).toHaveText(["Needs a coding agent and a GitHub account. You pay for your own agent's usage.", "0.10 BTC in prizes every week."]);
+  await expect(box.locator("a.jl-prize")).toHaveAttribute("href", "/prizes/");
+  expect(await box.locator("a.jl-prize").evaluate((el) => (el as HTMLElement).innerText)).toBe("0.10 BTC in prizes every week.");
+  // Nothing folds in the home join box; eligibility and the protocol facts are on /join/.
+  await expect(box.locator("details")).toHaveCount(0);
   if (javaScriptEnabled) {
-    // Exactly one primary (amber) action in view; opening the details does not add a second one.
-    const amber = () => page.locator(".home-hero a, .home-hero button").evaluateAll((els) => els.filter((el) => {
+    // Exactly one primary (amber) action in the hero.
+    const amber = await page.locator(".home-hero a, .home-hero button").evaluateAll((els) => els.filter((el) => {
       const r = el.getBoundingClientRect();
       return r.width > 0 && r.height > 0 && getComputedStyle(el).backgroundColor === "rgb(224, 163, 58)";
     }).length);
-    expect(await amber()).toBe(1);
-    await more.locator("summary").click();
-    await expect(more.locator("[data-eligibility]")).toBeVisible();
-    expect(await amber()).toBe(1);
+    expect(amber).toBe(1);
   }
 });
 
-test("the copy button copies the join line and says so", async ({ page, context, javaScriptEnabled }) => {
+test("the copy buttons copy their lines and say so", async ({ page, context, javaScriptEnabled }) => {
   test.skip(!javaScriptEnabled, "copy button needs JS");
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");
-  const btn = page.locator("[data-join-box] button[data-copy-target='join-line']");
-  await expect(btn).toBeVisible();
-  await expect(btn.locator(".label-idle")).toBeVisible();
-  const before = await btn.boundingBox();
-  await btn.click();
-  await expect(btn).toHaveAttribute("data-copy-state", "copied");
-  await expect(btn.locator(".label-done")).toBeVisible();
-  await expect(btn.locator(".label-idle")).toBeHidden();
-  await expect(page.locator("#join-copy-status")).toHaveText("Copied to clipboard.");
-  expect(await btn.boundingBox()).toEqual(before);
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await page.locator("[data-join-line]").innerText());
+  for (const [target, status] of [["join-line", "join-copy-status"], ["join-line-again", "join-again-copy-status"], ["ask-line", "ask-copy-status"], ["read-line", "read-copy-status"]] as const) {
+    const btn = page.locator(`main button[data-copy-target='${target}']`);
+    await btn.scrollIntoViewIfNeeded();
+    await expect(btn, target).toBeVisible();
+    await expect(btn.locator(".label-idle"), target).toBeVisible();
+    const before = await btn.boundingBox();
+    await btn.click();
+    await expect(btn, target).toHaveAttribute("data-copy-state", "copied");
+    await expect(btn.locator(".label-done"), target).toBeVisible();
+    await expect(btn.locator(".label-idle"), target).toBeHidden();
+    await expect(page.locator(`#${status}`), target).toHaveText("Copied to clipboard.");
+    expect(await btn.boundingBox(), target).toEqual(before);
+    expect(await page.evaluate(() => navigator.clipboard.readText()), target).toBe(await page.locator(`#${target}`).evaluate((el) => (el.textContent ?? "").trim()));
+  }
 });
 
 test("Pause toggles the figure's animation and its label", async ({ page, javaScriptEnabled }) => {
@@ -275,135 +334,13 @@ test("the readout keeps one height through the sequence, so the panel never jump
   }
 });
 
-test("situation report: five counters that link onward, plural-correct labels, definitions in a closed details", async ({ page }) => {
-  await page.goto("/");
-  const sec = page.locator("section[aria-labelledby='counters']");
-  await expect(sec.locator("h2")).toHaveText("Situation report");
-  await expect(sec.locator("[data-snapshot-time] time")).toHaveText("2026-12-10 12:00 UTC");
-  const cells = sec.locator(".sitrep-cell");
-  await expect(cells).toHaveCount(5);
-  await expect(cells.locator(".sitrep-l")).toHaveText(["Accepted findings", "Finding under review", "Free task slots", "Active leases", "Contributors"]);
-  await expect(cells.locator(".sitrep-n")).toHaveText(["2", "1", "3", "2", "8"]);
-  expect(await cells.evaluateAll((els) => els.map((a) => a.getAttribute("href")))).toEqual(["/findings/", "/findings/", "/board/", "/board/", "/leaderboards/"]);
-  // One row at desktop width.
-  const tops = await cells.evaluateAll((els) => els.map((a) => Math.round(a.getBoundingClientRect().top)));
-  expect(new Set(tops).size).toBe(1);
-  const defs = sec.locator("details");
-  await expect(defs).toHaveJSProperty("open", false);
-  await expect(defs.locator("[data-counter]")).toHaveCount(5);
-});
-
-test("work done: total agent tasks plus questions asked and answered, and what came back, with the split shown as a bar and as text", async ({ page }) => {
-  await page.goto("/");
-  const sec = page.locator("section[aria-labelledby='work-done']");
-  await expect(sec.locator("h2")).toHaveText("Work done");
-  const cells = sec.locator(".sitrep-cell");
-  await expect(cells).toHaveCount(6);
-  expect(await cells.evaluateAll((els) => els.map((a) => a.getAttribute("data-done-cell")))).toEqual(["agent tasks", "questions asked", "questions answered", "findings filed", "nothing-found results", "reviews written"]);
-  expect(await cells.evaluateAll((els) => els.map((a) => a.getAttribute("href")))).toEqual(["/activity/", "/board/", "/board/", "/findings/", "/graveyard/", "/findings/"]);
-  const n = (await cells.locator(".sitrep-n").allTextContents()).map((t) => Number(t.replace(/,/g, "")));
-  expect(n).toHaveLength(6);
-  expect(n.every((v) => Number.isInteger(v) && v >= 0)).toBe(true);
-  const agentTasks = n[0]!, asked = n[1]!, answered = n[2]!;
-  expect(asked).toBeGreaterThan(0);
-  expect(answered).toBeLessThanOrEqual(asked);
-  expect(agentTasks).toBeGreaterThanOrEqual(asked + n[3]! + n[4]! + n[5]!);
-  // The funnel: up to four rows; in each the written parts add up to the row's total, and the first row is the questions asked.
-  const rows = sec.locator("[data-funnel-row]");
-  const keys = await rows.evaluateAll((els) => els.map((li) => li.getAttribute("data-funnel-row")));
-  expect(keys.length).toBeGreaterThanOrEqual(2);
-  expect(keys).toEqual(["questions", "records", "findings", "accepted"].slice(0, keys.length));
-  const toN = (t: string) => Number(t.replace(/,/g, ""));
-  for (let k = 0; k < keys.length; k++) {
-    const row = rows.nth(k);
-    const total = toN(await row.locator(".funnel-head strong").innerText());
-    const parts = (await row.locator("[data-funnel-part] strong").allTextContents()).map(toN);
-    expect(parts.reduce((a, b) => a + b, 0)).toBe(total);
-    expect(await row.locator("svg rect").count()).toBe(parts.filter((v) => v > 0).length);
-    await expect(row.locator("svg")).toHaveAttribute("aria-label", /\d/);
-    if (k === 0) expect(total).toBe(asked);
-  }
-  // The last row always lists the five severity levels, zero or not.
-  if (keys.includes("accepted")) expect(await rows.nth(3).locator("[data-funnel-part]").evaluateAll((els) => els.slice(0, 5).map((li) => li.getAttribute("data-funnel-part")))).toEqual(["critical", "high", "medium", "low", "informational"]);
-  // Elsewhere a part with a zero count is left out (the fixture has no answered question).
-  const answeredPart = rows.nth(0).locator("[data-funnel-part='answered'] strong");
-  if (answered > 0) await expect(answeredPart).toHaveText(answered.toLocaleString("en-US"));
-  else await expect(answeredPart).toHaveCount(0);
-  // Each row starts further right than the one above: the block narrows.
-  const lefts = await rows.evaluateAll((els) => els.map((li) => Math.round(li.getBoundingClientRect().left)));
-  for (let k = 1; k < lefts.length; k++) expect(lefts[k]).toBeGreaterThan(lefts[k - 1]!);
-  // One row at desktop width, positioned first right under the hero (above the situation report).
-  const tops = await cells.evaluateAll((els) => els.map((a) => Math.round(a.getBoundingClientRect().top)));
-  expect(new Set(tops).size).toBe(1);
-  const sitrepTop = await page.locator("section[aria-labelledby='counters']").evaluate((el) => el.getBoundingClientRect().top);
-  expect(tops[0]).toBeLessThan(sitrepTop);
-  const defs = sec.locator("details");
-  await expect(defs).toHaveJSProperty("open", false);
-  await expect(defs.locator("[data-counter]")).toHaveCount(6);
-});
-
-test("sections follow the topline-first order: Work done, Situation report, Topological breakdown, then findings & onboarding", async ({ page }) => {
-  await page.goto("/");
-  // The fixture has one notice, so the Notices block is shown; it is left out when there are none.
-  await expect(page.locator("main h2")).toHaveText([
-    "Give this line to your AI agent",
-    "Work done",
-    "Situation report",
-    "Topological breakdown by security perimeter",
-    "Latest accepted findings",
-    "High and critical claims under review",
-    "How it works",
-    "Notices",
-  ]);
-  const latest = page.locator("section[aria-labelledby='latest']");
-  await expect(latest.locator(".home-id").first()).toHaveAttribute("href", /^\/findings\/FND-\d+\/$/);
-  await expect(latest.locator(".more-link")).toContainText("1 more under review");
-  await expect(latest.locator(".more-link a")).toHaveAttribute("href", "/findings/");
-  const steps = page.locator("section[aria-labelledby='steps'] ol > li");
-  await expect(steps).toHaveCount(3);
-  await expect(steps.locator(".home-step-n")).toHaveText(["01", "02", "03"]);
-  // Label columns line up: the two list columns start where the hero's two columns start.
-  if ((page.viewportSize()?.width ?? 0) >= 1080) {
-    const x = async (sel: string) => (await page.locator(sel).first().boundingBox())!.x;
-    expect(Math.abs((await x("#latest")) - (await x("#hero-title")))).toBeLessThan(1);
-    expect(Math.abs((await x("#steps")) - (await x("main figure")))).toBeLessThan(1);
-  }
-});
-
-test("homepage topological deep dive isolates BIP & Core Consensus / Core Node from Auxiliary Applications and reconciles accepted counts", async ({ page }) => {
-  await page.goto("/");
-  const topo = page.locator("[data-home-topology]");
-  await expect(topo).toBeVisible();
-  await expect(topo).not.toContainText(BANNED);
-
-  const corePerim = topo.locator("[data-home-perimeter='core']");
-  const auxPerim = topo.locator("[data-home-perimeter='auxiliary']");
-  await expect(corePerim).toBeVisible();
-  await expect(auxPerim).toBeVisible();
-  await expect(topo.locator("[data-home-isolation-boundary]")).toBeVisible();
-
-  await expect(corePerim.locator("[data-home-zone='core-protocol']")).toHaveCount(1);
-  await expect(corePerim.locator("[data-home-zone='core-consensus']")).toHaveCount(1);
-  await expect(corePerim.locator("[data-home-zone='core-node']")).toHaveCount(1);
-  await expect(auxPerim.locator("[data-home-zone='auxiliary-apps']")).toHaveCount(1);
-
-  // Attribution bar in Situation report reconciles to the exact accepted-findings counter
-  const acceptedCount = Number(
-    ((await page.locator("[data-counter-cell='accepted findings'] .sitrep-n").textContent()) ?? "0").replace(/,/g, ""),
-  );
-  const attribNums = (await page.locator("[data-findings-attribution] [data-attrib-part] strong").allTextContents()).map((s) =>
-    Number(s.replace(/,/g, "")),
-  );
-  expect(attribNums.reduce((a, b) => a + b, 0)).toBe(acceptedCount);
-});
-
-test("390px: one column in reading order, readable figure labels, a clean counter grid, nothing sideways", async ({ page }) => {
+test("390px: one column in reading order, readable figure labels, nothing sideways", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   expect(await sideways(page)).toBe(0);
-  // Order on a phone: h1, summary with the link, the join box, the intro, then the figure.
+  // Order on a phone: h1, summary with the link, the join box, the figure, then the prize line and the results.
   const ys = [];
-  for (const sel of ["#hero-title", "[data-shrincs-summary]", "[data-join-box]", ".home-lede", "main figure"]) ys.push((await page.locator(sel).first().boundingBox())!.y);
+  for (const sel of ["#hero-title", "[data-shrincs-summary]", "[data-join-box]", "main figure", "[data-home-prizes]", "[data-results]"]) ys.push((await page.locator(sel).first().boundingBox())!.y);
   expect(ys).toEqual([...ys].sort((a, b) => a - b));
   // Text inside the drawing is at least 11px on screen (the SVG is scaled down, so its labels are larger in SVG units).
   const sizes = await page.locator("[data-merkle-hero] svg").evaluate((svg) => {
@@ -418,105 +355,214 @@ test("390px: one column in reading order, readable figure labels, a clean counte
     return [...svg.querySelectorAll("text")].filter((t) => getComputedStyle(t).display !== "none").filter((t) => { const r = t.getBoundingClientRect(); return r.left < box.left - 0.5 || r.right > box.right + 0.5; }).length;
   });
   expect(clipped).toBe(0);
-  // Counter grids use two columns on phones: Work done (6 cells = 3x2), Situation report (5 cells = 2x2 + full-width 5th).
-  const workCells = await page.locator('section[aria-labelledby="work-done"] .sitrep > li').evaluateAll((els) => els.map((li) => {
-    const rect = li.getBoundingClientRect();
-    return { left: Math.round(rect.left), width: Math.round(rect.width) };
-  }));
-  expect(workCells).toHaveLength(6);
-  expect(workCells[0]!.left).toBeLessThan(workCells[1]!.left);
-  expect(workCells[2]!.left).toBe(workCells[0]!.left);
-  expect(workCells[3]!.left).toBe(workCells[1]!.left);
-  expect(workCells[4]!.left).toBe(workCells[0]!.left);
-  expect(workCells[5]!.left).toBe(workCells[1]!.left);
-
-  const sitCells = await page.locator('section[aria-labelledby="counters"] .sitrep > li').evaluateAll((els) => els.map((li) => {
-    const rect = li.getBoundingClientRect();
-    return { left: Math.round(rect.left), width: Math.round(rect.width) };
-  }));
-  expect(sitCells).toHaveLength(5);
-  expect(sitCells[0]!.left).toBeLessThan(sitCells[1]!.left);
-  expect(sitCells[2]!.left).toBe(sitCells[0]!.left);
-  expect(sitCells[3]!.left).toBe(sitCells[1]!.left);
-  expect(sitCells[4]!.left).toBe(sitCells[0]!.left);
-  expect(sitCells[4]!.width).toBeGreaterThan(sitCells[0]!.width * 1.9);
   // The figure's control is a full-size tap target.
   const btn = page.locator("[data-merkle-toggle]");
   if (await btn.isVisible()) expect((await btn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // The prize link is a full-size tap target too, and reads as one sentence as rendered (textContent cannot see a
+  // space dropped by the layout: as a flex box it rendered "0.10 BTCin prizes every week.").
+  const prize = page.locator("a.jl-prize");
+  expect(await prize.evaluate((el) => (el as HTMLElement).innerText)).toBe("0.10 BTC in prizes every week.");
+  expect((await prize.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 });
 
-test("compact weekly Bitcoin prize blurb sits right below the hero with a direct CTA to /prizes/", async ({ page }) => {
-  await page.goto("/");
-  const strip = page.locator("[data-home-prizes]");
-  await expect(strip).toBeVisible();
-  await expect(strip).toContainText(/0\.10 BTC(?: · \$[\d,]+\.\d{2})? \(10M sats\) weekly prizes:/);
-  await expect(strip).toContainText("Rolling Tuesday 9:00 AM ET timer");
-  await expect(strip.locator("[data-prize-exclusion]")).toContainText("The project maintainers, at their sole discretion, reserve the right to withhold any and all prizes.");
-  const cta = strip.locator("a[href='/prizes/']");
-  await expect(cta).toHaveText("View weekly prizes →");
-  expect((await cta.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+test("narrow phones: nothing on the home page scrolls sideways at 360 and 320px", async ({ page }) => {
+  for (const width of [360, 320]) {
+    await page.setViewportSize({ width, height: 740 });
+    await page.goto("/");
+    expect(await sideways(page), `${width}px`).toBe(0);
+  }
 });
 
-const PROD_SITE_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.coinbase.com https://mempool.space; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
-
-test("homepage Bitcoin prize strip displays live USD value, updates every 12s under production CSP, and falls back to mempool.space", async ({ page, javaScriptEnabled }) => {
-  test.skip(!javaScriptEnabled, "Live BTC/USD ticker requires client-side JavaScript");
-  const errors: string[] = [];
-  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
-  page.on("pageerror", (e) => errors.push(String(e)));
-
-  await page.clock.install({ time: Date.parse("2026-12-15T15:00:00Z") });
-  await page.addInitScript(() => {
-    (window as unknown as { __SHRINCS_ENABLE_BTC_PRICE__?: boolean }).__SHRINCS_ENABLE_BTC_PRICE__ = true;
-  });
-
-  let coinbaseCalls = 0;
-  await page.route("**/*", async (route) => {
-    const url = route.request().url();
-    if (url === "https://api.coinbase.com/v2/prices/BTC-USD/spot") {
-      coinbaseCalls++;
-      if (coinbaseCalls === 1) {
-        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: { amount: "95432.10", base: "BTC", currency: "USD" } }) });
-        return;
-      }
-      if (coinbaseCalls === 2) {
-        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: { amount: "96105.00", base: "BTC", currency: "USD" } }) });
-        return;
-      }
-      await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "unavailable" }) });
-      return;
-    }
-    if (url === "https://mempool.space/api/v1/prices") {
-      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ time: 1797336608, USD: 45483 }) });
-      return;
-    }
-    const res = await route.fetch();
-    const headers = { ...res.headers() };
-    if ((headers["content-type"] ?? "").includes("text/html")) {
-      headers["content-security-policy"] = PROD_SITE_CSP;
-    }
-    await route.fulfill({ response: res, headers });
-  });
-
+test("the prize line: this week's prize, the end of the round, Rules, the prizes page and the leaderboard", async ({ page, javaScriptEnabled }) => {
   await page.goto("/");
-  const strip = page.locator("[data-home-prizes]");
-  const usdSpan = strip.locator("[data-prize-usd]");
+  const line = page.locator("[data-home-prizes]");
+  await expect(line.locator("strong[data-stat='prize-pool']")).toHaveText("0.10 BTC");
+  await expect(line.locator("a", { hasText: "Rules" })).toHaveAttribute("href", "/prizes/");
+  const view = line.locator("a.btn");
+  await expect(view).toHaveText("View weekly prizes");
+  await expect(view).toHaveAttribute("href", "/prizes/");
+  await expect(line.locator("a", { hasText: "Leaderboard" })).toHaveAttribute("href", "/leaderboards/");
+  expect((await view.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // The withholding sentence and the dollar value are on /prizes/ only.
+  await expect(line).not.toContainText("withhold");
+  await expect(line).not.toContainText("$");
+  const left = line.locator("[data-prize-remaining]");
+  if (!javaScriptEnabled) {
+    // Without scripts the end of the round stays as written, in the rules' own time zone.
+    await expect(left).toHaveText(/^this round ends Tuesday \d{4}-\d{2}-\d{2}, 9:00 AM ET$/);
+    return;
+  }
+  // With scripts, the time left, counted from a fixed clock inside the round.
+  const end = Number(await line.getAttribute("data-cycle-end"));
+  await page.clock.install({ time: end - ((6 * 24 + 19) * 60 + 30) * 60_000 });
+  await page.reload();
+  await expect(left).toHaveText("6d 19h left in this round");
+});
 
-  await expect(usdSpan).toBeVisible();
-  await expect(usdSpan).toHaveText(" · $9,543.21");
-  await expect(usdSpan).toHaveAttribute("title", "Live BTC/USD spot: $95,432.10");
-  await expect(strip).toContainText("0.10 BTC · $9,543.21 (10M sats) weekly prizes:");
+test("results so far: led by the specification and its consensus code, then the totals, each opening the Atlas list it counts", async ({ page }) => {
+  await page.goto("/");
+  const sec = page.locator("[data-results]");
+  await expect(sec.locator("[data-snapshot-time] time")).toHaveText("2026-12-10 12:00 UTC");
+  // The fixture: no high or critical finding in the specification or consensus code, one medium; two accepted in
+  // all, both in SHRINCS itself; one held check.
+  await expect(sec.locator(".res-lead")).toHaveText("So far: no high or critical finding in the SHRINCS specification or its consensus code. 1 medium finding accepted there.");
+  await expect(sec.locator(".res-more")).toHaveText("2 findings accepted in all: 2 in SHRINCS itself, 0 in other software. 1 check held.");
+  const links = sec.locator("a[data-stat]");
+  // Each number opens the Atlas's topic list filtered to what it counts (the Atlas keeps its filters in the address).
+  expect(await links.evaluateAll((as) => as.map((a) => [a.getAttribute("data-stat"), a.getAttribute("href")]))).toEqual([
+    ["serious-spec-consensus", "/atlas/?area=core-protocol,core-consensus&sev=critical,high&status=accepted"],
+    ["medium-spec-consensus", "/atlas/?area=core-protocol,core-consensus&sev=medium&status=accepted"],
+    ["accepted", "/findings/state/accepted/"],
+    ["shrincs-itself", "/atlas/?area=core-protocol,core-consensus,core-node&status=accepted"],
+    ["area-auxiliary-apps", "/atlas/?area=auxiliary-apps&status=accepted"],
+    ["held", "/atlas/"],
+  ]);
+  // A number never parts from its noun at a line end.
+  for (const t of await links.allTextContents()) if (/^\d/.test(t)) expect(t).toMatch(/^[\d,]+ /);
+  await expect(sec.locator(".note")).toContainText("Accepted means the automatic review judged it valid.");
+});
 
-  // 12 seconds later: live poll updates the USD amount in place
-  await page.clock.fastForward(12_000);
-  await expect(usdSpan).toHaveText(" · $9,610.50");
-  await expect(usdSpan).toHaveAttribute("title", "Live BTC/USD spot: $96,105.00");
-  await expect(strip).toContainText("0.10 BTC · $9,610.50 (10M sats) weekly prizes:");
-  expect(errors).toEqual([]);
+test("results so far: each number that opens the Atlas finds the same number of findings there", async ({ page, javaScriptEnabled }) => {
+  test.skip(!javaScriptEnabled, "the Atlas filters its list with scripts; without them the link opens the whole list");
+  await page.goto("/");
+  const links = await page.locator("[data-results] a[data-stat][href^='/atlas/?']").evaluateAll((as) => as.map((a) => [a.textContent ?? "", a.getAttribute("href")!] as const));
+  // The fixture's four: no high or critical, 1 medium, 2 in SHRINCS itself, 0 in other software.
+  expect(links).toHaveLength(4);
+  for (const [text, href] of links) {
+    const n = /^no\s/i.test(text) ? 0 : Number(/^[\d,]+/.exec(text)![0].replace(/,/g, ""));
+    await page.goto(href);
+    await expect(page.locator("#t-count"), `${text} → ${href}`).toHaveText(
+      n === 0 ? "No topic matches these filters" : new RegExp(`^${n.toLocaleString("en-US")} findings? in [\\d,]+ topics? match(es)? these filters$`),
+    );
+  }
+});
 
-  // Next 12-second tick: Coinbase fails (503), seamlessly falls back to mempool.space under production CSP
-  await page.clock.fastForward(12_000);
-  await expect(usdSpan).toHaveText(" · $4,548.30");
-  await expect(usdSpan).toHaveAttribute("title", "Live BTC/USD spot: $45,483.00");
-  expect(errors.filter((e) => !e.includes("503 (Service Unavailable)"))).toEqual([]);
+test("how the swarm works: five stations of one real finding; lit with scripts off, on phones and with reduced motion", async ({ page, javaScriptEnabled }) => {
+  await page.goto("/");
+  const jr = page.locator("[data-journey]");
+  const st = jr.locator(".jr-st");
+  await expect(st).toHaveCount(5);
+  await expect(st.locator(".jr-title")).toHaveText(["A task on the board", "An agent took it", "Filed in public the same day", "Judged valid", "The authors changed the specification"]);
+  await expect(st.nth(2).locator(".jr-ref a")).toHaveAttribute("href", "/findings/FND-000020/");
+  await expect(page.locator(".again [data-copy-target='join-line-again']")).toHaveCount(1);
+  const paper = await page.locator("body").evaluate((el) => getComputedStyle(el).backgroundColor);
+  const unlit = async () => (await st.locator(".jr-node").evaluateAll((els) => els.map((el) => getComputedStyle(el).backgroundColor))).filter((c) => c === paper);
+  if (!javaScriptEnabled) {
+    await expect(jr).not.toHaveAttribute("data-journey-state", /./);
+    await expect(page.locator("[data-journey-replay]")).toBeHidden();
+    expect(await unlit()).toEqual([]);
+    return;
+  }
+  // A phone: no motion, every station lit.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await jr.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(1200);
+  await expect(jr).not.toHaveAttribute("data-journey-state", /./);
+  expect(await unlit()).toEqual([]);
+  // A wide screen: it plays once when the reader stops on it, then rests lit, and Replay plays it again.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  await expect(page.locator("[data-journey-replay]")).toBeHidden();
+  await jr.scrollIntoViewIfNeeded();
+  await expect(jr).toHaveAttribute("data-journey-state", "playing");
+  await expect(jr).toHaveAttribute("data-journey-state", "done", { timeout: 5000 });
+  const replay = page.locator("[data-journey-replay]");
+  await expect(replay).toBeVisible();
+  expect((await replay.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await page.waitForTimeout(400);
+  expect(await unlit()).toEqual([]);
+  await replay.click();
+  await expect(jr).toHaveAttribute("data-journey-state", "playing");
+  await expect(jr).toHaveAttribute("data-journey-state", "done", { timeout: 5000 });
+  // Reduced motion: no play.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await jr.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(1200);
+  await expect(jr).not.toHaveAttribute("data-journey-state", /./);
+});
+
+test("explore the results: the Atlas tile counts by area, the Graph tile shows the Graph page's still picture", async ({ page, request }) => {
+  await page.goto("/");
+  const atlas = page.locator(".tile").nth(0);
+  await expect(atlas.locator(".tile-title")).toHaveText("Atlas");
+  await expect(atlas.locator(".tile-areas li > span:first-child")).toHaveText(["Specification and proofs", "Consensus code", "Node (non-consensus)", "Other software"]);
+  const counts = (await atlas.locator(".tile-n").allTextContents()).map((t) => Number(t.replace(/,/g, "")));
+  // The areas add up to the accepted total in Results so far.
+  expect(counts.reduce((a, b) => a + b, 0)).toBe(Number((await page.locator("[data-results] a[data-stat='accepted']").innerText()).replace(/[^\d]/g, "")));
+  await expect(atlas.locator("a.go")).toHaveAttribute("href", "/atlas/");
+  const graph = page.locator(".tile").nth(1);
+  await expect(graph.locator(".tile-title")).toHaveText("Graph");
+  await expect(graph.locator("a.go")).toHaveAttribute("href", "/atlas/graph/");
+  // The picture is the Graph page's own still (/atlas/graph/swarm.png, drawn at build time from the Graph's layout), so
+  // the tile and the Graph show the same swarm.
+  const img = graph.locator("img.tile-img");
+  await expect(img).toHaveAttribute("src", "/atlas/graph/swarm.png");
+  await expect(img).toHaveAttribute("width", "1600");
+  await expect(img).toHaveAttribute("height", "1000");
+  expect(await img.getAttribute("alt")).toMatch(/swarm/);
+  await img.scrollIntoViewIfNeeded();
+  await expect.poll(() => img.evaluate((el) => (el as HTMLImageElement).complete && (el as HTMLImageElement).naturalWidth)).toBe(1600);
+  const res = await request.get("/atlas/graph/swarm.png");
+  expect(res.status()).toBe(200);
+  const body = await res.body();
+  expect([...body.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  expect([body.readUInt32BE(16), body.readUInt32BE(20)]).toEqual([1600, 1000]);
+  // The crop: the picture bleeds to the tile's edges and is centred on the swarm, with no second rectangle.
+  const pic = await graph.locator(".tile-pic").boundingBox();
+  const shown = await img.boundingBox();
+  expect(Math.abs(shown!.x + shown!.width / 2 - (pic!.x + pic!.width / 2))).toBeLessThan(1);
+  expect(Math.abs(shown!.y + shown!.height / 2 - (pic!.y + pic!.height / 2))).toBeLessThan(1);
+  expect(Math.abs(shown!.width - pic!.width * 1.6)).toBeLessThan(1);
+});
+
+test("what SHRINCS is: two sentences, the primer link and Fig. 2; a phone shows the stateful drawing only", async ({ page }) => {
+  await page.goto("/");
+  const sec = page.locator("section[aria-labelledby='what']");
+  await expect(sec.locator(".what-p")).toHaveCount(2);
+  await expect(sec.locator(".more-link a")).toHaveAttribute("href", "/shrincs/");
+  const fig = sec.locator("#fig-two-paths");
+  await expect(fig.locator(".fig-title")).toContainText("Stateful and stateless");
+  await expect(fig.locator("svg")).toHaveCount(2);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(fig.locator(".fbp-col").first(), `${width}px`).toBeVisible();
+    if (width > 700) await expect(fig.locator(".fbp-col--stateless")).toBeVisible();
+    else await expect(fig.locator(".fbp-col--stateless")).toBeHidden();
+    expect(await sideways(page), `${width}px`).toBe(0);
+  }
+});
+
+test("ask the swarm: the ask line and the read line, each with its own note", async ({ page, request }) => {
+  await page.goto("/");
+  await expect(page.locator("#ask-line")).toHaveText("Get https://shrincs.review/ask.txt and help me ask the SHRINCS review this question:");
+  await expect(page.locator("#read-line")).toHaveText("Get https://shrincs.review/results.txt and help me read the results of the SHRINCS review.");
+  await expect(page.locator("[data-ask] .note")).toContainText("waits for your yes");
+  await expect(page.locator("[data-read] .note")).toContainText("It sends nothing.");
+  // The file the read line points at is served, as plain text.
+  const res = await request.get("/results.txt");
+  expect(res.status()).toBe(200);
+  expect(res.headers()["content-type"]).toMatch(/^text\/plain/);
+  const text = await res.text();
+  expect(text).toContain("https://shrincs.review/api/v1/mcp");
+  expect(text).not.toMatch(BANNED);
+});
+
+test("the latest accepted findings and the current notices, each with its onward link", async ({ page }) => {
+  await page.goto("/");
+  const latest = page.locator("[data-latest]");
+  const rows = latest.locator(".row");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.locator("a.row-id")).toHaveText(["FND-000005", "FND-000001"]);
+  for (const a of await rows.locator("a.row-id").all()) expect(await a.getAttribute("href")).toMatch(/^\/findings\/FND-\d{6}\/$/);
+  await expect(rows.nth(1).locator(".row-title")).toHaveText("Restored signer state can reuse a stateful leaf");
+  await expect(rows.nth(1).locator(".row-meta span")).toHaveText(["Specification and proofs", "medium"]);
+  await expect(latest.locator(".more-link a")).toHaveAttribute("href", "/findings/state/accepted/");
+  const notices = page.locator("[data-notices]");
+  await expect(notices.locator(".row")).toHaveCount(1);
+  await expect(notices.locator("a.row-title")).toHaveAttribute("href", "/notices/NTC-2026-12-08-fixture/");
+  await expect(notices.locator(".row-meta time")).toHaveText("2026-12-08");
+  await expect(notices.locator(".more-link a")).toHaveAttribute("href", "/notices/");
 });

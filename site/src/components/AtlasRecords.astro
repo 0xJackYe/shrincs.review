@@ -1,0 +1,58 @@
+---
+// One complete list of records on an Atlas topic page: each row is the record's ID (the link), its title and a few
+// facts, which line up as columns on wide screens and read as one line under the title on a phone. Every row is in the
+// page; with scripts on, public/js/atlas.js shows 20 at a time (10 on a phone) with "1 to 20 of 111 accepted
+// findings", Previous and Next. With scripts off every row shows.
+import { idParts } from "../lib/work.ts";
+import { num } from "../lib/atlas-view.ts";
+
+export interface RecordFact {
+  text: string;
+  /** "strong": in ink; "sev": a medium or worse severity, in ink and heavier; "pending": a dashed chip (a claim not
+   * settled yet); "date": an ISO date. */
+  kind?: "strong" | "sev" | "pending" | "date";
+}
+export interface RecordLine {
+  id: string;
+  href: string;
+  title: string;
+  facts: RecordFact[];
+}
+interface Props {
+  id: string;
+  /** Column layout on wide screens: accepted, under review, other, held (heldr: with reviews), task, lead, question. */
+  layout: "acc" | "rev" | "oth" | "held" | "heldr" | "task" | "lead" | "q";
+  rows: RecordLine[];
+  /** Plural noun of the pager: "accepted findings". */
+  noun: string;
+}
+const { id, layout, rows, noun } = Astro.props;
+const PAGE = 20;
+const PAGE_PHONE = 10;
+---
+<ul class:list={["atlas-recs", `atlas-recs-${layout}`]} id={id}>
+  {rows.map((r, i) => (
+    <li class:list={["atlas-rec", i >= PAGE && "pg-later"]}>
+      <a class="atlas-rec-id" href={r.href}>{idParts(r.id).map((p, j) => <>{j > 0 && <wbr />}<span>{p}</span></>)}</a>
+      <div class="atlas-rec-main">
+        <p class="row-title atlas-rec-title">{r.title}</p>
+        {r.facts.length > 0 && (
+          <p class="atlas-rec-meta">
+            {r.facts.map((f) =>
+              f.kind === "pending" ? <span class="atlas-chip atlas-chip-pending">{f.text}</span>
+              : f.kind === "date" ? <span><time datetime={f.text}>{f.text}</time></span>
+              : <span class:list={[f.kind === "strong" && "atlas-strong", f.kind === "sev" && "atlas-sev-hi"]}>{f.text}</span>,
+            )}
+          </p>
+        )}
+      </div>
+    </li>
+  ))}
+</ul>
+{rows.length > 0 && (
+  <nav class="atlas-pager needs-js" data-pager={id} data-size={PAGE} data-size-phone={PAGE_PHONE} data-noun={noun} aria-label={`Pages of ${noun}`} hidden={rows.length <= PAGE}>
+    <p class="atlas-pager-range" aria-live="polite"><strong>1 to {num(Math.min(PAGE, rows.length))}</strong>{` of ${num(rows.length)} ${noun}`}</p>
+    <button type="button" class="btn" data-prev aria-disabled="true" disabled>Previous</button>
+    <button type="button" class="btn" data-next>Next</button>
+  </nav>
+)}

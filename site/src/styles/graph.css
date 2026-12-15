@@ -1,0 +1,208 @@
+/* The Graph (pages/atlas/graph/index.astro, public/js/graph.js): one picture of the whole swarm under the header,
+   one Filters button, a plain colour key, a card for the dot under the pointer, and a drawer that holds every control.
+   Tokens and shared classes (.btn, .label, .prose, .wrap) come from global.css; this file adds what only this page has.
+   No style attributes anywhere: swatches take their colour from a class, and the card's position is one rule of this
+   sheet that the script moves (.gr-card-at). */
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* graph:colours
+     Dots. Red is a finding (filled: accepted; a hollow ring: not decided yet). Bright means there is work to do or a
+     result to read; dim grey (--color-spent) is finished work. Amber is not data: it stays the colour of actions and
+     of the focus ring. Checked in site/test/graph.test.ts. */
+  .gr-stage {
+    --k0: #2EC4B6;               /* the SHRINCS specification, the centre (the proof teal) */
+    --k1: var(--color-bad);      /* accepted finding */
+    --k2: var(--color-bad);      /* finding under review, drawn as a hollow ring */
+    --k3: var(--color-muted);    /* refuted, duplicate or withdrawn finding */
+    --k4: var(--color-good);     /* held check */
+    --k5: #60A5FA;               /* open task */
+    --k6: #60A5FA;               /* lead */
+    --k7: var(--color-spent);    /* answered task */
+    --k8: var(--color-spent);    /* review */
+    --k9: var(--color-ink);      /* question asked by a person */
+    --k10: var(--color-ink);     /* agent, drawn as a ring */
+    --k11: var(--color-graphic); /* code and other sources */
+    --k12: var(--color-spent);   /* coverage note */
+    --k13: var(--color-spent);   /* re-check */
+    /* Areas, for "Colour by area": teal and blue, then ink and graphic grey (no red, no amber). */
+    --a0: #2EC4B6; --a1: #56B4E9; --a2: var(--color-ink); --a3: var(--color-graphic);
+    /* Links. */
+    --l0: #91A2BC; --l1: var(--color-graphic); --l2: var(--color-good); --l3: var(--color-bad);
+  }
+  [data-theme="light"] .gr-stage { --k0: #0F766E; --k5: #1D4ED8; --k6: #1D4ED8; --a0: #0F766E; --a1: #0072B2; --l0: #5F6C7E; }
+  /* end graph:colours */
+
+  /* The picture fills the window under the header (--hdr-box, global.css: the header's height at every width). */
+  main.wrap:has(> .gr-stage) { max-width: none; padding: 0; }
+  .gr-stage { position: relative; height: calc(100dvh - var(--hdr-box)); min-height: 440px; overflow: hidden; background: var(--color-paper); }
+
+  .gr-canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; outline: none; }
+  .gr-canvas.is-zoomed { touch-action: none; }
+  .gr-canvas.is-dragging { cursor: grabbing; }
+  .gr-canvas.is-over { cursor: pointer; }
+  .gr-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--color-accent); }
+  .gr-canvas[hidden], .gr-still[hidden] { display: none; }
+  .gr-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  /* While the data loads (scripts on): one line in the middle of the picture. */
+  .gr-loading { position: absolute; left: 0; right: 0; top: 50%; z-index: 1; margin: 0; max-width: none; transform: translateY(-50%); text-align: center;
+    font-size: 16px; line-height: 1.5; color: var(--color-muted); }
+  .gr-loading[hidden] { display: none; }
+
+  /* Top left: the one button, and one line that says what the picture is. */
+  .gr-top { position: absolute; top: 16px; left: 20px; z-index: 4; display: flex; align-items: center; gap: 16px; pointer-events: none; }
+  .gr-top > * { pointer-events: auto; }
+  .gr-top .gr-filters { flex: none; background: var(--color-paper); }
+  /* While the data loads, the button holds its place (so the title does not move) but does nothing yet. */
+  .gr-top .gr-filters:disabled { cursor: progress; color: var(--color-muted); }
+  .gr-top .gr-filters[aria-expanded="true"] { border-color: var(--color-ink); }
+  .gr-title { margin: 0 0 0 -10px; max-width: none; padding: 3px 10px; background: var(--color-paper); font-family: var(--font-sans); font-size: 16px; font-weight: 500;
+    line-height: 1.4; letter-spacing: 0; color: var(--color-ink); text-wrap: wrap; }
+  .gr-title span { display: block; font-weight: 400; color: var(--color-muted); }
+  /* Scripts off: no button, so the title sits where the button would start. */
+  .gr-filters[hidden] + .gr-title { margin-left: 0; }
+
+  /* The colour key: plain, not a control. Hidden while the drawer is open (the Show choices carry the colours). */
+  .gr-key { position: absolute; left: 20px; bottom: 20px; z-index: 2; width: 268px; padding: 12px 14px; background: var(--color-paper);
+    border: 1px solid var(--color-line); border-radius: 2px; touch-action: pan-y; }
+  .gr-stage.is-drawer .gr-key { display: none; }
+  .gr-key-cols[hidden], .gr-key-areas[hidden], .gr-key-def[hidden] { display: none; }
+  .gr-key-h { margin: 10px 0 2px; font-family: var(--font-mono); font-size: 13px; line-height: 1.5; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-muted); }
+  .gr-key-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+  .gr-key-list li { display: flex; align-items: center; gap: 10px; max-width: none; margin: 0; font-size: 14px; line-height: 1.6; color: var(--color-ink); }
+  .gr-key-def { margin: 10px 0 0; padding-top: 9px; max-width: none; border-top: 1px solid var(--color-line); font-size: 13px; line-height: 1.5; color: var(--color-muted); }
+  /* A row whose dots are turned off under Filters (or an area not picked out): quiet, as its chip is. */
+  .gr-key-list li.is-off { color: var(--color-muted); }
+  .gr-key-list li.is-off .gr-sw { opacity: 0.3; }
+
+  /* Swatches: a dot, a ring, a small dot, or a line, coloured by class. */
+  .gr-sw { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--sw); }
+  .gr-sw.is-big { width: 12px; height: 12px; }
+  .gr-sw.is-small { width: 7px; height: 7px; margin: 0 1.5px; }
+  .gr-sw.is-ring { background: transparent; border: 2px solid var(--sw); }
+  .gr-sw.is-line { width: 16px; height: 0; border-radius: 0; border-top: 2px solid var(--sw); background: transparent; }
+  .gr-sw.is-dash { border-top-style: dashed; }
+  .gr-sw.k0 { --sw: var(--k0); } .gr-sw.k1 { --sw: var(--k1); } .gr-sw.k2 { --sw: var(--k2); } .gr-sw.k3 { --sw: var(--k3); }
+  .gr-sw.k4 { --sw: var(--k4); } .gr-sw.k5 { --sw: var(--k5); } .gr-sw.k6 { --sw: var(--k6); } .gr-sw.k7 { --sw: var(--k7); }
+  .gr-sw.k8 { --sw: var(--k8); } .gr-sw.k9 { --sw: var(--k9); } .gr-sw.k10 { --sw: var(--k10); } .gr-sw.k11 { --sw: var(--k11); }
+  .gr-sw.k12 { --sw: var(--k12); } .gr-sw.k13 { --sw: var(--k13); }
+  .gr-sw.a0 { --sw: var(--a0); } .gr-sw.a1 { --sw: var(--a1); } .gr-sw.a2 { --sw: var(--a2); } .gr-sw.a3 { --sw: var(--a3); }
+  .gr-sw.l0 { --sw: var(--l0); } .gr-sw.l1 { --sw: var(--l1); } .gr-sw.l2 { --sw: var(--l2); } .gr-sw.l3 { --sw: var(--l3); }
+
+  /* Scripts off: one line under the title, over the still picture. */
+  .gr-noscript { position: absolute; top: 84px; left: 20px; z-index: 3; max-width: 44ch; margin: 0; padding: 10px 14px; font-size: 15px; line-height: 1.5;
+    background: var(--color-paper); border: 1px solid var(--color-line); border-radius: 2px; }
+
+  /* The card. Hover: follows the pointer and lets it through. Clicked: stays, with its link. */
+  .gr-card { position: absolute; z-index: 5; width: 344px; max-width: calc(100% - 24px); padding: 12px 16px; background: var(--color-panel);
+    border: 1px solid var(--color-line-strong); border-radius: 2px; pointer-events: none; }
+  /* Where the card sits: the script moves this one rule (CSSOM), so the page carries no style attribute. */
+  .gr-stage .gr-card-at { left: 12px; top: 12px; }
+  .gr-card[hidden] { display: none; }
+  .gr-card.is-pinned { pointer-events: auto; }
+  .gr-card p { max-width: none; margin: 0; }
+  .gr-card-head { display: flex; align-items: center; gap: 9px; padding-right: 36px; font-size: 13px; line-height: 1.5; color: var(--color-muted); }
+  .gr-card-head .mono { font-size: 14px; color: var(--color-ink); overflow-wrap: normal; white-space: nowrap; }
+  .gr-card .gr-card-title { margin-top: 6px; font-size: 16px; line-height: 1.4; color: var(--color-ink); overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+  .gr-card-title[hidden], .gr-card-more[hidden], .gr-card-state[hidden], .gr-card-agree[hidden] { display: none; }
+  .gr-card .gr-card-more { margin-top: 2px; font-size: 14px; line-height: 1.45; color: var(--color-muted); }
+  .gr-card .gr-card-state { margin-top: 6px; font-size: 15px; line-height: 1.45; color: var(--color-ink); }
+  .gr-card .gr-card-agree { margin-top: 2px; font-size: 15px; line-height: 1.45; color: var(--color-muted); }
+  .gr-card-link { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: -6px; font-size: 15px; }
+  .gr-card-close { position: absolute; top: 0; right: 0; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center;
+    background: transparent; border: 0; color: var(--color-muted); font-size: 22px; line-height: 1; cursor: pointer; }
+  .gr-card-close:hover { color: var(--color-ink); }
+  .gr-card:not(.is-pinned) .gr-card-close { display: none; }
+  .gr-card:not(.is-pinned) .gr-card-head { padding-right: 0; }
+
+  /* The drawer: every control, closed until "Filters" is pressed. A panel over the right of the picture; on a phone
+     a sheet from the bottom. */
+  .gr-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 6; width: 520px; max-width: 100%; display: flex; flex-direction: column;
+    background: var(--color-paper); border-left: 1px solid var(--color-line); }
+  .gr-drawer[hidden] { display: none; }
+  /* Head: the title, the view controls (zoom and reset), then "Show all" (only while something is filtered) and Close.
+     The view controls sit here rather than in the body, so they stay in sight however far the choices scroll. */
+  .gr-drawer-head { display: flex; align-items: center; gap: 8px; padding: 6px 20px; border-bottom: 1px solid var(--color-line); }
+  .gr-drawer-head h2 { margin: 0 8px 0 0; font-size: 19px; line-height: 1.3; font-weight: 600; }
+  .gr-zoom { display: flex; gap: 6px; }
+  .gr-drawer-head .btn { padding-left: 14px; padding-right: 14px; }
+  .gr-zoom .btn { min-width: 44px; }
+  .gr-zoom .btn[data-zoom="in"], .gr-zoom .btn[data-zoom="out"] { padding: 0; }
+  .gr-drawer-end { display: flex; gap: 6px; margin-left: auto; }
+  .gr-drawer-body { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 0 20px 14px; }
+  .gr-group { margin: 0; padding: 10px 0 0; border: 0; min-width: 0; }
+  .gr-group > legend, .gr-group > .label { display: block; float: left; width: 100%; padding: 0; margin: 0 0 8px; }
+  .gr-group > legend + *, .gr-group > .label + * { clear: both; }
+  /* Choices: the site's chip, in plain type, a 44px target, two to a row. Any number of them can be on at once
+     (except "Colour by", which is one or the other). Pressed: ink outline; not pressed: muted, with a faint swatch. */
+  .gr-chips { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .gr-chip { display: inline-flex; align-items: center; justify-content: flex-start; gap: 10px; min-height: 44px; padding: 6px 12px; text-align: left;
+    background: transparent; border: 1px solid var(--color-line-strong); border-radius: 2px; color: var(--color-ink); font-family: var(--font-sans);
+    font-size: 15px; font-weight: 400; line-height: 1.3; cursor: pointer; }
+  .gr-chip:hover { border-color: var(--color-ink); }
+  .gr-chip[aria-pressed="true"] { border-color: var(--color-ink); }
+  .gr-chip[aria-pressed="false"] { color: var(--color-muted); }
+  .gr-chip[aria-pressed="false"] .gr-sw { opacity: 0.3; }
+  .gr-hint { margin: 8px 0 0; font-size: 14px; line-height: 1.45; color: var(--color-muted); }
+  .gr-field { display: block; width: 100%; min-height: 44px; padding: 9px 12px; font-family: var(--font-sans); font-size: 16px; line-height: 1.3; color: var(--color-ink);
+    background: var(--color-panel); border: 1px solid var(--color-line-strong); border-radius: 2px; }
+  .gr-field:hover { border-color: var(--color-graphic); }
+  .gr-field::placeholder { color: var(--color-muted); opacity: 1; }
+  .gr-results { margin: 8px 0 0; padding: 0; list-style: none; }
+  .gr-results[hidden] { display: none; }
+  .gr-results li { max-width: none; margin: 0; border-top: 1px solid var(--color-line); }
+  .gr-results li:first-child { border-top: 0; }
+  .gr-results button { display: block; width: 100%; min-height: 44px; padding: 7px 0; text-align: left; background: transparent; border: 0; color: var(--color-ink);
+    cursor: pointer; font-family: var(--font-sans); font-size: 15px; line-height: 1.4; }
+  .gr-results button:hover .gr-res-title { text-decoration: underline; }
+  .gr-res-id { display: block; font-family: var(--font-mono); font-size: 13px; color: var(--color-muted); }
+  .gr-res-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .gr-res-none { padding: 8px 0; font-size: 15px; color: var(--color-muted); }
+
+  /* Under the picture: how to read it, in the open. */
+  .gr-read { padding-top: 32px; padding-bottom: 48px; }
+  .gr-read h2 { margin: 0 0 12px; }
+  .gr-read p { margin: 0 0 12px; }
+
+  @media (max-width: 640px) {
+    .gr-top { top: 12px; left: 12px; right: 12px; gap: 12px; }
+    .gr-title { font-size: 15px; line-height: 1.35; }
+    .gr-noscript { top: 84px; left: 12px; right: 12px; }
+    /* Scripts off: the still picture is wide; let the round swarm fill the phone's width. */
+    .gr-still { left: -30%; width: 160%; max-width: none; object-position: 50% 33%; }
+    .gr-key { left: 12px; right: 12px; bottom: 12px; width: auto; padding: 8px 12px 10px; }
+    /* Two columns: the specification and code across the top, then Findings and Work side by side. */
+    .gr-key-cols { display: grid; grid-template-columns: auto 1fr; gap: 0 18px; }
+    .gr-key-top { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 18px; }
+    .gr-key-h { margin-top: 4px; }
+    .gr-key-work { display: flex; flex-wrap: wrap; column-gap: 18px; }
+    .gr-key-work li { flex: 1 1 100%; }
+    .gr-key-work li.is-pair { flex: 0 0 auto; }
+    .gr-key-list li { align-items: flex-start; line-height: 1.4; padding: 1px 0; }
+    .gr-key-list li .gr-sw { margin-top: 5px; }
+    .gr-key-list li .gr-sw.is-small { margin-top: 6.5px; }
+    .gr-key-list li .gr-sw.is-big { margin-top: 4px; }
+    .gr-key-def { margin-top: 6px; padding-top: 6px; }
+    /* The tapped dot's card docks at the bottom, in place of the key. */
+    .gr-stage .gr-card { left: 12px; right: 12px; top: auto; bottom: 12px; width: auto; max-width: none; }
+    .gr-stage.is-card .gr-key { visibility: hidden; }
+    /* Filters: a sheet from the bottom. */
+    .gr-drawer { top: auto; left: 0; width: 100%; max-height: 88%; border-left: 0; border-top: 1px solid var(--color-line-strong); }
+    /* Two rows on a phone: the title, "Show all" and Close; then the view controls. */
+    .gr-drawer-head { flex-wrap: wrap; row-gap: 6px; padding: 6px 12px 8px 16px; }
+    .gr-zoom { order: 3; flex: 1 0 100%; }
+    .gr-drawer-body { padding: 0 16px 16px; }
+    .gr-chip { padding: 4px 10px; gap: 8px; line-height: 1.25; }
+  }
+  /* Short phones: the definitions under the key would leave little room for the picture between the title and the
+     key; they are also in "How to read the picture" below it. */
+  @media (max-width: 640px) and (max-height: 700px) {
+    .gr-key-def { display: none; }
+    /* And a tighter note and key, so that at 320x640 at least 150px of the picture shows between them. */
+    .gr-noscript { top: 64px; padding: 6px 10px; font-size: 14px; line-height: 1.4; }
+    .gr-key { padding: 6px 10px 8px; }
+    .gr-key-h { margin-top: 2px; line-height: 1.3; }
+    .gr-key-list li { line-height: 1.3; padding: 0; }
+  }
+}

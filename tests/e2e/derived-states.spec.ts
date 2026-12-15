@@ -19,8 +19,13 @@ for (const [id, state, verified] of cases) {
   });
 }
 
-test("high claim with one supporting review is promoted on the homepage; refuted is not", async ({ page }) => {
+// The homepage lists accepted findings only (approved mockup, 2026-12-15): a high claim still in review, even with a
+// supporting review, waits on the findings pages, and a refuted one is never listed.
+test("the homepage lists the accepted findings, not a claim in review or a refuted one", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator('a[href*="FND-000004"]').first()).toBeVisible();
-  await expect(page.locator('a[href*="FND-000002"]')).toHaveCount(0);
+  const latest = page.locator("[data-latest]");
+  await expect(latest.locator('a[href*="FND-000001"]')).toBeVisible();
+  await expect(latest.locator('a[href*="FND-000005"]')).toBeVisible();
+  await expect(page.locator('main a[href*="FND-000004"]')).toHaveCount(0);
+  await expect(page.locator('main a[href*="FND-000002"]')).toHaveCount(0);
 });

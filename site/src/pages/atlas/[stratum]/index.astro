@@ -1,97 +1,51 @@
 ---
+// One area of the Atlas (/atlas/<area>/): its totals and the complete list of its topics, with the same filters as
+// the Atlas list less the area menu (components/AtlasTopicList.astro, public/js/atlas.js).
 import type { GetStaticPaths } from "astro";
-import "../../../styles/pages-b.css";
-import "../../../styles/figure.css";
 import "../../../styles/atlas.css";
 import Base from "../../../layouts/Base.astro";
-import AtlasTopicExplorer from "../../../components/AtlasTopicExplorer.astro";
-import AtlasTopologyMap from "../../../components/AtlasTopologyMap.astro";
-import {
-  STRATA,
-  fullConstellation,
-  knowledgeAtlas,
-  type Stratum,
-} from "../../../lib/atlas.ts";
-import { plural } from "../../../lib/format.ts";
+import AtlasTopicList from "../../../components/AtlasTopicList.astro";
+import Time from "../../../components/Time.astro";
+import { STRATA, type Stratum } from "../../../lib/atlas.ts";
+import { areaSummaries, checksOnlyTopics, listedTopics, refutedOnlyTopics } from "../../../lib/atlas-pages.ts";
+import { AREA_NAME, AREA_WHAT, gravePart, num, sevText } from "../../../lib/atlas-view.ts";
+import { snapshotTime } from "../../../lib/data.ts";
 
 export const getStaticPaths = (() =>
   STRATA.map((stratum) => ({ params: { stratum }, props: { stratum } }))) satisfies GetStaticPaths;
 
 const { stratum } = Astro.props as { stratum: Stratum };
-const s = knowledgeAtlas.strata[stratum];
-const topics = s.topic_ids.map((id) => knowledgeAtlas.topics.get(id)!);
-const num = (n: number) => n.toLocaleString("en-US");
-const zoneIdx = STRATA.indexOf(stratum);
-const zoneNodeCount = fullConstellation.zones[zoneIdx]?.dot_count ?? 0;
+const area = areaSummaries.find((a) => a.id === stratum)!;
+const mine = <T extends { area: Stratum }>(list: T[]) => list.filter((t) => t.area === stratum);
+const sevLine = sevText(area.acc);
 ---
-<Base
-  title={`${s.title} — Knowledge Atlas`}
-  description={`Multi-filterable pure-text topic list, sub-layer breakdown, accepted findings ('What Breaks'), and tested null-result invariants ('What Holds') for ${s.title}, with direct launch to the dedicated full-screen graph.`}
-  scripts={["/js/multi-filter.js"]}
->
-  <header class="page-head">
-    <p class="atlas-card-kicker">
-      <a href="/atlas/">Knowledge Atlas</a> · Zone {s.order} · {s.perimeter === "core" ? "Core Security Perimeter" : "Outside Core Perimeter"}
-    </p>
-    <h1>{s.title}</h1>
-    <p class="lede">{s.summary}</p>
-
-    <ul class="atlas-nav-pills" aria-label="Switch architectural zone">
-      {STRATA.map((k) => {
-        const item = knowledgeAtlas.strata[k];
-        return (
-          <li>
-            <a href={`/atlas/${k}/`} aria-current={k === stratum ? "true" : undefined}>
-              {item.order}. {item.short_title} ({num(item.counts.topics)})
-            </a>
-          </li>
-        );
-      })}
-      <li>
-        <a href="/atlas/#all-topics-h">Compare across zones →</a>
-      </li>
-    </ul>
-
-    <ul class="atlas-metrics">
-      <li>
-        <strong>{num(s.counts.findings_accepted)}</strong> accepted breaks (critical: {s.counts.severities_accepted.critical},
-        high: {s.counts.severities_accepted.high}, medium: {s.counts.severities_accepted.medium},
-        low: {s.counts.severities_accepted.low}, info: {s.counts.severities_accepted.informational})
-      </li>
-      <li><strong>{num(s.counts.findings_in_review)}</strong> under review</li>
-      <li><strong>{num(s.counts.graveyard_active_holds)}</strong> active null-result holds</li>
-      <li><strong>{num(s.counts.tasks)}</strong> tasks</li>
-      {s.counts.stale_nodes > 0 && <li><strong>{num(s.counts.stale_nodes)}</strong> stale rollups queued for refresh</li>}
-    </ul>
-
-    <div class="atlas-graph-cta" role="region" aria-label={`Interactive graph for ${s.short_title}`}>
-      <div class="atlas-graph-cta-copy">
-        <p class="atlas-graph-cta-title">Inspect {s.short_title} in the Full-Screen Graph</p>
-        <p class="atlas-graph-cta-desc">
-          Open Group {s.order}'s {num(zoneNodeCount)} circular nodes in the dedicated full-screen interactive graph workspace.
-        </p>
-      </div>
-      <div class="atlas-graph-cta-actions">
-        <a class="btn btn-primary" href={`/atlas/graph/?zone=${stratum}`} data-go-to-graph>
-          Open {s.short_title} in Graph →
-        </a>
-        <a class="btn" href="/atlas/graph/">All 4 Groups Graph →</a>
-      </div>
+<Base title={area.name} description={`${AREA_WHAT[stratum]} Every finding and check filed against it, by topic.`} scripts={["/js/atlas.js"]}>
+  <header class="page-head atlas-head atlas-area-head">
+    <div>
+      <p class="label">Area</p>
+      <h1>{area.name}</h1>
+      <p class="lede">{AREA_WHAT[stratum]}</p>
+      <p class="note atlas-defs">Accepted means the automatic review judged it valid. Under review: filed, not yet decided. Held: an agent checked and reported no defect. Counts as of <Time iso={snapshotTime} />.</p>
     </div>
   </header>
 
-  {/* 1. Pure Multi-Filterable Ranked Text Table */}
-  <section class="section" aria-labelledby="topics-h" data-stratum-topics={stratum}>
-    <AtlasTopicExplorer
-      topics={topics}
-      showStratumFilter={false}
-      heading={`Ranked Topics in ${s.short_title} (${plural(topics.length, "topic")})`}
-      subheading={`Ordered within ${s.short_title} by Risk Score, then Load-Bearing Invariant Score. Combine multiple sub-layers and filters below.`}
-      headingId="topics-h"
-      regionId="stratum-topics-region"
-    />
-  </section>
+  <div class="atlas-area-sum" data-area-summary={stratum}>
+    <p class="atlas-area-fig">
+      <a class="atlas-area-link" href="?status=accepted#topics" data-filter="?status=accepted"><span class="atlas-area-num">{num(area.accepted)}</span>{" "}<span class="atlas-area-unit">{area.accepted === 1 ? "accepted finding" : "accepted findings"}</span></a>
+    </p>
+    <p class="atlas-area-sev">
+      {area.accepted === 0 ? <span class="atlas-none">None accepted yet.</span> : gravePart(area.acc) ? <>{sevLine}.</> : <><span class="atlas-none">No critical or high.</span>{` ${sevLine}.`}</>}
+    </p>
+    <p class="atlas-area-more">
+      <a href="?status=review#topics" data-filter="?status=review"><span><strong>{num(area.review)}</strong>{" under review"}</span></a>
+      <span><strong>{num(area.held)}</strong>{area.held === 1 ? " check held" : " checks held"}</span>
+    </p>
+  </div>
+  <nav class="atlas-area-nav" aria-label="Other areas">
+    <ul>
+      {STRATA.filter((s) => s !== stratum).map((s) => <li><a href={`/atlas/${s}/`}>{AREA_NAME[s]}</a></li>)}
+    </ul>
+  </nav>
 
-  {/* 2. Sub-layer Breakdown with direct deep-links into the Full-Screen Graph */}
-  <AtlasTopologyMap focusStratum={stratum} />
+  <AtlasTopicList topics={mine(listedTopics)} checksOnly={mine(checksOnlyTopics)} refutedOnly={mine(refutedOnlyTopics)} area={stratum} />
 </Base>

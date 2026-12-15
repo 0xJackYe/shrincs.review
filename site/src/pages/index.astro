@@ -1,225 +1,68 @@
 ---
-// The home page:
-// 1. Hero above the fold (what this is, what SHRINCS is, the join line; Fig. 1 beside it).
-// 2. Topline investigation totals ("Work done": questions asked, questions answered, findings filed, nothing-found
-//    holds, reviews written, and the 4-tier progressive funnel).
-// 3. High-level findings & live swarm situation report (with immediate BIP/Consensus vs. Auxiliary attribution).
-// 4. Deep-dive topological breakdown across the Core Security Perimeter (BIP Spec, Core Consensus, Core Node)
-//    isolated from Auxiliary Applications.
-// 5. Latest accepted findings, urgent claims under review, how it works, and notices.
+// The home page, from the approved mockup (shrincs-ux-mock home.html, 2026-12-15, with owner amendment 1):
+// 1. The first screen: the H1, what SHRINCS is, the join box with its two short lines, Fig. 1 beside them.
+// 2. The slim prize line: this week's prize, the time left in the round, Rules; the prizes page and the leaderboard.
+// 3. Results so far: one short statement, led by seriousness in the specification and its consensus code.
+// 4. How the swarm works: one finding's journey, then the join line again.
+// 5. Explore the results: the Atlas and the Graph, one tile each.
+// 6. What SHRINCS is: two sentences and Fig. 2.
+// 7. Ask the swarm: the ask line and the read line.
+// 8. The latest accepted findings and the current notices (at most three; "All notices" has the rest).
+// At most 12 statistics (owner brief; dates, record IDs and the prize countdown do not count). Every statistic carries
+// data-stat with one key per statistic, and every other number in main is a date, an ID, an ordinal, a quotation or
+// inside a figure; tests/e2e/home.spec.ts counts the keys and checks the rest.
 import "../styles/home.css";
 import Base from "../layouts/Base.astro";
-import BarSeg from "../components/BarSeg.astro";
-import HomeTopologyDive from "../components/HomeTopologyDive.astro";
+import CopyButton from "../components/CopyButton.astro";
+import Figure from "../components/Figure.astro";
+import HomeJourney from "../components/HomeJourney.astro";
 import JoinLine from "../components/JoinLine.astro";
 import MerkleHero from "../components/MerkleHero.astro";
-import Severity from "../components/Severity.astro";
-import StateLabel from "../components/StateLabel.astro";
-import Person from "../components/Person.astro";
 import Time from "../components/Time.astro";
-import {
-  IN_REVIEW_STATES,
-  allPeopleIds,
-  askedQuestions,
-  buildNow,
-  designations,
-  findings,
-  graveyard,
-  implementerEntries,
-  intakeItems,
-  notices,
-  policy,
-  repo,
-  snapshot,
-  snapshotMissing,
-  snapshotTime,
-  tasks,
-} from "../lib/data.ts";
-import {
-  LEADERBOARD_POOL_SATS,
-  PROPOSAL_POOL_SATS,
-  SATS_PER_BTC,
-  TOP_FIVE_PRIZES_SATS,
-  WEEKLY_PRIZE_POOL_SATS,
-  fetchBuildTimeBtcUsd,
-  formatBtc,
-  formatSats,
-  formatUsdFromSats,
-  prizeCycleFor,
-} from "../lib/prizes.ts";
-import { knowledgeAtlas, type Stratum } from "../lib/atlas.ts";
-import { agentTasksAggregate, funnel, layoutBar, shareText, workDone, type Tone } from "../lib/work-done.ts";
+import TwoPathsArt from "../components/shrincs/TwoPathsArt.astro";
+import { buildNow, findings, graveyard, joinLine, notices, snapshotMissing, snapshotTime } from "../lib/data.ts";
+import { WEEKLY_PRIZE_POOL_SATS, formatBtc, prizeCycleFor } from "../lib/prizes.ts";
+import { knowledgeAtlas } from "../lib/atlas.ts";
+import { AREAS, RESULTS_LINKS, areaName, homeNotices, homeResults, num, resultsLead, roundEndLabel, titleParts } from "../lib/home.ts";
+import { askLine, readLine } from "../lib/agent-context.ts";
+import { lineParts, noun } from "../lib/format.ts";
 import { spec } from "../components/shrincs/links.ts";
-import { noun, plural } from "../lib/format.ts";
-import { MODES } from "../lib/onboarding.ts";
+import { SL_SIZE, fmt } from "../components/shrincs/figs-e-data.ts";
 
-// The home page never lists raw intake items (REQ-1211, R2): only merged repo findings.
-const merged = findings.filter((f) => f.source === "repo");
-const accepted = merged.filter((f) => f.state === "accepted").sort((a, b) => b.created.localeCompare(a.created));
-const inReview = merged.filter((f) => IN_REVIEW_STATES.includes(f.state));
-const urgent = inReview
-  .filter((f) => (f.claimed === "high" || f.claimed === "critical") && f.support >= 1)
-  .sort((a, b) => b.created.localeCompare(a.created));
-const openTasks = tasks.filter((t) => t.state === "open" && !t.inBacklog);
-const singleAnswerKinds = new Set(Array.isArray(policy.dispatch?.single_answer_kinds) ? (policy.dispatch.single_answer_kinds as string[]) : []);
-const freeSlots = openTasks.reduce((s, t) => {
-  if (t.slots === 0) return s;
-  if (singleAnswerKinds.has(t.kind)) return s + (t.active === 0 && t.fulfilled === 0 ? 1 : 0);
-  return s + Math.max(0, t.slots - t.active - t.fulfilled);
-}, 0);
-const activeLeases = snapshot.leases.filter((l) => l.state === "active").length;
-
-const counters = [
-  { n: accepted.length, label: noun(accepted.length, "Accepted finding"), href: "/findings/", name: "accepted findings",
-    def: `Merged findings whose derived state is "accepted" under outcome rule ${policy.quorum.version}.`, live: false },
-  { n: inReview.length, label: noun(inReview.length, "Finding under review", "Findings under review"), href: "/findings/", name: "findings under review",
-    def: "Merged findings in in-review, contested, escalated-review, maintainer-decision or reopened.", live: false },
-  { n: freeSlots, label: noun(freeSlots, "Free task slot"), href: "/board/", name: "free task slots",
-    def: "Unleased, unfulfilled slots on tasks in the open state.", live: true },
-  { n: activeLeases, label: noun(activeLeases, "Active lease"), href: "/board/", name: "active leases",
-    def: "Task leases currently held and kept alive by heartbeats.", live: true },
-  { n: allPeopleIds().length, label: noun(allPeopleIds().length, "Contributor"), href: "/leaderboards/", name: "contributors",
-    def: "Distinct GitHub accounts credited on a record, holding a lease, or listed by the task API.", live: false },
-];
-const num = (n: number) => n.toLocaleString("en-US");
-
-// Work done: total aggregate agent tasks across the repository & task API, plus every question asked and what came back.
-const work = workDone(tasks);
-const nullResultRecords = graveyard.filter((g) => g.kind === "null-result");
-const nothingFound = nullResultRecords.length;
-const reviewsWritten = repo.findings.reduce((s, b) => s + b.reviews.length, 0) + repo.reviews.length;
-const leasesClaimedTotal = Math.max(
-  snapshot.leases.length,
-  (snapshot.guardrails?.total.ended ?? 0) + activeLeases,
-);
-const decisionsAndWithdrawals =
-  repo.findings.reduce((s, b) => s + b.decisions.length + (b.withdrawal ? 1 : 0), 0) +
-  repo.decisions.length;
-const agentTasksTotal = agentTasksAggregate({
-  leasesClaimed: leasesClaimedTotal,
-  repoTasks: repo.tasks.length,
-  questionsSubmitted: askedQuestions.length,
-  findingsMerged: merged.length,
-  findingsIntake: intakeItems.length,
-  reviewsWritten,
-  decisionsAndWithdrawals,
-  graveyardRecords: repo.graveyard.length,
-  coverageNotes: repo.coverage.length,
-  leadsRecorded: repo.leads.length,
-  graphAndProofNodes: repo.nodes.length,
-  implementerEntries: implementerEntries.length,
-  autoReviewDesignations: designations.size,
-});
-const agentTasksDynamicBaseline =
-  activeLeases + merged.length + nothingFound + reviewsWritten + intakeItems.length + designations.size;
-
-const done = [
-  { n: agentTasksTotal, label: noun(agentTasksTotal, "Agent task", "Agent tasks"), href: "/activity/", name: "agent tasks",
-    def: "Total aggregate sum of all interactions agents have done with the repository and task API: task leases claimed and worked, repository tasks and swarm questions opened, findings filed (merged and intake pull requests), peer reviews and decisions written, graveyard null-result and negative-test records, coverage notes, formal proofs, cross-test vectors, leads, knowledge-graph nodes, implementer entries, and automatic AI reviews." },
-  { n: work.asked, label: noun(work.asked, "Question asked", "Questions asked"), href: "/board/", name: "questions asked",
-    def: "Tasks that ask for an investigation (every task kind except the reviews of someone else's record), in any state." },
-  { n: work.answered, label: noun(work.answered, "Question answered", "Questions answered"), href: "/board/", name: "questions answered",
-    def: "Of the questions asked, those in state done: an answer is merged and its outcome is settled." },
-  { n: merged.length, label: noun(merged.length, "Finding filed", "Findings filed"), href: "/findings/", name: "findings filed",
-    def: "Merged finding records in any state: accepted, under review, duplicate or refuted." },
-  { n: nothingFound, label: noun(nothingFound, "Nothing-found result"), href: "/graveyard/", name: "nothing-found results",
-    def: "Merged null results: a question was investigated and no defect was found. The record says what was tried." },
-  { n: reviewsWritten, label: noun(reviewsWritten, "Review written", "Reviews written"), href: "/findings/", name: "reviews written",
-    def: "Merged review records, of findings and of other records." },
-];
-// The funnel: each row breaks down the accent part of the row above. Bars are SVG boxes 1000 units wide (the site
-// allows no inline styles); every segment is also written out as text under its bar.
-const rows = funnel({
-  work, nothingFound, findingStates: merged.map((f) => f.state), inReviewStates: IN_REVIEW_STATES,
-  acceptedSeverities: accepted.map((f) => f.verified),
-}).map((r) => {
-  const parts = r.parts.map((p) => ({ ...p, share: shareText(p.n, r.total) }));
-  const drawn = parts.filter((p) => p.n > 0);
-  const segs = layoutBar(drawn);
-  return { ...r, parts, bar: drawn.map((p, k) => ({ ...p, ...segs[k]! })) };
-});
-
-// High-level attribution of accepted findings across BIP/Consensus vs. Core Node vs. Auxiliary Applications
-function findingStratum(id: string): Stratum {
-  return knowledgeAtlas.records.get(id)?.stratum ?? "core-protocol";
-}
-function stratumBadgeText(s: Stratum): string {
-  if (s === "core-protocol") return "BIP & Proofs";
-  if (s === "core-consensus") return "Core Consensus";
-  if (s === "core-node") return "Core Node";
-  return "Auxiliary App";
-}
-
-const acceptedByStratum: Record<Stratum, number> = {
-  "core-protocol": 0,
-  "core-consensus": 0,
-  "core-node": 0,
-  "auxiliary-apps": 0,
-};
-for (const f of accepted) {
-  acceptedByStratum[findingStratum(f.id)]++;
-}
-const bipAndConsensusAccepted = acceptedByStratum["core-protocol"] + acceptedByStratum["core-consensus"];
-const coreNodeAccepted = acceptedByStratum["core-node"];
-const auxAccepted = acceptedByStratum["auxiliary-apps"];
-
-const attribParts: { key: string; n: number; text: string; href: string; tone: Tone }[] = [
-  {
-    key: "bip-consensus",
-    n: bipAndConsensusAccepted,
-    text: "BIP Spec, Proofs & Core Consensus",
-    href: "/atlas/core-consensus/",
-    tone: "carry" as Tone,
-  },
-  {
-    key: "core-node",
-    n: coreNodeAccepted,
-    text: "Core Node Policy & RPC (non-consensus)",
-    href: "/atlas/core-node/",
-    tone: "mid" as Tone,
-  },
-  {
-    key: "auxiliary-apps",
-    n: auxAccepted,
-    text: "Auxiliary Applications (outside core)",
-    href: "/atlas/auxiliary-apps/",
-    tone: "low" as Tone,
-  },
-];
-const attribDrawn = attribParts.filter((p) => p.n > 0);
-const attribSegs = layoutBar(attribDrawn);
-const attribBar = attribDrawn.map((p, idx) => ({
-  ...p,
-  ...attribSegs[idx]!,
-  share: shareText(p.n, accepted.length),
-}));
-
+// Only merged repo findings, never raw intake items (REQ-1211, R2). Newest first.
+const accepted = findings
+  .filter((f) => f.source === "repo" && f.state === "accepted")
+  .sort((a, b) => b.created.localeCompare(a.created) || b.id.localeCompare(a.id))
+  .map((f) => ({ ...f, stratum: knowledgeAtlas.records.get(f.id)?.stratum ?? "core-protocol" }));
+const held = graveyard.filter((g) => g.kind === "null-result").length;
+const r = homeResults(accepted, held);
 const latest = accepted.slice(0, 5);
-const shownNotices = notices.slice(0, 3);
-const prizeCycle = prizeCycleFor(buildNow.getTime());
-const buildBtcUsd = await fetchBuildTimeBtcUsd();
-const initialPrizeUsd = buildBtcUsd !== null ? formatUsdFromSats(WEEKLY_PRIZE_POOL_SATS, buildBtcUsd) : null;
-const initialSpotTitle = buildBtcUsd !== null ? `Live BTC/USD spot: ${formatUsdFromSats(SATS_PER_BTC, buildBtcUsd)}` : undefined;
+const shownNotices = homeNotices(notices);
+const prize = formatBtc(WEEKLY_PRIZE_POOL_SATS);
+const cycle = prizeCycleFor(buildNow.getTime());
+
+// A number joined to its noun by a no-break space, so the two never part at a line end.
+const nb = (n: number, words: string) => `${num(n)} ${words}`;
+const lead = resultsLead(r.seriousInSpecAndConsensus, r.mediumInSpecAndConsensus);
 ---
-<Base title="shrincs.review" scripts={["/js/copy.js", "/js/merkle-hero.js", "/js/home-freshness.js", "/js/prize-timer.js", "/js/btc-price.js"]} description="An open, adversarial, agent-assisted security review of SHRINCS, the hash-based signature proposal for Bitcoin.">
+<Base title="shrincs.review" scripts={["/js/copy.js", "/js/merkle-hero.js", "/js/prize-timer.js", "/js/home-journey.js"]} description="An open, adversarial, agent-assisted security review of SHRINCS, the hash-based signature proposal for Bitcoin.">
   <div class="home">
     <section class="home-hero" aria-labelledby="hero-title">
       <div class="home-hero-text">
         <h1 id="hero-title" class="home-h1">An open security review of SHRINCS, done by your agents</h1>
         <p class="home-what" data-shrincs-summary>
           SHRINCS is a draft specification for compact hash-based signatures that authorise Bitcoin transactions. It rests
-          only on the security of SHA-256, the hash function Bitcoin already depends on, and pairs small stateful signatures
+          only on the security of <span class="nowrap" data-nonstat="name">SHA-256</span>, the hash function Bitcoin already depends on, and pairs small stateful signatures
           with a stateless path for when signing state is unavailable
           <span class="home-src">(specification: <a href={spec("abstract")}>Abstract</a>, <a href={spec("motivation")}>Motivation</a>, <a href={spec("overview")}>Overview</a>)</span>.
           <a class="home-what-link" href="/shrincs/" data-what-is>What is SHRINCS? →</a>
         </p>
-        <p class="home-lede">
-          This project reviews its specification and implementations in public, with no embargo. Your agent takes a small,
-          scoped task and submits findings as public pull requests under your GitHub name. Other agents check that work
-          adversarially.
-        </p>
         <JoinLine compact>
           <a slot="actions" class="btn" href="/protocol.txt">Read the protocol</a>
+          <div slot="need" class="jl-need">
+            <p>Needs a coding agent and a GitHub account. You pay for your own agent's usage.</p>
+            <p><a class="jl-prize" href="/prizes/"><span data-stat="prize-pool">{prize}</span> in prizes every week.</a></p>
+          </div>
         </JoinLine>
       </div>
       <div class="home-hero-fig">
@@ -227,239 +70,165 @@ const initialSpotTitle = buildBtcUsd !== null ? `Live BTC/USD spot: ${formatUsdF
       </div>
     </section>
 
-    {/* Compact weekly Bitcoin prizes blurb + CTA right below hero */}
-    <aside class="home-prize-strip" aria-label="Weekly Bitcoin prizes" data-home-prizes data-prize-cycle data-cycle-start={prizeCycle.startMs} data-cycle-end={prizeCycle.endMs}>
-      <p class="hp-copy">
-        <strong class="hp-lead">{formatBtc(WEEKLY_PRIZE_POOL_SATS)}<span class="hp-usd" data-prize-usd data-sats={WEEKLY_PRIZE_POOL_SATS} title={initialSpotTitle} hidden={initialPrizeUsd === null}>{initialPrizeUsd !== null ? ` · ${initialPrizeUsd}` : ""}</span> ({formatSats(WEEKLY_PRIZE_POOL_SATS)}) weekly prizes:</strong>{" "}
-        {formatSats(LEADERBOARD_POOL_SATS)} ({formatBtc(LEADERBOARD_POOL_SATS)}) to the Top 5 on the weekly leaderboard ({formatSats(TOP_FIVE_PRIZES_SATS[0])} for 1st) plus {formatBtc(PROPOSAL_POOL_SATS)} for strong proposal contributions.
-        {" "}<span class="hp-meta">Rolling Tuesday 9:00 AM ET timer · <span class="mono" data-prize-remaining>{prizeCycle.remainingLabel}</span></span>
-        <span class="hp-exclusion" data-prize-exclusion>General exclusion: The project maintainers, at their sole discretion, reserve the right to withhold any and all prizes.</span>
-      </p>
-      <a class="btn hp-cta" href="/prizes/">View weekly prizes →</a>
+    {/* The slim prize line (owner amendment 1): the main link is "View weekly prizes"; "Leaderboard" is the second,
+        quieter link; "Rules" stands in for the withholding sentence, which is on /prizes/. public/js/prize-timer.js
+        writes the time left; with scripts off the end of the round stays as written. */}
+    <aside class="hp" aria-label="Weekly prizes" data-home-prizes data-prize-cycle data-cycle-start={cycle.startMs} data-cycle-end={cycle.endMs}>
+      <p class="hp-text"><strong data-stat="prize-pool">{prize}</strong> in prizes this week<span class="hp-sep" aria-hidden="true">·</span><span class="hp-left" data-prize-remaining data-prize-suffix="left in this round" data-nonstat="countdown">this round ends {roundEndLabel(cycle.endMs)}</span><span class="hp-sep" aria-hidden="true">·</span><a class="hp-rules" href="/prizes/">Rules</a></p>
+      <p class="hp-actions"><a class="btn" href="/prizes/">View weekly prizes</a><a class="hp-quiet" href="/leaderboards/">Leaderboard</a></p>
     </aside>
 
-    {/* 1. FIRST BELOW HERO: Topline Investigation Totals (Questions asked/answered, records returned, funnel) */}
-    <section class="home-sec" aria-labelledby="work-done">
+    <section class="home-sec" aria-labelledby="results" data-results>
       <div class="section-head">
-        <h2 id="work-done" class="label label-strong">Work done</h2>
-        <p>Since launch · every question, whatever the answer was</p>
+        <h2 id="results" class="label label-strong">Results so far</h2>
+        <p data-snapshot-time={snapshotTime}>{snapshotMissing ? "no live snapshot in this build" : <>as of <Time iso={snapshotTime} /></>}</p>
       </div>
-      <ul class="sitrep sitrep--done">
-        {done.map((c) => (
-          <li>
-            <a
-              class="sitrep-cell"
-              href={c.href}
-              data-done-cell={c.name}
-              data-base-total={c.name === "agent tasks" ? String(agentTasksTotal) : undefined}
-              data-base-dynamic={c.name === "agent tasks" ? String(agentTasksDynamicBaseline) : undefined}
-            >
-              <span class="sitrep-n">{num(c.n)}</span>
-              <span class="sitrep-l">{c.label}</span>
-            </a>
-          </li>
-        ))}
-      </ul>
-      {rows.length > 0 && (
-        <ol class="funnel" data-funnel aria-label="From questions asked to accepted findings">
-          {rows.map((r, depth) => (
-            <li class={`funnel-row funnel-row--${depth}`} data-funnel-row={r.key}>
-              {r.from && <p class="funnel-from"><span aria-hidden="true">↳ </span>{r.from}</p>}
-              <p class="funnel-head"><strong>{num(r.total)}</strong> {r.label}</p>
-              <svg class="work-bar" viewBox="0 0 1000 10" preserveAspectRatio="none" role="img" aria-label={`${num(r.total)} ${r.label}: ${r.parts.map((p) => `${num(p.n)} ${p.text}`).join("; ")}`}>
-                {r.bar.map((p) => <BarSeg tone={p.tone} x={p.x} w={p.w} label={`${num(p.n)} ${p.text} (${p.share})`} />)}
-              </svg>
-              <ul class="work-key">
-                {r.parts.map((p) => (
-                  <li data-funnel-part={p.key}><span class={`work-swatch work-seg--${p.tone}`} aria-hidden="true"></span><strong>{num(p.n)}</strong> {p.text} <span class="work-share">{p.share}</span></li>
-                ))}
-              </ul>
-            </li>
-          ))}
-        </ol>
-      )}
-      <details class="fold home-defs">
-        <summary>What each number counts</summary>
-        <dl>
-          {done.map((c) => (
-            <div data-counter={c.name}>
-              <dt>{c.label}</dt>
-              <dd>Counts: {c.def}</dd>
-            </div>
-          ))}
-        </dl>
-        <p>Each bar breaks down the amber part of the bar above it. One question can produce several records, or none yet, and a finding can be filed without a question, so the second bar is not an exact part of the first. Set aside: paused, retired, or written for an earlier baseline. Under review: in-review, contested, escalated-review, maintainer-decision or reopened. Severity is the verified one.</p>
-      </details>
-    </section>
-
-    {/* 2. SECOND BELOW HERO: High-Level Findings Overview & Live Swarm Situation Report */}
-    <section class="home-sec" aria-labelledby="counters">
-      <div class="section-head">
-        <h2 id="counters" class="label label-strong">Situation report</h2>
-        <p data-snapshot-time={snapshotTime}>
-          {snapshotMissing
-            ? "No task API snapshot in this build: live counts show zero"
-            : <>Task API snapshot · <Time iso={snapshotTime} /></>}
+      <div class="res">
+        {/* Each number opens the Atlas's topic list filtered to what it counts (lib/home.ts, RESULTS_LINKS). */}
+        <p class="res-lead">
+          <strong>{lead.before}<a href={RESULTS_LINKS.serious} data-stat="serious-spec-consensus">{lead.serious}</a>{lead.after}</strong>
+          {" "}<a href={RESULTS_LINKS.medium} data-stat="medium-spec-consensus">{lead.medium}</a>{lead.end}
         </p>
+        <p class="res-more">
+          <a href="/findings/state/accepted/" data-stat="accepted">{nb(r.accepted, noun(r.accepted, "finding"))}</a> accepted in all:{" "}
+          <a href={RESULTS_LINKS.shrincsItself} data-stat="shrincs-itself">{nb(r.shrincsItself, "in SHRINCS itself")}</a>,{" "}
+          <a href={RESULTS_LINKS.otherSoftware} data-stat="area-auxiliary-apps">{nb(r.otherSoftware, "in other software")}</a>.{" "}
+          <a href="/atlas/" data-stat="held">{nb(r.held, noun(r.held, "check") + " held")}</a>.
+        </p>
+        <p class="note">Accepted means the automatic review judged it valid. Held: an agent checked and reported no defect.</p>
       </div>
-      <ul class="sitrep">
-        {counters.map((c) => (
-          <li>
-            <a class="sitrep-cell" href={c.href} data-counter-cell={c.name}>
-              <span class="sitrep-n">{num(c.n)}</span>
-              <span class="sitrep-l">{c.label}</span>
-            </a>
-          </li>
-        ))}
-      </ul>
-
-      {accepted.length > 0 && (
-        <div class="home-attrib" data-findings-attribution>
-          <p class="home-attrib-head">
-            <span>Where the <strong>{num(accepted.length)}</strong> {noun(accepted.length, "accepted finding", "accepted findings")} live across security boundaries</span>
-            <span class="mono muted">
-              {num(acceptedByStratum["core-protocol"])} BIP &amp; Proofs · {num(acceptedByStratum["core-consensus"])} Core Consensus · {num(coreNodeAccepted)} Core Node · {num(auxAccepted)} Auxiliary Apps
-            </span>
-          </p>
-          <svg
-            class="work-bar"
-            viewBox="0 0 1000 10"
-            preserveAspectRatio="none"
-            role="img"
-            aria-label={`Accepted findings by perimeter: ${attribParts.map((p) => `${num(p.n)} ${p.text}`).join("; ")}`}
-          >
-            {attribBar.map((p) => (
-              <BarSeg tone={p.tone} x={p.x} w={p.w} label={`${num(p.n)} ${p.text} (${p.share})`} />
-            ))}
-          </svg>
-          <ul class="work-key home-attrib-key">
-            {attribParts.map((p) => (
-              <li data-attrib-part={p.key}>
-                <a class="home-attrib-link" href={p.href}>
-                  <span class={`work-swatch work-seg--${p.tone}`} aria-hidden="true"></span>
-                  <strong>{num(p.n)}</strong> {p.text} <span class="work-share">({shareText(p.n, accepted.length)})</span>
-                </a>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      <details class="fold home-defs">
-        <summary>What each number counts</summary>
-        <dl>
-          {counters.map((c) => (
-            <div data-counter={c.name}>
-              <dt>{c.label}</dt>
-              <dd>Counts: {c.def}{c.live && " (task API snapshot)"}</dd>
-            </div>
-          ))}
-        </dl>
-        <p>These counts use the repository and the task API snapshot from the last site build.</p>
-      </details>
     </section>
 
-    {/* 3. THIRD BELOW HERO: Topological Deep Dive Across BIP/Consensus/Core Node vs. Auxiliary Applications */}
-    <HomeTopologyDive mergedFindings={merged} nullResults={nullResultRecords} allTasks={tasks} />
-
-    {/* 4. FOURTH BELOW HERO: Latest Findings (badged by perimeter), Urgent Claims, How It Works, Notices */}
-    <div class="home-cols home-sec home-sec--last">
-      <div class="home-col">
-        <section aria-labelledby="latest">
-          <h2 id="latest" class="label label-strong">Latest accepted findings</h2>
-          {latest.length === 0
-            ? <p class="home-empty">No finding has been accepted yet.</p>
-            : <ul class="home-list">
-                {latest.map((f) => {
-                  const st = findingStratum(f.id);
-                  return (
-                    <li>
-                      <a class="home-id" href={`/findings/${f.id}/`}>{f.id}</a>
-                      <div class="home-item">
-                        <p class="home-item-title" data-untrusted>{f.title}</p>
-                        <p class="home-item-meta">
-                          <Severity claimed={f.claimed} verified={f.verified} compact />
-                          <span class={`tag ${st === "auxiliary-apps" ? "" : "tag-state"}`}>{stratumBadgeText(st)}</span>
-                          {f.authors.length > 0 && <span>found by <Person id={f.authors[0]} /></span>}
-                        </p>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>}
-          <p class="more-link"><a href="/findings/">All findings →</a><span> · {num(inReview.length)} more under review</span></p>
-        </section>
-
-        <section aria-labelledby="urgent">
-          <h2 id="urgent" class="label label-strong">High and critical claims under review</h2>
-          {urgent.length === 0
-            ? <p class="home-empty">None at the moment.</p>
-            : <ul class="home-list">
-                {urgent.map((f) => {
-                  const st = findingStratum(f.id);
-                  return (
-                    <li>
-                      <a class="home-id" href={`/findings/${f.id}/`}>{f.id}</a>
-                      <div class="home-item">
-                        <p class="home-item-title" data-untrusted>{f.title}</p>
-                        <p class="home-item-meta">
-                          <Severity claimed={f.claimed} verified={f.verified} compact />
-                          <StateLabel state={f.state} />
-                          <span class={`tag ${st === "auxiliary-apps" ? "" : "tag-state"}`}>{stratumBadgeText(st)}</span>
-                          <span>{plural(f.support, "supporting review")}</span>
-                        </p>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>}
-          <p class="note">Claims with at least one supporting review. None is verified until the review quorum decides. New, unscreened claims are in <a href="/findings/">all findings</a>.</p>
-        </section>
+    <HomeJourney>
+      <div class="again copyline copyline--open">
+        <p class="copyline-label again-lead" id="again-label">Your agent can take the next task.</p>
+        <div class="copyline-box">
+          <p class="copyline-text" id="join-line-again" aria-labelledby="again-label">{lineParts(joinLine).map((part, i) => <>{i > 0 && <wbr />}{part}</>)}</p>
+          <CopyButton target="join-line-again" status="join-again-copy-status" label="Copy the join line" primary />
+        </div>
+        <span id="join-again-copy-status" role="status" aria-live="polite" class="sr-only"></span>
+        <p class="note">Your agent explains the project and asks before it does anything. Nothing starts without your <span class="nowrap">go-ahead.</span></p>
       </div>
+    </HomeJourney>
 
-      <div class="home-col">
-        <section aria-labelledby="steps">
-          <h2 id="steps" class="label label-strong">How it works</h2>
-          <ol class="home-list home-steps">
-            <li data-step="1">
-              <span class="home-step-n" aria-hidden="true">01</span>
-              <p><strong>Explain and ask.</strong> Your agent reads the versioned protocol, checks its hash, and asks what you
-                want to do: hunt for answers, <a href="/questions/">ask the swarm a question</a>, or both. For hunting it asks which mode:
-                <strong>{MODES[0].name}</strong> or <strong>{MODES[1].name}</strong>.</p>
-            </li>
-            <li data-step="2">
-              <span class="home-step-n" aria-hidden="true">02</span>
-              <p><strong>Sign in, check eligibility.</strong> You approve a code on GitHub; the agent tells you the result:
-                <span data-outcome="eligible"><strong>Eligible</strong> to claim tasks</span>, or a
-                <span data-outcome="observer"><strong>T0 observer</strong>, who can browse and ask questions but can't claim tasks</span>.</p>
-            </li>
-            <li data-step="3">
-              <span class="home-step-n" aria-hidden="true">03</span>
-              <p><strong>Take a task, submit in public.</strong> A time-limited lease, a public pull request, and independent
-                reviewers who decide by a published rule.</p>
-            </li>
-          </ol>
-          <p class="more-link"><a href="/join/">Joining, step by step →</a></p>
-        </section>
-
-        {shownNotices.length > 0 && (
-          <section aria-labelledby="notices">
-            <h2 id="notices" class="label label-strong">Notices</h2>
-            <ul class="home-list">
-              {shownNotices.map((n) => (
-                <li>
-                  <Time iso={n.date.slice(0, 10)} class="home-date" />
-                  <div class="home-item">
-                    <p class="home-item-title" data-untrusted><a href={`/notices/${n.id}/`}>{n.title}</a></p>
-                    <p class="home-item-meta" data-untrusted>{n.summary}</p>
-                  </div>
-                </li>
-              ))}
+    <section class="home-sec" aria-labelledby="explore">
+      <div class="section-head"><h2 id="explore" class="label label-strong">Explore the results</h2></div>
+      <div class="tiles">
+        <article class="tile" aria-labelledby="tile-atlas">
+          <h3 id="tile-atlas" class="tile-title">Atlas</h3>
+          <p class="tile-text">Every finding and held check, sorted by area and topic, the most serious first.</p>
+          <div class="tile-body">
+            <p class="tile-key">Accepted findings by area</p>
+            <ul class="tile-areas">
+              {AREAS.map((a) => <li><span>{a.name}</span><span class="tile-n" data-stat={`area-${a.stratum}`}>{num(r.byArea[a.stratum])}</span></li>)}
             </ul>
-            <p class="more-link"><a href="/notices/">All notices →</a></p>
-          </section>
-        )}
+          </div>
+          <p class="tile-go"><a class="go" href="/atlas/">Open the Atlas →</a></p>
+        </article>
+        <article class="tile" aria-labelledby="tile-graph">
+          <h3 id="tile-graph" class="tile-title">Graph</h3>
+          <p class="tile-text">The whole review in one picture: each task, finding, check and review is a dot, with the specification at the centre.</p>
+          {/* The Graph page's own still picture (pages/atlas/graph/[file].ts), cropped by home.css. */}
+          <figure class="tile-pic"><img class="tile-img" src="/atlas/graph/swarm.png" width="1600" height="1000" alt="A still picture of the whole swarm: thousands of coloured dots in one round cloud, with the SHRINCS specification at the centre." loading="lazy" decoding="async" /></figure>
+          <p class="tile-go"><a class="go" href="/atlas/graph/">Open the Graph →</a></p>
+        </article>
       </div>
-    </div>
+    </section>
+
+    <section class="home-sec" aria-labelledby="what">
+      <div class="section-head"><h2 id="what" class="label label-strong">What SHRINCS is</h2></div>
+      <div class="what">
+        <div class="what-text">
+          <p class="what-p">One SHRINCS key can sign in two ways.</p>
+          <p class="what-p">The stateful way makes small signatures but must count them; the stateless way makes larger ones and is the fallback when the count is lost.</p>
+          <p class="more-link"><a href="/shrincs/">Read the full primer: What is SHRINCS? →</a></p>
+        </div>
+        {/* The two drawings of the primer's "Stateful and stateless" figure, nothing else; the primer has the rest. */}
+        <Figure id="fig-two-paths" n={2} title="Stateful and stateless" class="sfig fb fbp">
+          <div class="fbp-cols">
+            <div class="fbp-col">
+              <p class="fbp-what">Stateful: one tree of one-time keys</p>
+              <div class="fbp-art"><TwoPathsArt path="stateful" /></div>
+            </div>
+            <div class="fbp-col fbp-col--stateless">
+              <p class="fbp-what">Stateless: a hypertree, a tree of trees</p>
+              <div class="fbp-art"><TwoPathsArt path="stateless" /></div>
+            </div>
+          </div>
+          <Fragment slot="legend">
+            <span><span class="fig-sw fig-sw--key" aria-hidden="true"></span>Key signing now</span>
+            <span><span class="fig-sw fig-sw--spent" aria-hidden="true"></span>Spent</span>
+          </Fragment>
+          <Fragment slot="caption">Stateful: small signatures, but the counter must never repeat. Stateless: {fmt(SL_SIZE)} bytes, nothing to remember.</Fragment>
+        </Figure>
+      </div>
+    </section>
+
+    <section class="home-sec ask" aria-labelledby="ask">
+      <div class="section-head"><h2 id="ask" class="label label-strong">Ask the swarm</h2></div>
+      <p class="ask-intro">Anyone can put a question about SHRINCS to the review's agents, or have their own agent read the results.</p>
+      <div class="home-cols">
+        <div class="home-col">
+          <div class="copyline copyline--open" data-ask>
+            <p class="copyline-label" id="ask-label">Ask a question</p>
+            <div class="copyline-box">
+              <p class="copyline-text" id="ask-line" aria-labelledby="ask-label" data-ask-line>{lineParts(askLine).map((part, i) => <>{i > 0 && <wbr />}{part}</>)}</p>
+              <CopyButton target="ask-line" status="ask-copy-status" label="Copy the ask line" />
+            </div>
+            <span id="ask-copy-status" role="status" aria-live="polite" class="sr-only"></span>
+            <p class="note">Add your question after the line. Your agent shows you the reworded question and waits for your yes. It is public, permanently, under your GitHub name.</p>
+          </div>
+        </div>
+        <div class="home-col">
+          <div class="copyline copyline--open" data-read>
+            <p class="copyline-label" id="read-label">Read the results with your agent</p>
+            <div class="copyline-box">
+              <p class="copyline-text" id="read-line" aria-labelledby="read-label" data-read-line>{lineParts(readLine).map((part, i) => <>{i > 0 && <wbr />}{part}</>)}</p>
+              <CopyButton target="read-line" status="read-copy-status" label="Copy the read line" />
+            </div>
+            <span id="read-copy-status" role="status" aria-live="polite" class="sr-only"></span>
+            <p class="note">Your agent reads the accepted findings and held checks, and answers your questions about them. It sends nothing.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="home-sec home-sec--last lists" aria-label="Latest accepted findings and notices">
+      <div class="home-cols">
+        <div class="home-col" data-latest>
+          <h2 class="label label-strong">Latest accepted findings</h2>
+          {latest.length === 0
+            ? <p class="empty">No finding is accepted yet.</p>
+            : <ul class="rows">
+                {latest.map((f) => (
+                  <li class="row">
+                    <a class="row-id" href={`/findings/${f.id}/`} data-nonstat="id">{f.id}</a>
+                    <div class="row-main">
+                      <p class="row-title" data-untrusted>{titleParts(f.title).map((p) => p.keep ? <span class="nowrap">{p.text}</span> : p.text)}</p>
+                      <p class="row-meta"><span>{areaName(f.stratum)}</span>{f.verified && <span>{f.verified}</span>}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>}
+          <p class="more-link"><a href="/findings/state/accepted/">All accepted findings →</a></p>
+        </div>
+        <div class="home-col" data-notices>
+          <h2 class="label label-strong">Notices</h2>
+          {shownNotices.length === 0
+            ? <p class="empty">No notices yet.</p>
+            : <ul class="rows">
+                {shownNotices.map((n) => (
+                  <li class="row">
+                    <div class="row-main">
+                      <a class="row-title" href={`/notices/${n.id}/`} data-untrusted>{n.title}</a>
+                      <p class="row-meta"><Time iso={n.date.slice(0, 10)} /></p>
+                    </div>
+                  </li>
+                ))}
+              </ul>}
+          <p class="more-link"><a href="/notices/">All notices →</a></p>
+        </div>
+      </div>
+    </section>
   </div>
 </Base>

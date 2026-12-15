@@ -6,7 +6,7 @@
    Contrast thresholds are enforced from this file by site/test/contrast.test.ts.
 
    What is in here, for page authors:
-     .wrap            the one container: 1440px at most, 40px side padding (20px on phones)
+     .wrap            the one container: 1440px at most, 40px side padding (20px on phones; --wrap-pad)
      .page-head       standard page header: optional .eyebrow, the h1, one .lede paragraph, optional .note
      .section         a headed part of a page: a 1px rule, air, then its heading
      .section-head    a heading on the left, a count or note in mono on the right
@@ -14,13 +14,14 @@
      .prose           the 72ch reading column, with list and quote styles
      .note            a quiet explanatory line (15px, muted) under a heading, a table or a lede
      .list-count      the count above a list: the number in ink, its definition muted
-     .more-link       the one link under a short list ("All 12 questions →")
+     .more-link a.go  the one next-step link of a section ("All 12 questions →"): amber, 44px tall
      .empty           an empty list, said in one line in the place the list would take
      .fold            folded detail (details/summary) with a plus or minus; .fold-box puts it in a panel
      .filter-row      a filter as one line of plain links; the chosen one carries aria-current="true"
      .otp .otp-fold   "On this page" for a long page: a side list on wide screens, folded on narrow ones
      .panel           flat bordered box; add .panel-pad for the standard inset
      .btn             outlined button, 44px tall; add .btn-primary for the one main action; .btn-row lays them out
+     .copyline        a line to copy with its copy button (components/CopyButton.astro); .copyline--open has no box
      .table-scroll    wrap every data table in it: <div class="table-scroll" tabindex="0" role="region" aria-label="...">
                       numeric cells take .num (right-aligned, tabular, mono)
      .kv              definition rows (dl): term left, value right, stacked on phones
@@ -33,7 +34,10 @@
    Three widths, and no others: the container (.wrap) for tables of five or more columns, boards and figures;
    var(--measure-wide) for every narrower block (definition rows, small tables, panels, code, record lists);
    72ch for prose.
-   The header, footer and back link are rendered by layouts/Base.astro from lib/nav.ts; pages add none of their own. */
+   The header, footer and back link are rendered by layouts/Base.astro from lib/nav.ts; pages add none of their own.
+   Links: ink with a quiet 1px underline that turns amber on hover and focus (a link to data: an ID, a count, a
+   reference inside a sentence). Amber at rest is for actions only: the buttons, and the one next-step link of a
+   section (.more-link a, a.go). */
 @theme {
   --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -84,15 +88,17 @@
 }
 
 @layer base {
-  /* --hdr-h is the height of the pinned header; anchors clear it. On small screens the header is not pinned.
-     --measure-wide is the one width of a block that is narrower than the container and is not prose. */
-  :root { --hdr-h: 65px; --measure-wide: 920px; scroll-padding-top: calc(var(--hdr-h) + 20px); }
+  /* --hdr-h is the height of the pinned header; anchors clear it. On narrow screens the header is not pinned, so it
+     is 0 there. --hdr-box is the header's real height at every width: 65px wide, 96px narrow. --wrap-pad is the
+     container's side padding. --measure-wide is the one width of a block that is narrower than the container and is
+     not prose. */
+  :root { --hdr-h: 65px; --hdr-box: 65px; --wrap-pad: 40px; --measure-wide: 920px; scroll-padding-top: calc(var(--hdr-h) + 20px); }
   html { color: var(--color-ink); background: var(--color-paper); font-family: var(--font-sans); font-size: 17px; line-height: 1.6;
     color-scheme: dark; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   :root[data-theme="light"] { color-scheme: light; }
   body { background: var(--color-paper); overflow-wrap: break-word; }
-  a { color: var(--color-accent-text); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-  a:hover { color: var(--color-ink); text-decoration-thickness: 2px; }
+  a { color: var(--color-ink); text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
+  a:hover, a:focus-visible { color: var(--color-accent-text); text-decoration-color: currentColor; }
   :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 0; }
   ::selection { background: var(--color-primary); color: var(--color-on-accent); }
 
@@ -138,11 +144,18 @@
   meter::-moz-meter-bar { background: var(--color-accent); border-radius: 0; }
 
   @media (max-width: 640px) {
+    :root { --wrap-pad: 20px; }
     h1 { font-size: 28px; }
     h2 { font-size: 20px; margin-top: 32px; }
     select { min-height: 44px; }
     details > summary { padding-top: 10px; padding-bottom: 10px; min-height: 44px; }
   }
+
+  /* A copy button is shown by public/js/copy.js. Where scripts run, it holds its place from the first paint
+     (invisible, not focusable, not announced), so the box and what follows do not move when it appears; with scripts
+     off it takes no room. The base layer and !important are needed to outrank the reset's own
+     "[hidden] { display: none !important }", which sits in that layer. */
+  @media (scripting: enabled) { :is(.jl, .copyline) .copy-btn[hidden] { display: inline-flex !important; visibility: hidden; } }
 }
 
 @layer components {
@@ -150,20 +163,21 @@
 
   /* The one container: 1440px at most with 40px side padding, so 1360px of content (20px padding on phones).
      Prose stays in the 72ch column inside it; tables, the board, figures and the home hero use the width. */
-  .wrap { width: 100%; max-width: 1440px; margin-left: auto; margin-right: auto; padding-left: 40px; padding-right: 40px; }
-  @media (max-width: 640px) { .wrap { padding-left: 20px; padding-right: 20px; } }
+  .wrap { width: 100%; max-width: 1440px; margin-left: auto; margin-right: auto; padding-left: var(--wrap-pad); padding-right: var(--wrap-pad); }
 
   .skip-link { position: absolute; left: -9999px; top: 0; background: var(--color-primary); color: var(--color-on-accent); font-weight: 600; padding: 8px 16px; min-height: 44px; z-index: 50; }
   .skip-link:focus { left: 8px; top: 8px; }
 
-  /* Header: one row. Brand in mono, the eight entries of lib/nav.ts, the theme button; a 1px rule under it. */
+  /* Header: brand in mono, the seven plain links of lib/nav.ts, then the theme switch and Join at the right. Join is
+     the only amber thing in the header. One row on wide screens, 65px tall with its rule. */
   .site-header { position: sticky; top: 0; z-index: 30; background: var(--color-paper); border-bottom: 1px solid var(--color-line); }
   .site-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; min-height: 64px; }
   .brand { display: inline-flex; align-items: center; min-height: 44px; font-family: var(--font-mono); font-weight: 600; font-size: 16px; letter-spacing: 0.02em;
     color: var(--color-ink); text-decoration: none; white-space: nowrap; }
   .brand:hover { color: var(--color-ink); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
   .site-nav { flex: 1 1 auto; min-width: 0; }
-  .site-nav ul { display: flex; flex-wrap: wrap; gap: 0 20px; list-style: none; margin: 0; padding: 0; }
+  .site-nav ul { display: flex; flex-wrap: nowrap; gap: 0 20px; list-style: none; margin: 0; padding: 0; }
+  .site-nav li { flex: none; }
   .site-nav a { display: inline-flex; flex-direction: column; justify-content: center; align-items: center; min-height: 44px; font-size: 15px; line-height: 1.3; color: var(--color-muted);
     text-decoration: none; white-space: nowrap; }
   /* Each link reserves the width of its bold form, so the row does not shift from page to page. */
@@ -171,26 +185,45 @@
   .site-nav a:hover { color: var(--color-ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 7px; }
   /* The section you are in: weight, ink and a 2px underline, never colour alone. */
   .site-nav a[aria-current] { color: var(--color-ink); font-weight: 600; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 7px; }
-  .theme-btn { display: inline-flex; align-items: center; min-height: 36px; margin-left: auto; padding: 6px 14px; background: transparent; color: var(--color-ink);
-    border: 1px solid var(--color-line-strong); border-radius: 2px; font-family: var(--font-mono); font-size: 13px; line-height: 1.3; white-space: nowrap; cursor: pointer; }
+  .site-tools { display: flex; flex: none; align-items: center; gap: 10px; margin-left: auto; }
+  /* The theme switch is the outline button, 44px tall; Join beside it is the amber one at the same height. */
+  .theme-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 18px; background: transparent; color: var(--color-ink);
+    border: 1px solid var(--color-line-strong); border-radius: 2px; font-family: var(--font-sans); font-size: 15px; font-weight: 500; line-height: 1.3; white-space: nowrap; cursor: pointer; }
   .theme-btn:hover { border-color: var(--color-ink); }
   .theme-btn[hidden] { display: none; }
-  /* Narrow windows: brand and theme button on the first row, the eight entries below. The header scrolls away. */
+  .theme-rest { white-space: pre; }
+  /* Narrow windows and phones: brand, theme switch and Join on the first row; the seven links on one row below that
+     scrolls sideways and runs to the screen edges. No wrapping, no menu. 96px in all, rule included
+     (6 + 44 + 44 + 1 + 1). The header scrolls away with the page; public/js/theme.js scrolls the current link into
+     view. */
   @media (max-width: 1039px) {
-    :root { --hdr-h: 0px; }
+    :root { --hdr-h: 0px; --hdr-box: 96px; }
     .site-header { position: static; }
-    .site-bar { gap: 0 16px; padding-top: 6px; padding-bottom: 6px; }
+    .site-bar { gap: 0 12px; min-height: 0; padding-top: 6px; padding-bottom: 1px; }
     .brand { order: 1; flex: 1 1 auto; }
-    .theme-btn { order: 2; min-height: 44px; }
-    .site-nav { order: 3; flex: 1 0 100%; }
+    .site-tools { order: 2; gap: 8px; }
+    .site-nav { order: 3; flex: 1 0 100%; margin-left: calc(-1 * var(--wrap-pad)); margin-right: calc(-1 * var(--wrap-pad)); }
+    .site-nav ul { gap: 0 16px; overflow-x: auto; overscroll-behavior-x: contain; padding: 0 var(--wrap-pad); scroll-padding: 0 var(--wrap-pad); scrollbar-width: none; }
+    .site-nav ul::-webkit-scrollbar { display: none; }
+    .site-nav a:focus-visible { outline-offset: -2px; }
+    /* Each link's target reaches halfway into the gaps on either side, so a short one ("Atlas") is 44px wide too,
+       and the words stay where the gap puts them. */
+    .site-nav a { padding: 0 8px; margin: 0 -8px; }
   }
-  /* Phones: two tidy rows of four, in columns. */
-  @media (max-width: 599px) {
-    .site-nav ul { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 0 8px; }
-    /* A short entry ("Join", "Board", "Atlas", "Graph") is still a 44px target. */
-    .site-nav a { display: flex; align-items: flex-start; min-width: 44px; }
+  /* Phones: a 12px gap, so that at every common phone width (320 to 430) one link is cut by the screen edge and the
+     row reads as one that scrolls. The theme switch reads "Light" or "Dark" (still 44px tall), so the brand keeps its
+     room. */
+  @media (max-width: 479px) {
+    .site-nav ul { gap: 0 12px; }
+    .site-nav a { padding: 0 6px; margin: 0 -6px; }
+    .theme-rest { display: none; }
+    .theme-btn { padding-left: 14px; padding-right: 14px; }
   }
-  @media (max-width: 389px) { .site-nav ul { grid-template-columns: repeat(2, auto); } }
+  @media (max-width: 339px) {
+    .site-bar { column-gap: 8px; }
+    .theme-btn { padding-left: 10px; padding-right: 10px; }
+    .btn.site-join { padding-left: 12px; padding-right: 12px; }
+  }
 
   /* Main column and the back link of drill-down pages (components/BackLink.astro). */
   .site-main { padding-top: 24px; padding-bottom: 72px; }
@@ -199,19 +232,21 @@
   .back-link a:hover { color: var(--color-ink); text-decoration: underline; text-decoration-thickness: 1px; }
   .back-link + *, .back-link + * > :first-child, .back-link + * > :first-child > :first-child { margin-top: 0; }
 
-  /* Footer: the same eight entries, then the licence line, the Atom feed and the protocol text. */
+  /* Footer: the eight entries, then the licence line, the chat link, the Atom feed and the protocol text. */
   .site-footer { border-top: 1px solid var(--color-line); padding: 12px 0 20px; }
   .footer-nav ul { display: flex; flex-wrap: wrap; gap: 0 20px; list-style: none; margin: 0; padding: 0; }
   .footer-nav a { display: inline-flex; align-items: center; min-height: 44px; font-size: 15px; color: var(--color-muted); text-decoration: none; }
   .footer-nav a:hover, .footer-meta a:hover { color: var(--color-ink); text-decoration: underline; }
   .footer-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 28px; list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 13px; color: var(--color-muted); }
   .footer-meta a { display: inline-flex; align-items: center; min-height: 44px; color: inherit; text-underline-offset: 4px; }
+  /* Phones: the eight entries in two equal columns, each link filling its cell (so a short one is a 44px-wide target
+     too); the licence line on its own, then the three mono links as one wrapped line with 16px gaps. */
   @media (max-width: 599px) {
-    .footer-nav ul { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 0 8px; }
-    .footer-nav a { min-width: 44px; }
-    .footer-meta > li:first-child { padding: 8px 0 4px; }
+    .footer-nav ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+    .footer-nav a { display: flex; }
+    .footer-meta { gap: 0 16px; }
+    .footer-meta > li:first-child { flex: 1 0 100%; padding: 8px 0 4px; }
   }
-  @media (max-width: 389px) { .footer-nav ul { grid-template-columns: repeat(2, auto); } }
 
   /* ---- Shared classes --------------------------------------------------------------------------------------- */
 
@@ -247,6 +282,7 @@
     font-weight: 500; line-height: 1.3; text-decoration: none; cursor: pointer; }
   .btn:hover { border-color: var(--color-ink); color: var(--color-ink); text-decoration: none; }
   .btn[hidden] { display: none; }
+  .btn:is([aria-disabled="true"], :disabled) { border-color: var(--color-line); color: var(--color-muted); cursor: default; pointer-events: none; }
   /* The outline is the darker amber in the light theme, so the button edge keeps 3:1 against a white panel. */
   .btn-primary { background: var(--color-primary); border-color: var(--color-accent); color: var(--color-on-accent); font-weight: 600; }
   .btn-primary:hover { background: var(--color-primary-hover); border-color: var(--color-accent); color: var(--color-on-accent); }
@@ -304,11 +340,13 @@
   .list-count { max-width: none; margin: 16px 0 10px; font-size: 15px; line-height: 1.55; color: var(--color-muted); }
   .list-count > strong:first-child { color: var(--color-ink); }
 
-  /* The one link under a short list: "All 12 questions →". */
+  /* The one link under a short list: "All 12 questions →". It is the section's next step, so it stays amber; so does
+     a.go, the same link written inside other markup ("Open the Atlas →"). At most one of them per section. */
   .more-link { margin: 12px 0 0; max-width: none; font-size: 15px; font-weight: 500; line-height: 1.4; }
-  .more-link a { display: inline-flex; align-items: center; min-height: 32px; }
+  .more-link a { display: inline-flex; align-items: center; min-height: 44px; }
+  :is(.more-link a, a.go) { color: var(--color-accent-text); text-decoration-color: currentColor; }
+  :is(.more-link a, a.go):is(:hover, :focus-visible) { color: var(--color-ink); }
   :is(.table-scroll, .empty) + .more-link { margin-top: -8px; }
-  @media (max-width: 640px) { .more-link a { min-height: 44px; } }
 
   /* An empty list says what is empty, in one line, in the place the list would take. */
   .empty { margin: 12px 0 20px; max-width: none; padding: 12px 16px; border: 1px solid var(--color-line); border-radius: 2px; font-size: 15px; line-height: 1.5; color: var(--color-muted); }
@@ -413,6 +451,46 @@
   .muted { color: var(--color-muted); }
   .mono { font-family: var(--font-mono); overflow-wrap: anywhere; }
 
+  /* A line to copy: the label, the line in mono and its copy button (components/CopyButton.astro), in one box; the
+     button goes under the line on a phone. The button is the outline one; the amber one is for the page's main
+     action. With scripts off the button is absent and the line is selectable text. .copyline--open is the same parts
+     with no box, for a line that sits in the open in a section. */
+  .copyline { margin: 16px 0; min-width: 0; max-width: var(--measure-wide); }
+  .copyline > :first-child { margin-top: 0; }
+  .copyline > :last-child { margin-bottom: 0; }
+  .copyline-label { margin: 0 0 8px; max-width: none; font-size: 15px; font-weight: 600; line-height: 1.5; color: var(--color-ink); }
+  .copyline-box { display: flex; align-items: center; gap: 10px 16px; padding: 9px 9px 9px 16px; border: 1px solid var(--color-line-strong); border-radius: 2px; background: var(--color-panel); }
+  .copyline .copyline-text { flex: 1 1 auto; min-width: 0; max-width: none; margin: 0; font-family: var(--font-mono); font-size: 15px; line-height: 1.5; color: var(--color-ink); overflow-wrap: anywhere; user-select: all; }
+  .copyline-box > .btn { flex: none; }
+  .copyline > .note { margin: 8px 0 0; }
+  @media (max-width: 699px) {
+    .copyline-box { flex-direction: column; align-items: flex-start; padding: 12px 14px 14px; }
+    .copyline .copyline-text { font-size: 14px; }
+  }
+  .copyline--open .copyline-box { flex-direction: column; align-items: flex-start; gap: 12px; padding: 0; border: 0; background: transparent; }
+  .copyline--open > .note { margin-top: 12px; }
+
+  /* A plain list row: an optional ID link, the title and a muted meta line; one rule above the list and one under each
+     row, no box.
+     <ul class="rows"><li class="row"><a class="row-id">FND-000020</a><div class="row-main"><p class="row-title">…</p>
+     <p class="row-meta"><span>…</span><span>…</span></p></div></li></ul> */
+  .rows { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--color-line); }
+  .row { display: flex; align-items: baseline; gap: 16px; padding: 13px 0; border-bottom: 1px solid var(--color-line); font-size: 16px; line-height: 1.5; }
+  .row-id { flex: none; font-family: var(--font-mono); font-size: 15px; white-space: nowrap; }
+  .row-main { flex: 1 1 auto; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .row :is(.row-title, .row-meta) { margin: 0; max-width: none; }
+  .row-title { overflow-wrap: anywhere; }
+  .row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; font-size: 14.5px; line-height: 1.55; color: var(--color-muted); }
+  @media (max-width: 699px) {
+    .row { flex-direction: column; align-items: stretch; gap: 2px; padding: 10px 0 12px; }
+    /* A link on its own line is a 44px target. The row gives back the extra room, so the ID sits 14px under the
+       rule and 6px above the title, as the text would without the padding. */
+    .row :is(a.row-id, a.row-title) { display: inline-block; align-self: flex-start; padding: calc(22px - 0.75em) 0; }
+    .row:has(> a.row-id) { padding-top: 3px; }
+    .row > a.row-id { margin-bottom: -7px; }
+    .row a.row-id + .row-main > a.row-title { padding-top: 0; }
+  }
+
   /* Contributor-written Markdown (components/Md.astro): text in the reading column; tables and code scroll in place. */
   .prose-ugc { overflow-wrap: anywhere; }
   .prose-ugc > :where(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 72ch; }
@@ -464,5 +542,5 @@
     --color-accent: #B8700F; --color-accent-text: #8A5000; --color-good: #2E7D4A; --color-bad: #B3261E;
   }
   .site-header { position: static; }
-  .theme-btn, .skip-link, .site-nav, .footer-nav, .back-link { display: none; }
+  .site-tools, .skip-link, .site-nav, .footer-nav, .back-link { display: none; }
 }

@@ -2,9 +2,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
-// The site shell (layouts/Base.astro, lib/nav.ts, styles/global.css): one header row with exactly six entries,
-// one back link on drill-down pages, a one-button theme control, no status strip, and the 1440px container
-// (owner amendments 1, 4 and 6 of 2026-12-11).
+// The site shell (layouts/Base.astro, lib/nav.ts, styles/global.css): one header row with the seven plain links,
+// the theme button and Join as the header's one amber button; on phones a 96px header whose links scroll in one row;
+// one back link on drill-down pages, no status strip, and the 1440px container (owner amendments 1, 4 and 6 of
+// 2026-12-11; approved mockup kit/header.html, 2026-12-15).
 
 // The route list of site.spec.ts, read from the file so a route added there is covered here too.
 const ROUTES = [...(readFileSync(resolve(process.cwd(), "tests/e2e/site.spec.ts"), "utf8").match(/const ROUTES = \[([\s\S]*?)\];/)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
@@ -22,28 +23,43 @@ const DRILL_DOWNS: [route: string, label: string][] = [
   ["/status/", "About"], ["/audit/", "About"], ["/orchestrator/", "About"], ["/data/", "About"], ["/about/independence/", "About"], ["/about/governance/", "About"], ["/about/licenses/", "About"],
 ];
 
+// The header's plain links are the eight entries without Join, which is a button beside the theme switch.
+const LINKS = ENTRIES.filter(([label]) => label !== "Join");
+
 const mainNav = (page: Page) => page.locator("body > header nav[aria-label='Main']");
+const joinBtn = (page: Page) => page.locator("body > header .site-tools a.site-join");
+const AMBER = "rgb(224, 163, 58)"; // --color-accent
+// The header's entries that can be marked current: the seven links and Join (the brand marks the home page itself).
+const MARKS = "body > header :is(nav a, a.site-join)[aria-current]";
 
 test("the route list of site.spec.ts is found", () => {
   expect(ROUTES.length).toBeGreaterThan(35);
   for (const [, href] of ENTRIES) expect(ROUTES).toContain(href);
 });
 
-test("header: brand, exactly six entries in order, one theme button; no More menu, no dropdown", async ({ page }) => {
+test("header: brand, seven plain links in order, the theme button and Join; no More menu, no dropdown", async ({ page, javaScriptEnabled }) => {
   for (const route of ["/", "/findings/", "/findings/FND-000001/", "/about/", "/no-such-page/"]) {
     await page.goto(route);
     const header = page.locator("body > header");
     await expect(header).toHaveCount(1);
     await expect(header.locator("nav")).toHaveCount(1);
     const links = mainNav(page).locator("a");
-    await expect(links).toHaveText(ENTRIES.map(([label]) => label));
-    expect(await links.evaluateAll((as) => as.map((a) => a.getAttribute("href")))).toEqual(ENTRIES.map(([, href]) => href));
+    await expect(links).toHaveText(LINKS.map(([label]) => label));
+    expect(await links.evaluateAll((as) => as.map((a) => a.getAttribute("href")))).toEqual(LINKS.map(([, href]) => href));
+    // Join is the one amber button in the header, after the theme switch.
+    const join = joinBtn(page);
+    await expect(join).toHaveText("Join");
+    await expect(join).toHaveAttribute("href", "/join/");
+    await expect(join).toHaveCSS("background-color", AMBER);
+    expect(await header.locator("a, button").evaluateAll((els, amber) => els.filter((el) => getComputedStyle(el).backgroundColor === amber).length, AMBER)).toBe(1);
+    expect(await page.locator("body > header .site-tools > *").evaluateAll((els) => els.map((el) => el.tagName.toLowerCase()))).toEqual(["button", "a"]);
+    if (javaScriptEnabled) expect((await join.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     const brand = header.locator("a.brand");
     await expect(brand).toHaveText("shrincs.review");
     await expect(brand).toHaveAttribute("href", "/");
     await expect(brand).toHaveCSS("font-weight", "600");
     expect(await brand.evaluate((el) => getComputedStyle(el).fontFamily)).toContain("IBM Plex Mono");
-    // Nothing in the header opens or folds: nine links, one button.
+    // Nothing in the header opens or folds: nine links (brand, seven, Join), one button.
     await expect(header.locator("a")).toHaveCount(9);
     await expect(header.locator("button")).toHaveCount(1);
     await expect(header.locator("details, summary, select, [role='menu'], [aria-haspopup], [aria-expanded]")).toHaveCount(0);
@@ -77,20 +93,23 @@ test("the header is one row with a 1px rule under it at desktop width", async ({
   expect((await header.boundingBox())!.height).toBeLessThanOrEqual(66);
 });
 
-test("each of the six pages marks its own entry with aria-current=page and shows no back link", async ({ page }) => {
+test("each of the eight pages marks its own entry with aria-current=page and shows no back link", async ({ page }) => {
   for (const [label, href] of ENTRIES) {
     await page.goto(href);
-    const marked = mainNav(page).locator("a[aria-current]");
+    const marked = page.locator(MARKS);
     await expect(marked, href).toHaveCount(1);
     await expect(marked, href).toHaveText(label);
     await expect(marked, href).toHaveAttribute("aria-current", "page");
+    // Join is marked on its button; the other seven in the link row.
+    if (label === "Join") await expect(joinBtn(page)).toHaveAttribute("aria-current", "page");
+    else await expect(mainNav(page).locator("a[aria-current]"), href).toHaveText(label);
     await expect(page.locator("[data-back-link]"), href).toHaveCount(0);
   }
 });
 
 test("the home page marks no entry and shows no back link", async ({ page }) => {
   await page.goto("/");
-  await expect(mainNav(page).locator("a[aria-current]")).toHaveCount(0);
+  await expect(page.locator(MARKS)).toHaveCount(0);
   await expect(page.locator("[data-back-link]")).toHaveCount(0);
 });
 
@@ -139,7 +158,7 @@ test("every route: at most one aria-current=page, at most one back link, no tab 
       pages: [...document.querySelectorAll("[aria-current='page']")].map((e) => (e.textContent ?? "").trim()),
       backs: document.querySelectorAll("[data-back-link]").length,
       tabs: document.querySelectorAll("[role='tablist'], [role='tab'], [role='tabpanel'], .tabs, .tab-row, .tab-bar, .subnav, .sub-nav").length,
-      headerMarks: document.querySelectorAll("body > header nav a[aria-current]").length,
+      headerMarks: document.querySelectorAll("body > header :is(nav a, a.site-join)[aria-current]").length,
     }));
     if (found.pages.length > 1) problems.push(`${route}: aria-current=page x${found.pages.length} (${found.pages.join(" | ")})`);
     if (found.backs > 1) problems.push(`${route}: ${found.backs} back links`);
@@ -149,7 +168,7 @@ test("every route: at most one aria-current=page, at most one back link, no tab 
   expect(problems).toEqual([]);
 });
 
-test("footer: the same six entries, then the licence line, the chat group, the Atom feed and the protocol text; nothing else", async ({ page }) => {
+test("footer: all eight entries, Join included, then the licence line, the chat group, the Atom feed and the protocol text; nothing else", async ({ page }) => {
   await page.goto("/findings/FND-000001/");
   const footer = page.locator("body > footer");
   const nav = footer.locator("nav[aria-label='Footer'] a");
@@ -251,20 +270,33 @@ test("the header is plain links: it works with JavaScript off and by keyboard", 
   expect(await page.locator("head script[src='/js/menu.js']").count()).toBe(0);
 });
 
-test("phone header: all eight entries on screen in two tidy rows, targets at least 44px tall, no sideways scroll", async ({ page }) => {
+test("phone header: 96px tall, brand, theme and Join on top, the seven links in one row that scrolls sideways; 44px targets", async ({ page, javaScriptEnabled }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   for (const route of ["/", "/findings/FND-000001/"]) {
     await page.goto(route);
-    const boxes = await mainNav(page).locator("a").evaluateAll((as) => as.map((a) => { const r = a.getBoundingClientRect(); return { top: Math.round(r.top), left: r.left, right: r.right, height: r.height, width: r.width }; }));
-    expect(boxes).toHaveLength(8);
+    const header = page.locator("body > header");
+    expect((await header.boundingBox())!.height).toBeLessThanOrEqual(96);
+    const boxes = await mainNav(page).locator("a").evaluateAll((as) => as.map((a) => { const r = a.getBoundingClientRect(); return { top: Math.round(r.top), height: r.height, width: r.width }; }));
+    expect(boxes).toHaveLength(7);
     for (const b of boxes) {
       expect(b.height).toBeGreaterThanOrEqual(44);
-      expect(b.width).toBeGreaterThanOrEqual(44); // a short entry ("Join", "Board") is a full target too
-      expect(b.left).toBeGreaterThanOrEqual(0);
-      expect(b.right).toBeLessThanOrEqual(390);
+      expect(b.width).toBeGreaterThanOrEqual(44); // a short entry ("Board") is a full target too
     }
-    expect(new Set(boxes.map((b) => b.top)).size).toBeLessThanOrEqual(2);
-    expect((await page.locator("body > header a.brand").boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    // One row: the links do not wrap; the row scrolls inside itself, and the page does not scroll sideways.
+    expect(new Set(boxes.map((b) => b.top)).size).toBe(1);
+    const row = await mainNav(page).locator("ul").evaluate((ul) => ({ scroll: ul.scrollWidth, client: ul.clientWidth, overflowX: getComputedStyle(ul).overflowX }));
+    expect(row.scroll).toBeGreaterThan(row.client);
+    expect(row.overflowX).toBe("auto");
+    // The brand, the theme button and Join share the top row, above the links, inside the screen.
+    const top = (await page.locator("body > header a.brand").boundingBox())!;
+    expect(top.height).toBeGreaterThanOrEqual(44);
+    for (const sel of javaScriptEnabled ? ["[data-theme-toggle]", ".site-join"] : [".site-join"]) {
+      const b = (await header.locator(sel).boundingBox())!;
+      expect(b.height, sel).toBeGreaterThanOrEqual(44);
+      expect(Math.abs((b.y + b.height / 2) - (top.y + top.height / 2)), sel).toBeLessThanOrEqual(2);
+      expect(b.x + b.width, sel).toBeLessThanOrEqual(390);
+      expect(b.y + b.height, sel).toBeLessThanOrEqual(boxes[0]!.top + 1);
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   }
   // The back link and the footer links are 44px targets too.
@@ -275,15 +307,35 @@ test("phone header: all eight entries on screen in two tidy rows, targets at lea
   }
 });
 
-test("narrow phones: header and footer entries stay 44px targets at 360 and 320px, and nothing scrolls sideways", async ({ page }) => {
+test("phone header: the current entry is scrolled into view in the link row", async ({ page, javaScriptEnabled }) => {
+  test.skip(!javaScriptEnabled, "scrolling the row needs JS");
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const route of ["/about/", "/shrincs/", "/people/"]) {
+    await page.goto(route);
+    const ul = mainNav(page).locator("ul");
+    const marked = mainNav(page).locator("a[aria-current]");
+    await expect.poll(async () => {
+      const [u, a] = [await ul.boundingBox(), await marked.boundingBox()];
+      return a!.x >= u!.x - 1 && a!.x + a!.width <= u!.x + u!.width + 1;
+    }, route).toBe(true);
+  }
+});
+
+test("narrow phones: header and footer entries stay 44px targets at 360 and 320px, and nothing scrolls sideways", async ({ page, javaScriptEnabled }) => {
   for (const width of [360, 320]) {
     await page.setViewportSize({ width, height: 740 });
     await page.goto("/join/");
-    for (const b of await page.locator("body > header nav a, body > footer nav a").evaluateAll((as) => as.map((a) => { const r = a.getBoundingClientRect(); return { text: (a.textContent ?? "").trim(), width: r.width, height: r.height, right: r.right }; }))) {
+    for (const b of await page.locator("body > header nav a, body > header .site-tools > :not([hidden]), body > footer nav a").evaluateAll((as) => as.map((a) => { const r = a.getBoundingClientRect(); return { text: (a.textContent ?? "").trim(), width: r.width, height: r.height }; }))) {
       expect(b.width, `${b.text} at ${width}px`).toBeGreaterThanOrEqual(44);
       expect(b.height, `${b.text} at ${width}px`).toBeGreaterThanOrEqual(44);
+    }
+    // The top row (brand, theme, Join) and the footer fit the screen; only the link row scrolls, inside itself.
+    for (const b of await page.locator("body > header a.brand, body > header .site-tools > :not([hidden]), body > footer nav a").evaluateAll((as) => as.map((a) => { const r = a.getBoundingClientRect(); return { text: (a.textContent ?? "").trim(), right: r.right, left: r.left }; }))) {
+      expect(b.left, `${b.text} at ${width}px`).toBeGreaterThanOrEqual(0);
       expect(b.right, `${b.text} at ${width}px`).toBeLessThanOrEqual(width);
     }
+    if (javaScriptEnabled) await expect(page.locator("[data-theme-toggle]")).toBeVisible();
+    expect((await page.locator("body > header").boundingBox())!.height).toBeLessThanOrEqual(96);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
 });

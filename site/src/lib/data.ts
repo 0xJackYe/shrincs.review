@@ -450,7 +450,7 @@ export function followUpsOf(source: string): DerivedLead[] {
 // ---------------------------------------------------------------- implementer entries (ADR 0025)
 
 /** Every implementer entry in the snapshot (absent in older snapshots). Bodies are untrusted envelopes: use envelopeText. */
-export const implementerEntries: SnapshotImplementerEntry[] = snapshot.implementer?.entries ?? [];
+const implementerEntries: SnapshotImplementerEntry[] = snapshot.implementer?.entries ?? [];
 for (const e of implementerEntries) noteLogin(e.author, e.author_login);
 for (const r of snapshot.implementer?.roster ?? []) {
   noteLogin(r.id, r.login);

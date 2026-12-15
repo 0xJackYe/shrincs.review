@@ -13,6 +13,14 @@ export function noun(n: number, one: string, many?: string): string {
   return n === 1 ? one : (many ?? `${one}s`);
 }
 
+/**
+ * A copy line cut where it may wrap: after the "://" of an address and after each later slash, never inside a word.
+ * Pages join the parts with <wbr>, so copying the line still gives the exact text.
+ */
+export function lineParts(line: string): string[] {
+  return line.split(/(?<=:\/\/)|(?<=[^:/]\/)/);
+}
+
 export interface UtcTime {
   /** Machine-readable value for <time datetime>: the instant in UTC, to the second, or the date for a date-only input. */
   iso: string;

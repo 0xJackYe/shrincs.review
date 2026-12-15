@@ -1,4 +1,5 @@
-// Live client-side countdown and rolling Tuesday 9:00 AM ET timer for / and /prizes/.
+// Live client-side countdown and rolling Tuesday 9:00 AM ET timer for / and /prizes/. The time left is written into
+// [data-prize-remaining] as "6d 21h remaining", or with the element's own data-prize-suffix ("left in this round").
 (() => {
   const root = document.querySelector("[data-prize-cycle]");
   const remEl = root && root.querySelector("[data-prize-remaining]");
@@ -11,6 +12,7 @@
   if (!Number.isFinite(baseStart) || !Number.isFinite(baseEnd) || baseEnd <= baseStart) return;
 
   const WEEK_MS = 7 * 24 * 3_600_000;
+  const suffix = remEl.getAttribute("data-prize-suffix") || "remaining";
 
   function fmtDuration(ms) {
     const clamped = Math.max(0, ms);
@@ -39,7 +41,7 @@
       end = start + WEEK_MS;
     }
     if (stateEl) stateEl.textContent = "Active 7-day cycle:";
-    remEl.textContent = `${fmtDuration(end - now)} remaining`;
+    remEl.textContent = `${fmtDuration(end - now)} ${suffix}`;
     if (barEl) {
       const pct = Math.max(0, Math.min(1, (now - start) / Math.max(1, end - start)));
       barEl.setAttribute("width", String(Math.max(2, Math.round(pct * 168))));

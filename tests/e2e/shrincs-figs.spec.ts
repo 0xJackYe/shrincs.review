@@ -318,7 +318,7 @@ test("what SHRINCS leans on, the two jobs of SHA-256, and the timeline", async (
 
 test("\"Drawn small\" lines give the real parameters beside the toy", async ({ page }) => {
   const want: [string, RegExp][] = [
-    ["#fig-chain-steps", /32 chains and digits 0 to 15/], ["#fig-merkle-steps", /255 levels deep, with 256 leaves/], ["#fig-two-paths", /255 levels deep with 256/],
+    ["#fig-chain-steps", /32 chains and digits 0 to 15/], ["#fig-merkle-steps", /255 levels deep, with 256 leaves/], ["#fig-two-paths", /255 levels deep, with 256 one-time keys\./],
     ["#fig-fors", /10 trees of 8,192 leaves/], ["#fig-hypertree-walk", /5 layers of 512-leaf trees/], ["#fig-checksum", /32 and 3, 35 chains in all/],
   ];
   for (const [id, re] of want) expect((await texts(page.locator(`${id} .fx-small`))).join(" "), id).toMatch(re);

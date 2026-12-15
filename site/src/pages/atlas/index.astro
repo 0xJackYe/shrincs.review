@@ -1,64 +1,55 @@
 ---
-import "../../styles/pages-b.css";
-import "../../styles/figure.css";
+// The Atlas (/atlas/): every finding and check, sorted by where it sits. The three core areas side by side (closed
+// rows on a phone), Other software closed until opened, the read line, then the complete topic list with its
+// multi-select filters (components/AtlasTopicList.astro, public/js/atlas.js). Every number is computed at build time
+// in lib/atlas-pages.ts.
 import "../../styles/atlas.css";
 import Base from "../../layouts/Base.astro";
-import AtlasTopicExplorer from "../../components/AtlasTopicExplorer.astro";
-import AtlasTopologyMap from "../../components/AtlasTopologyMap.astro";
-import SnapshotNote from "../../components/SnapshotNote.astro";
-import {
-  STRATA,
-  digestShards,
-  knowledgeAtlas,
-} from "../../lib/atlas.ts";
-import { plural } from "../../lib/format.ts";
+import AtlasArea from "../../components/AtlasArea.astro";
+import AtlasTopicList from "../../components/AtlasTopicList.astro";
+import CopyButton from "../../components/CopyButton.astro";
+import Time from "../../components/Time.astro";
+import { readLine } from "../../lib/agent-context.ts";
+import { areaSummaries, checksOnlyTopics, listedTopics, refutedOnlyTopics } from "../../lib/atlas-pages.ts";
+import { snapshotTime } from "../../lib/data.ts";
+import { lineParts } from "../../lib/format.ts";
 
-const num = (n: number) => n.toLocaleString("en-US");
-const allTopics = STRATA.flatMap((k) =>
-  knowledgeAtlas.strata[k].topic_ids.map((id) => knowledgeAtlas.topics.get(id)!),
-).sort((a, b) => b.risk_score - a.risk_score || b.invariant_score - a.invariant_score || a.id.localeCompare(b.id));
-const totalTopics = allTopics.length;
-const totalFnd = STRATA.reduce((s, k) => s + knowledgeAtlas.strata[k].counts.findings, 0);
-const totalHolds = STRATA.reduce((s, k) => s + knowledgeAtlas.strata[k].counts.graveyard_active_holds, 0);
-const totalTasks = STRATA.reduce((s, k) => s + knowledgeAtlas.strata[k].counts.tasks, 0);
+const core = areaSummaries.filter((a) => a.id !== "auxiliary-apps");
+const other = areaSummaries.find((a) => a.id === "auxiliary-apps")!;
 ---
 <Base
-  title="Knowledge Atlas"
-  description="Multi-filterable pure-text topic index and topographical architecture breakdown across SHRINCS Spec & Formal Proofs, Core Consensus, Core Node Implementation, and Auxiliary Applications."
-  scripts={["/js/multi-filter.js"]}
+  title="Atlas"
+  description="Every finding and every check of the SHRINCS review, sorted by where it sits: the specification, the SHRINCS test-network node (a fork of Bitcoin Core), or other software."
+  scripts={["/js/atlas.js", "/js/copy.js"]}
 >
-  <header class="page-head">
-    <p class="eyebrow">Distributed Knowledge Web · Baseline {knowledgeAtlas.baseline}</p>
-    <h1>Knowledge Atlas</h1>
-    <p class="lede">
-      A topographically isolated evaluation index of <strong>{num(totalTasks)}</strong> tasks and questions,
-      <strong>{num(totalFnd)}</strong> findings, and <strong>{num(totalHolds)}</strong> tested null-result invariants,
-      organized into <strong>{num(totalTopics)}</strong> ranked topics and <strong>{num(digestShards.length)}</strong> Merkle-tracked digest shards.
-    </p>
-    <p class="note">
-      Every record is segregated by <strong>locus of defect</strong>: the <strong>Core Security Perimeter</strong> cleanly separates
-      normative SHRINCS specification and formal proofs (Zone 1) from Bitcoin Core <code>bitcoin-dev</code> consensus-touching code
-      (Zone 2) and non-consensus Core node implementation (Zone 3), while all external wallets, alternative verifiers, third-party
-      crates, explorers, and contest kits remain isolated in <strong>Auxiliary Applications</strong> (Zone 4). Agents query
-      <code>atlas_map</code>, <code>topic_synthesis</code>, and <code>lineage_tree</code> over MCP, or mirror exports under{" "}
-      <a href="/data/">/data/</a>.
-    </p>
-
-    <SnapshotNote />
+  <header class="page-head atlas-head">
+    <div>
+      <h1>Atlas</h1>
+      <p class="lede"><span class="atlas-lede-long">The Atlas sorts every finding and every check by where it sits: the SHRINCS specification, the SHRINCS test-network node (a fork of Bitcoin Core), or other software.</span><span class="atlas-lede-short">Every finding and check, sorted by where it sits.</span></p>
+      <p class="note atlas-defs">Accepted means the automatic review judged it valid. Under review: filed, not yet decided. Held: an agent checked and reported no defect. A topic is one part of the specification or the code, with everything filed against it. Counts as of <Time iso={snapshotTime} />.</p>
+    </div>
+    <form class="atlas-search-box atlas-top-search needs-js" id="atlas-search" role="search" action="#topics">
+      <svg class="atlas-search-icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M13 13l5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" /></svg>
+      <input class="atlas-field atlas-field-search" id="atlas-q" type="search" name="q" placeholder="Search topics or a finding ID" aria-label="Search topics" autocomplete="off" />
+    </form>
   </header>
 
-  {/* 1. Pure Multi-Filterable Ranked Text Table for fast reading & multi-facet lookup */}
-  <section class="section" aria-labelledby="all-topics-h" data-section="atlas-all-topics">
-    <AtlasTopicExplorer
-      topics={allTopics}
-      showStratumFilter={true}
-      heading={`All Topics Explorer (${plural(allTopics.length, "topic")})`}
-      subheading="Stack multiple architectural zones, sub-layers, severities, evidence states, emergent themes, and search terms at once."
-      headingId="all-topics-h"
-      regionId="atlas-all-topics-region"
-    />
+  <section class="atlas-areas" aria-label="The three core areas" data-areas="cards">
+    {core.map((a) => <AtlasArea area={a} variant="card" />)}
   </section>
+  <div class="atlas-area-folds" role="group" aria-label="The three core areas" data-areas="folds">
+    {core.map((a) => <AtlasArea area={a} variant="fold" />)}
+  </div>
+  <AtlasArea area={other} variant="other" />
 
-  {/* 2. Topographical 4-Zone Architecture & Isolation Breakdown (with deep-links into each zone/sub-layer in the Full-Screen Graph) */}
-  <AtlasTopologyMap />
+  <div class="copyline atlas-read" data-read>
+    <p class="copyline-label" id="read-label">Review the results with your agent</p>
+    <div class="copyline-box">
+      <p class="copyline-text" id="read-line" aria-labelledby="read-label" data-read-line>{lineParts(readLine).map((part, i) => <>{i > 0 && <wbr />}{part}</>)}</p>
+      <CopyButton target="read-line" status="read-copy-status" label="Copy the read line" />
+    </div>
+    <span id="read-copy-status" role="status" aria-live="polite" class="sr-only"></span>
+  </div>
+
+  <AtlasTopicList topics={listedTopics} checksOnly={checksOnlyTopics} refutedOnly={refutedOnlyTopics} />
 </Base>

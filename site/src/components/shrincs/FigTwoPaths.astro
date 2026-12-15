@@ -28,7 +28,8 @@
 import Figure from "../Figure.astro";
 import "../../styles/shrincs-figs.css";
 import { spec } from "./links.ts";
-import { sfSize } from "./figs-e-data.ts";
+import { SL_SIZE, sfSize } from "./figs-e-data.ts";
+import TwoPathsArt from "./TwoPathsArt.astro";
 
 interface Props {
   /** Figure number, chosen by the page. */
@@ -37,51 +38,11 @@ interface Props {
 }
 const { n, id = "fig-two-paths" } = Astro.props;
 
-type Pt = { x: number; y: number };
-const box = (p: Pt, s: number) => ({ x: p.x - s / 2, y: p.y - s / 2, width: s, height: s });
-const seg = (a: Pt, b: Pt) => ({ x1: a.x, y1: a.y, x2: b.x, y2: b.y });
-
-// ----- Stateful: an unbalanced tree of depth 5 (6 one-time keys). Counter 2 signs next. -----
+// The two drawings themselves are TwoPathsArt.astro (the homepage's Fig. 2 shows them too); DEPTH is the stateful
+// tree's depth there.
 const DEPTH = 5;
-const NEXT = 2;
-const DX = 28, DY = 46;
-const spine: Pt[] = Array.from({ length: DEPTH }, (_, i) => ({ x: 152 - DX * i, y: 22 + DY * i }));
-// Leaf c (c < DEPTH) is the right child of spine node c; the last leaf is the left child of the deepest spine node.
-const leaves: Pt[] = [
-  ...spine.map((s) => ({ x: s.x + DX, y: s.y + DY })),
-  { x: spine[DEPTH - 1]!.x - DX, y: spine[DEPTH - 1]!.y + DY },
-];
-const leafDepth = (c: number) => Math.min(c + 1, DEPTH);
-const sfEdges = [
-  ...spine.slice(1).map((s, i) => ({ ...seg(spine[i]!, s), on: i < NEXT })),
-  ...leaves.map((l, c) => ({ ...seg(spine[Math.min(c, DEPTH - 1)]!, l), on: c === NEXT })),
-];
-const hashes = (c: number) => `${leafDepth(c)} sibling ${leafDepth(c) === 1 ? "hash" : "hashes"}`;
 
-// ----- Stateless: three layers of height-2 trees on one signing chain. -----
-const tree = (root: Pt, pick: number) => {
-  const inner: Pt[] = [{ x: root.x - 30, y: root.y + 26 }, { x: root.x + 30, y: root.y + 26 }];
-  const lv: Pt[] = [-45, -15, 15, 45].map((d) => ({ x: root.x + d, y: root.y + 52 }));
-  const via = inner[pick < 2 ? 0 : 1]!;
-  return {
-    root, inner, lv, pick, via,
-    edges: [
-      ...inner.map((p) => ({ ...seg(root, p), on: p === via })),
-      ...lv.map((l, i) => ({ ...seg(inner[i < 2 ? 0 : 1]!, l), on: i === pick })),
-    ],
-  };
-};
-const t2 = tree({ x: 130, y: 20 }, 2);
-const t1 = tree({ x: t2.lv[2]!.x, y: 112 }, 1);
-const t0 = tree({ x: t1.lv[1]!.x, y: 204 }, 2);
-const trees = [t2, t1, t0];
-const fors: Pt = { x: t0.lv[2]!.x, y: 294 };
-const links = [seg({ x: t2.lv[2]!.x, y: t2.lv[2]!.y + 6 }, { x: t1.root.x, y: t1.root.y - 6 }),
-  seg({ x: t1.lv[1]!.x, y: t1.lv[1]!.y + 6 }, { x: t0.root.x, y: t0.root.y - 6 }),
-  seg({ x: t0.lv[2]!.x, y: t0.lv[2]!.y + 6 }, { x: fors.x, y: fors.y - 7 })];
-
-// ----- Signature sizes, to scale against the stateless size. -----
-const SL_SIZE = 5777;
+// ----- Signature sizes, to scale against the stateless size (SL_SIZE, figs-e-data.ts). -----
 const sizes = [
   { label: "Stateful, counter 0", bytes: 548, text: "548", kind: "sf" },
   { label: "Stateful, counter 63 (depth 64), unbalanced tree", bytes: 1563, text: "1,563", kind: "sf", note: "computed" },
@@ -93,12 +54,6 @@ const sizes = [
 // and the balanced tree's 660 (depth 8) and 854 (depth 20).
 if (sfSize(64) !== 1563 || sfSize(8) !== 660 || sfSize(20) !== 854 || sfSize(1) !== 548 || sfSize(255) !== 4619) throw new Error("FigTwoPaths: a size does not follow from the signature layout");
 
-// Text alternatives for the two drawings only: every fact row, the verifier line and the size rows under them are
-// ordinary text, which a screen reader can step through and re-read.
-const sfAlt = `An unbalanced tree of one-time keys, drawn small with ${DEPTH + 1} leaves: a spine runs down from the root, sf_root, with one leaf hanging off every level and two at the bottom. `
-  + `Counters 0 and 1 are spent. Counter ${NEXT} signs next, and its signature carries ${leafDepth(NEXT)} sibling hashes; each deeper leaf carries one more, up to ${DEPTH}.`;
-const slAlt = "A hypertree, a tree of trees, drawn small with 3 layers of 4-leaf trees. One leaf of the top tree signs the root of a tree in the layer below, a leaf of that tree signs the root of a bottom tree, "
-  + "and a leaf of the bottom tree signs a few-time key, which signs the message. The top root is sl_root. The trees off this chain are dashed: not computed for this signature.";
 ---
 <Figure id={id} n={n} title="Stateful and stateless" class="sfig fb fbp">
   <div class="fb-draw">
@@ -107,32 +62,9 @@ const slAlt = "A hypertree, a tree of trees, drawn small with 3 layers of 4-leaf
         <div class="fbp-col">
           <p class="fbp-head"><span class="fb-label">Stateful path · FXMSS</span><span class="fbp-what">One tree of one-time keys</span></p>
           <div class="fbp-art">
-            <svg class="fb-svg" viewBox="0 0 320 286" width="320" height="286" role="img" aria-label={sfAlt}>
-              {sfEdges.map((e) => <line class:list={["fg-edge", { "fg-edge--on": e.on }]} x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2} />)}
-              {spine.map((p, i) => i === 0
-                ? <rect class="fg-node fg-node--path" {...box(p, 16)} />
-                : <rect class:list={["fg-node", i <= NEXT ? "fg-node--path" : i === NEXT + 1 ? "fg-node--auth" : ""]} {...box(p, 12)} />)}
-              {leaves.map((p, c) => <rect class:list={["fg-node", c < NEXT ? "fb-node--spent-auth" : c === NEXT ? "fg-node--key" : ""]} {...box(p, 14)} />)}
-              <text class="fg-text" x={spine[0]!.x + 16} y={spine[0]!.y + 4}>root = sf_root</text>
-              {leaves.map((p, c) => c === NEXT ? (
-                <>
-                  <text class="fg-text fg-text--accent fb-strong" x={p.x + 14} y={p.y - 2}>#{c} signs next</text>
-                  <text class="fg-text" x={p.x + 14} y={p.y + 13}>{leafDepth(c)} sibling hashes</text>
-                </>
-              ) : c === DEPTH ? (
-                <>
-                  <text class="fg-text" x={p.x - 7} y={p.y + 25}>#{c}</text>
-                  <text class="fg-text fg-text--muted" x={p.x - 7} y={p.y + 40}>{hashes(c)}</text>
-                </>
-              ) : (
-                <>
-                  <text class="fg-text" x={p.x + 14} y={p.y - 2}>#{c}{c < NEXT && " spent"}</text>
-                  <text class="fg-text fg-text--muted" x={p.x + 14} y={p.y + 13}>{hashes(c)}</text>
-                </>
-              ))}
-            </svg>
+            <TwoPathsArt path="stateful" />
           </div>
-          <p class="fx-small"><b>Drawn small:</b> depth {DEPTH}, {DEPTH + 1} one-time keys. At the depth recommended for this shape, the tree is 255 levels deep with 256.</p>
+          <p class="fx-small"><b>Drawn small:</b> depth {DEPTH}, {DEPTH + 1} one-time keys. At the depth recommended for this shape, the tree is 255 levels deep, with 256 one-time keys.</p>
           <p class="fbp-aside">
             <svg class="fb-svg fbp-mini" viewBox="0 0 84 52" width="84" height="52" aria-hidden="true">
               <path class="fg-edge" d="M42 8 22 26M42 8l20 18M22 26 12 44M22 26l10 18M62 26 52 44M62 26l10 18" />
@@ -149,30 +81,7 @@ const slAlt = "A hypertree, a tree of trees, drawn small with 3 layers of 4-leaf
         <div class="fbp-col">
           <p class="fbp-head"><span class="fb-label">Stateless path · SLH-DSA</span><span class="fbp-what">A hypertree: a tree of trees</span></p>
           <div class="fbp-art">
-            <svg class="fb-svg" viewBox="0 0 320 318" width="320" height="318" role="img" aria-label={slAlt}>
-              {trees.map((t) => t.lv.filter((_, i) => i !== t.pick).map((l) => (
-                <>
-                  <line class="fg-edge fg-edge--dash" x1={l.x} y1={l.y + 6} x2={l.x} y2={l.y + 19} />
-                  <rect class="fb-ghost" {...box({ x: l.x, y: l.y + 23 }, 8)} />
-                </>
-              )))}
-              {trees.map((t) => t.edges.map((e) => <line class:list={["fg-edge", { "fg-edge--on": e.on }]} x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2} />))}
-              {links.map((l) => <line class="fg-edge fg-edge--on" {...l} />)}
-              {trees.map((t) => (
-                <>
-                  {t.inner.map((p) => <rect class:list={["fg-node", { "fg-node--path": p === t.via }]} {...box(p, 12)} />)}
-                  {t.lv.map((p, i) => <rect class:list={["fg-node", { "fg-node--key": i === t.pick }]} {...box(p, 12)} />)}
-                  <rect class="fg-node fg-node--path" {...box(t.root, t === t2 ? 16 : 12)} />
-                </>
-              ))}
-              <rect class="fg-node fg-node--key" {...box(fors, 14)} />
-              <text class="fg-text" x={t2.root.x + 16} y={t2.root.y + 4}>root = sl_root</text>
-              {trees.map((t, i) => <text class="fg-text fg-text--muted" x="6" y={t.root.y + 30}>layer {2 - i}</text>)}
-              <text class="fg-text fg-text--muted" x="198" y="91">a leaf signs</text>
-              <text class="fg-text fg-text--muted" x="198" y="106">the root below</text>
-              <text class="fg-text" x={fors.x + 16} y={fors.y + 1}>few-time key</text>
-              <text class="fg-text fg-text--muted" x={fors.x + 16} y={fors.y + 16}>signs the message</text>
-            </svg>
+            <TwoPathsArt path="stateless" />
           </div>
           <p class="fx-small"><b>Drawn small:</b> 3 layers of 4-leaf trees. SHRINCS has 5 layers of trees of height 9.</p>
           <p class="fbp-aside"><span>The signer computes only the trees on the chain it signs with; the dashed ones are never built for this signature.</span></p>

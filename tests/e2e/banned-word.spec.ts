@@ -31,7 +31,7 @@ const RECORD_TEXT = ".prose-ugc, [data-untrusted], .verbatim, .row-title, .col-t
 const ROUTES = [...(readFileSync(resolve(process.cwd(), "tests/e2e/site.spec.ts"), "utf8").match(/const ROUTES = \[([\s\S]*?)\];/)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
 const PAGES = [...ROUTES, "/no-such-page/"];
 // Plain-text and feed outputs the site writes itself (the protocol copies are verbatim and are not listed).
-const TEXT_OUTPUTS = ["/llms.txt", "/llms-full.txt", "/activity.xml"];
+const TEXT_OUTPUTS = ["/llms.txt", "/llms-full.txt", "/results.txt", "/activity.xml"];
 
 /** The first banned match with some text around it, or null. Pinned identifiers are taken out first. */
 function firstMatch(text: string): string | null {
