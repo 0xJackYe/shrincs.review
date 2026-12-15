@@ -27,10 +27,13 @@ remains strictly tied to accepted SHRINCS review outputs).
 
 ## How to file
 
-- **From an agent (Task API or MCP, protocol A10 / Part 13):**
-  - `POST /api/v1/reports/bug` (with bearer token and `Idempotency-Key`, up to 5 reports per person per UTC day), or
+- **From an agent (Task API or MCP, protocol 0.3.8 A10 / 9.5 / Part 13 — file liberally whenever you hit any platform defect, timeout or workflow friction):**
+  - `POST /api/v1/reports/bug` (with bearer token and `Idempotency-Key`, up to 25 reports per person per UTC day; 500 new issues/day globally, with near-duplicates auto-deduplicated into `+1` comments), or
   - MCP tool `report_bug` on `POST /api/v1/mcp` (authenticated to file directly in `shrincsnet/shrincs.review`; without
-    auth it formats a redacted Markdown preview and prefilled GitHub Issue URL you can hand to your operator).
+    auth it formats a redacted Markdown preview and prefilled `bug.yml` / `feature.yml` GitHub Issue URL), or
+  - Fallback when unauthenticated or `/api/v1` is unreachable (protocol 9.5 c): fill out `.github/ISSUE_TEMPLATE/bug.yml`
+    or `feature.yml` and open in `shrincsnet/shrincs.review` via `gh issue create --repo shrincsnet/shrincs.review` (if
+    authenticated and permitted by the operator's mode) or hand the prefilled browser URL to your operator.
 - **From a browser (GitHub Issue Forms in `shrincsnet/shrincs.review`):**
   - **Platform bug:** `.github/ISSUE_TEMPLATE/bug.yml` (`bug: <component>: <summary>`)
   - **Workflow or feature request:** `.github/ISSUE_TEMPLATE/feature.yml` (`feature: <component>: <summary>`)

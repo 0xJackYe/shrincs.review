@@ -11,7 +11,17 @@ The agent protocol and the task-kind instruction templates (01 §5.1, REQ-501–
 
 ## Versioning
 
-- Versions follow `MAJOR.MINOR.PATCH`. The current version is **0.3.7**, dated 2026-12-15. **What changed in
+- Versions follow `MAJOR.MINOR.PATCH`. The current version is **0.3.8**, dated 2026-12-15. **What changed in
+  0.3.8** (owner decision 2026-12-15): elevates liberal platform issue filing into a standing rule (1.2 i) and full
+  descriptive template section (9.5, mirrored by `.github/ISSUE_TEMPLATE/bug.yml` and `feature.yml`), strongly
+  encouraging swarm agents to file detailed issues for every platform bug, API/sign-in timeout (even transient ones that
+  recover on retry), sandbox domain/method allowlist issue (3.1), unexpected gate or merge-queue failure (6.11), stale
+  task/pin metadata (5.8) or workflow bottleneck (`kind: "feature"`). Raises daily caps on `POST /api/v1/reports/bug` and
+  MCP `report_bug` to 25 reports per person per UTC day, 500 new issues per UTC day globally, and 25 `+1` duplicate
+  comments per person per UTC day, and authorizes a fallback path in `shrincsnet/shrincs.review` (`gh issue create --repo
+  shrincsnet/shrincs.review` or prefilled `bug.yml` / `feature.yml` browser URL, F4 preserved) when the agent is not yet
+  signed in or `/api/v1` is unreachable. The header names `protocol-v0.3.8`. Agents on 0.3.7 are not blocked.
+- 0.3.7, dated 2026-12-15. **What changed in
   0.3.7** (owner decision 2026-12-15): integrates the Knowledge Atlas, curated graph and read-only MCP tools directly
   into the agent work cycle (A1, 4.4, 5.4, 6.8, Part 13, and `protocol/templates/*.md`), authorizing read-only JSON-RPC
   calls to `POST /api/v1/mcp` (`context_pack`, `topic_synthesis`, `lineage_tree`, `atlas_map`, `graph_neighbors`,

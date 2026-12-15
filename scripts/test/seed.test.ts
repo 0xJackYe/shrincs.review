@@ -230,7 +230,7 @@ describe("Day-1 seed task pack", () => {
 });
 
 describe("protocol", () => {
-  const VERSION = "0.3.7";
+  const VERSION = "0.3.8";
   const pubLine = readFileSync(join(root, "protocol/shrincs-protocol.pub"), "utf8").trim().split("\n")[1]!;
   const versionsDir = join(root, "protocol/versions");
   it("SHA256SUMS matches and the versioned copy is identical", () => {
@@ -243,7 +243,7 @@ describe("protocol", () => {
     for (const f of readdirSync(versionsDir).filter((f) => f.endsWith(".txt"))) {
       expect(sums, f).toContain(`${createHash("sha256").update(readFileSync(join(versionsDir, f))).digest("hex")}  versions/${f}`);
     }
-    for (const v of ["0.1.0", "0.2.0", "0.3.0", "0.3.1", "0.3.2", "0.3.3", "0.3.4", "0.3.5", "0.3.6"]) expect(existsSync(join(versionsDir, `protocol-v${v}.txt`)), v).toBe(true);
+    for (const v of ["0.1.0", "0.2.0", "0.3.0", "0.3.1", "0.3.2", "0.3.3", "0.3.4", "0.3.5", "0.3.6", "0.3.7"]) expect(existsSync(join(versionsDir, `protocol-v${v}.txt`)), v).toBe(true);
     expect(readFileSync(join(root, "README.md"), "utf8")).toContain(sum);
     const head = text.toString("utf8").split("\n").slice(0, 3).join("\n");
     expect(head).toContain(`Version: ${VERSION}\nDate: `);
@@ -334,6 +334,19 @@ describe("protocol", () => {
       expect(text, kind).toContain("150 minutes");
       expect(text, kind).toContain("90 minutes");
       expect(text, kind).toContain("`no-progress`");
+      expect(text, kind).toContain("File platform issues liberally:");
+      expect(text, kind).toContain("- protocol_version: 0.3.8");
+    }
+    const proto = readFileSync(join(root, "protocol/protocol.txt"), "utf8");
+    for (const s of [
+      "i. FILE PLATFORM ISSUES LIBERALLY.",
+      "9.5  FILING PLATFORM ISSUES LIBERALLY (A10; .github/ISSUE_TEMPLATE/bug.yml",
+      "DESCRIPTIVE TEMPLATE SCHEMA",
+      "gh issue create --repo shrincsnet/shrincs.review",
+      "template=bug.yml",
+      "template=feature.yml",
+    ]) {
+      expect(proto, s).toContain(s);
     }
     const draft = readFileSync(join(root, "docs/drafts/protocol-0.3.4-no-progress.md"), "utf8");
     for (const text of ["Heartbeats alone are not progress", "linked submission", "150 minutes", "90 minutes", "40 counted notes", "Progress notes are exempt"]) expect(draft).toContain(text);

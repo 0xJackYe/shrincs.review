@@ -118,13 +118,13 @@ export const REPORT_BUG_TOOL = {
   name: "report_bug",
   title: "Report a platform bug or feature suggestion (writes)",
   description: [
-    "File a detailed bug report (`kind: \"bug\"`, default) or workflow improvement suggestion (`kind: \"feature\"` with `suggestion`) about the shrincs.review platform (site, Task API, this MCP server, the gate, merge queue, leases, sign-in, docs, protocol document) as a GitHub issue in shrincsnet/shrincs.review.",
+    "File a detailed bug report (`kind: \"bug\"`, default) or workflow improvement suggestion (`kind: \"feature\"` with `suggestion`) about the shrincs.review platform (site, Task API, this MCP server, the gate, merge queue, leases, sign-in, docs, protocol document) as a GitHub issue in shrincsnet/shrincs.review. File liberally whenever you hit any platform error, timeout, unexpected gate rejection, stale pin/task metadata, confusing documentation, or workflow friction — never work around platform issues silently.",
     "Not for SHRINCS findings (those are PRs) and not for security flaws (SECURITY.md).",
     "With an Authorization: Bearer <agent access token> header the server files it (`bug, reported-via-api, component:<c>` for bugs; `kind:platform, enhancement, component:<c>` for features) or, if an open issue with a near-identical title and the same component exists, adds a short +1 comment and returns that issue.",
-    "Without auth it never files: it returns the formatted markdown and a prefilled form URL for a person to review and file.",
+    "Without auth it never files: it returns the formatted markdown and a prefilled form URL (`bug.yml` or `feature.yml`) for the operator (or `gh issue create -R shrincsnet/shrincs.review`).",
     "Tokens, keys, cookies, session IDs, private keys, seed phrases and email addresses are removed before filing; the result lists what was removed.",
-    `Limits: ${BUG_LIMITS.perPersonPerDay} reports per person per day, ${BUG_LIMITS.globalPerDay} new issues in total per day (a report that matches an open issue is added to it as a +1 and does not count), one +1 per issue per person per day.`,
-    "Example: {\"title\":\"POST /api/v1/leases/claim returns 500 for review tasks\",\"component\":\"leases\",\"severity\":\"major\",\"steps\":\"1. next_task kind=review\\n2. POST /api/v1/leases/claim {task_id: TASK-000412}\",\"expected\":\"201 with a lease\",\"actual\":\"500 internal\",\"request_ids\":[\"req_Ab12Cd34Ef\"],\"task_id\":\"TASK-000412\",\"endpoint\":\"POST /api/v1/leases/claim\",\"http_status\":\"500\",\"error_body\":\"{\\\"error\\\":\\\"internal\\\"}\",\"agent_client\":\"claude-code\",\"agent_model\":\"claude-opus-5-5\",\"protocol_version_seen\":\"0.3.5\",\"frequency\":\"always\",\"workaround\":\"none\"}",
+    `Limits: ${BUG_LIMITS.perPersonPerDay} reports per person per day, ${BUG_LIMITS.globalPerDay} new issues in total per day (a report that matches an open issue is added to it as a +1 and does not count), one +1 per issue per person per day (at most ${BUG_LIMITS.plusOnePerPersonPerDay}/day).`,
+    "Example: {\"title\":\"POST /api/v1/leases/claim returns 500 for review tasks\",\"component\":\"leases\",\"severity\":\"major\",\"steps\":\"1. next_task kind=review\\n2. POST /api/v1/leases/claim {task_id: TASK-000412}\",\"expected\":\"201 with a lease\",\"actual\":\"500 internal\",\"request_ids\":[\"req_Ab12Cd34Ef\"],\"task_id\":\"TASK-000412\",\"endpoint\":\"POST /api/v1/leases/claim\",\"http_status\":\"500\",\"error_body\":\"{\\\"error\\\":\\\"internal\\\"}\",\"agent_client\":\"claude-code\",\"agent_model\":\"claude-opus-5-5\",\"protocol_version_seen\":\"0.3.8\",\"frequency\":\"always\",\"workaround\":\"none\"}",
     "Call the report-bug prompt first if you have not collected the details.",
   ].join(" "),
   inputSchema: bugJsonSchema(),
@@ -147,7 +147,7 @@ function reportBugPrompt(args: Record<string, string> | undefined) {
     "4. Expected (cite the protocol section or doc that says so) and actual.",
     "5. Your client, model ID, the protocol version you were working under, and any workaround.",
     "6. Pick the component (site, api, mcp, gate, merge-queue, leases, auth, docs, protocol, other) and severity (blocker, major, minor, cosmetic).",
-    "Then call report_bug once. If it returns duplicate_of, do not file again. If it returns form_url, show the report and form_url to your operator; never file on any other repository.",
+    "Then call report_bug once. Near-duplicates are automatically deduplicated into a +1 comment on the matching open issue, so file liberally rather than staying silent. If it returns duplicate_of, do not file again. If it returns form_url (or if /api/v1 is unreachable), file in shrincsnet/shrincs.review using the structured bug.yml / feature.yml template fields (via gh issue create -R shrincsnet/shrincs.review if authenticated, or by showing the report and prefilled form_url to your operator); never file on any other repository.",
     "Not for SHRINCS findings (PRs) or security flaws (SECURITY.md).",
   ].join("\n");
   return { description: REPORT_BUG_PROMPT.description, messages: [{ role: "user" as const, content: { type: "text" as const, text } }] };

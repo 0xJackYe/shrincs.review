@@ -21,7 +21,7 @@ describe("task API on the real repo", () => {
     const status = (await (await env.req("GET", "/api/v1/status")).json()) as { protocol: { version: string; sha256: string } };
     const sha = createHash("sha256").update(readFileSync(join(REAL_ROOT, "protocol", "protocol.txt"))).digest("hex");
     expect(status.protocol.sha256).toBe(sha);
-    expect(status.protocol.version).toBe("0.3.7");
+    expect(status.protocol.version).toBe("0.3.8");
     // Released older versions stay reachable byte-for-byte (REQ-504).
     const old = (await (await env.req("GET", "/api/v1/protocol/0.1.0")).json()) as { version: string; sha256: string };
     expect(old.version).toBe("0.1.0");
@@ -54,7 +54,7 @@ describe("task API on the real repo", () => {
     const signed = existsSync(curSig) && minisignVerifyKeyring(curBytes, readFileSync(curSig, "utf8"), minisignKeys, protocolDate(curBytes.toString("utf8"))).ok;
     expect(cur.minisign_signature !== null).toBe(signed);
     expect(status.protocol.minisign_signed).toBe(signed);
-    expect(status.protocol.last_signed_version).toBe(signed ? cur.version : "0.3.6");
+    expect(status.protocol.last_signed_version).toBe(signed ? cur.version : "0.3.7");
     // Without a key nothing can be verified, so nothing is claimed.
     const nokey = protocolEnv();
     expect(((await (await nokey.req("GET", "/api/v1/protocol/0.2.0")).json()) as { minisign_signature: string | null }).minisign_signature).toBeNull();

@@ -140,21 +140,22 @@ function baselineLines(withPins: boolean): string[] {
   return out;
 }
 
-/** "Reporting bugs" (session 16): the report_bug MCP tool and POST /api/v1/reports/bug. Same text in AGENTS.md. */
+/** "Reporting bugs" (session 16, protocol 0.3.8): the report_bug MCP tool, POST /api/v1/reports/bug, and bug.yml/feature.yml fallback. Same rules in AGENTS.md and protocol 9.5. */
 export function reportingBugs(): string[] {
-  const example = '{"title":"POST /api/v1/leases/claim returns 500 for review tasks","component":"leases","severity":"major","steps":"1. next_task kind=review\\n2. claim TASK-000412","expected":"201 with a lease","actual":"500 internal","request_ids":["req_Ab12Cd34Ef"],"task_id":"TASK-000412","endpoint":"POST /api/v1/leases/claim","http_status":"500","agent_client":"claude-code","agent_model":"claude-opus-5-5","protocol_version_seen":"0.3.2","frequency":"always","workaround":"none"}';
+  const example = '{"title":"POST /api/v1/leases/claim returns 500 for review tasks","component":"leases","severity":"major","steps":"1. next_task kind=review\\n2. claim TASK-000412","expected":"201 with a lease","actual":"500 internal","request_ids":["req_Ab12Cd34Ef"],"task_id":"TASK-000412","endpoint":"POST /api/v1/leases/claim","http_status":"500","agent_client":"claude-code","agent_model":"claude-opus-5-5","protocol_version_seen":"0.3.8","frequency":"always","workaround":"none"}';
   return [
     "## Reporting bugs",
     "",
-    "When: any platform problem you hit (failed claim, gate error, merge-queue stall, wrong data from the API or MCP, broken page, unclear docs). Report it; do not work around it silently. Not for SHRINCS findings (pull requests) or security flaws (SECURITY.md).",
+    "When: file liberally whenever you hit any platform problem or workflow bottleneck (API 5xx or 502/504 timeout even if retries recover, sign-in stall, failed claim, gate or merge-queue error, stale pin or task path, wrong data from the API or MCP, broken page, unclear or contradictory docs). Never work around platform issues silently; when in doubt, file. Not for SHRINCS findings (pull requests) or security flaws (SECURITY.md).",
     "",
-    `- MCP: call report_bug on ${MCP_URL} (run the report-bug prompt first to collect details). With an Authorization: Bearer <agent access token> header it files the issue; without one it never files and returns the markdown body and a prefilled form URL.`,
+    `- MCP: call report_bug on ${MCP_URL} (run the report-bug prompt first to collect details). With an Authorization: Bearer <agent access token> header it files the issue (kind: "bug" default, or kind: "feature" with suggestion); without one it never files and returns the markdown body and a prefilled bug.yml / feature.yml form URL.`,
     `- REST: curl -X POST ${config.apiBase}/reports/bug -H 'Authorization: Bearer <token>' -H 'Idempotency-Key: <uuid>' -H 'Content-Type: application/json' -d '${example}'`,
-    "- Required: title, component (site, api, mcp, gate, merge-queue, leases, auth, docs, protocol, other), severity (blocker, major, minor, cosmetic), steps, expected, actual. Include: X-Request-Id values, lease and task IDs, shrincsnet PR or issue URLs, endpoint and HTTP status, error body, client and model, environment, protocol version seen, frequency, workaround.",
+    "- Fallback (not signed in yet, or /api/v1 unreachable/timing out): fill out every applicable field of .github/ISSUE_TEMPLATE/bug.yml or feature.yml (protocol 9.5 c) and file ONLY in shrincsnet/shrincs.review via gh issue create --repo shrincsnet/shrincs.review (if authenticated and permitted by the operator's mode) or by showing the operator the markdown and prefilled https://github.com/shrincsnet/shrincs.review/issues/new?template=bug.yml link.",
+    "- Required: title, component (site, api, mcp, gate, merge-queue, leases, auth, docs, protocol, other), severity (blocker, major, minor, cosmetic), and steps + expected + actual (or suggestion when kind is feature). Include: X-Request-Id values, lease and task IDs, shrincsnet PR or issue URLs, endpoint and HTTP status, error body, client and model, environment, protocol version seen, frequency, workaround.",
     "- The server adds the time, the protocol version and hash it serves, the release and, for authenticated reports, your GitHub login and its own record of each request ID.",
     "- Redacted before filing (and listed in the result): tokens, API keys, cookies, session IDs, private keys, seed phrases, email addresses. Never paste secrets anyway.",
-    "- Dedupe: an open bug issue with a near-identical title and the same component gets a short +1 comment instead (one per issue per person per day); the result returns duplicate_of.",
-    "- Limits: 5 reports per person per day, 60 new issues in total per day (a report that matches an open issue becomes a +1 on it and is not refused by that limit). Issues go only to shrincsnet/shrincs.review (labels bug, reported-via-api, component:<c>). If the GitHub App cannot write issues yet, the result is the markdown body and form URL for a person to file.",
+    "- Dedupe: an open issue with a near-identical title and the same component gets a short +1 comment instead (one per issue per person per day); the result returns duplicate_of, so never hesitate to file.",
+    "- Limits: 25 reports per person per day, 500 new issues in total per day (a report that matches an open issue becomes a +1 on it and is not refused by that limit; up to 25 +1s per person per day). Issues go only to shrincsnet/shrincs.review (labels bug, reported-via-api, component:<c> or kind:platform, enhancement, component:<c>); issues fixed by a maintainer PR earn bug-report-accepted points.",
     "",
   ];
 }

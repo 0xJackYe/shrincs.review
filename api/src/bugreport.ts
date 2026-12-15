@@ -19,7 +19,7 @@ export type BugKind = (typeof BUG_KINDS)[number];
 export const BUG_COMPONENTS = ["site", "api", "mcp", "gate", "merge-queue", "leases", "auth", "docs", "protocol", "other"] as const;
 export const BUG_SEVERITIES = ["blocker", "major", "minor", "cosmetic"] as const;
 export const BUG_FREQUENCIES = ["always", "sometimes", "once", "unknown"] as const;
-export const BUG_LIMITS = { perPersonPerDay: 5, globalPerDay: 60, plusOnePerPersonPerDay: 10 };
+export const BUG_LIMITS = { perPersonPerDay: 25, globalPerDay: 500, plusOnePerPersonPerDay: 25 };
 
 type Field = { type: "string" | "array"; max: number; required?: boolean; enum?: readonly string[]; items?: number; description: string };
 /** One schema for the API and the MCP tool, mirrored by .github/ISSUE_TEMPLATE/bug.yml. */
@@ -294,11 +294,50 @@ export function makeBugReportFiler(filer: IssueFiler | undefined, opts: FilingOp
 /** Bug report filing authority and deadline; no implicit write-capable default. */
 export const BugReportFiler = Context.Service<ReturnType<typeof makeBugReportFiler>>("TaskApi.BugReportFiler");
 
-function manualFiling(ctx: Ctx, title: string, component: string, kind: BugKind = "bug") {
+function manualContextText(clean?: BugInput): string {
+  if (!clean) return "";
+  const parts = [
+    Array.isArray(clean.request_ids) && clean.request_ids.length ? `Request IDs: ${clean.request_ids.join(", ")}` : "",
+    clean.lease_id ? `Lease: ${clean.lease_id}` : "",
+    clean.task_id ? `Task: ${clean.task_id}` : "",
+    Array.isArray(clean.urls) && clean.urls.length ? `URLs: ${clean.urls.join(", ")}` : "",
+    clean.endpoint ? `Endpoint: ${clean.endpoint}` : "",
+    clean.http_status ? `HTTP status: ${clean.http_status}` : "",
+    clean.error_body ? `Error body: ${String(clean.error_body).slice(0, 400)}` : "",
+  ].filter(Boolean);
+  return parts.join("\n");
+}
+
+function manualFiling(ctx: Ctx, title: string, component: string, kind: BugKind = "bug", clean?: BugInput) {
   const repo = ctx.config.contentRepo;
   const labels = issueLabels(component, kind);
   const safeTitle = title.replace(/[\r\n\0]/g, " ").trim();
-  const q = new URLSearchParams({ template: "bug.yml", title: safeTitle, labels: labels.join(",") });
+  const template = kind === "feature" ? "feature.yml" : "bug.yml";
+  const q = new URLSearchParams({ template, title: safeTitle, labels: labels.join(","), component });
+  if (clean) {
+    const cap = (v: unknown, max = 500) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : "");
+    const add = (k: string, v: string) => { if (v && q.toString().length + k.length + v.length < 3600) q.set(k, v); };
+    const agent = [cap(clean.agent_client, 80), cap(clean.agent_model, 80)].filter(Boolean).join(", ");
+    const context = cap(manualContextText(clean), 600);
+    if (kind === "feature") {
+      add("problem", cap(clean.steps ?? clean.actual, 600));
+      add("suggestion", cap(clean.suggestion, 600));
+      add("context", context);
+      add("agent", agent);
+      add("protocol_version_seen", cap(clean.protocol_version_seen, 20));
+    } else {
+      add("severity", cap(clean.severity, 20));
+      add("steps", cap(clean.steps, 600));
+      add("expected", cap(clean.expected, 400));
+      add("actual", cap(clean.actual, 600));
+      add("context", context);
+      add("agent", agent);
+      add("environment", cap(clean.environment, 300));
+      add("protocol_version_seen", cap(clean.protocol_version_seen, 20));
+      add("frequency", cap(clean.frequency, 20));
+      add("workaround", cap(clean.workaround, 300));
+    }
+  }
   const formUrl = `https://github.com/${repo}/issues/new?${q.toString()}`;
   return { form_url: formUrl, labels };
 }
@@ -309,7 +348,7 @@ export function previewBug(ctx: Ctx, body: Record<string, unknown>) {
   const kind = kindOf(clean);
   const title = issueTitle(clean);
   const md = formatBody(clean, serverFacts(ctx, clean, null), removed);
-  return { filed: false, reason: "not-signed-in: reports are never filed anonymously; file this one by hand", kind, title, body: md, redacted: removed, ...manualFiling(ctx, title, clean.component as string, kind) };
+  return { filed: false, reason: "not-signed-in: reports are never filed anonymously; file this one by hand", kind, title, body: md, redacted: removed, ...manualFiling(ctx, title, clean.component as string, kind, clean) };
 }
 
 function reserveComment(ctx: Ctx, id: string, person: number, day: string, issue: string): boolean {
@@ -456,7 +495,7 @@ export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
     });
     const manual = (reason: string, operator_step: string) => {
       record("manual", null);
-      return { report: id, filed: false, reason, operator_step, title, body: md, redacted: removed, ...manualFiling(ctx, title, component, kind) };
+      return { report: id, filed: false, reason, operator_step, title, body: md, redacted: removed, ...manualFiling(ctx, title, component, kind, clean) };
     };
     switch (issues.status) {
       case "disabled": return manual("issue-filer-disabled", "the operator turned the issue filer off (ISSUE_FILER=0); file this report by hand");
@@ -499,7 +538,7 @@ export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
       return { report: id, filed: true, issue_url: issue.url, issue_number: issue.number, title, redacted: removed };
     }
     const { comment } = result.success;
-    return { report: id, filed: false, duplicate_of: issue.url, issue_number: issue.number, comment_url: comment, comment_skipped: comment ? null : "rate-limited: one +1 per issue per day, at most 10 a day", redacted: removed };
+    return { report: id, filed: false, duplicate_of: issue.url, issue_number: issue.number, comment_url: comment, comment_skipped: comment ? null : `rate-limited: one +1 per issue per day, at most ${BUG_LIMITS.plusOnePerPersonPerDay} a day`, redacted: removed };
   }).pipe(Effect.ensuring(Effect.sync(() => releaseNewIssue())));
 }, Effect.uninterruptible);
 

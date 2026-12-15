@@ -142,9 +142,9 @@ describe("POST /api/v1/reports/bug", () => {
   it("reserves both daily limits before any concurrent provider can finish", async () => {
     const { env, filer } = await setup();
     const submit = (person: number, i: number) => fileBug(env.ctx, person, { ...BUG, title: `problem${i}` }, `req_${i}`, filer);
-    const mine = await Promise.allSettled(Array.from({ length: 10 }, (_, i) => submit(501, i)));
+    const mine = await Promise.allSettled(Array.from({ length: BUG_LIMITS.perPersonPerDay + 5 }, (_, i) => submit(501, i)));
     expect(mine.filter(r => r.status === "fulfilled")).toHaveLength(BUG_LIMITS.perPersonPerDay);
-    const global = await Promise.allSettled(Array.from({ length: BUG_LIMITS.globalPerDay }, (_, i) => submit(600 + i, 100 + i)));
+    const global = await Promise.allSettled(Array.from({ length: BUG_LIMITS.globalPerDay }, (_, i) => submit(600 + i, 1000 + i)));
     expect(global.filter(r => r.status === "rejected")).toHaveLength(BUG_LIMITS.perPersonPerDay);
     expect(filer.issues).toHaveLength(BUG_LIMITS.globalPerDay);
   });
@@ -318,6 +318,9 @@ describe("MCP report_bug", () => {
       title: "feature: api: Return open PR link directly from POST /api/v1/pulls",
       labels: ["kind:platform", "enhancement", "component:api"],
     });
+    expect(String(previewJson.form_url)).toMatch(/^https:\/\/github\.com\/shrincsnet\/shrincs\.review\/issues\/new\?template=feature\.yml/);
+    expect(String(previewJson.form_url)).toContain("component=api");
+    expect(String(previewJson.form_url)).toContain("suggestion=Allow+fork-only");
     expect(String(previewJson.body)).toContain("### Suggestion");
 
     // Authenticated REST POST files with feature: prefix and ["kind:platform", "enhancement", "component:api"].
