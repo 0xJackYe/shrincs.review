@@ -235,11 +235,53 @@ export function projectInputs(ctx: Ctx, id: number, now: Date): Record<string, n
 }
 
 interface TierSpec { accepted_outputs?: number; distinct_days?: number; matched_reviews?: number; match_rate?: number }
+interface HighTierPromotionSpec {
+  matched_reviews?: number;
+  alt_matched_reviews?: number;
+  alt_accepted_outputs?: number;
+  distinct_days?: number;
+  match_rate?: number;
+  finding_precision_min_decided?: number;
+  finding_precision?: number;
+  max_refuted_below_min?: number;
+  min_centipoints?: number;
+}
+
+function qualifiesHighTier(inputs: Record<string, number | boolean>, spec: HighTierPromotionSpec | undefined): boolean {
+  if (!spec) return false;
+  if (Number(inputs.independence_violations) !== 0) return false;
+  const matchedReviews = Number(inputs.matched_reviews);
+  const acceptedOutputs = Number(inputs.accepted_outputs);
+  const primaryVol = typeof spec.matched_reviews === "number" && matchedReviews >= spec.matched_reviews;
+  const altVol =
+    typeof spec.alt_matched_reviews === "number" &&
+    typeof spec.alt_accepted_outputs === "number" &&
+    matchedReviews >= spec.alt_matched_reviews &&
+    acceptedOutputs >= spec.alt_accepted_outputs;
+  if (!primaryVol && !altVol) return false;
+  const activeDays = Math.max(Number(inputs.matched_distinct_days), Number(inputs.accepted_distinct_days));
+  if (activeDays < (spec.distinct_days ?? 1)) return false;
+  if (Number(inputs.match_rate) < (spec.match_rate ?? 0.85)) return false;
+  if (typeof spec.min_centipoints === "number" && Number(inputs.centipoints) < spec.min_centipoints) return false;
+  const findingsAccepted = Number(inputs.findings_accepted);
+  const findingsRefuted = Number(inputs.findings_refuted);
+  const decidedFindings = findingsAccepted + findingsRefuted;
+  const minDecided = spec.finding_precision_min_decided ?? 5;
+  if (decidedFindings >= minDecided) {
+    if (findingsAccepted / decidedFindings < (spec.finding_precision ?? 0.75)) return false;
+  } else if (typeof spec.max_refuted_below_min === "number" && findingsRefuted > spec.max_refuted_below_min) {
+    return false;
+  }
+  return true;
+}
 
 export function computeTier(ctx: Ctx, entryMet: boolean, inputs: Record<string, number | boolean>): Tier {
   if (!entryMet) return "T0";
   const t2 = ctx.policy.tiers.tiers.T2 as unknown as TierSpec;
   const t3 = ctx.policy.tiers.tiers.T3 as unknown as TierSpec;
+  const promo = ((ctx.policy.tiers as { promotion?: Record<string, HighTierPromotionSpec> }).promotion ?? {});
+  if (qualifiesHighTier(inputs, promo.T5)) return "T5";
+  if (qualifiesHighTier(inputs, promo.T4)) return "T4";
   const isT2 = Number(inputs.accepted_outputs) >= (t2.accepted_outputs ?? 10) && Number(inputs.accepted_distinct_days) >= (t2.distinct_days ?? 3) && !inputs.reversal_last_30d;
   // Owner decision 2026-12-12 (ADR 0032 amendment): T3 rests on the review record alone. It no longer needs T2,
   // which a person who only reviews can never reach (reviews of objects are not accepted outputs).
@@ -282,7 +324,14 @@ function computeTierRefresh(
   const entry = entryInputs ?? reevaluateEntry(ctx, p, Object.fromEntries(Object.entries(stored).filter(([k]) => ENTRY_KEYS.has(k))), now);
   const computed = computeTier(ctx, entry.entry_bar_met === true, proj);
   const ex = tierException(ctx, p.id);
-  const tier = ex ? ex.tier : computed;
+  // An eligibility exception (T1+) acts as a floor so contributors who earn T2-T5 are never capped at their initial exception tier; T0 still explicitly demotes.
+  const tier: Tier = !ex
+    ? computed
+    : ex.tier === "T0"
+      ? "T0"
+      : (TIER_RANK[computed] ?? 0) > (TIER_RANK[ex.tier] ?? 0)
+        ? computed
+        : ex.tier;
   const exception = ex ? { tier: ex.tier, issue: ex.issue, expires: ex.expires, granted_by: ex.granted_by } : false;
   const inputs = { ...entry, ...proj, computed_tier: computed, exception };
   const nextInputs = JSON.stringify(inputs);
@@ -413,7 +462,8 @@ export function syncException(ctx: Ctx, p: PersonRow, requestId: string): Person
 /** Where the effective tier comes from (ADR 0019). */
 export function tierSource(ctx: Ctx, p: PersonRow): TierSource {
   if (isMaintainer(ctx, p.id) || (isBadge(ctx, p.id) && effectiveTier(ctx, p) !== p.tier)) return "maintainer";
-  if (tierException(ctx, p.id)) return "exception";
+  const ex = tierException(ctx, p.id);
+  if (ex && p.tier === ex.tier) return "exception";
   return "computed";
 }
 
@@ -440,8 +490,9 @@ export function effectiveTier(ctx: Ctx, p: PersonRow): Tier {
 
 export function limitsKey(ctx: Ctx, p: PersonRow): string {
   if (isMaintainer(ctx, p.id)) return "M";
-  if (isBadge(ctx, p.id)) return "E";
-  return effectiveTier(ctx, p);
+  const eff = effectiveTier(ctx, p);
+  if (isBadge(ctx, p.id) && (TIER_RANK[eff] ?? 0) <= 3) return "E";
+  return eff;
 }
 
 /** Probation guard (01 §2.3): finding-producing leases pause for 7 days or until 4 matched reviews. */

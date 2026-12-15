@@ -241,7 +241,7 @@ describe("shrincs-gate", () => {
       files: [{ path, status: "added", bytes: 500 }],
       contents: {}, lease: { status: "none" },
     });
-    const by = (user_id: number, tier: "T0" | "T1" | "T2" | "T3", over: { maintainer?: boolean; involved?: boolean } = {}) => ({ user_id, tier, maintainer: false, involved: false, ...over });
+    const by = (user_id: number, tier: "T0" | "T1" | "T2" | "T3" | "T4" | "T5", over: { maintainer?: boolean; involved?: boolean } = {}) => ({ user_id, tier, maintainer: false, involved: false, ...over });
     const needs = (p: GateInput, approvals: GateInput["approvals"], pol: typeof policy) => evaluateGate({ ...p, approvals }, pol).reasons.includes("approval-required");
 
     it("the shipped policy has the launch switch on", () => {
@@ -252,6 +252,7 @@ describe("shrincs-gate", () => {
       expect(needs(p, [by(1, "T2"), by(2, "T2")], on)).toBe(false);
       expect(needs(p, [by(1, "T2"), by(2, "T3")], on)).toBe(false);
       expect(needs(p, [by(1, "T3"), by(2, "T3")], on)).toBe(false);
+      expect(needs(p, [by(1, "T4"), by(2, "T5")], on)).toBe(false);
       expect(needs(p, [by(1, "T2", { maintainer: true })], on)).toBe(false); // a maintainer still suffices alone
     });
     it("switch on: one approval, T1 or T0 approvals, involved approvers and the author never count", () => {
@@ -275,6 +276,7 @@ describe("shrincs-gate", () => {
       expect(needs(p, [by(1, "T3")], off)).toBe(true);
       expect(needs(p, [by(1, "T3"), by(2, "T3", { involved: true })], off)).toBe(true);
       expect(needs(p, [by(1, "T3"), by(2, "T3")], off)).toBe(false);
+      expect(needs(p, [by(1, "T4"), by(2, "T5")], off)).toBe(false);
       expect(needs(p, [by(1, "T1", { maintainer: true })], off)).toBe(false);
       expect(needs(p, [by(42, "T3", { maintainer: true })], off)).toBe(true);
     });

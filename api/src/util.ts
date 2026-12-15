@@ -96,7 +96,7 @@ export function parseJson<T>(s: string | null | undefined, fallback: T): T {
   }
 }
 
-export const TIER_RANK: Record<string, number> = { T0: 0, T1: 1, T2: 2, T3: 3 };
+export const TIER_RANK: Record<string, number> = { T0: 0, T1: 1, T2: 2, T3: 3, T4: 4, T5: 5 };
 export const SEV_RANK: Record<string, number> = { informational: 0, low: 1, medium: 2, high: 3, critical: 4 };
 
 export function isStringArray(v: unknown): v is string[] {

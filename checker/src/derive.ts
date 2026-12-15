@@ -6,7 +6,7 @@ import type {
   GraveyardKind, GraveyardReason, RepoContent, DecisionFrontMatter,
 } from "./model.ts";
 import { activeException, activeImplementers } from "./governance.ts";
-import { GRAVEYARD_REASONS, SEVERITIES } from "./model.ts";
+import { GRAVEYARD_REASONS, SEVERITIES, TIER_RANK } from "./model.ts";
 import type { Policy } from "./policy.ts";
 import { designationAdvisory, designationRequiresConfirmation, designationState, type Designation } from "./auto-review.ts";
 
@@ -120,7 +120,6 @@ export function severityRank(s: Severity): number {
 
 const SUPPORT = new Set(["valid", "valid-narrower"]);
 const REFUTE = new Set(["invalid", "not-reproducible", "out-of-scope"]);
-const TIER_RANK: Record<string, number> = { T0: 0, T1: 1, T2: 2, T3: 3 };
 const tierAtLeast = (t: Tier, min: string) => (TIER_RANK[t] ?? 0) >= (TIER_RANK[min] ?? 99);
 
 const byCreated = <T extends { data: { created?: string; id?: string } }>(a: T, b: T) =>
@@ -248,7 +247,7 @@ export function evaluateRound(findingId: string, claimed: Severity, round: numbe
       const [canon, votes] = [...t.D.entries()][0] ?? ["", []];
       const hc = q.badge_required_at.includes(claimed);
       const need = hc ? q.duplicate.high_critical : q.duplicate.default;
-      const qualified = !hc || votes.some((r) => (q.duplicate.high_critical_requires.includes(r.tier) || (q.duplicate.high_critical_requires.includes("badge") && r.badge)));
+      const qualified = !hc || votes.some((r) => q.duplicate.high_critical_requires.some((req) => (req === "badge" ? r.badge : tierAtLeast(r.tier, req))));
       if (votes.length >= need && qualified) return { state: "duplicate", duplicate_of: canon, explanation: `step 2: ${votes.length} counted reviews name ${canon}` };
     }
     return { state: "in-review", explanation: barrier ? "step 1: waiting for initial-cohort review leases" : "step 2: quorum not yet reached" };

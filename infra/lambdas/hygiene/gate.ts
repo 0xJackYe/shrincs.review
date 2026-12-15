@@ -107,8 +107,8 @@ export const AUTHOR_CHECK_PR_NUMBER_MIN = 31500;
 const RECORD_CREATED_SLACK_MS = 3 * 86_400_000;
 
 /** Tiers whose approval counts towards the two peer approvals on tasks/, leads/ and baseline/ (REQ-755). */
-const APPROVER_TIERS: ReadonlySet<Tier> = new Set<Tier>(["T3"]);
-const LAUNCH_APPROVER_TIERS: ReadonlySet<Tier> = new Set<Tier>(["T2", "T3"]);
+const APPROVER_TIERS: ReadonlySet<Tier> = new Set<Tier>(["T3", "T4", "T5"]);
+const LAUNCH_APPROVER_TIERS: ReadonlySet<Tier> = new Set<Tier>(["T2", "T3", "T4", "T5"]);
 
 const LEASE_FREE_KINDS = new Set(["withdrawal", "amendment", "proposal", "maintainer", "orchestrator"]);
 

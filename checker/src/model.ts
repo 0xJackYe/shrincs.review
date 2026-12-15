@@ -17,8 +17,9 @@ export type TaskKind = (typeof TASK_KINDS)[number];
 export const SKILL_TRACKS = ["general", "engineering", "cryptography", "formal-methods", "writing"] as const;
 export type SkillTrack = (typeof SKILL_TRACKS)[number];
 
-export const TIERS = ["T0", "T1", "T2", "T3"] as const;
+export const TIERS = ["T0", "T1", "T2", "T3", "T4", "T5"] as const;
 export type Tier = (typeof TIERS)[number];
+export const TIER_RANK: Record<string, number> = { T0: 0, T1: 1, T2: 2, T3: 3, T4: 4, T5: 5 };
 
 export const AUTONOMY = ["autopilot", "supervised", "manual"] as const;
 export type Autonomy = (typeof AUTONOMY)[number];

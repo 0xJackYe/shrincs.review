@@ -11,7 +11,7 @@ import { indexRepo } from "./graph.ts";
 import { err, type Issue } from "./issues.ts";
 import { lintContent } from "./lint-content.ts";
 import type {
-  AgentDeclaration, FollowUp, LeadFrontMatter, RecordFile, RepoContent, Severity, TaskKind,
+  AgentDeclaration, FollowUp, LeadFrontMatter, RecordFile, RepoContent, Severity, TaskKind, Tier,
 } from "./model.ts";
 import type { Policy } from "./policy.ts";
 import type { RecordCache } from "./record-cache.ts";
@@ -585,12 +585,27 @@ const DAY_MS = 86_400_000;
  * allowed kinds, per-record cap, target resolution, dedupe, per-person rolling rate limit, content lint of the text,
  * and promotion rules (known IDs, promoted once, empty `asker_credit`).
  */
-export function validateFollowUps(repo: RepoContent, policy: Policy, repoIndex?: { nodes: ReadonlyMap<string, unknown> }, cache?: RecordCache): Issue[] {
+export function validateFollowUps(
+  repo: RepoContent,
+  policy: Policy,
+  repoIndex?: { nodes: ReadonlyMap<string, unknown> },
+  cache?: RecordCache,
+  tiers?: ReadonlyMap<number, Tier>,
+): Issue[] {
   const p = followUpPolicy(policy);
   const all = carriers(repo, true);
   const index = (repoIndex ?? indexRepo(repo)).nodes;
   const policyKey = cache
-    ? JSON.stringify([p, policy.contentLint, policy.throughput ?? null, repo.governance?.throughput ?? null, repo.governance?.exceptions ?? null])
+    ? JSON.stringify([
+        p,
+        policy.contentLint,
+        policy.throughput ?? null,
+        policy.tiers ?? null,
+        repo.governance?.throughput ?? null,
+        repo.governance?.exceptions ?? null,
+        repo.governance?.maintainers ?? null,
+        tiers ? [...tiers.entries()] : null,
+      ])
     : "";
   const prev = cache ? FOLLOW_UP_MEMO.get(cache) : undefined;
   const tasksSame = !!prev && prev.policyKey === policyKey && sameRefs(repo.tasks, prev.tasks);
@@ -787,10 +802,9 @@ export function validateFollowUps(repo: RepoContent, policy: Policy, repoIndex?:
       }
       const now = new Date(t);
       const grant = repo.governance ? throughputGrant(repo.governance, who, now) : null;
-      const tierKey = repo.governance ? (activeException(repo.governance, who, now)?.tier ?? "T1") : "T1";
-      const limit = grant?.active
-        ? (resolveThroughput(policy, tierKey, grant.grant.profile).follow_ups_per_window ?? p.per_person_window)
-        : p.per_person_window;
+      const isMaint = (repo.governance?.maintainers ?? []).some((m) => m.id === who);
+      const tierKey = isMaint ? "M" : (tiers?.get(who) ?? (repo.governance ? (activeException(repo.governance, who, now)?.tier ?? "T1") : "T1"));
+      const limit = resolveThroughput(policy, tierKey, grant?.active ? grant.grant.profile : null).follow_ups_per_window ?? p.per_person_window;
       if (n > limit && !flagged.has(d.source_path)) {
         flagged.add(d.source_path);
         out.push(err(d.source_path, "follow-up.rate-limit", `u${who} has more than ${limit} follow-ups in ${p.window_days} days (${d.id} is number ${n})`));

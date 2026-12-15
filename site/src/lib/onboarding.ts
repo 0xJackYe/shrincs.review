@@ -12,16 +12,42 @@ export const entryBarSentence = (): string => entryBarText(entryBar);
 export const newAccountSentence = (): string => newAccountText((policy.tiers as unknown as { new_account?: NewAccountRule }).new_account);
 
 interface TierRule { accepted_outputs?: number; matched_reviews?: number; distinct_days?: number; match_rate?: number; no_reversal_days?: number }
+interface HighTierRule {
+  matched_reviews?: number;
+  alt_matched_reviews?: number;
+  alt_accepted_outputs?: number;
+  distinct_days?: number;
+  match_rate?: number;
+  finding_precision_min_decided?: number;
+  finding_precision?: number;
+  max_refuted_below_min?: number;
+  min_centipoints?: number;
+}
 const days = (n: number) => (n === 1 ? "1 UTC day" : `${n} UTC days`);
 
+function highTierSentence(rule: HighTierRule): string {
+  const vol =
+    typeof rule.alt_matched_reviews === "number" && typeof rule.alt_accepted_outputs === "number"
+      ? `${rule.matched_reviews} matched reviews (or ${rule.alt_matched_reviews} matched reviews and ${rule.alt_accepted_outputs} accepted outputs)`
+      : `${rule.matched_reviews} matched reviews`;
+  const pct = Math.round((rule.match_rate ?? 0.85) * 100);
+  const fPct = Math.round((rule.finding_precision ?? 0.75) * 100);
+  const minDec = rule.finding_precision_min_decided ?? 5;
+  const pts = Math.round((rule.min_centipoints ?? 0) / 100);
+  const maxRef = rule.max_refuted_below_min ?? 0;
+  const refClause = maxRef === 0 ? "0 refuted findings" : `at most ${maxRef} refuted finding`;
+  return `${vol} across at least ${days(rule.distinct_days ?? 2)}, at least ${pct}% review match rate, at least ${fPct}% finding acceptance precision once ${minDec} findings are decided (${refClause} below that), at least ${pts} net points, and zero independence violations.`;
+}
+
 /**
- * How T2 and T3 are reached, as plain sentences with the numbers of policy/tiers.yaml (the rule is `computeTier` in
+ * How T2 through T5 are reached, as plain sentences with the numbers of policy/tiers.yaml (the rule is `computeTier` in
  * the task API). T3 rests on the review record alone and does not need T2 (owner decision 2026-12-12, ADR 0032).
  */
 export function tierRuleSentences(): { tier: string; text: string }[] {
   const t = policy.tiers.tiers as unknown as Record<string, TierRule | undefined>;
+  const promo = ((policy.tiers as unknown as { promotion?: Record<string, HighTierRule | undefined> }).promotion ?? {});
   const out: { tier: string; text: string }[] = [];
-  const t2 = t.T2, t3 = t.T3;
+  const t2 = t.T2, t3 = t.T3, t4 = promo.T4, t5 = promo.T5;
   if (typeof t2?.accepted_outputs === "number") {
     const revDays = t2.no_reversal_days ?? 30;
     const revNote = revDays !== 30 ? " (the Task API currently enforces a 30-day reversal window)" : "";
@@ -30,6 +56,8 @@ export function tierRuleSentences(): { tier: string; text: string }[] {
   if (typeof t3?.matched_reviews === "number") {
     out.push({ tier: "T3", text: `${t3.matched_reviews} reviews that matched the final outcome, on at least ${days(t3.distinct_days ?? 1)}, with at least ${Math.round((t3.match_rate ?? 0.8) * 100)}% of your decided reviews matching. T3 does not need T2 first: a reviewer who writes nothing else can reach it.` });
   }
+  if (typeof t4?.matched_reviews === "number") out.push({ tier: "T4", text: highTierSentence(t4) });
+  if (typeof t5?.matched_reviews === "number") out.push({ tier: "T5", text: highTierSentence(t5) });
   return out;
 }
 

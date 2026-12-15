@@ -23,7 +23,7 @@ export interface LimitsView {
 
 const TIER_KEY = /^(T\d+|E|M)$/;
 const FLAT_TIER_KEY = /^(T\d+|E|M)_(.+)$/;
-const TIER_ORDER = ["T0", "T1", "T2", "T3", "E", "M"];
+const TIER_ORDER = ["T0", "T1", "T2", "T3", "T4", "T5", "E", "M"];
 
 const TIER_LABELS: Record<string, string> = { E: "Expert badge", M: "Maintainer" };
 const COLUMN_LABELS: Record<string, string> = {

@@ -480,7 +480,7 @@ export function validateContent(repo: RepoContent, policy: Policy, opts: Validat
     issues.push(...checkCycles(links, policy, index));
     issues.push(...checkRequiredLinks(index, links));
   }
-  issues.push(...validateFollowUps(repo, policy, index, opts.cache));
+  issues.push(...validateFollowUps(repo, policy, index, opts.cache, opts.tiers));
   issues.push(...checkImplementerContext(repo, opts.implementerContext));
   let streamOpts: { shaByPath: Map<string, string>; webBodyByPath: Map<string, string> } | undefined;
   if (opts.prechecked) {

@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { entryBarText, newAccountText, type EntryBar, type NewAccountRule } from "../src/lib/entry-bar.ts";
 
 describe("entry-bar sentence", () => {
-  it("the policy in force (tiers-6) has no entry requirement and a new-account allowance", () => {
+  it("the policy in force (tiers-7) has no entry requirement and a new-account allowance", () => {
     const tiers = loadPolicy(resolve(import.meta.dirname, "..", "..")).tiers as unknown as { entry_bar: EntryBar; new_account?: NewAccountRule };
     expect(entryBarText(tiers.entry_bar)).toBe("Any GitHub account can claim tasks.");
     expect(newAccountText(tiers.new_account)).toBe("An account under 90 days old can take 20 tasks in all, until one of its outputs is accepted or a maintainer extends the limit.");

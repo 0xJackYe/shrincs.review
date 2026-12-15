@@ -25,7 +25,7 @@ const claim = (env: TestEnv, t: string) => env.req("POST", "/api/v1/leases/claim
 
 describe("new accounts", () => {
   it("the shipped policy has no entry requirement and allows a new account 20 leases", () => {
-    expect(shipped.version).toBe("tiers-6");
+    expect(shipped.version).toBe("tiers-7");
     expect(shipped.entry_bar.account_age_days).toBe(0);
     expect(shipped.new_account).toEqual({ under_days: 90, lease_total: 20 });
   });

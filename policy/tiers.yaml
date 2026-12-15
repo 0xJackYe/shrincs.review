@@ -1,4 +1,4 @@
-version: tiers-6
+version: tiers-7
 # Entry bar. tiers-6 (owner decision 2026-12-14): no requirement is in force, so any GitHub account can take tasks
 # (account_age_days 90 -> 0; 0 or absent = not in force). The account age and the public contribution counts over
 # window_days are still collected and shown as tier inputs.
@@ -24,6 +24,10 @@ probation:
 # (M 10 -> 20), T2 after 1 accepted output (was 3), T3 after 5 matched reviews on 1 distinct day (was 10 on 2).
 # tiers-5 (owner decision 2026-12-14): open_prs 50 -> 200 (M 100 -> 400). At 50, contributors with more open record
 # PRs than the limit were stuck: the gate fails every one of their PRs, so none merges and the count never drops.
+# tiers-7 (owner decision 2026-12-15): adds earned high-throughput tiers T4 (50 leases, 600 open PRs) and T5 (200
+# leases, 2000 open PRs) gated on review accuracy, finding precision, net positive points and zero independence
+# violations, raises M above T5 (250 leases, 2500 open PRs), and scales API rate defaults for T4, T5 and M via
+# tier_rates so earned capacity never stalls on T1 mutation/heartbeat intervals.
 # submissions_per_day is advisory: it is published and returned in each person's limits, but no code path counts
 # submissions against it today.
 # T2 no_reversal_days: the Task API reads its reversal window from code (30 days, tier input `reversal_last_30d`),
@@ -33,8 +37,63 @@ tiers:
   T1: { leases: 12, open_prs: 200, submissions_per_day: 200 }
   T2: { leases: 12, open_prs: 200, submissions_per_day: 200, accepted_outputs: 1, distinct_days: 1, no_reversal_days: 7 }
   T3: { leases: 12, open_prs: 200, submissions_per_day: 200, matched_reviews: 5, distinct_days: 1, match_rate: 0.8 }
+  T4: { leases: 50, open_prs: 600, submissions_per_day: 600 }
+  T5: { leases: 200, open_prs: 2000, submissions_per_day: 2000 }
   E: { leases: 12, open_prs: 200, submissions_per_day: 200 }
-  M: { leases: 20, open_prs: 400, submissions_per_day: null }
+  M: { leases: 250, open_prs: 2500, submissions_per_day: null }
+# Quality-gated promotion rules for T4 and T5 (tiers-7, owner decision 2026-12-15). Evaluated in computeTier:
+# volume requires matched_reviews >= matched_reviews OR (matched_reviews >= alt_matched_reviews AND
+# accepted_outputs >= alt_accepted_outputs), active across >= distinct_days UTC days, review match_rate >= match_rate,
+# finding acceptance precision >= finding_precision once >= finding_precision_min_decided findings are decided (else
+# findings_refuted <= max_refuted_below_min), centipoints >= min_centipoints, and independence_violations == 0.
+promotion:
+  T4:
+    matched_reviews: 50
+    alt_matched_reviews: 25
+    alt_accepted_outputs: 50
+    distinct_days: 2
+    match_rate: 0.85
+    finding_precision_min_decided: 5
+    finding_precision: 0.75
+    max_refuted_below_min: 1
+    min_centipoints: 2500
+  T5:
+    matched_reviews: 150
+    alt_matched_reviews: 40
+    alt_accepted_outputs: 150
+    distinct_days: 3
+    match_rate: 0.9
+    finding_precision_min_decided: 5
+    finding_precision: 0.85
+    max_refuted_below_min: 0
+    min_centipoints: 10000
+# Per-tier API and rolling follow-up rate defaults (resolved by tierDefaults in checker/src/throughput.ts; any active
+# throughput profile still takes the more generous of the tier default and the profile).
+tier_rates:
+  T4:
+    contributor_mutations_per_minute: 180
+    next_task_min_interval_seconds: 2
+    heartbeat_min_interval_seconds: 60
+    questions_per_day: 300
+    pushes_per_hour: 1000
+    job_quota_per_day: 25
+    follow_ups_per_window: 2000
+  T5:
+    contributor_mutations_per_minute: 600
+    next_task_min_interval_seconds: 1
+    heartbeat_min_interval_seconds: 30
+    questions_per_day: 1000
+    pushes_per_hour: 5000
+    job_quota_per_day: 100
+    follow_ups_per_window: 10000
+  M:
+    contributor_mutations_per_minute: 600
+    next_task_min_interval_seconds: 1
+    heartbeat_min_interval_seconds: 30
+    questions_per_day: 1000
+    pushes_per_hour: 5000
+    job_quota_per_day: 100
+    follow_ups_per_window: 10000
 recheck_per_day: 10
 # Tiers are also recomputed on every outcome and every import (ADR 0032); recheck_per_day is only the floor.
 # ADR 0037: 1 -> 10. The Task API still refuses a second POST /auth/recheck-tier in one UTC day (the limit is in

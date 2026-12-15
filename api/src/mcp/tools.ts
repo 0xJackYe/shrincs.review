@@ -292,7 +292,7 @@ function listTasks(ctx: Ctx, a: Record<string, unknown>, boundary: string) {
     }),
   );
   const tiers = ctx.policy.tiers.tiers as unknown as Record<string, unknown>;
-  const tierNames = Object.keys(tiers).length ? Object.keys(tiers) : ["T0", "T1", "T2", "T3"];
+  const tierNames = Object.keys(tiers).length ? Object.keys(tiers) : ["T0", "T1", "T2", "T3", "T4", "T5"];
   // One bulk read for every task's state and occupancy, not two queries per task.
   const publicById = new Map(allTasksPublic(ctx).map((t) => [t.id, t]));
   const items = rows
@@ -987,7 +987,7 @@ export const TOOLS: ToolDef[] = [
     description: "Tasks with live state, slots and the minimum eligibility tier, highest priority first. Default state: open; use state \"any\" for all. Read-only: claiming goes through the Task API after sign-in.",
     inputSchema: obj({
       state: { type: "string", description: "Task state or \"any\".", enum: ["any", "proposed", "open", "full", "awaiting-outcome", "done", "stale-baseline", "paused", "retired"] },
-      kind: { type: "string", description: "Task kind.", pattern: "^[a-z-]{1,40}$" }, min_tier: { type: "string", description: "Minimum tier.", enum: ["T0", "T1", "T2", "T3"] },
+      kind: { type: "string", description: "Task kind.", pattern: "^[a-z-]{1,40}$" }, min_tier: { type: "string", description: "Minimum tier.", enum: ["T0", "T1", "T2", "T3", "T4", "T5"] },
       baseline: P.baseline, target: P.target, limit: P.limit, cursor: P.cursor,
     }),
     run: listTasks,

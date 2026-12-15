@@ -30,11 +30,13 @@ describe("launch policy (ADR 0032)", () => {
 
   it("launch-phase limits (ADR 0037): the repository policy carries the owner's values and the API loads it", () => {
     const t = POLICY.tiers as unknown as { version: string; recheck_per_day: number; entry_bar: Record<string, number>; tiers: Record<string, Record<string, number | null>> };
-    expect(t.version).toBe("tiers-6");
+    expect(t.version).toBe("tiers-7");
     expect(t.entry_bar.account_age_days).toBe(90);
     expect(t.tiers.T0).toEqual({ leases: 0, open_prs: 0, submissions_per_day: 0 });
     for (const k of ["T1", "T2", "T3", "E"]) expect(t.tiers[k]).toMatchObject({ leases: 12, open_prs: 200, submissions_per_day: 200 });
-    expect(t.tiers.M).toEqual({ leases: 20, open_prs: 400, submissions_per_day: null });
+    expect(t.tiers.T4).toEqual({ leases: 50, open_prs: 600, submissions_per_day: 600 });
+    expect(t.tiers.T5).toEqual({ leases: 200, open_prs: 2000, submissions_per_day: 2000 });
+    expect(t.tiers.M).toEqual({ leases: 250, open_prs: 2500, submissions_per_day: null });
     expect(t.tiers.T2).toMatchObject({ accepted_outputs: 1, distinct_days: 1, no_reversal_days: 7 });
     expect(t.recheck_per_day).toBe(10);
     const r = POLICY.rates as unknown as Record<string, unknown> & { follow_ups: Record<string, unknown>; implementer_focus: Record<string, unknown> };
@@ -68,7 +70,7 @@ describe("launch policy (ADR 0032)", () => {
     expect(POLICY.leases.hoarding).toEqual({ cannot_assess_per_24h: 6, cooldown_hours: 2, expiries_per_7d: 10, non_submitted_releases_per_7d: 15, slot_penalty_days: 2, min_slots: 1, cooldown_release_reasons: ["cannot-assess", "time-exhausted", "other"] });
     // The API boots and imports the repository's own content on this policy (what content sync does after the merge).
     const real = makeEnv({ root: REAL_ROOT });
-    expect(real.ctx.policy.tiers.version).toBe("tiers-6");
+    expect(real.ctx.policy.tiers.version).toBe("tiers-7");
     expect(importRepo(real.ctx, "launch-phase", "system:import", real.ctx.repo ?? undefined).retired).toBe(0);
     expect(real.ctx.governance.badges.map((b) => [b.id, b.path, b.granted_by, String(b.date)])).toEqual([[3104223, 4, "Rob1Ham", "2026-12-12"], [86306035, 4, "Rob1Ham", "2026-12-12"]]);
   });

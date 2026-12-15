@@ -231,7 +231,8 @@ export const evaluatePrEffect = Effect.fnUntraced(function* (deps: HygieneDeps, 
     }
   }
   // After the contents: a review PR may name its lease only in the review record it adds.
-  const tiers = authorUnverified ? undefined : new Map<number, Tier>([[pr.author_id, maintainer ? "T3" : author.tier]]);
+  const authorEffectiveTier: Tier = maintainer && (author.tier === "T0" || author.tier === "T1" || author.tier === "T2") ? "T3" : author.tier;
+  const tiers = authorUnverified ? undefined : new Map<number, Tier>([[pr.author_id, authorEffectiveTier]]);
   // Wait for the lease read even if tree resolution fails: no retry should outlive this evaluation.
   const [lease, tree] = yield* Effect.all([
     verify(deps, pr, contents),

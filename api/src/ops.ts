@@ -456,7 +456,7 @@ export function control(ctx: Ctx, actor: number | string, body: Record<string, u
       case "cap": {
         const scope = body.scope;
         const leases = body.leases;
-        if (typeof scope !== "string" || !/^(tier:(T[0-3]|E|M)|person:\d+)$/.test(scope)) throw new ApiError("invalid-input", "scope: tier:<T> | person:<id>");
+        if (typeof scope !== "string" || !/^(tier:(T[0-5]|E|M)|person:\d+)$/.test(scope)) throw new ApiError("invalid-input", "scope: tier:<T> | person:<id>");
         if (typeof leases !== "number" || !Number.isInteger(leases) || leases < 0) throw new ApiError("invalid-input", "leases");
         setControl(ctx, `cap:${scope}`, { leases }, reason, by);
         audit(scope, null, String(leases), { leases });
@@ -464,7 +464,7 @@ export function control(ctx: Ctx, actor: number | string, body: Record<string, u
       }
       case "uncap": {
         const scope = body.scope;
-        if (typeof scope !== "string" || !/^(tier:(T[0-3]|E|M)|person:\d+)$/.test(scope)) throw new ApiError("invalid-input", "scope: tier:<T> | person:<id>");
+        if (typeof scope !== "string" || !/^(tier:(T[0-5]|E|M)|person:\d+)$/.test(scope)) throw new ApiError("invalid-input", "scope: tier:<T> | person:<id>");
         deleteControl(ctx, `cap:${scope}`);
         audit(scope, "capped", "default");
         return { action, scope };

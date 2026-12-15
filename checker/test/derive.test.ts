@@ -71,6 +71,8 @@ describe("initial consensus (§5.11 step 2)", () => {
     const three = [...rs, reviewRec(F, 4, "duplicate-of")];
     expect(deriveFinding(bundle(high, three), ctx()).state).toBe("in-review");
     expect(deriveFinding(bundle(high, three), ctx({ 4: { tier: "T3" } })).state).toBe("duplicate");
+    expect(deriveFinding(bundle(high, three), ctx({ 4: { tier: "T4" } })).state).toBe("duplicate");
+    expect(deriveFinding(bundle(high, three), ctx({ 4: { tier: "T5" } })).state).toBe("duplicate");
   });
   it("flags a rescope when half the support is valid-narrower", () => {
     const b = bundle(findingData(F), [reviewRec(F, 2, "valid-narrower"), reviewRec(F, 3, "valid"), reviewRec(F, 4, "valid")]);
