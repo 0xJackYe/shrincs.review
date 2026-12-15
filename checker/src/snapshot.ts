@@ -99,7 +99,7 @@ export interface SnapshotPerson {
 export interface SnapshotThroughput {
   profile: string;
   expires: string;
-  source: "governance" | "control";
+  source: "governance" | "control" | "earned";
   limits: Record<string, number | null>;
 }
 

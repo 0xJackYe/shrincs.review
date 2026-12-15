@@ -30,6 +30,11 @@ if (POLICY.strata?.synthesis) POLICY.strata.synthesis.auto_dispatch_digests = fa
 // api/test/new-account.test.ts checks the shipped values and the allowance against the policy file itself.
 (POLICY.tiers as unknown as { entry_bar: { account_age_days: number } }).entry_bar.account_age_days = 90;
 delete (POLICY.tiers as { new_account?: unknown }).new_account;
+// Keep the 2-hour question anti-snipe delay and 24-hour same-task re-pick cooldown off in the shared test fixture so
+// fast unit tests can claim/release/re-claim in milliseconds; api/test/issue-selection.test.ts checks the shipped
+// policy values directly against REAL_ROOT and exercises both rules end-to-end.
+(POLICY.dispatch as Record<string, unknown>).question_pick_delay_minutes = 0;
+POLICY.leases.pick_cooldown_hours_same_task = 0;
 
 /**
  * The pre-launch values (tiers-1, leases-1, quorum-1) that the older lease tests were written against. ADR 0032

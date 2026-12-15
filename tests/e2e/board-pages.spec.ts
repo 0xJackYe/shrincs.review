@@ -1,8 +1,28 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
 import { expect, test, type Page } from "@playwright/test";
+
+const SITE_COPY_ENTRIES = ["astro.config.mjs", "package.json", "tsconfig.json", "brand", "public", "reading-notes", "src"];
+
+function buildIsolatedSite(siteRoot: string, outDir: string, extraEnv: Record<string, string>): void {
+  rmSync(siteRoot, { recursive: true, force: true });
+  mkdirSync(siteRoot, { recursive: true });
+  const srcSite = resolve("site");
+  for (const entry of SITE_COPY_ENTRIES) {
+    const src = join(srcSite, entry);
+    if (existsSync(src)) cpSync(src, join(siteRoot, entry), { recursive: true });
+  }
+  symlinkSync(join(srcSite, "node_modules"), join(siteRoot, "node_modules"), "dir");
+  const env: NodeJS.ProcessEnv = { ...process.env, ...extraEnv };
+  delete env.NODE_OPTIONS;
+  execFileSync(process.execPath, [join(srcSite, "node_modules", ".bin", "astro"), "build", "--outDir", outDir], {
+    cwd: siteRoot,
+    env,
+    stdio: "pipe",
+  });
+}
 
 // The Board and Leaderboard sections (owner amendment 6; UX audit; KICKOFF19 sections 1, 2, 4 and 5):
 // /board/ with its facet pages, /activity/, /leaderboards/ with its per-board pages, /people/ and a person's page.
@@ -120,10 +140,10 @@ test.describe("column cap", () => {
     if (testInfo.project.name !== "chromium" || browserName !== "chromium") return;
     test.setTimeout(240_000);
     const out = testInfo.outputPath("dist-cap");
-    execFileSync("npx", ["astro", "build", "--outDir", out], {
-      cwd: resolve("site"),
-      env: { ...process.env, CONTENT_ROOT: resolve("tests/fixtures/content"), API_SNAPSHOT: resolve("tests/fixtures/api-snapshot.json"), BOARD_COLUMN_CAP: "1" },
-      stdio: "pipe",
+    buildIsolatedSite(testInfo.outputPath("site-cap"), out, {
+      CONTENT_ROOT: resolve("tests/fixtures/content"),
+      API_SNAPSHOT: resolve("tests/fixtures/api-snapshot.json"),
+      BOARD_COLUMN_CAP: "1",
     });
     html = readFileSync(join(out, "board", "index.html"), "utf8");
   });
@@ -225,10 +245,9 @@ test.describe("activity", () => {
     const input = test.info().outputPath("long-activity.json");
     const out = test.info().outputPath("dist-activity");
     writeFileSync(input, JSON.stringify(snapshot));
-    execFileSync("npx", ["--no-install", "astro", "build", "--outDir", out], {
-      cwd: resolve("site"),
-      env: { ...process.env, CONTENT_ROOT: resolve("tests/fixtures/content"), API_SNAPSHOT: input },
-      stdio: "pipe",
+    buildIsolatedSite(test.info().outputPath("site-activity"), out, {
+      CONTENT_ROOT: resolve("tests/fixtures/content"),
+      API_SNAPSHOT: input,
     });
 
     for (const base of ["/activity/", "/activity/leases/"]) {

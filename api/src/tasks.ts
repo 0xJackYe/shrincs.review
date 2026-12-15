@@ -469,6 +469,8 @@ export interface SynthSpec {
   priority?: number;
   /** False when title/scope embeds contributor-written text (forces Part 8 envelope). Default true. */
   scopeByMaintainer?: boolean;
+  /** True when a newly synthesized task must bypass backlog deferral and enter the active window immediately. */
+  unwindowed?: boolean;
   /** Extra fields for the `task.synthesize` audit entry, for tasks a rebuild restores from it (question sourcing, ADR 0040). */
   audit?: Record<string, unknown>;
 }
@@ -524,7 +526,7 @@ export function ensureSynthetic(ctx: Ctx, spec: SynthSpec, requestId: string, ac
   const scope = spec.scope ?? `Assigned ${spec.kind} of ${spec.subject} (review round ${spec.round}). Follow protocol/templates/${spec.kind}.md.`;
   const trusted = spec.scopeByMaintainer === false ? 0 : 1;
   // Active task window (ADR 0041): a generated question enters the backlog when the active set is full.
-  const backlog = placeNewTask(ctx, { kind: spec.kind, synthetic: 1, subject: spec.subject, slots: spec.slots });
+  const backlog = placeNewTask(ctx, { kind: spec.kind, synthetic: 1, subject: spec.subject, slots: spec.slots, unwindowed: spec.unwindowed });
   const targetsJson = JSON.stringify(spec.targets);
   const pinsJson = JSON.stringify(spec.pins ?? []);
   const priority = spec.priority ?? 0;
@@ -1433,7 +1435,11 @@ export function answeredOrPendingTaskIds(ctx: Ctx): { answered: Set<string>; pen
   if (idx) {
     for (const tid of idx.byTask.keys()) answered.add(tid);
     if (idx.byLease.size > 0) {
-      for (const r of readAll<{ id: string; task: string }>(ctx.db, (sql) => sql`SELECT id, task FROM leases`)) {
+      const leaseIdsJson = JSON.stringify([...idx.byLease.keys()]);
+      for (const r of readAll<{ id: string; task: string }>(
+        ctx.db,
+        (sql) => sql`SELECT id, task FROM leases WHERE id IN (SELECT value FROM json_each(${leaseIdsJson}))`,
+      )) {
         const recs = idx.byLease.get(r.id);
         if (!recs) continue;
         for (const rec of recs) {
@@ -1496,8 +1502,22 @@ export function singleAnswerKinds(ctx: Ctx): string[] {
  * when the lease expires or is released without a submission, or the pull request closes unmerged. Review kinds are
  * never listed: they need several independent holders (quorum). Leases already active are not touched.
  */
-export function withheld(ctx: Ctx, t: Pick<TaskRow, "id" | "kind"> & Partial<Pick<TaskRow, "synthetic" | "subject">>): Withheld | null {
-  if (!singleAnswerKinds(ctx).includes(t.kind)) return null;
+export function withheld(
+  ctx: Ctx,
+  t: Pick<TaskRow, "id" | "kind"> & Partial<Pick<TaskRow, "synthetic" | "subject">>,
+  opts: { excludeReservationHolder?: number; nowIso?: string } = {},
+): Withheld | null {
+  const nowIso = opts.nowIso ?? iso(ctx.now());
+  const excludeHolder = opts.excludeReservationHolder ?? -1;
+  const reservedByOther = readOne<{ x: number }>(
+    ctx.db,
+    (sql) => sql`SELECT 1 AS x FROM lease_reservations
+      WHERE task = ${t.id} AND state = 'pending' AND expires_at > ${nowIso}
+        AND (${excludeHolder} < 0 OR holder != ${excludeHolder}) LIMIT 1`,
+  );
+  if (!singleAnswerKinds(ctx).includes(t.kind)) {
+    return reservedByOther ? "in-progress" : null;
+  }
   const row = t.synthetic !== undefined ? t : taskRow(ctx, t.id);
   if (isMisalignmentTask(row)) return null;
   if (answerOf(ctx, t) !== null) return "answered";
@@ -1509,7 +1529,7 @@ export function withheld(ctx: Ctx, t: Pick<TaskRow, "id" | "kind"> & Partial<Pic
     ctx.db,
     (sql) => sql`SELECT 1 AS x FROM leases l JOIN prs p ON p.lease = l.id WHERE l.task = ${t.id} AND p.state = 'open' LIMIT 1`,
   )) return "answer-in-review";
-  if (readOne<{ x: number }>(
+  if (reservedByOther || readOne<{ x: number }>(
     ctx.db,
     (sql) => sql`SELECT 1 AS x FROM leases WHERE task = ${t.id} AND state = 'active' LIMIT 1`,
   )) return "in-progress";
@@ -1518,16 +1538,55 @@ export function withheld(ctx: Ctx, t: Pick<TaskRow, "id" | "kind"> & Partial<Pic
 
 /**
  * `withheld` for every task at once, for the dispatch loop: the tasks with a merged answer, with an answer waiting in
- * an open pull request, and with an active holder. Same conditions as `withheld`; the caller applies them only to
- * `singleAnswerKinds`. Pass `pre` from `answeredOrPendingTaskIds(ctx)` to avoid running those queries twice.
+ * an open pull request, and with an active holder (or a live 3-minute reservation).
  */
 export function withheldSets(
   ctx: Ctx,
   pre?: { answered: Set<string>; pending: Set<string> },
-): { answered: Set<string>; inReview: Set<string>; held: Set<string> } {
+): { answered: Set<string>; inReview: Set<string>; held: Set<string>; reserved: Set<string> } {
   const { answered, pending } = pre ?? answeredOrPendingTaskIds(ctx);
+  const nowIso = iso(ctx.now());
   const held = new Set(readAll<{ task: string }>(ctx.db, (sql) => sql`SELECT DISTINCT task FROM leases WHERE state = 'active'`).map((r) => r.task));
-  return { answered, inReview: pending, held };
+  const reserved = new Set(
+    readAll<{ task: string }>(
+      ctx.db,
+      (sql) => sql`SELECT DISTINCT task FROM lease_reservations WHERE state = 'pending' AND expires_at > ${nowIso}`,
+    ).map((r) => r.task),
+  );
+  for (const tid of reserved) held.add(tid);
+  return { answered, inReview: pending, held, reserved };
+}
+
+/** Direct human-asked swarm questions (`ASK-*#question` not produced by a `#sourcing` batch). */
+export function isDirectAskedQuestion(ctx: Ctx, t: Pick<TaskRow, "synthetic" | "subject">): boolean {
+  if (t.synthetic !== 1 || !t.subject?.endsWith("#question")) return false;
+  const entryId = t.subject.slice(0, -"#question".length);
+  const row = readOne<{ subject: string }>(
+    ctx.db,
+    (sql) => sql`SELECT subject FROM implementer_entries WHERE id = ${entryId} LIMIT 1`,
+  );
+  return !!row && !row.subject.startsWith("sourcing:");
+}
+
+/**
+ * 2-hour `/leases/next`-only anti-snipe window on newly asked human questions (`policy/dispatch.yaml question_pick_delay_minutes`).
+ * Returns `{ unlockAt, retryAfterSeconds }` while the question is still within its queue-only head start, or `null` once pickable.
+ */
+export function questionPickEmbargo(
+  ctx: Ctx,
+  t: Pick<TaskRow, "synthetic" | "subject" | "available_at">,
+  now: Date = ctx.now(),
+): { unlockAt: string; retryAfterSeconds: number } | null {
+  const delayMin = Number((ctx.policy.dispatch as { question_pick_delay_minutes?: unknown }).question_pick_delay_minutes ?? 0);
+  if (!(delayMin > 0) || !isDirectAskedQuestion(ctx, t)) return null;
+  const availMs = Date.parse(t.available_at);
+  if (!Number.isFinite(availMs)) return null;
+  const unlockMs = availMs + delayMin * MIN;
+  if (now.getTime() >= unlockMs) return null;
+  return {
+    unlockAt: iso(new Date(unlockMs)),
+    retryAfterSeconds: Math.max(1, Math.ceil((unlockMs - now.getTime()) / 1000)),
+  };
 }
 
 /** The retire rule of a task's latest `task.state` entry if it was retired as answered, or null otherwise. */
@@ -1997,12 +2056,16 @@ const readCatalogWithheldSets = Effect.fn("Tasks.catalogWithheld")(function* (ct
   if (idx) {
     for (const tid of idx.byTask.keys()) answered.add(tid);
   }
+  const nowIso = iso(ctx.now());
   const needLeases = Boolean(idx && idx.byLease.size > 0);
+  const leaseIdsJson = needLeases && idx ? JSON.stringify([...idx.byLease.keys()]) : "[]";
   const leaseUnion = needLeases
-    ? sql.literal("UNION ALL SELECT 'lease' AS tag, task, id AS extra FROM leases")
+    ? sql`UNION ALL SELECT 'lease' AS tag, task, id AS extra FROM leases WHERE id IN (SELECT value FROM json_each(${leaseIdsJson}))`
     : sql.literal("");
   const rows = yield* decodeWithheldRows(yield* sql`
     SELECT 'held' AS tag, task, '' AS extra FROM leases WHERE state = 'active'
+    UNION ALL
+    SELECT 'held' AS tag, task, '' AS extra FROM lease_reservations WHERE state = 'pending' AND expires_at > ${nowIso}
     UNION ALL
     SELECT CASE WHEN COALESCE(p.state, 'open') = 'merged' THEN 'answered' ELSE 'pending' END AS tag, l.task AS task, '' AS extra
       FROM submissions s JOIN leases l ON l.id = s.lease LEFT JOIN prs p ON p.pr = s.pr

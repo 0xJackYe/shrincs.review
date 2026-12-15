@@ -215,8 +215,35 @@ export interface Policy {
   linkTypes: { version: string; types: Record<string, LinkTypeRule> };
   contentLint: { version: string; allowed_hosts: string[]; max_encoded_blob_chars: number; imperative_patterns: string[]; guardrail_patterns?: string[]; upstream_orgs: string[] };
   quotes: Record<string, unknown> & { version: string };
-  /** Throughput profiles (ADR 0020); see throughput.ts. */
-  throughput: { version: string; profiles: Record<string, Record<string, number>> };
+  /** Throughput profiles (ADR 0020 + self-driving reputation & high-clip auto-climb); see throughput.ts. */
+  throughput: {
+    version: string;
+    profiles: Record<string, Record<string, number>>;
+    auto_climb?: {
+      enabled?: boolean;
+      rungs?: {
+        profile: string;
+        min_tier?: string;
+        accepted_outputs?: number;
+        matched_reviews?: number;
+        min_match_rate?: number;
+        max_refutation_rate?: number;
+      }[];
+      high_clip?: {
+        enabled?: boolean;
+        window_hours?: number;
+        min_clean_pr_ratio?: number;
+        max_failing_open_prs?: number;
+        velocity_rungs?: { clean_24h: number; profile: string }[];
+        open_pr_headroom_trigger?: number;
+        open_pr_headroom_multiplier?: number;
+        max_open_prs?: number;
+        lease_headroom_trigger?: number;
+        lease_headroom_multiplier?: number;
+        max_leases?: number;
+      };
+    };
+  };
   /** 4-stratum Locus-of-Defect and Distributed Knowledge Web rules. */
   strata?: StrataPolicy;
 }
@@ -277,6 +304,16 @@ export interface LeasePolicy {
   /** Protocol F10 claim-time refusal of governance/org-admins.yaml accounts (session 21). Default off (owner decision
    *  2026-12-11: the owner's agent keeps working from the owner account for now). Absent = off. */
   refuse_org_admin_claims?: boolean;
+  /** Share of a person's concurrent lease ceiling allowed via self-picked claims (`leases-7`, default 0.5). */
+  pick_lease_fraction?: number;
+  /** Cooldown before re-picking the same task after an expired reservation or unsubmitted lease (`leases-7`). */
+  pick_cooldown_hours_same_task?: number;
+  /** Ephemeral 3-minute browser/CLI lease reservations (`leases-7`). */
+  reservations?: {
+    ttl_seconds: number;
+    max_active_per_person: number;
+    max_per_person_per_hour: number;
+  };
 }
 
 export interface LinkTypeRule {

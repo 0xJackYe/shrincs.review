@@ -1,5 +1,5 @@
 # Next-task ordering (REQ-543). Applied in order; ties broken at random among the top candidates (REQ-592).
-version: dispatch-12
+version: dispatch-13
 order:
   - high-critical-review-slots
   - finding-review-slots
@@ -12,7 +12,7 @@ random_top_candidates: 3
 review_debt:
   free_findings: 3
   reviews_per_finding: 2
-  applies_to_tiers: [T1, T2]
+  applies_to_tiers: [T1, T2, T3]
 newcomer_first_track: general
 # Review priority vs bulk lead-research (owner direction 2026-12-13, dispatch-6): finding-review tasks carry priority
 # 60 and rank ahead of directed questions and bulk lead-research. Bulk repo lead-research tasks are capped below 50
@@ -142,3 +142,12 @@ active_window:
     core-consensus: 22
     core-node: 18
     auxiliary-apps: 10
+# Power-user open-task map selection (owner decision 2026-12-15, dispatch-13):
+# - `allow_backlog_claim`: claiming or confirming a specific open `backlog = 1` task by ID atomically promotes that one
+#   row (`window.promote`, reason `claim-by-id`) inside `BEGIN IMMEDIATE`, keeping `/leases/next` O(500) fast while
+#   opening the entire open-task map to power-user search and selection.
+# - `question_pick_delay_minutes`: direct user-asked `POST /api/v1/questions` (`ASK-*#question`) tasks enter `backlog = 0`
+#   immediately near the top of `/leases/next` (`priority: 92`) and cannot be self-picked or reserved by ID for 2 hours
+#   (`120` minutes), preventing 2-account sniping and giving `/leases/next` an honest window to assign them randomly.
+allow_backlog_claim: true
+question_pick_delay_minutes: 120

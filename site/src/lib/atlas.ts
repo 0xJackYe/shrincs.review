@@ -74,7 +74,7 @@ export function recordHref(id: string): string {
   if (nodeIndex.has(id)) return `/node/${id}/`;
   if (id.startsWith("COV-") && covPathById.has(id)) return blobUrl(covPathById.get(id)!);
   if (id.startsWith("GRV-")) return `/graveyard/#${id}`;
-  if (id.startsWith("TASK-")) return `/board/`;
+  if (id.startsWith("TASK-")) return `/board/?task=${encodeURIComponent(id)}`;
   return `/findings/`;
 }
 
@@ -739,7 +739,7 @@ function encodeCompactHref(id: string, fullHref: string): string {
   if (fullHref === `/leads/${id}/`) return "l";
   if (fullHref === `/questions/${id}/`) return "q";
   if (fullHref === `/questions/#${id}`) return "a";
-  if (fullHref === "/board/") return "b";
+  if (fullHref === "/board/" || fullHref === `/board/?task=${encodeURIComponent(id)}`) return "b";
   return fullHref;
 }
 

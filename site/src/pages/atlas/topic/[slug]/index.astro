@@ -369,7 +369,12 @@ for (const t of openTaskRows) bumpMap(recordStates, t.state);
     <section class="section" id="frontier" aria-labelledby="frontier-h" data-section="open-frontier" data-mf-section>
       <div class="section-head">
         <h2 id="frontier-h">Open &amp; Follow-Up Frontier</h2>
-        <p>{plural(topic.open_task_ids.length, "open task")} · {plural(topic.follow_up_ids.length, "follow-up")}</p>
+        <p>
+          {plural(topic.open_task_ids.length, "open task")} · {plural(topic.follow_up_ids.length, "follow-up")}
+          {topic.open_task_ids.length > 0 && (
+            <> · <a href={`/board/?topic=${encodeURIComponent(topic.slug)}`}>Pick on task board →</a></>
+          )}
+        </p>
       </div>
       {openTaskRows.length === 0 && followUpRows.length === 0 ? (
         <p class="empty">No open tasks or follow-up questions on this topic right now.</p>

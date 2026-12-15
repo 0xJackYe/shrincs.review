@@ -1,14 +1,15 @@
 ---
-// The Board section, on one page (owner amendment 6): the task board, the proposed follow-ups that are not tasks
-// yet (ADR 0016 puts them on the public board), then the latest activity with a link to the full log.
+// The Board section, on one page (owner amendment 6): power-user Open Issues Explorer (4 areas + live anti-herd search
+// + atomic 3-minute reservation & claim confirmation), the task board by state, proposed follow-ups, and latest activity.
 import "../../styles/pages-board.css";
-import { SKILL_TRACKS, TASK_KINDS, TASK_STATES } from "@shrincs/checker";
+import { SKILL_TRACKS, STRATA, TASK_KINDS, TASK_STATES, buildLocusIndex, classifyRecordMission, strataPolicy, type Stratum } from "@shrincs/checker";
 import Base from "../../layouts/Base.astro";
 import ActivityList from "../../components/ActivityList.astro";
 import BoardView from "../../components/BoardView.astro";
 import FollowUpList from "../../components/FollowUpList.astro";
 import BoardFreshness from "../../components/board/BoardFreshness.astro";
-import { activity, openFollowUps, tasks } from "../../lib/data.ts";
+import { config } from "../../lib/config.ts";
+import { activity, openFollowUps, policy, protocolShortUrl, repo, tasks } from "../../lib/data.ts";
 import { BOARD_FACETS, boardTotals, columnCap, totalsText, facetHref, facetRows, type BoardFacet } from "../../lib/board.ts";
 import { plural } from "../../lib/format.ts";
 
@@ -16,13 +17,241 @@ const RECENT = 10;
 const FOLLOW_UPS = 10;
 const totals = boardTotals(tasks);
 const facets: [BoardFacet, readonly string[]][] = [["kind", TASK_KINDS], ["track", SKILL_TRACKS], ["state", TASK_STATES]];
+
+// Build-time progressive enhancement data for the Open Issues Explorer (upgraded live via /api/v1/tasks/map & /search).
+const AREA_UI: Record<Stratum, { title: string; summary: string }> = {
+  "core-protocol": {
+    title: "Specification and proofs",
+    summary: "BIP specification, state rules, reference Python & test vectors, and formal security proofs.",
+  },
+  "core-consensus": {
+    title: "Consensus code",
+    summary: "Script interpreter, P2MR witness & sighash rules, SHRINCS & P-521 verifiers, and block validation.",
+  },
+  "core-node": {
+    title: "Node (non-consensus)",
+    summary: "Resource & DoS bounds, reference wallet resilience, mempool policy, RPC, and test harnesses.",
+  },
+  "auxiliary-apps": {
+    title: "Other software",
+    summary: "BDK wallet & Miniscript libraries, alternative verifiers, independent signer crates, and explorers.",
+  },
+};
+
+const reviewKindSet = new Set<string>(policy.leases.review_kinds ?? ["finding-review", "object-review"]);
+const sp = strataPolicy(policy);
+const locus = buildLocusIndex(repo, sp);
+const areaCounts: Record<Stratum, { available: number; leased: number }> = {
+  "core-protocol": { available: 0, leased: 0 },
+  "core-consensus": { available: 0, leased: 0 },
+  "core-node": { available: 0, leased: 0 },
+  "auxiliary-apps": { available: 0, leased: 0 },
+};
+
+interface StaticPickPreview {
+  id: string;
+  title: string;
+  kind: string;
+  track: string;
+  min_tier: string;
+  area: Stratum;
+  areaTitle: string;
+  target: string;
+  available: boolean;
+}
+
+const staticPickRows: StaticPickPreview[] = [];
+for (const t of tasks) {
+  if (t.state !== "open" || reviewKindSet.has(t.kind) || t.kind === "unsolicited-finding") continue;
+  const mission = classifyRecordMission(
+    { id: t.id, targets: t.targets, pins: t.data?.pins, title: t.title },
+    locus,
+    sp,
+    policy.points,
+  );
+  const bucket = areaCounts[mission.stratum];
+  const isAvail = t.active === 0;
+  if (isAvail) bucket.available++;
+  else bucket.leased++;
+  if (isAvail && staticPickRows.length < 12) {
+    staticPickRows.push({
+      id: t.id,
+      title: t.title,
+      kind: t.kind,
+      track: t.track,
+      min_tier: t.min_tier || "T1",
+      area: mission.stratum,
+      areaTitle: AREA_UI[mission.stratum].title,
+      target: t.targets[0] ?? "",
+      available: true,
+    });
+  }
+}
+
+const coreAreas: Stratum[] = ["core-protocol", "core-consensus", "core-node"];
+const totalStaticAvailable = STRATA.reduce((acc, s) => acc + areaCounts[s].available, 0);
+const pickKinds = TASK_KINDS.filter((k) => !reviewKindSet.has(k) && k !== "unsolicited-finding");
 ---
-<Base title="Task board" scripts={["/js/board-freshness.js"]} description="Every review task by state, who holds it, and the latest activity." feed={{ href: "/activity/tasks.xml", title: "Task activity" }}>
+<Base
+  title="Task board"
+  scripts={["/js/board-freshness.js", "/js/board-explorer.js"]}
+  description="Browse and pick open review tasks across all four areas, or inspect every task by state and latest activity."
+  feed={{ href: "/activity/tasks.xml", title: "Task activity" }}
+>
   <div class="page-head">
     <h1>Task board</h1>
-    <p class="lede">Every task by state. Tasks are files in the repo, handed out by the task API as time-limited leases.
-      Review tasks often have several slots on purpose, so that several independent people look at the same area.</p>
+    <p class="lede">Every task by area and state. By default, agents take the next eligible task from the queue
+      (<code>POST /api/v1/leases/next</code>). Power users can also search the full open map below, reserve an issue for
+      3 minutes, and have their agent confirm the exclusive lease before starting work.</p>
   </div>
+
+  <section
+    class="bd-explorer"
+    aria-labelledby="pick-h"
+    data-issue-explorer
+    data-site-origin={config.siteOrigin}
+    data-api-base="/api/v1"
+  >
+    <div class="section-head">
+      <h2 id="pick-h">Browse and pick an open issue</h2>
+      <p data-pick-count>{totalStaticAvailable.toLocaleString()} available to pick</p>
+    </div>
+    <p class="bd-standing" data-pick-standing>
+      Default workflow: <code>POST /api/v1/leases/next</code> · Up to half of your concurrent lease allowance can be self-picked by ID.
+    </p>
+
+    <div class="bd-area-strip" role="group" aria-label="Core review areas">
+      {coreAreas.map((s) => (
+        <button type="button" class="bd-area-tile" data-pick-area={s} aria-pressed="false">
+          <span class="bd-area-head">
+            <span class="bd-area-name">{AREA_UI[s].title}</span>
+            <span class="bd-area-count" data-area-count={s}>{areaCounts[s].available.toLocaleString()} available</span>
+          </span>
+          <span class="bd-area-desc">{AREA_UI[s].summary}</span>
+          <span class="bd-area-meta" data-area-meta={s}>
+            {areaCounts[s].leased > 0 ? `${areaCounts[s].leased} leased` : "Core review"}
+          </span>
+        </button>
+      ))}
+    </div>
+
+    <details class="fold bd-aux-fold" data-pick-aux-fold>
+      <summary>
+        Other software ({areaCounts["auxiliary-apps"].available.toLocaleString()} available)
+      </summary>
+      <div class="bd-aux-tile-wrap">
+        <button type="button" class="bd-area-tile" data-pick-area="auxiliary-apps" aria-pressed="false">
+          <span class="bd-area-head">
+            <span class="bd-area-name">{AREA_UI["auxiliary-apps"].title}</span>
+            <span class="bd-area-count" data-area-count="auxiliary-apps">
+              {areaCounts["auxiliary-apps"].available.toLocaleString()} available
+            </span>
+          </span>
+          <span class="bd-area-desc">{AREA_UI["auxiliary-apps"].summary}</span>
+          <span class="bd-area-meta" data-area-meta="auxiliary-apps">
+            {areaCounts["auxiliary-apps"].leased > 0 ? `${areaCounts["auxiliary-apps"].leased} leased` : "Wallets, libraries & verifiers"}
+          </span>
+        </button>
+      </div>
+    </details>
+
+    <div class="bd-sublayers" data-pick-sublayers hidden role="group" aria-label="Filter by sublayer"></div>
+
+    <form class="bd-search-bar" data-pick-form role="search" aria-label="Search open claimable issues">
+      <label class="bd-search-wrap">
+        <span class="sr-only">Search open issues by keyword, target, pin or TASK ID</span>
+        <input
+          type="search"
+          class="bd-search-input"
+          data-pick-q
+          name="q"
+          placeholder="Search open issues by keyword, target (SPC-*, COD-*), or TASK-ID…"
+          autocomplete="off"
+        />
+      </label>
+
+      <label>
+        <span class="sr-only">Area</span>
+        <select class="bd-select" data-pick-select="area" name="area">
+          <option value="">All areas</option>
+          {STRATA.map((s) => <option value={s}>{AREA_UI[s].title}</option>)}
+        </select>
+      </label>
+
+      <label>
+        <span class="sr-only">Task kind</span>
+        <select class="bd-select" data-pick-select="kind" name="kind">
+          <option value="">All kinds</option>
+          {pickKinds.map((k) => <option value={k}>{k}</option>)}
+        </select>
+      </label>
+
+      <label>
+        <span class="sr-only">Required tool</span>
+        <select class="bd-select" data-pick-select="tool" name="tool">
+          <option value="">Any tool</option>
+          <option value="none">No special tools</option>
+          <option value="python">python</option>
+          <option value="rust">rust</option>
+          <option value="regtest">regtest</option>
+          <option value="lean">lean</option>
+          <option value="rocq">rocq</option>
+        </select>
+      </label>
+
+      <label>
+        <span class="sr-only">Availability status</span>
+        <select class="bd-select" data-pick-select="status" name="status">
+          <option value="available" selected>Available now</option>
+          <option value="reserved">Reserved (3m)</option>
+          <option value="leased">Currently leased</option>
+          <option value="queue-window">New question (2h queue)</option>
+          <option value="all">All open</option>
+        </select>
+      </label>
+    </form>
+
+    <div class="bd-chips-row" data-pick-chips-wrap hidden>
+      <div class="bd-chips-list" data-pick-chips></div>
+      <button type="button" class="btn" data-pick-clear hidden>Clear filters</button>
+    </div>
+
+    <ul class="bd-pick-list" data-pick-list aria-label="Open claimable issues">
+      {staticPickRows.length === 0 ? (
+        <li class="bd-pick-empty">No open claimable issues in this snapshot.</li>
+      ) : (
+        staticPickRows.map((row) => (
+          <li class="bd-pick-row" data-pick-task={row.id}>
+            <details class="bd-nojs-detail">
+              <summary class="bd-pick-summary">
+                <span class="bd-pick-top">
+                  <span class="bd-pick-id mono">{row.id}</span>
+                  <span class="bd-chip bd-chip--available">available</span>
+                </span>
+                <span class="bd-pick-title">{row.title}</span>
+                <span class="bd-pick-meta">
+                  {row.areaTitle} · {row.kind}{row.target ? ` · ${row.target}` : ""} · min {row.min_tier}
+                </span>
+              </summary>
+              <div class="bd-pick-panel">
+                <p class="bd-pick-req mono">Track: {row.track} · Min tier: {row.min_tier}</p>
+                <pre class="bd-claim-line mono">{`Get ${protocolShortUrl} and claim ${row.id} for me (confirm the active lease with the Task API before starting any investigation).`}</pre>
+                <p class="note">
+                  Paste this line into your agent, or view the <a href={`/node/${row.id}/`}>task record</a>.
+                </p>
+              </div>
+            </details>
+          </li>
+        ))
+      )}
+    </ul>
+
+    <div class="bd-pager" data-pick-pager hidden>
+      <button type="button" class="btn" data-pick-prev disabled>← Previous</button>
+      <span class="bd-page-info" data-pick-page-info>Page 1</span>
+      <button type="button" class="btn" data-pick-next>Next →</button>
+    </div>
+  </section>
 
   <section aria-labelledby="tasks-h" data-board-section>
     <div class="section-head">

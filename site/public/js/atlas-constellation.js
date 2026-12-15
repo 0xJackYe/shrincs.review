@@ -39,7 +39,7 @@
     if (code === "l") return `/leads/${id}/`;
     if (code === "q") return `/questions/${id}/`;
     if (code === "a") return `/questions/#${id}`;
-    if (code === "b") return "/board/";
+    if (code === "b") return id && /^TASK-\d{4,}$/.test(id) ? `/board/?task=${encodeURIComponent(id)}` : "/board/";
     return code || "/findings/";
   }
 
