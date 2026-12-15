@@ -158,6 +158,31 @@ export function storeSnapshot(cache: SnapshotCache, key: string, entry: Snapshot
   cache.set(key, entry.response, snapshotBytes(key, entry), entry.at);
 }
 
+const SHARED_BODY_MIN_BYTES = 1 << 20;
+const SHARED_BODY_CHUNK_BYTES = 256 << 10;
+
+/**
+ * `response` with a large buffered body sent as slices of that one buffer, read as the client accepts them. Bun copies
+ * a buffer body for every response: 150 clients asking for the 131 MB snapshot at once needed 20 GB, and the API was
+ * OOM-killed every 15 minutes (2026-12-15). Each call returns a new stream, so call it once per request.
+ */
+export function shareLargeBody(response: HttpServerResponse.HttpServerResponse): HttpServerResponse.HttpServerResponse {
+  if (response.body._tag !== "Raw" || !(response.body.body instanceof Uint8Array)) return response;
+  const bytes = response.body.body;
+  if (bytes.byteLength < SHARED_BODY_MIN_BYTES) return response;
+  let at = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.enqueue(bytes.subarray(at, at + SHARED_BODY_CHUNK_BYTES));
+      at += SHARED_BODY_CHUNK_BYTES;
+      if (at >= bytes.byteLength) controller.close();
+    },
+  }, { highWaterMark: 1 });
+  return HttpServerResponse.raw(stream, {
+    status: response.status, headers: { ...response.headers, "content-length": String(bytes.byteLength) }, contentType: "application/json",
+  });
+}
+
 /** Bun otherwise adds a charset to the JSON content type. */
 function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
   const headers = new Headers(init.headers);
@@ -280,9 +305,9 @@ export function createApp(deps: Deps): App {
     publicRead(c);
     const key = cacheKey(path, query);
     const hit = cache.get(key, nowMs());
-    if (hit) return HttpServerResponse.setHeader(hit.response, "Cache-Control", `public, max-age=${Math.floor(hit.remaining / 1000)}`);
+    if (hit) return shareLargeBody(HttpServerResponse.setHeader(hit.response, "Cache-Control", `public, max-age=${Math.floor(hit.remaining / 1000)}`));
     const pending = inFlightSnapshots.get(key);
-    if (pending) return yield* Deferred.await(pending);
+    if (pending) return shareLargeBody(yield* Deferred.await(pending));
     const deferred = yield* Deferred.make<HttpServerResponse.HttpServerResponse, unknown>();
     inFlightSnapshots.set(key, deferred);
     return yield* next.pipe(
@@ -296,6 +321,8 @@ export function createApp(deps: Deps): App {
       Effect.onExit((exit) => Effect.sync(() => { inFlightSnapshots.delete(key); }).pipe(
         Effect.andThen(Deferred.done(deferred, exit)),
       )),
+      // Last: waiters share the buffered response, and each request sends its own stream over it.
+      Effect.map(shareLargeBody),
     );
   })).layer;
 
