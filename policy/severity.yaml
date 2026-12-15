@@ -6,6 +6,8 @@ definitions:
   medium: "A measurable loss of security margin that keeps the property intact; a spec ambiguity or discrepancy that can plausibly make independent implementations disagree on validity; a misuse hazard the spec does not guard against."
   low: "A deviation with no plausible path to a broken property; defence-in-depth suggestions; edge-case non-interoperability with no security effect."
   informational: "Clarity, documentation, test coverage or style. No known effect on any property."
+# Priority launch focus areas (non-exhaustive: valid findings of any finding_type and level informational..critical on
+# pinned SHRINCS specifications, proofs and in-scope baseline implementations are in scope unless excluded by out_of_scope).
 in_launch_scope:
   - id: bitcoin-state-reuse
     range: [medium, critical]

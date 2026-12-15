@@ -273,6 +273,7 @@ export interface GraveyardFrontMatter extends CommonFrontMatter {
   where_it_broke: string;
   reusable_parts?: string;
   lease?: string;
+  task?: string;
   /** Finding ID when the owner's separate model track upgrades a null-result under full guardrail amnesty. */
   promoted_to_finding?: string;
   follow_ups?: FollowUp[];

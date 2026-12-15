@@ -17,6 +17,7 @@ const strings = Schema.Array(Schema.String);
 const Task = Schema.Struct({
   id: Schema.String, kind: Schema.String, title: Schema.String, state: Schema.String,
   backlog: Schema.optionalKey(Schema.Literal(true)),
+  withheld: Schema.optionalKey(Schema.Literals(["answered", "answer-in-review", "in-progress"])),
   slots: Schema.Int, active: Schema.Int, fulfilled: Schema.Int,
   holders: Schema.Array(Schema.Struct({ id: Schema.Int, login: Schema.String, lease: Schema.String })),
   flagged: Schema.Boolean, skill_track: Schema.String, min_tier: Schema.String, tools_needed: strings,
@@ -102,7 +103,7 @@ const byId = { id: Schema.String };
 /** Public catalog reads, including cacheable resource misses. */
 export const api = HttpApi.make("CatalogApi").add(
   HttpApiGroup.make("catalog").add(
-    HttpApiEndpoint.get("tasks", "/api/v1/tasks", { query: { kind: filter, state: filter }, success: Tasks, error: readErrors }),
+    HttpApiEndpoint.get("tasks", "/api/v1/tasks", { query: { claimable: filter, kind: filter, state: filter }, success: Tasks, error: readErrors }),
     HttpApiEndpoint.get("task", "/api/v1/tasks/:id", { params: byId, success: Task, error: [NotFound, ...readErrors] }),
     HttpApiEndpoint.get("queue", "/api/v1/queue", { success: Queue, error: readErrors }),
     HttpApiEndpoint.get("protocol", "/api/v1/protocol/:version", {
@@ -127,8 +128,17 @@ export const layer = (ctx: Ctx) => HttpApiBuilder.group(api, "catalog", (handler
     // The cache key and filters both take the first occurrence, including an empty value.
     const kind = query.get("kind");
     const state = query.get("state");
+    const claimable = query.get("claimable");
+    const onlyClaimable = claimable === "true" || claimable === "1";
+    const reviewKinds = onlyClaimable ? new Set(ctx.policy.leases.review_kinds ?? []) : null;
     let tasks = yield* Effect.orDie(reads.catalog());
-    if (kind || state) tasks = tasks.filter((t) => (!kind || t.kind === kind) && (!state || t.state === state));
+    if (kind || state || onlyClaimable) {
+      tasks = tasks.filter((t) =>
+        (!kind || t.kind === kind)
+        && (!state || t.state === state)
+        && (!onlyClaimable || (t.state === "open" && !("withheld" in t && t.withheld) && !reviewKinds!.has(t.kind))),
+      );
+    }
     return publicProjectionJson(endpoint, { generated_at: iso(ctx.now()), tasks });
   }))
   .handle("task", ({ endpoint, params }) => Effect.gen(function* () {

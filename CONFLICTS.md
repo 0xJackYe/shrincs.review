@@ -41,7 +41,9 @@ decision 2026-12-10, ADR 0019). The register above is the only conflicts list, a
 
 ## How independence is enforced
 
-- Nobody reviews, approves, appeals for or votes on their own work (REQ-203).
+- Nobody reviews, approves, adjudicates (including deciding an appeal on) or votes on their own work (REQ-203). A
+  finder or counted reviewer may file one appeal within 14 days disclosing their role; an uninvolved maintainer decides
+  it ([GOVERNANCE.md](GOVERNANCE.md#appeals)).
 - Review assignment excludes the object's authors, people in the conflicts register, implementers (ADR 0025) and
   people already holding a slot on the object (REQ-593, in part; ADR 0019). The cap on reviews of one author's work
   in 30 days (`policy/quorum.yaml` `independence.reviewed_author_per_30d`) is 0, which turns it off (owner decision

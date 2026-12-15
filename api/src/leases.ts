@@ -1,9 +1,10 @@
 // Leasing lifecycle (01 §3.2, §4.5, §5.4–5.7, §5.10, §6.2): eligibility, dispatch, heartbeat, extend, notes,
 // release, expiry sweep, submissions and ID reservation. Every mutation runs in BEGIN IMMEDIATE with its audit entry.
 import { GUARDRAIL_REASON, guardrailHeldTaskIds, heldFromAgent, isGuardrailHeld, settleGuardrailRelease } from "./guardrail.ts";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { MAX_SUBAGENTS, buildKnowledgeAtlas, buildLeaseKnowledgeContext, envelope, followUpPolicy, newBoundary, similar, tokens, type AgentDeclaration, type Envelope, type KnowledgeAtlas, type RepoContent, type SubagentDeclaration } from "@shrincs/checker";
+import { createHash } from "node:crypto";
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { resolve } from "node:path";
+import { MAX_SUBAGENTS, buildKnowledgeAtlas, buildLeaseKnowledgeContext, currentRound, envelope, followUpPolicy, newBoundary, similar, tokens, type AgentDeclaration, type Envelope, type KnowledgeAtlas, type RepoContent, type SubagentDeclaration } from "@shrincs/checker";
 
 const leaseAtlasCache = new WeakMap<RepoContent, KnowledgeAtlas>();
 function leaseAtlas(ctx: Ctx): KnowledgeAtlas | null {
@@ -30,7 +31,7 @@ import { lintText } from "./lint.ts";
 import {
   effectiveTier, isBadge, isConflicted, limits, newAccountAllowance, personRow, probation, requirePerson, syncException, throughput, type Capability, type PersonRow,
 } from "./people.ts";
-import { UNBOUNDED, UNSOLICITED, allSlotCounts, answerOf, answerRecordAuthors, answerRecordLease, answeredDuplicateIndex, answeredOrPendingTaskIds, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, taskDisplayTitle, taskRow, singleAnswerKinds, withheld, withheldSets, type SlotCounts, type TaskRow, type Withheld } from "./tasks.ts";
+import { UNBOUNDED, UNSOLICITED, allSlotCounts, answerOf, answerRecordAuthors, answerRecordLease, answeredDuplicateIndex, answeredOrPendingTaskIds, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, taskDisplayTitle, taskDuplicateTexts, taskRow, singleAnswerKinds, withheld, withheldSets, type SlotCounts, type TaskRow, type Withheld } from "./tasks.ts";
 import { ApiError, DAY, HOUR, MIN, SEV_RANK, TIER_RANK, addMs, canonical, iso, isStringArray, parseJson, sha256 } from "./util.ts";
 import { isSchnitzel } from "./throughput.ts";
 import { BACKLOG_REFUSAL, isBacklogged, refillWindow, taskWindow } from "./window.ts";
@@ -490,7 +491,16 @@ export function stuckState(ctx: Ctx, l: LeaseRow, now: Date): StuckState | null 
     since = new Date(last.at).getTime();
   } else {
     // A question accepted under a question-sourcing lease is progress too (ADR 0040): it stands in for a note.
-    const progress = [l.issued_at, ...notes.map((n) => n.at), ...sourcingProgress(ctx, l.id)].reduce((a, b) => (a > b ? a : b));
+    // Outage-recovery grace (`applyWorkerOutageGrace`, issue #28884) also advances the no-progress baseline.
+    const graceAt = runSqlRead(
+      ctx.db,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const rows = yield* sql<{ value: string }>`SELECT value FROM meta WHERE key = ${`outage_grace:${l.id}`}`;
+        return rows[0]?.value ?? null;
+      }),
+    );
+    const progress = [l.issued_at, ...(graceAt ? [graceAt] : []), ...notes.map((n) => n.at), ...sourcingProgress(ctx, l.id)].reduce((a, b) => (a > b ? a : b));
     why = "no-progress";
     since = new Date(progress).getTime() + rule.no_progress_minutes * MIN;
   }
@@ -699,7 +709,7 @@ function buildActiveDuplicateIndex(
   for (const t of activeTasks) {
     if (!strictSet.has(t.kind) || isSourcing(t) || isMisalignmentTask(t)) continue;
     if (strict.answered.has(t.id) || strict.inReview.has(t.id) || strict.held.has(t.id)) continue;
-    if (tokens(t.title).size >= minTokens) {
+    if (taskDuplicateTexts(ctx, t).some((txt) => tokens(txt).size >= minTokens)) {
       hasCheckableCandidate = true;
       break;
     }
@@ -709,12 +719,14 @@ function buildActiveDuplicateIndex(
   for (const t of activeTasks) {
     if (!strictSet.has(t.kind) || isSourcing(t) || isMisalignmentTask(t)) continue;
     if (!strict.answered.has(t.id) && (strict.inReview.has(t.id) || strict.held.has(t.id))) {
+      const texts = taskDuplicateTexts(ctx, t);
+      if (texts.length === 0) continue;
       let idx = liveByKind.get(t.kind);
       if (!idx) {
         idx = new TitleIndex<"in-progress">(ctx.policy);
         liveByKind.set(t.kind, idx);
       }
-      idx.add(t.id, t.title, "in-progress");
+      for (const txt of texts) idx.add(t.id, txt, "in-progress");
     }
   }
   const answeredByKind = strict.answered.size > 0
@@ -732,10 +744,11 @@ function duplicateWithheld(ctx: Ctx, t: Pick<TaskRow, "id" | "kind" | "title" | 
   const strictKinds = singleAnswerKinds(ctx);
   if (!strictKinds.includes(t.kind) || isSourcing(t) || isMisalignmentTask(t)) return null;
   const pol = followUpPolicy(ctx.policy);
-  if (tokens(t.title).size < pol.min_tokens) return null;
+  const candidateTexts = taskDuplicateTexts(ctx, t).filter((txt) => tokens(txt).size >= pol.min_tokens);
+  if (candidateTexts.length === 0) return null;
   const strict = withheldSets(ctx);
   if (strict.answered.size > 0) {
-    const hit = answeredDuplicateIndex(ctx, strictKinds, strict.answered).get(t.kind)?.match(t.title, t.id);
+    const hit = answeredDuplicateIndex(ctx, strictKinds, strict.answered).get(t.kind)?.matchAny(candidateTexts, t.id);
     if (hit) return { kind: "duplicate-answered", otherId: hit.id };
   }
   const liveIds: string[] = [];
@@ -755,7 +768,10 @@ function duplicateWithheld(ctx: Ctx, t: Pick<TaskRow, "id" | "kind" | "title" | 
   );
   for (const r of liveRows) {
     if (isSourcing(r) || isMisalignmentTask(r)) continue;
-    if (similar(r.title, t.title, pol)) return { kind: "duplicate-in-progress", otherId: r.id };
+    const rTexts = taskDuplicateTexts(ctx, r);
+    if (rTexts.some((rt) => candidateTexts.some((ct) => similar(rt, ct, pol)))) {
+      return { kind: "duplicate-in-progress", otherId: r.id };
+    }
   }
   return null;
 }
@@ -1090,8 +1106,9 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[],
       continue;
     }
     if (dupIndex && strictSet.has(t.kind) && !isSourcing(t) && !isMisalignmentTask(t)) {
-      const dup = dupIndex.answeredByKind.get(t.kind)?.match(t.title, t.id)
-        ?? dupIndex.liveByKind.get(t.kind)?.match(t.title, t.id);
+      const texts = taskDuplicateTexts(ctx, t);
+      const dup = dupIndex.answeredByKind.get(t.kind)?.matchAny(texts, t.id)
+        ?? dupIndex.liveByKind.get(t.kind)?.matchAny(texts, t.id);
       if (dup) {
         const key = dup.meta === "answered" ? "duplicate-answered" : "duplicate-in-progress";
         reasons.set(key, (reasons.get(key) ?? 0) + 1);
@@ -1226,10 +1243,46 @@ export function claimTask(ctx: Ctx, person: number, body: Record<string, unknown
 
 // ---- work packet (REQ-572: every user-written string enveloped with one per-response boundary) --------------
 
-function readCapped(root: string, rel: string, cap = 64 * 1024): string {
-  const abs = join(root, rel);
-  if (!existsSync(abs) || statSync(abs).size > cap) return "";
-  return readFileSync(abs, "utf8");
+const EVIDENCE_PACKET_CAP = 64 * 1024;
+
+function readEvidenceCapped(root: string, rel: string, cap = EVIDENCE_PACKET_CAP): {
+  text: string;
+  size_bytes: number;
+  omitted?: "missing" | "exceeds-packet-cap";
+  cap_bytes?: number;
+} {
+  try {
+    const realRoot = realpathSync(root);
+    const abs = resolve(realRoot, rel);
+    if (!abs.startsWith(realRoot + "/") || !existsSync(abs)) return { text: "", size_bytes: 0, omitted: "missing" };
+    const st = lstatSync(abs);
+    if (!st.isFile()) return { text: "", size_bytes: 0, omitted: "missing" };
+    if (st.size > cap) return { text: "", size_bytes: st.size, omitted: "exceeds-packet-cap", cap_bytes: cap };
+    const fd = openSync(abs, "r");
+    try {
+      const buf = Buffer.alloc(st.size);
+      const n = readSync(fd, buf, 0, st.size, 0);
+      return { text: buf.subarray(0, n).toString("utf8"), size_bytes: st.size };
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return { text: "", size_bytes: 0, omitted: "missing" };
+  }
+}
+
+function gitBlobSha1(root: string, rel: string): string | null {
+  try {
+    const realRoot = realpathSync(root);
+    const abs = resolve(realRoot, rel);
+    if (!abs.startsWith(realRoot + "/") || !existsSync(abs)) return null;
+    const st = lstatSync(abs);
+    if (!st.isFile()) return null;
+    const buf = readFileSync(abs);
+    return createHash("sha1").update(`blob ${buf.byteLength}\0`).update(buf).digest("hex");
+  } catch {
+    return null;
+  }
 }
 
 export function notesFor(ctx: Ctx, taskId: string, after: number, boundary: string) {
@@ -1255,6 +1308,9 @@ export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
       const author = f.authors?.[0] ?? null;
       subject.finding = {
         id: f.id,
+        path: bundle.finding.path,
+        subject_blob_sha: gitBlobSha1(ctx.repoRoot, bundle.finding.path),
+        review_round: t.subject_round ?? currentRound(bundle),
         claimed_severity: f.claimed_severity,
         finding_type: f.finding_type,
         authors: f.authors,
@@ -1263,13 +1319,30 @@ export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
         summary: envelope(String(f.summary ?? ""), f.id, author, boundary),
         claim: envelope(String(f.claim ?? ""), f.id, author, boundary),
         body: envelope(bundle.finding.body, f.id, author, boundary),
-        evidence: bundle.evidence.map((p) => ({ path: p, content: envelope(readCapped(ctx.repoRoot, p), `${f.id}:${p}`, author, boundary) })),
+        evidence: bundle.evidence.map((p) => {
+          const ev = readEvidenceCapped(ctx.repoRoot, p);
+          return {
+            path: p,
+            size_bytes: ev.size_bytes,
+            ...(ev.omitted ? { omitted: ev.omitted, ...(ev.cap_bytes !== undefined ? { cap_bytes: ev.cap_bytes } : {}) } : {}),
+            content: envelope(ev.text, `${f.id}:${p}`, author, boundary),
+          };
+        }),
       };
     } else {
       const node = [...ctx.repo.nodes, ...ctx.repo.graveyard].find((n) => n.data.id === sid);
       if (node) {
         const author = node.data.authors?.[0] ?? null;
-        subject.object = { id: sid, path: node.path, authors: node.data.authors, title: envelope(String(node.data.title ?? ""), sid, author, boundary), summary: envelope(String(node.data.summary ?? ""), sid, author, boundary), body: envelope(node.body, sid, author, boundary) };
+        subject.object = {
+          id: sid,
+          path: node.path,
+          subject_blob_sha: gitBlobSha1(ctx.repoRoot, node.path),
+          review_round: t.subject_round ?? 1,
+          authors: node.data.authors,
+          title: envelope(String(node.data.title ?? ""), sid, author, boundary),
+          summary: envelope(String(node.data.summary ?? ""), sid, author, boundary),
+          body: envelope(node.body, sid, author, boundary),
+        };
       }
     }
   }
@@ -1283,6 +1356,27 @@ export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
         return yield* sql<{ id: string; category: string; version: number; supersedes: string | null; author: number; body: string; link: string | null; at: string }>`SELECT * FROM implementer_entries WHERE subject = ${sid} AND kind = 'context' ORDER BY at, id`;
       }),
     ).map((e) => ({ id: e.id, label: "Implementer", category: e.category, version: e.version, supersedes: e.supersedes, link: e.link, at: e.at, body: envelope(e.body, e.id, e.author, boundary) }));
+    if (t.subject.endsWith("#question") || t.subject.endsWith("#focus")) {
+      const qEntry = runSqlRead(
+        ctx.db,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const rows = yield* sql<{ id: string; kind: string; author: number; why: string | null; body: string; at: string }>`SELECT id, kind, author, why, body, at FROM implementer_entries WHERE id = ${sid} LIMIT 1`;
+          return rows[0] ?? null;
+        }),
+      );
+      if (qEntry) {
+        subject.question = {
+          id: qEntry.id,
+          kind: qEntry.kind,
+          author: qEntry.author,
+          targets: parseJson<string[]>(t.targets, []),
+          at: qEntry.at,
+          body: envelope(qEntry.body, qEntry.id, qEntry.author, boundary),
+          ...(qEntry.why ? { why: envelope(qEntry.why, qEntry.id, qEntry.author, boundary) } : {}),
+        };
+      }
+    }
   }
   const reserved = runSqlRead(
     ctx.db,
@@ -1321,6 +1415,7 @@ export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
       template: `protocol/templates/${t.kind}.md`,
       skill_track: t.skill_track,
       subject: t.subject,
+      ...(t.subject_round !== null ? { review_round: t.subject_round } : {}),
     },
     subject,
     knowledge_context,
@@ -1690,6 +1785,7 @@ export function sweep(ctx: Ctx, now: Date = ctx.now(), requestId = `sweep-${now.
         yield* sql`DELETE FROM deliveries WHERE at < ${deliveryCutoff}`;
         yield* sql`DELETE FROM signin_addresses WHERE at < ${signinCutoff}`;
         yield* sql`DELETE FROM device_flows WHERE expires_at < ${deviceFlowCutoff}`;
+        yield* sql`DELETE FROM meta WHERE key LIKE 'outage_grace:%' AND value < ${idempCutoff}`;
       }),
     );
   });
@@ -1715,6 +1811,68 @@ export function sweep(ctx: Ctx, now: Date = ctx.now(), requestId = `sweep-${now.
   // and its task counted as free again. Counts the pool at most every `replenish.check_interval_seconds`.
   replenish(ctx, requestId);
   return { expired, released };
+}
+
+/**
+ * Production worker outage-gap protection (issue #28884): when the background worker missed >= 3 minutes of 30s ticks
+ * (e.g. API restart, host stall or upstream outage preventing heartbeats from landing), extend active lease deadlines by
+ * the downtime window (up to 6h, with at least a 15-minute recovery heartbeat window from `now`) before `sweep()` runs.
+ */
+export function applyWorkerOutageGrace(ctx: Ctx, now: Date = ctx.now()): number {
+  const MIN_GAP_MS = 3 * MIN;
+  const MAX_GAP_MS = 6 * HOUR;
+  const MIN_RECOVERY_MS = 15 * MIN;
+  return tx(ctx.db, () => {
+    const nowIso = iso(now);
+    const prevIso = runSqlRead(
+      ctx.db,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const rows = yield* sql<{ value: string }>`SELECT value FROM meta WHERE key = 'worker_sweep_at'`;
+        return rows[0]?.value ?? null;
+      }),
+    );
+    runSqlSync(
+      ctx.db,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT OR REPLACE INTO meta (key, value) VALUES ('worker_sweep_at', ${nowIso})`;
+      }),
+    );
+    if (!prevIso) return 0;
+    const prevMs = Date.parse(prevIso);
+    if (!Number.isFinite(prevMs)) return 0;
+    const rawGap = now.getTime() - prevMs;
+    if (rawGap < MIN_GAP_MS) return 0;
+    const gapMs = Math.min(rawGap, MAX_GAP_MS);
+    const active = runSqlRead(
+      ctx.db,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql<LeaseRow>`SELECT * FROM leases WHERE state = 'active' ORDER BY id`;
+      }),
+    );
+    if (active.length === 0) return 0;
+    const requestId = `outage-grace-${nowIso}`;
+    for (const l of active) {
+      const nextHard = iso(new Date(Date.parse(l.hard_deadline) + gapMs));
+      const shiftedExp = Math.max(Date.parse(l.expires_at) + gapMs, now.getTime() + MIN_RECOVERY_MS);
+      const nextExp = iso(new Date(Math.min(shiftedExp, Date.parse(nextHard))));
+      runSqlSync(
+        ctx.db,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`UPDATE leases SET expires_at = ${nextExp}, hard_deadline = ${nextHard}, last_heartbeat_at = ${nowIso} WHERE id = ${l.id} AND state = 'active'`;
+          yield* sql`INSERT OR REPLACE INTO meta (key, value) VALUES (${`outage_grace:${l.id}`}, ${nowIso})`;
+        }),
+      );
+      appendAudit(ctx.db, {
+        at: nowIso, actor: "system:worker", op: "lease.extend", object: l.id, prior_state: "active", new_state: "active",
+        reason: "outage-grace", request_id: requestId, data: { gap_seconds: Math.round(gapMs / 1000), expires_at: nextExp, hard_deadline: nextHard },
+      });
+    }
+    return active.length;
+  });
 }
 
 // ---- submissions (receipt_time, REQ-733) ----------------------------------------------------------------

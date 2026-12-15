@@ -7,16 +7,39 @@ import type { PinFrontMatter, PinRef, RepoContent } from "./model.ts";
 export interface IndexedPin {
   data: PinFrontMatter;
   paths: Record<string, string>;
+  /** Verified path blobs from another baseline's pin of the exact same `(key, repo, commit)` (issue #28806). */
+  sameCommitPaths: Record<string, string>;
   hasPaths: boolean;
   dirKeys: string[];
 }
 
 export function buildPinMap(pinList: readonly PinFrontMatter[]): Map<string, IndexedPin> {
   const pins = new Map<string, IndexedPin>();
+  const byRepoCommit = new Map<string, Record<string, string>>();
+  for (const data of pinList) {
+    if (typeof data.key !== "string" || typeof data.repo !== "string" || typeof data.commit !== "string") continue;
+    const paths = data.paths && typeof data.paths === "object" ? data.paths : {};
+    const ck = `${data.key}\0${data.repo}\0${data.commit}`;
+    const merged = byRepoCommit.get(ck) ?? Object.create(null) as Record<string, string>;
+    for (const [p, blob] of Object.entries(paths)) {
+      if (typeof blob === "string" && (merged[p] === undefined || merged[p] === "unverified")) merged[p] = blob;
+    }
+    byRepoCommit.set(ck, merged);
+  }
   for (const data of pinList) {
     const paths = data.paths && typeof data.paths === "object" ? data.paths : {};
     const keys = Object.keys(paths);
-    pins.set(data.id, { data, paths, hasPaths: keys.length > 0, dirKeys: keys.filter((k) => k.endsWith("/")) });
+    const ck = typeof data.key === "string" && typeof data.repo === "string" && typeof data.commit === "string"
+      ? `${data.key}\0${data.repo}\0${data.commit}`
+      : "";
+    const sameCommitPaths = (ck ? byRepoCommit.get(ck) : undefined) ?? {};
+    pins.set(data.id, {
+      data,
+      paths,
+      sameCommitPaths,
+      hasPaths: keys.length > 0 || Object.keys(sameCommitPaths).length > 0,
+      dirKeys: keys.filter((k) => k.endsWith("/")),
+    });
   }
   return pins;
 }
@@ -35,7 +58,7 @@ export function checkNodePinCitations(path: string, baseline: string | undefined
       issues.push(err(path, "pin.unknown", `${where}: no such pin file in baseline/`));
       continue;
     }
-    const { data: pin, paths, hasPaths, dirKeys } = entry;
+    const { data: pin, paths, sameCommitPaths, hasPaths, dirKeys } = entry;
     if (m && baseline && m[1] !== baseline) {
       issues.push(err(path, "pin.baseline-mismatch", `${where}: pin belongs to ${m[1]}, but the node's baseline is ${baseline} (02 §7.4)`));
     }
@@ -45,6 +68,9 @@ export function checkNodePinCitations(path: string, baseline: string | undefined
       if (recorded === undefined && dirKeys.length > 0) {
         const dir = dirKeys.find((k) => ref.path.startsWith(k));
         if (dir !== undefined && Object.hasOwn(paths, dir)) recorded = paths[dir];
+      }
+      if (recorded === undefined && Object.hasOwn(sameCommitPaths, ref.path)) {
+        recorded = sameCommitPaths[ref.path];
       }
       if (recorded === undefined) {
         issues.push(err(path, "pin.path-unknown", `${where}: path ${ref.path} is not listed in ${ref.pin}`));

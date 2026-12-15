@@ -34,5 +34,5 @@ body:
     attributes:
       label: Conflicts
       options:
-        - label: I have read CONFLICTS.md and I am not appealing on behalf of a decision about my own work without saying so.
+        - label: I have read CONFLICTS.md and GOVERNANCE.md, and I have disclosed above if I authored or reviewed the record under appeal (an uninvolved maintainer decides).
           required: true

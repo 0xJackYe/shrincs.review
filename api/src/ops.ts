@@ -117,6 +117,11 @@ export function me(ctx: Ctx, person: number, requestId = "system"): Record<strin
     maintainer: isMaintainer(ctx, p.id),
     exception: ((ex) => (ex ? { tier: ex.tier, issue: ex.issue, expires: ex.expires } : null))(tierException(ctx, p.id)),
     capability: parseJson(p.capability, {}),
+    eligible_tracks: (() => {
+      const cap = parseJson<{ tracks?: unknown }>(p.capability, {});
+      const extra = Array.isArray(cap.tracks) ? cap.tracks.filter((x): x is string => typeof x === "string" && x !== "general") : [];
+      return ["general", ...extra];
+    })(),
     implementer: publicImplementer(ctx, p.id),
     // A quiet, optional offer when a maintainer reserved the role for this person (ADR 0025). Ignoring it does nothing.
     implementer_offer: offerFor(ctx, p.id),

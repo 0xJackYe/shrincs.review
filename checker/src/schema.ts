@@ -270,6 +270,7 @@ const GRAVEYARD: Record<string, FieldSpec> = {
   where_it_broke: req(str),
   reusable_parts: opt(str),
   lease: opt(ids("LSE")),
+  task: opt(ids("TASK")),
   promoted_to_finding: opt(ids("FND")),
   ...FOLLOW_UPS,
 };

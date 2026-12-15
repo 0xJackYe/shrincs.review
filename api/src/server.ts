@@ -5,6 +5,7 @@ import { loadApiConfig } from "./api-config.ts";
 import { dispatchReviews, resettle } from "./autoreview.ts";
 import { type Db } from "./db.ts";
 import { BrokerIssueFiler, brokerReadToken } from "./issuefiler.ts";
+import { applyWorkerOutageGrace } from "./leases.ts";
 import { GitHubPullReader, PR_RECONCILE, reconcilePrsEffect, type CheckedAt } from "./pr-reconcile.ts";
 import { ServerRuntime } from "./server-runtime.ts";
 import { exportData } from "./snapshot.ts";
@@ -125,7 +126,10 @@ export const serveApi = Effect.gen(function* () {
       boundPort = server.port;
       return server;
     },
-    sweep,
+    sweep: () => {
+      applyWorkerOutageGrace(ctx);
+      return sweep();
+    },
     dispatch: ctx.autoReview ? (shutdown) => dispatchReviews(ctx, shutdown) : undefined,
     resettle: ctx.autoReview ? (id) => resettle(ctx, id) : undefined,
     contentSync,

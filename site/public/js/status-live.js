@@ -871,14 +871,32 @@
     }
   }
 
+  function updateInlineStripUnreachable(label) {
+    if (!inlineStrip) return;
+    const target = inlineStrip.querySelector("[data-inline-live-text]");
+    if (!target) return;
+    target.replaceChildren(
+      makeTag("unreachable", "bad", "Live API"),
+      ` live Task API check failed (${label}) — component table below reflects an earlier static snapshot`,
+    );
+  }
+
   async function pollOnce() {
     if (inFlight) return;
     inFlight = true;
     const t0 = performance.now();
+    let httpFailure = null;
     try {
       const res = await fetch(LIVE_URL, { credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(8_000) });
       const rttMs = Math.max(1, performance.now() - t0);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (res.status === 204) {
+        updateToolbarStatus("standby", "Live API endpoint unavailable in offline snapshot build");
+        return;
+      }
+      if (!res.ok) {
+        httpFailure = `HTTP ${res.status}`;
+        throw new Error(httpFailure);
+      }
       const data = await res.json();
       if (!data || data.schema !== "shrincs-live-status/1") throw new Error("Unexpected live schema");
       await maybeCheckManifest();
@@ -891,12 +909,14 @@
       updateToolbarStatus(paused ? "paused" : "polling", `poll #${pollSeq} · ${Math.round(rttMs)} ms`, data.generated_at);
     } catch {
       const rttMs = Math.max(1, performance.now() - t0);
-      // On the static preview server (no API backend), keep initial static markup clean without alarming errors on poll 0.
-      if (pollSeq > 0) {
+      const isLocalPreview = typeof location !== "undefined" && (location.hostname === "localhost" || location.hostname === "127.0.0.1");
+      // On the local static preview server (no API backend), keep initial static markup clean on network failure at poll 0.
+      if (pollSeq > 0 || httpFailure !== null || !isLocalPreview) {
         failedPolls++;
         samples.push({ ok: false, rttMs, at: Date.now() });
         if (samples.length > MAX_SAMPLES) samples.shift();
         if (root) renderLatencySparkline(root.querySelector("[data-spark-latency]"));
+        updateInlineStripUnreachable(httpFailure || "timeout");
         updateToolbarStatus("retrying", `poll delayed (${failedPolls} missed)`);
       } else {
         updateToolbarStatus("standby", "Live API endpoint unavailable in offline snapshot build");

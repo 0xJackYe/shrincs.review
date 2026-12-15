@@ -3,7 +3,7 @@ import { designationLookup, enqueueFromImport } from "./autoreview.ts";
 import { enrollGraveyardMission, isMisalignmentTask, settleMisalignmentRepoDeliverables } from "./graveyard-mission.ts";
 import { settleLedger } from "./settle.ts";
 import {
-  FOLLOW_UP_SUBJECT_PREFIX, GENERATED_TASK_ID_FLOOR, LEAD_AUTO_ID, autoTaskFollowUps, deriveFinding, deriveFollowUps, deriveNodeStatus, followUpPolicy, loadGovernance, loadRepo, type DeriveContext, type RepoContent, type Severity, type Tier, type CommonFrontMatter, type RecordFile,
+  FOLLOW_UP_SUBJECT_PREFIX, GENERATED_TASK_ID_FLOOR, LEAD_AUTO_ID, autoTaskFollowUps, classifyReviews, deriveFinding, deriveFollowUps, deriveNodeStatus, followUpPolicy, loadGovernance, loadRepo, type DeriveContext, type RepoContent, type Severity, type Tier, type CommonFrontMatter, type RecordFile,
 } from "@shrincs/checker";
 import { appendAudit, suppressed } from "./audit.ts";
 import { Effect, Schema } from "effect";
@@ -781,9 +781,12 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
   for (const node of repo.nodes) {
     const id = node.data.id;
     if (typeof id !== "string") continue;
-    const status = deriveNodeStatus(node, reviewsOf(id), dctx, undefined, repo.decisions);
+    const nodeRevs = reviewsOf(id);
+    const status = deriveNodeStatus(node, nodeRevs, dctx, undefined, repo.decisions);
+    const nodeRound = nodeRevs.length > 0 ? Math.max(...nodeRevs.map((r) => r.data.review_round ?? 1)) : 1;
+    const countedNodeRevs = classifyReviews(id, node.data.authors ?? [], nodeRevs, nodeRound, dctx).filter((r) => r.counted);
     markMatched(ctx, id, status === "accepted" ? "support" : status === "rejected" ? "refute" : null,
-      reviewsOf(id).filter((r) => typeof r.data.authors?.[0] === "number").map((r) => ({ reviewer: r.data.authors?.[0] as number, verdict: r.data.verdict })));
+      countedNodeRevs.map((r) => ({ reviewer: r.reviewer, verdict: r.verdict })));
     // Decided (accepted or rejected, by reviews or by the automatic designation, ADR 0035) or deprecated: no review
     // task is made, and one made while the node was a draft is closed, as for a decided finding above.
     if (status !== "draft") {
@@ -810,8 +813,10 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
     // Matched exactly as for a node (owner decision 2026-12-12, ADR 0032): the verdict agrees with the record's
     // derived status, so these reviews count for T3 and are paid `review_matched_object` (`matchedObjectReviews`).
     const status = deriveNodeStatus(g as RecordFile<CommonFrontMatter>, reviews, dctx, undefined, repo.decisions);
+    const grvRound = reviews.length > 0 ? Math.max(...reviews.map((r) => r.data.review_round ?? 1)) : 1;
+    const countedGrvRevs = classifyReviews(g.data.id, g.data.authors ?? [], reviews, grvRound, dctx).filter((r) => r.counted);
     markMatched(ctx, g.data.id, status === "accepted" ? "support" : status === "rejected" ? "refute" : null,
-      reviews.filter((r) => typeof r.data.authors?.[0] === "number").map((r) => ({ reviewer: r.data.authors?.[0] as number, verdict: r.data.verdict })));
+      countedGrvRevs.map((r) => ({ reviewer: r.reviewer, verdict: r.verdict })));
     if (required <= 0 || reviews.length >= required) {
       closeReviewTasks(g.data.id);
       continue;
@@ -1000,7 +1005,13 @@ function answerIndex(repo: RepoContent): AnswerIndex {
     if (typeof task === "string" && task.startsWith("TASK-")) idx.taskOf.set(id, task);
     if (Array.isArray(authors)) idx.authorsOf.set(id, authors.filter((x): x is number => typeof x === "number"));
   };
-  for (const g of repo.graveyard) add(g.data.id, g.data.subject, g.data.lease, g.data.authors);
+  for (const g of repo.graveyard) {
+    add(g.data.id, g.data.subject, g.data.lease, g.data.authors);
+    if (typeof g.data.task === "string" && g.data.task.startsWith("TASK-")) {
+      put(idx.byTask, g.data.task, g.data.id);
+      idx.taskOf.set(g.data.id, g.data.task);
+    }
+  }
   for (const b of repo.findings) if (!b.withdrawal) add(b.finding.data.id, b.finding.data.task, b.finding.data.lease, b.finding.data.authors);
   for (const c of repo.coverage) add(c.data.id, c.data.task, c.data.lease, c.data.authors);
   answerIndexes.set(repo, idx);
@@ -1051,19 +1062,59 @@ function answeredPolicyKey(ctx: Ctx, strictKinds: readonly string[]): string {
   return `${strictKinds.join(",")}|${pol.min_tokens}|${pol.similarity}`;
 }
 
-function addToKindIndex(
+const followUpTextCache = new WeakMap<RepoContent, Map<string, string[]>>();
+
+function followUpTextsBySubject(repo: RepoContent): Map<string, string[]> {
+  let cached = followUpTextCache.get(repo);
+  if (cached) return cached;
+  cached = new Map();
+  for (const d of deriveFollowUps(repo)) {
+    const texts = [d.title, d.question].filter((s): s is string => typeof s === "string" && s.length > 0);
+    cached.set(d.id, texts);
+  }
+  followUpTextCache.set(repo, cached);
+  return cached;
+}
+
+/**
+ * Semantic texts used for duplicate-work screening on a task (`#28844`, `#28448`, `#27745`).
+ * Synthetic `LEAD-auto-*` and `ASK-*`/`IMN-*` tasks store placeholder display titles (`"Follow-up: LEAD-auto-..."`,
+ * `"Question: ASK-..."`) for envelope safety, so duplicate checks must compare their underlying follow-up/question text
+ * rather than matching unrelated sibling tasks on their shared placeholder tokens.
+ */
+export function taskDuplicateTexts(
+  ctx: Ctx,
+  t: Pick<TaskRow, "title" | "synthetic" | "subject" | "kind">,
+): string[] {
+  if (t.synthetic === 1 && t.kind === "lead-research" && typeof t.subject === "string") {
+    if (LEAD_AUTO_ID.test(t.subject)) {
+      return ctx.repo ? (followUpTextsBySubject(ctx.repo).get(t.subject) ?? []) : [];
+    }
+    if (/^(?:ASK|IMN)-\d+#(?:question|focus)$/.test(t.subject)) {
+      const entryId = t.subject.split("#")[0] as string;
+      const row = readOne<{ body: string }>(ctx.db, (sql) => sql`SELECT body FROM implementer_entries WHERE id = ${entryId}`);
+      if (!row?.body) return [];
+      const parts = row.body.split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
+      return parts.length > 1 ? [parts[0]!, parts.slice(1).join(" ")] : parts;
+    }
+  }
+  return [t.title];
+}
+
+function addTextsToKindIndex(
   ctx: Ctx,
   byKind: Map<string, TitleIndex<"answered">>,
   kind: string,
   id: string,
-  title: string,
+  texts: readonly string[],
 ): void {
+  if (texts.length === 0) return;
   let idx = byKind.get(kind);
   if (!idx) {
     idx = new TitleIndex<"answered">(ctx.policy);
     byKind.set(kind, idx);
   }
-  idx.add(id, title, "answered");
+  for (const text of texts) idx.add(id, text, "answered");
 }
 
 function warmAnsweredDuplicateCache(
@@ -1082,11 +1133,11 @@ function warmAnsweredDuplicateCache(
     indexed.add(id);
     const t = byId.get(id);
     if (t) {
-      if (strictSet.has(t.kind) && !isSourcingTask(t)) addToKindIndex(ctx, byKind, t.kind, t.id, t.title);
+      if (strictSet.has(t.kind) && !isSourcingTask(t)) addTextsToKindIndex(ctx, byKind, t.kind, t.id, taskDuplicateTexts(ctx, t));
       continue;
     }
     const meta = repoMeta?.get(id);
-    if (meta && strictSet.has(meta.kind)) addToKindIndex(ctx, byKind, meta.kind, id, meta.title);
+    if (meta && strictSet.has(meta.kind)) addTextsToKindIndex(ctx, byKind, meta.kind, id, [meta.title]);
   }
   answeredDupCaches.set(ctx.db, { policyKey: answeredPolicyKey(ctx, strictKinds), strictSet, indexed, byKind });
 }
@@ -1101,7 +1152,7 @@ function noteAnsweredDuplicate(ctx: Ctx, t: Pick<TaskRow, "id" | "kind" | "title
   }
   if (cache.indexed.has(t.id)) return;
   cache.indexed.add(t.id);
-  if (cache.strictSet.has(t.kind) && !isSourcingTask(t)) addToKindIndex(ctx, cache.byKind, t.kind, t.id, t.title);
+  if (cache.strictSet.has(t.kind) && !isSourcingTask(t)) addTextsToKindIndex(ctx, cache.byKind, t.kind, t.id, taskDuplicateTexts(ctx, t));
 }
 
 /**
@@ -1145,13 +1196,13 @@ export function answeredDuplicateIndex(
       const act = activeById?.get(id);
       if (act) {
         cache.indexed.add(id);
-        if (cache.strictSet.has(act.kind) && !isSourcingTask(act)) addToKindIndex(ctx, cache.byKind, act.kind, act.id, act.title);
+        if (cache.strictSet.has(act.kind) && !isSourcingTask(act)) addTextsToKindIndex(ctx, cache.byKind, act.kind, act.id, taskDuplicateTexts(ctx, act));
         continue;
       }
       const meta = repoMeta?.get(id);
       if (meta) {
         cache.indexed.add(id);
-        if (cache.strictSet.has(meta.kind)) addToKindIndex(ctx, cache.byKind, meta.kind, id, meta.title);
+        if (cache.strictSet.has(meta.kind)) addTextsToKindIndex(ctx, cache.byKind, meta.kind, id, [meta.title]);
         continue;
       }
       if (!id.startsWith("TASK-")) {
@@ -1166,7 +1217,7 @@ export function answeredDuplicateIndex(
         ctx.db,
         (sql) => sql`SELECT id, kind, title, synthetic, subject FROM tasks WHERE id IN (SELECT value FROM json_each(${missingJson})) AND kind IN ${sql.in(strictKinds)} ORDER BY id`,
       )) {
-        if (!isSourcingTask(r)) addToKindIndex(ctx, cache.byKind, r.kind, r.id, r.title);
+        if (!isSourcingTask(r)) addTextsToKindIndex(ctx, cache.byKind, r.kind, r.id, taskDuplicateTexts(ctx, r));
       }
       for (const id of dbMissing) cache.indexed.add(id);
     }
@@ -1590,14 +1641,20 @@ function settleAnsweredTasks(ctx: Ctx, requestId: string, actor: string): void {
     if (fndKinds.length > 0) {
       for (const b of ctx.repo.findings) {
         if (b.withdrawal) continue;
-        if (typeof b.finding.data.id === "string" && typeof b.finding.data.title === "string") {
-          for (const k of fndKinds) idxFor(k).add(b.finding.data.id, b.finding.data.title);
+        if (typeof b.finding.data.id === "string") {
+          for (const k of fndKinds) {
+            if (typeof b.finding.data.title === "string") idxFor(k).add(b.finding.data.id, b.finding.data.title);
+            if (typeof b.finding.data.claim === "string") idxFor(k).add(b.finding.data.id, b.finding.data.claim);
+          }
         }
       }
     }
   }
   for (const t of tasks) {
-    if (answered.has(t.id) && strictSet.has(t.kind) && !isSourcingTask(t)) idxFor(t.kind).add(t.id, t.title);
+    if (answered.has(t.id) && strictSet.has(t.kind) && !isSourcingTask(t)) {
+      const kIdx = idxFor(t.kind);
+      for (const text of taskDuplicateTexts(ctx, t)) kIdx.add(t.id, text);
+    }
   }
   const held = new Set(readAll<{ task: string }>(ctx.db, (sql) => sql`SELECT DISTINCT task FROM leases WHERE state = 'active'`).map((r) => r.task));
   const now = iso(ctx.now());
@@ -1605,15 +1662,16 @@ function settleAnsweredTasks(ctx: Ctx, requestId: string, actor: string): void {
     if (!strictSet.has(t.kind)) continue;
     if (isSourcingTask(t)) continue;
     const kindIdx = dupByKind.get(t.kind);
+    const texts = taskDuplicateTexts(ctx, t);
     if (t.base_state === "done") {
       if (answered.has(t.id)) continue;
       if (lastAnsweredRetireRule(ctx, t.id) !== "duplicate-answered") continue;
-      const hit = kindIdx?.match(t.title, t.id) ?? null;
+      const hit = kindIdx?.matchAny(texts, t.id) ?? null;
       if (!hit) settleAnswered(ctx, t.id, requestId, actor, { duplicateMatch: null });
       continue;
     }
     if (t.base_state !== "open" || answered.has(t.id) || held.has(t.id) || pending.has(t.id)) continue;
-    const hit = kindIdx?.match(t.title, t.id) ?? null;
+    const hit = kindIdx?.matchAny(texts, t.id) ?? null;
     if (!hit) continue;
     writeSql(ctx.db, (sql) => sql`UPDATE tasks SET base_state = 'done' WHERE id = ${t.id}`);
     appendAudit(ctx.db, {
@@ -1716,14 +1774,36 @@ function taskOccupancy(ctx: Ctx, t: Pick<typeof PublicCatalogRow.Type, keyof typ
   };
 }
 
-export function taskPublic(ctx: Ctx, t: typeof PublicCatalogRow.Type, pre?: Occupancy) {
+export function taskPublic(
+  ctx: Ctx,
+  t: typeof PublicCatalogRow.Type,
+  pre?: Occupancy,
+  strict?: { strictSet: ReadonlySet<string>; sets: { answered: Set<string>; inReview: Set<string>; held: Set<string> } } | null,
+) {
   const { state, ...occupancy } = taskOccupancy(ctx, t, pre);
+  let withheldReason: Withheld | null = null;
+  if (state === "open" && !isMisalignmentTask(t)) {
+    if (strict) {
+      if (strict.strictSet.has(t.kind)) {
+        withheldReason = strict.sets.answered.has(t.id)
+          ? "answered"
+          : strict.sets.inReview.has(t.id)
+            ? "answer-in-review"
+            : strict.sets.held.has(t.id)
+              ? "in-progress"
+              : null;
+      }
+    } else {
+      withheldReason = withheld(ctx, t);
+    }
+  }
   return {
     id: t.id,
     kind: t.kind,
     title: taskDisplayTitle(t),
     state,
     ...(state === "backlog" ? { backlog: true as const } : {}),
+    ...(withheldReason ? { withheld: withheldReason } : {}),
     ...occupancy,
     skill_track: t.skill_track,
     min_tier: t.min_tier,
@@ -1761,12 +1841,23 @@ export function allMergedSlots(ctx: Ctx): Map<string, number> {
   return runSqlRead(ctx.db, readMergedSlots());
 }
 
+const OccupancyCountRow = Schema.Struct({ task: Schema.String, a: Schema.Int, f: Schema.Int, m: Schema.Int });
+const decodeOccupancyCounts = decodeSqlRows(OccupancyCountRow);
+const WithheldQueryRow = Schema.Struct({ tag: Schema.String, task: Schema.String, extra: Schema.String });
+const decodeWithheldRows = decodeSqlRows(WithheldQueryRow);
+
 const readOccupancy = Effect.fn("Tasks.occupancy")(function* (now: string, id?: string) {
   const sql = yield* SqlClient.SqlClient;
   // One timestamp for counts and holders, and the board's deadline rule for both (issue 13279).
-  const countsMap = yield* readSlotCounts(id, now);
-  const mergedMap = yield* readMergedSlots(id);
   const taskFilter = id === undefined ? sql.literal("") : sql`AND l.task = ${id}`;
+  const countRows = yield* decodeOccupancyCounts(yield* sql`SELECT l.task AS task,
+    SUM(CASE WHEN ${sql.literal(LIVE_LEASE_SQL)} THEN 1 ELSE 0 END) AS a,
+    SUM(CASE WHEN l.state = 'fulfilled' THEN 1 ELSE 0 END) AS f,
+    SUM(CASE WHEN ${sql.literal(MERGED_LEASE_SQL)} THEN 1 ELSE 0 END) AS m
+    FROM leases l, (SELECT ${now} AS now) clock
+    WHERE l.state IN ('active', 'fulfilled') ${taskFilter} GROUP BY l.task`);
+  const countsByTask = new Map<string, SlotCounts>();
+  for (const r of countRows) countsByTask.set(r.task, { active: r.a, fulfilled: r.f, merged: r.m });
   const holders = yield* decodeHolders(yield* sql`SELECT l.task, l.holder, l.id, p.login FROM leases l
     JOIN (SELECT ${now} AS now) clock LEFT JOIN people p ON p.id = l.holder
     WHERE ${sql.literal(LIVE_LEASE_SQL)} ${taskFilter} ORDER BY l.task, l.slot`);
@@ -1777,11 +1868,49 @@ const readOccupancy = Effect.fn("Tasks.occupancy")(function* (now: string, id?: 
     arr.push(h);
   }
   const zero: SlotCounts = { active: 0, fulfilled: 0, merged: 0 };
-  return (task: string): Occupancy => {
-    const base = countsMap.get(task);
-    const counts = base ? { ...base, merged: mergedMap.get(task) ?? 0 } : zero;
-    return { counts, holders: holdersMap.get(task) ?? [] };
-  };
+  return (task: string): Occupancy => ({
+    counts: countsByTask.get(task) ?? zero,
+    holders: holdersMap.get(task) ?? [],
+  });
+});
+
+const readCatalogWithheldSets = Effect.fn("Tasks.catalogWithheld")(function* (ctx: Ctx) {
+  const sql = yield* SqlClient.SqlClient;
+  const answered = new Set<string>();
+  const inReview = new Set<string>();
+  const held = new Set<string>();
+  const idx = ctx.repo ? answerIndex(ctx.repo) : null;
+  if (idx) {
+    for (const tid of idx.byTask.keys()) answered.add(tid);
+  }
+  const needLeases = Boolean(idx && idx.byLease.size > 0);
+  const leaseUnion = needLeases
+    ? sql.literal("UNION ALL SELECT 'lease' AS tag, task, id AS extra FROM leases")
+    : sql.literal("");
+  const rows = yield* decodeWithheldRows(yield* sql`
+    SELECT 'held' AS tag, task, '' AS extra FROM leases WHERE state = 'active'
+    UNION ALL
+    SELECT CASE WHEN COALESCE(p.state, 'open') = 'merged' THEN 'answered' ELSE 'pending' END AS tag, l.task AS task, '' AS extra
+      FROM submissions s JOIN leases l ON l.id = s.lease LEFT JOIN prs p ON p.pr = s.pr
+      WHERE (s.closing = 1 OR s.finding_id IS NOT NULL) AND COALESCE(p.state, 'open') IN ('open', 'merged')
+    UNION ALL
+    SELECT CASE WHEN p.state = 'merged' THEN 'answered' ELSE 'pending' END AS tag, l.task AS task, '' AS extra
+      FROM prs p JOIN leases l ON l.id = p.lease WHERE p.state IN ('open', 'merged')
+    ${leaseUnion}`);
+  for (const r of rows) {
+    if (r.tag === "held") held.add(r.task);
+    else if (r.tag === "answered") answered.add(r.task);
+    else if (r.tag === "pending") inReview.add(r.task);
+    else if (r.tag === "lease" && idx) {
+      const recs = idx.byLease.get(r.extra);
+      if (!recs) continue;
+      for (const rec of recs) {
+        const explicit = idx.taskOf.get(rec);
+        if (!explicit || explicit === r.task) { answered.add(r.task); break; }
+      }
+    }
+  }
+  return { answered, inReview, held };
 });
 
 /** Bound the public snapshot at the SQL query; exports include the whole backlog. */
@@ -1797,7 +1926,11 @@ export const readTaskCatalog = Effect.fn("Tasks.catalog")(function* (ctx: Ctx, i
   const tasks = yield* (mode === "public" ? decodePublicCatalog : decodeCatalog)(rows);
   if (!tasks.length) return [];
   const occupancy = yield* readOccupancy(iso(ctx.now()), id);
-  return tasks.map((t) => taskPublic(ctx, t, occupancy(t.id)));
+  const strictList = id === undefined ? singleAnswerKinds(ctx) : [];
+  const strict = id === undefined && strictList.length > 0
+    ? { strictSet: new Set(strictList), sets: yield* readCatalogWithheldSets(ctx) }
+    : null;
+  return tasks.map((t) => taskPublic(ctx, t, occupancy(t.id), strict));
 });
 
 /** Only generated tasks need board labels in the snapshot; the site reads other labels from task files. */

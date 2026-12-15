@@ -41,7 +41,7 @@ const CACHE_MAX = 2_000;
 export const CACHE_MAX_BYTES = 256 * 1024 * 1024;
 /** Query parameters each cached public read uses; anything else is left out of the cache key (and ignored by handlers). */
 const CACHE_PARAMS_BY_PATH = new Map<string, readonly string[]>([
-  ["/api/v1/tasks", ["kind", "state"]],
+  ["/api/v1/tasks", ["claimable", "kind", "state"]],
   ["/api/v1/audit", ["after", "limit", "object", "op"]],
   ["/api/v1/misalignments", ["state"]],
 ]);

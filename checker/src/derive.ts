@@ -145,13 +145,13 @@ export function classifyReviews(
     const human = info.badge && (d.agent?.autonomy === "supervised" || d.agent?.autonomy === "manual") && d.human_confirmed === true;
     let reason: string | undefined;
     if (d.subject !== subjectId) reason = "wrong-subject";
-    else if (d.review_round !== round) reason = "wrong-round";
+    else if ((d.review_round ?? 1) !== round) reason = "wrong-round";
     else if (reviewer === authors[0]) reason = "self-review";
     else if (authors.includes(reviewer)) reason = "co-author";
     else if (seen.has(reviewer)) reason = "duplicate-reviewer";
     else if (info.conflicted) reason = "conflict-register";
     else reason = ctx.notCounted?.(d.id);
-    if (reason === undefined && d.subject === subjectId && d.review_round === round) seen.add(reviewer);
+    if (reason === undefined && d.subject === subjectId && (d.review_round ?? 1) === round) seen.add(reviewer);
     return {
       id: d.id,
       verdict: d.verdict,
@@ -457,7 +457,7 @@ function isAutoAcceptedNullResult(node: RecordFile<CommonFrontMatter>, ctx: Deri
 }
 
 /** Latest non-credit maintainer decision on a node or graveyard record, if any. */
-function nodeDecisionOutcome(
+export function nodeDecisionOutcome(
   nodeId: string,
   decisions: RecordFile<DecisionFrontMatter>[],
 ): { status: NodeStatus; at?: string } | undefined {

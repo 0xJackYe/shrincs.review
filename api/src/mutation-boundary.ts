@@ -58,6 +58,12 @@ function safeReplayedLeasePacket(ctx: Ctx, path: string, body: string): string {
 type Access = "contributor" | "maintainer" | "steward";
 type Command = (auth: Auth, body: Record<string, unknown>, requestId: string, cancellation?: AuthCancellation) => Effect.Effect<unknown, ApiError>;
 
+function checkRoleAndCsrf(ctx: Ctx, c: TaskRequest, auth: Auth, access: Access) {
+  const orchestrator = auth.session.role === "orchestrator";
+  if (access === "maintainer" || (access === "steward" && !orchestrator)) checkMaintainerFresh(ctx, auth);
+  if (auth.viaCookie) checkOriginAndCsrf(ctx, auth, c.headers.origin, c.headers["x-csrf-token"]);
+}
+
 function authorize(env: MutationEnv, c: TaskRequest, auth: Auth, access: Access) {
   const { ctx, getRates, limiter, personLimit, nowMs } = env;
   const orchestrator = auth.session.role === "orchestrator";
@@ -97,9 +103,10 @@ function makeMutations(env: MutationEnv) {
     const auth = yield* attemptSync(() => env.requireAuth(c));
     const raw = yield* readBody(c, PUBLIC_BODY_LIMIT);
     const body = yield* parseJsonObject(raw);
-    yield* attemptSync(() => authorize(env, c, auth, access));
+    yield* attemptSync(() => checkRoleAndCsrf(ctx, c, auth, access));
     const key = c.headers["idempotency-key"];
     if (!key || key.length < 8 || key.length > 200) {
+      yield* attemptSync(() => authorize(env, c, auth, access));
       return yield* Effect.fail(new ApiError("invalid-input", "Idempotency-Key header required (8-200 chars)"));
     }
     const identity = auth.session.role === "orchestrator" ? `run:${auth.session.id}` : `u${auth.person}`;
@@ -118,6 +125,23 @@ function makeMutations(env: MutationEnv) {
       });
     }
     const windowStart = iso(new Date(nowMs() - (getRates().idempotency_window_hours ?? 24) * 3_600_000));
+    const cached = runSqlRead(
+      ctx.db,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const rows = yield* sql<{ input_hash: string; status: number; body: string; at: string }>`SELECT * FROM idempotency WHERE identity = ${identity} AND key = ${key}`;
+        const r = rows[0];
+        return r && r.at >= windowStart ? r : null;
+      }),
+    );
+    if (cached) {
+      if (cached.input_hash !== inputHash) return yield* Effect.fail(new ApiError("idempotency-conflict"));
+      if (cached.status === 503) return yield* Effect.fail(new ApiError("unavailable", "mutation-outcome-unknown"));
+      return HttpServerResponse.raw(safeReplayedLeasePacket(ctx, c.path, cached.body), {
+        status: cached.status, contentType: "application/json", headers: { "Idempotent-Replayed": "true" },
+      });
+    }
+    yield* attemptSync(() => authorize(env, c, auth, access));
     // Hono can replay the 503 on rollback. Only this request can replace its reservation.
     const pending = JSON.stringify({ error: "unavailable", reason: "mutation-outcome-unknown", request_id: c.requestId });
     // Fence other connections and restarts before the first provider call.
@@ -157,7 +181,15 @@ function makeMutations(env: MutationEnv) {
       let text: string;
       if (result._tag === "Failure") {
         const e = result.failure;
-        if (e.category === "rate-limited" || e.category === "unauthenticated" || e.httpStatus >= 500) {
+        const committed = e.httpStatus >= 500 && runSqlRead(
+          ctx.db,
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const rows = yield* sql<{ x: number }>`SELECT 1 AS x FROM audit WHERE request_id = ${c.requestId} LIMIT 1`;
+            return rows.length > 0;
+          }),
+        );
+        if (e.category === "rate-limited" || e.category === "unauthenticated" || (e.httpStatus >= 500 && !committed)) {
           runSqlSync(
             ctx.db,
             Effect.gen(function* () {
@@ -166,6 +198,9 @@ function makeMutations(env: MutationEnv) {
             }),
           );
           return yield* Effect.fail(e);
+        }
+        if (committed) {
+          return yield* Effect.fail(new ApiError("unavailable", "mutation-outcome-unknown"));
         }
         status = e.httpStatus;
         if (e.retryAfter !== undefined) headers["Retry-After"] = String(e.retryAfter);

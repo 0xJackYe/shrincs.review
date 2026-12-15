@@ -54,6 +54,7 @@ const Account = Schema.Struct({
   maintainer: Schema.Boolean,
   exception: Schema.NullOr(Schema.Struct({ tier, issue: Schema.Int, expires: Schema.String })),
   capability: Schema.JsonObject,
+  eligible_tracks: Schema.Array(Schema.String),
   implementer: Schema.NullOr(Schema.Struct({
     scope, source: Schema.Literals(["roster", "accepted"]), since: Schema.String,
     expires: Schema.NullOr(Schema.String), affiliation: Schema.NullOr(Schema.String),

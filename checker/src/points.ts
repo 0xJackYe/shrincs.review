@@ -1,6 +1,6 @@
 // Points (01 §9.1–9.3, REQ-901–909, policy/points.yaml). Pure: outcomes in, ledger entry drafts out.
 // All amounts are integer centipoints. The API assigns seq/time and appends; nothing is edited (REQ-903).
-import { deriveFinding, deriveNodeStatus, isAmnestyPromotedGraveyard, nodeAcceptedAt, supersessions, type CountedReview, type DeriveContext, type FindingOutcome } from "./derive.ts";
+import { classifyReviews, deriveFinding, deriveNodeStatus, isAmnestyPromotedGraveyard, nodeAcceptedAt, nodeDecisionOutcome, supersessions, type CountedReview, type DeriveContext, type FindingOutcome } from "./derive.ts";
 import {
   buildLocusIndex,
   classifyRecordMission,
@@ -515,19 +515,16 @@ export function matchedObjectReviews(repo: RepoContent, ctx: DeriveContext): Mat
     const status = deriveNodeStatus(evalNode, reviews, ctx, amnesty ? undefined : sup.get(id), repo.decisions);
     const side = status === "accepted" ? OBJECT_SUPPORT : status === "rejected" ? OBJECT_REFUTE : undefined;
     if (!side || (status !== "accepted" && status !== "rejected")) continue;
-    const seen = new Set<number>();
-    const ordered = [...reviews].sort((a, b) => String(a.data.created ?? "").localeCompare(String(b.data.created ?? "")) || String(a.data.id ?? "").localeCompare(String(b.data.id ?? "")));
-    for (const r of ordered) {
-      const reviewer = r.data.authors?.[0];
-      if (typeof reviewer !== "number" || !Number.isInteger(reviewer) || authors.includes(reviewer) || seen.has(reviewer)) continue;
-      if (!side.has(String(r.data.verdict ?? ""))) continue;
-      seen.add(reviewer);
+    const round = Math.max(...reviews.map((r) => r.data.review_round ?? 1));
+    for (const r of classifyReviews(id, authors, reviews, round, ctx)) {
+      if (!r.counted || !Number.isInteger(r.reviewer) || r.reviewer < 1) continue;
+      if (!side.has(String(r.verdict ?? ""))) continue;
       out.push({
         subject: id,
-        reviewer,
-        review: String(r.data.id ?? ""),
+        reviewer: r.reviewer,
+        review: String(r.id ?? ""),
         outcome: status,
-        ...(typeof r.data.created === "string" ? { at: r.data.created } : {}),
+        ...(typeof r.created === "string" ? { at: r.created } : {}),
       });
     }
   }
@@ -558,24 +555,18 @@ export function mismatchedObjectReviews(repo: RepoContent, ctx: DeriveContext): 
     if (status !== "accepted" && status !== "rejected") continue;
     const winSide = status === "accepted" ? OBJECT_SUPPORT : OBJECT_REFUTE;
     const loseSide = status === "accepted" ? OBJECT_REFUTE : OBJECT_SUPPORT;
-    const ordered = [...reviews].sort((a, b) => String(a.data.created ?? "").localeCompare(String(b.data.created ?? "")) || String(a.data.id ?? "").localeCompare(String(b.data.id ?? "")));
-    const winners = new Set<number>();
-    for (const r of ordered) {
-      const reviewer = r.data.authors?.[0];
-      if (typeof reviewer === "number" && Number.isInteger(reviewer) && winSide.has(String(r.data.verdict ?? ""))) winners.add(reviewer);
-    }
-    const seen = new Set<number>();
-    for (const r of ordered) {
-      const reviewer = r.data.authors?.[0];
-      if (typeof reviewer !== "number" || !Number.isInteger(reviewer) || authors.includes(reviewer) || winners.has(reviewer) || seen.has(reviewer)) continue;
-      if (!loseSide.has(String(r.data.verdict ?? ""))) continue;
-      seen.add(reviewer);
+    const round = Math.max(...reviews.map((r) => r.data.review_round ?? 1));
+    const counted = classifyReviews(id, authors, reviews, round, ctx).filter((r) => r.counted && Number.isInteger(r.reviewer) && r.reviewer >= 1);
+    const winners = new Set(counted.filter((r) => winSide.has(String(r.verdict ?? ""))).map((r) => r.reviewer));
+    for (const r of counted) {
+      if (winners.has(r.reviewer)) continue;
+      if (!loseSide.has(String(r.verdict ?? ""))) continue;
       out.push({
         subject: id,
-        reviewer,
-        review: String(r.data.id ?? ""),
+        reviewer: r.reviewer,
+        review: String(r.id ?? ""),
         outcome: status,
-        ...(typeof r.data.created === "string" ? { at: r.data.created } : {}),
+        ...(typeof r.created === "string" ? { at: r.created } : {}),
       });
     }
   }
@@ -621,6 +612,8 @@ export interface ObjectPointsFacts {
   paidInCall?: Map<string, number>;
   /** Optional shared sliding 30-day `(reviewer|author)` payout timestamps (`points-10`). */
   paidTimestamps?: Map<string, number[]>;
+  /** Accepted REQ-908 `PRF-*` proof IDs settled in the ledger, included in `breadthBonusPoints` (issue #29120). */
+  acceptedProofSubjects?: ReadonlySet<string>;
 }
 
 /** One accepted object and what `objectPoints` makes of it (for the public explanation and the dry run). */
@@ -695,6 +688,7 @@ export function breadthBonusPoints(
   locusIndex: LocusIndex,
   objectStrata: ReadonlyMap<string, Stratum>,
   findingOutcomes?: readonly FindingOutcome[],
+  acceptedProofSubjects?: ReadonlySet<string>,
 ): LedgerDraft[] {
   const cfg = pp.breadth_bonus;
   if (!cfg) return [];
@@ -714,6 +708,51 @@ export function breadthBonusPoints(
     if (a.event === "graph-accepted" && cfg.include_graph_nodes === false) continue;
     const st = objectStrata.get(a.subject) ?? "core-protocol";
     for (const author of a.authors) addOutput(author, st);
+  }
+
+  // Accepted REQ-908 `PRF-*` proofs (`policy/points.yaml` lists proofs as eligible breadth outputs, issue #29120).
+  const sup = supersessions(repo);
+  const reviewsBySubject = new Map<string, RecordFile<ReviewFrontMatter>[]>();
+  for (const r of repo.reviews) {
+    const list = reviewsBySubject.get(r.data.subject);
+    if (list) list.push(r);
+    else reviewsBySubject.set(r.data.subject, [r]);
+  }
+  const statementQuorumKey = (ctx.policy.quorum.deliverables as { statement_check_quorum?: string }).statement_check_quorum ?? "medium";
+  const statementNeed = ctx.policy.quorum.quorum[statementQuorumKey] ?? 2;
+  for (const n of repo.nodes) {
+    const id = n.data.id;
+    if (typeof id !== "string" || !id.startsWith("PRF-") || n.data.deprecated === true || (sup.get(id)?.length ?? 0) > 0) continue;
+    const dec = nodeDecisionOutcome(id, repo.decisions);
+    if (dec && dec.status !== "accepted") continue;
+    let isAcceptedProof = Boolean(acceptedProofSubjects?.has(id) || dec?.status === "accepted");
+    if (!isAcceptedProof) {
+      const des = ctx.designation?.(id);
+      if (des?.prover_verified === true) {
+        const revs = reviewsBySubject.get(id) ?? [];
+        const round = revs.length > 0 ? Math.max(...revs.map((r) => r.data.review_round ?? 1)) : 1;
+        const supporting = classifyReviews(id, cleanAuthors(n.data.authors), revs, round, ctx)
+          .filter((r) => r.counted && OBJECT_SUPPORT.has(String(r.verdict ?? ""))).length;
+        isAcceptedProof = supporting >= statementNeed;
+      }
+    }
+    if (!isAcceptedProof) continue;
+    const d = n.data as unknown as Record<string, unknown>;
+    const cls = classifyRecordMission(
+      {
+        id,
+        targets: Array.isArray(d.targets) ? (d.targets as string[]) : undefined,
+        pins: Array.isArray(d.pins) ? (d.pins as PinRef[]) : undefined,
+        links: Array.isArray(d.links) ? (d.links as Link[]) : undefined,
+        subject: typeof d.subject === "string" ? d.subject : undefined,
+        title: typeof d.title === "string" ? d.title : undefined,
+        summary: typeof d.summary === "string" ? d.summary : undefined,
+      },
+      locusIndex,
+      sp,
+      pp,
+    );
+    for (const author of cleanAuthors(n.data.authors)) addOutput(author, cls.stratum);
   }
 
   const minFindingRank = cfg.min_finding_severity ? (SEV_RANK[cfg.min_finding_severity] ?? 0) : 0;
@@ -1034,7 +1073,7 @@ export function objectPoints(repo: RepoContent, ctx: DeriveContext, pp: PointsPo
     }
   }
 
-  out.push(...breadthBonusPoints(repo, ctx, pp, accepted, locusIndex, objectStrata, facts.findingOutcomes));
+  out.push(...breadthBonusPoints(repo, ctx, pp, accepted, locusIndex, objectStrata, facts.findingOutcomes, facts.acceptedProofSubjects));
   return out;
 }
 

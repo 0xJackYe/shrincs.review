@@ -129,7 +129,7 @@ decision.
   tier or policy default. Today `questions_per_day`, `pushes_per_hour` and `submissions_per_day` are published per
   person but no component enforces them yet (ADR 0020); a profile value for them is a ceiling for when one does.
 - **What it never changes:** review quorum, independence and conflict rules, who may review whom, points and credit,
-  tier-gated eligibility for task kinds, the lease count (still the tier limit or a maintainer `cap`), probation and
+  tier-gated eligibility for task kinds, probation and
   suspension. At tier T0 a profile has no effect. Tests in `api/test/throughput.test.ts` run the same people with
   and without a profile and require identical eligibility, review assignment, ledger and derived outcomes.
 - **Never a lower limit:** `bun run validate` rejects a profile value below the highest default among T1, T2, T3 and

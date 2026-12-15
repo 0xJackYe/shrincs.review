@@ -2,7 +2,7 @@
 id: "PIN-R4-libshrincs-hgrind"
 type: "baseline-pin"
 title: "libshrincs 8-byte H_grind padding update (open upstream PR 1)"
-summary: "Open author-side pull request on SHRINCS/libshrincs updating WOTS+C H_grind zero padding from 4 bytes (spec 86cfca6) to 8 bytes across C, VST proofs, SSProve hashes and KAT vectors."
+summary: "Open author-side pull request on SHRINCS/libshrincs updating WOTS+C H_grind zero padding from 4 bytes (spec 86cfca6) to 8 bytes (transcribing spec f6ec72b) across C, VST proofs, SSProve hashes and KAT vectors."
 key: "libshrincs-hgrind"
 baseline: "R4"
 role: "Formal (Rocq) + C WOTS+C spec-drift branch: 8-byte H_grind padding; open PR 1 by conduition"
@@ -24,17 +24,17 @@ paths:
 license: "MIT"
 family: "A"
 tier: "Tier-1"
-bip_window: "86cfca6ddcf79da87cd9a6d0ddc388cf43176b95"
+bip_window: "f6ec72bce4835a4b881a759c464c34c1aeb6d7a8"
 adapter: null
 constant_time_claim: false
 date_pinned: "2026-12-14"
-changed_since_previous: "New pin in R4 (ADR 0046): pins open upstream `SHRINCS/libshrincs PR 1` (`hgrind-padding` at `db679c5747bb63d21c9f4e6859b92b4729a0b672`) so the swarm can verify whether updating `H_grind` from 4 to 8 zero bytes closes all WOTS+C leaf drift against the current BIP."
+changed_since_previous: "New pin in R4 (ADR 0046): pins open upstream `SHRINCS/libshrincs PR 1` (`hgrind-padding` at `db679c5747bb63d21c9f4e6859b92b4729a0b672`, transcribing `shrincs-bip` `f6ec72bce4835a4b881a759c464c34c1aeb6d7a8`) so the swarm can verify whether updating `H_grind` from 4 to 8 zero bytes closes all WOTS+C leaf drift against the current BIP."
 unverified: []
 ---
 
 # PIN-R4-libshrincs-hgrind: libshrincs 8-byte H_grind padding update (open upstream PR 1)
 
-Branch `hgrind-padding` (`SHRINCS/libshrincs PR 1` by `conduition`, commit `db679c5747bb63d21c9f4e6859b92b4729a0b672`, 10 files changed against `PIN-R4-libshrincs`) updates `H_grind` zero padding before the 2-byte grinding counter from 4 zero bytes (`86cfca6`) to 8 zero bytes across `src/wots.c`, `proof/spec.v`, `proof/schemes.v`, `proof/internal/ssprove/hash.v`, `proof/internal/vst/wots/body_shrincs_wots_c_h_grind.v` and `test/spec/vectors/wots_c.kat`. Pinned so swarm cross-review can verify whether any other WOTS+C or ADRS divergence remains between `libshrincs` and `PIN-R4-bip` / `PIN-R4-net-node` / `PIN-R4-net-wallet`.
+Branch `hgrind-padding` (`SHRINCS/libshrincs PR 1` by `conduition`, commit `db679c5747bb63d21c9f4e6859b92b4729a0b672`, 10 files changed against `PIN-R4-libshrincs`) updates `H_grind` zero padding before the 2-byte grinding counter from 4 zero bytes (`86cfca6`) to 8 zero bytes (transcribing `shrincs-bip` `f6ec72bce4835a4b881a759c464c34c1aeb6d7a8` in `proof/spec.v` and `test/spec/gen_vectors.py`) across `src/wots.c`, `proof/spec.v`, `proof/schemes.v`, `proof/internal/ssprove/hash.v`, `proof/internal/vst/wots/body_shrincs_wots_c_h_grind.v` and `test/spec/vectors/wots_c.kat`. Pinned so swarm cross-review can verify whether any other WOTS+C or ADRS divergence remains between `libshrincs` and `PIN-R4-bip` / `PIN-R4-net-node` / `PIN-R4-net-wallet`.
 
 ## Pin
 
@@ -43,7 +43,7 @@ Branch `hgrind-padding` (`SHRINCS/libshrincs PR 1` by `conduition`, commit `db67
 - Upstream pull request: `SHRINCS/libshrincs PR 1` (on open upstream PR, unmerged; cited strictly in code spans, protocol F5)
 - Role in this review: Formal (Rocq) + C WOTS+C spec-drift branch: 8-byte H_grind padding; open PR 1 by conduition
 - Family: A; tier Tier-1
-- BIP window: `86cfca6ddcf79da87cd9a6d0ddc388cf43176b95` (with 8-byte `H_grind` padding backported toward `4a01ad5`)
+- BIP window: `f6ec72bce4835a4b881a759c464c34c1aeb6d7a8` (updates `libshrincs` from `86cfca6` 4-byte `H_grind` padding to transcribe `f6ec72b` 8-byte `H_grind` padding)
 - Constant-time claim: `false`
 
 ## Paths

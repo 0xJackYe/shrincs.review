@@ -95,4 +95,13 @@ export class TitleIndex<T = undefined> {
     }
     return null;
   }
+
+  /** Return the first match across a candidate's non-empty duplicate-comparison texts (excluding `excludeId`). */
+  matchAny(titles: readonly string[], excludeId?: string): IndexedTitle<T> | null {
+    for (const title of titles) {
+      const hit = this.match(title, excludeId);
+      if (hit) return hit;
+    }
+    return null;
+  }
 }

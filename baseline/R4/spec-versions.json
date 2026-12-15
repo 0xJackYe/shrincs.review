@@ -1,6 +1,6 @@
 {
   "baseline": "R4",
-  "source": "R2 spec-versions.json, extended at R4 (ADR 0046) with 4fe68e3a68fd58be6b0e19436ff6fb7a3357a291 (targeted by PIN-R4-libshrincs-full) and the companion libshrincs pins targeting 86cfca6. Positions from the GitHub compare API on SHRINCS/shrincs-bip, 2026-12-14. Each commit is an ancestor of the next.",
+  "source": "R2 spec-versions.json, extended at R4 (ADR 0046) with 4fe68e3a68fd58be6b0e19436ff6fb7a3357a291 (targeted by PIN-R4-libshrincs-full), PIN-R4-libshrincs-tutorial targeting 86cfca6, and PIN-R4-libshrincs-hgrind targeting f6ec72b. Positions from the GitHub compare API on SHRINCS/shrincs-bip, 2026-12-14. Each commit is an ancestor of the next.",
   "repo": "SHRINCS/shrincs-bip",
   "chain": [
     {
@@ -30,11 +30,10 @@
       "commit": "86cfca6ddcf79da87cd9a6d0ddc388cf43176b95",
       "date": "2026-10-18",
       "subject": "Use start and stop indexes for WOTS chains",
-      "label": "libshrincs primary C + Rocq WOTS+C target, SSProve tutorial and 8-byte H_grind PR",
+      "label": "libshrincs primary C + Rocq WOTS+C target and SSProve tutorial",
       "used_by": [
         "PIN-R4-libshrincs",
-        "PIN-R4-libshrincs-tutorial",
-        "PIN-R4-libshrincs-hgrind"
+        "PIN-R4-libshrincs-tutorial"
       ],
       "commits_to_next": 9,
       "commits_behind_r1": 192
@@ -103,11 +102,12 @@
       "commit": "f6ec72bce4835a4b881a759c464c34c1aeb6d7a8",
       "date": "2026-12-07",
       "subject": "Merge pull request #101 from SHRINCS/bipscript",
-      "label": "SHRINCSNET node; Tier-1 implementations",
+      "label": "SHRINCSNET node; Tier-1 implementations; libshrincs 8-byte H_grind PR",
       "used_by": [
         "PIN-R4-net-node",
         "PIN-R4-impl-appliedpqc",
-        "PIN-R4-impl-yuvadm"
+        "PIN-R4-impl-yuvadm",
+        "PIN-R4-libshrincs-hgrind"
       ],
       "commits_to_next": 27,
       "commits_behind_r1": 84,

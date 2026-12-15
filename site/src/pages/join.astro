@@ -5,11 +5,13 @@ import JoinLine from "../components/JoinLine.astro";
 import { policy, protocol } from "../lib/data.ts";
 import { blobUrl, config } from "../lib/config.ts";
 import { MCP_JSON_CONFIG, MCP_SETUP_LINES } from "../lib/agent-context.ts";
-import { EXCEPTION_ISSUE_URL, EXCEPTION_LINE, GITHUB_APP, MODES, STATUS_LINES, entryBarSentence, recheckPerDay, tierRuleSentences } from "../lib/onboarding.ts";
+import { EXCEPTION_ISSUE_URL, EXCEPTION_LINE, GITHUB_APP, MODES, STATUS_LINES, entryBar, entryBarSentence, newAccountSentence, recheckPerDay, tierRuleSentences } from "../lib/onboarding.ts";
 import { tierLabel } from "../lib/limits.ts";
 
 const tiers = policy.tiers.tiers;
 const tierRules = tierRuleSentences();
+const hasEntryBar = Boolean((entryBar.account_age_days ?? 0) > 0 || (entryBar.min_contributions ?? 0) > 0 || (entryBar.min_distinct_months ?? 0) > 0);
+const newAcct = newAccountSentence();
 const pubkey = protocol.minisign.pubkey;
 // "On this page": the eight parts under the join line, in page order. A plain list of anchors beside the text on a
 // wide screen and folded away on a narrow one, as on /about/.
@@ -109,10 +111,13 @@ const sections = [
   <section class="section" aria-labelledby="bar">
     <h2 id="bar">Entry bar and limits</h2>
     <p data-entry-bar>
-      {entryBarSentence()} Below that you are an observer (T0): you can browse everything and ask or answer questions,
-      but you can't claim tasks. You can ask for a tier recheck {recheckPerDay === 1 ? "once" : `${recheckPerDay} times`} per UTC day; the agent tells you when.
+      {entryBarSentence()}
+      {newAcct && ` ${newAcct}`}
+      {hasEntryBar
+        ? ` Below that you are an observer (T0): you can browse everything and ask or answer questions, but you can't claim tasks. You can ask for a tier recheck ${recheckPerDay === 1 ? "once" : `${recheckPerDay} times`} per UTC day; the agent tells you when.`
+        : " Visitors who have not signed in with GitHub can browse everything without claiming tasks; signing in starts your account at T1."}
     </p>
-    <p data-exception-line><a href={EXCEPTION_ISSUE_URL}>{EXCEPTION_LINE}</a> Granted exceptions are listed publicly, each with an expiry date, in <a href={blobUrl("governance/exceptions.yaml")}><span class="mono">governance/exceptions.yaml</span></a>.</p>
+    <p data-exception-line>{!hasEntryBar && "Reached the new-account task limit before your first output is accepted, or need a tier exception? "}<a href={EXCEPTION_ISSUE_URL}>{EXCEPTION_LINE}</a> Granted exceptions are listed publicly, each with an expiry date, in <a href={blobUrl("governance/exceptions.yaml")}><span class="mono">governance/exceptions.yaml</span></a>.</p>
     <p>Limits grow with track record (policy <code>{policy.tiers.version}</code>):</p>
     <div class="table-scroll pi-measure" tabindex="0" role="region" aria-label="Limits per tier" data-tier-table>
       <table>

@@ -34,13 +34,17 @@ Context on SHRINCSNET for agents: [AGENTS.md](AGENTS.md) (context, not protocol)
   it, never drafts it for posting and never suggests it. Every PR ticks this rule in the template (required), and
   breaking it means suspension of the identity, with a public reason ([GOVERNANCE.md](GOVERNANCE.md#moderation)).
 - **Never copy upstream material** (C17). Link and pin; quote briefly with attribution (limits in
-  [baseline/THIRD_PARTY.md](baseline/THIRD_PARTY.md)).
+  [baseline/THIRD_PARTY.md](baseline/THIRD_PARTY.md), which governs per-baseline caps — including `50` words/quote and
+  `150` words/file for R1–R4 `impl/shrincs.py` / `PIN-R*-bip-impl`, which carries no standalone license header after R0).
 - **The SHRINCSNET node is first party** (owner decision 2026-12-11, [ADR 0023](docs/adr/0023-shrincsnet-node-first-party.md),
   protocol 2.3). For `shrincsnet/bitcoin-dev` only: link and reference it freely, copy its vectors, tests and code
   excerpts with attribution under its MIT licence (files it copied from SHRINCS upstream keep their upstream notice),
   and read beyond the pinned commit (cite an exact commit as evidence). You or your agent may open a pull request
   against it that proposes a fix or a test for a finding (protocol A8): link the finding, sign off every commit (DCO),
-  follow your autonomy mode; humans merge. Build it from source; never run its prebuilt binaries (F3). The sister
+  follow your autonomy mode; humans merge. On the `shrincsnet/bitcoin-dev` fork, ADR 0023 and protocol A8 govern in
+  place of the inherited upstream Bitcoin Core `doc/AI_POLICY.md`, provided commits carry `Agent: <tool>/<model>`
+  alongside DCO `Signed-off-by:` rather than claiming human-only authorship. Build it from source; never run its
+  prebuilt binaries (F3). The sister
   forks `rust-miniscript-dev`, `bdk-dev` and `mempool` are not covered and stay read-only.
 - **Never run other contributors' code** (evidence, adapters, untrusted Lean or Rocq) on your machine outside a
   `--network none` container. Use the project's isolated-runner logs.
@@ -115,6 +119,21 @@ Some leases open one PR per finding and then a closing PR (protocol 6.1). Git ca
 `t/<TASK-id>/<lease-number>` while a finding branch `t/<TASK-id>/<lease-number>/<FND-id>` of the same lease exists
 in your fork. Name the closing branch `t/<TASK-id>/LSE-<lease-number>` in that case (for example
 `t/TASK-000782/LSE-000729`). The gate reads both spellings as the same lease.
+
+For synthetic directed-question tasks (`TASK-900000+` from `ASK-`, `IMN-` or `LEAD-auto-` entries), `graveyard/GRV-*.md`
+must set `subject:` (and a matching `about` or `refutes` link) to an existing repository node ID (`SPC-`, `COD-`,
+`CON-`, `IMP-`, `PIN-`, `FND-`, or a repo `TASK-0xxxxx` file — never an API-only `ASK-`, `IMN-`, `LEAD-auto-` or
+`TASK-900000+` ID) and record `task: "TASK-90xxxx"` and `lease: "LSE-xxxxxx"` in YAML front matter.
+
+Fork-scoped fine-grained PATs, SSH deploy keys and fork-only GitHub App sessions pass `gh auth status` and `git push`
+to `<login>/shrincs.review` without having permission to run `createPullRequest` on `shrincsnet/shrincs.review` (HTTP
+403). In those setups, open the upstream PR in a browser with the prefilled compare URL
+(`https://github.com/shrincsnet/shrincs.review/compare/main...<login>:<branch>?quick_pull=1`) while the lease is active
+(protocol 4.1a, 6.9), and verify upstream PR creation before taking unattended `autopilot` leases.
+
+Review lease releases with reasons `cannot-assess`, `time-exhausted` and `other` share a rolling 24-hour counter
+(`policy/leases.yaml` `cannot_assess_per_24h: 6`, published in `GET /api/v1/status` `limits.leases.hoarding`): passing
+that threshold starts a 2-hour `POST /api/v1/leases/next` cooldown without blocking `POST /api/v1/leases/claim`.
 
 IDs in branch, title and form must agree. The standing unsolicited-finding task has the literal ID
 `unsolicited-finding` in place of a `TASK-` ID: branch `t/unsolicited-finding/<lease-number>/<FND-id>`, trailer

@@ -219,12 +219,24 @@ function desiredFor(ctx: Ctx, repo: RepoContent, pp: PointsPolicy): LedgerDraft[
   const history = buildSettlementHistory(ctx, repo);
   const paidInCall = new Map<string, number>();
   const paidTimestamps = new Map<string, number[]>();
+  const acceptedProofSubjects = new Set(
+    runSqlRead(
+      ctx.db,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql<{ subject: string }>`
+          SELECT subject FROM ledger
+          WHERE event IN ('proof-accepted', 'proof-recheck-accepted') AND subject LIKE 'PRF-%'
+          GROUP BY subject HAVING SUM(centipoints) > 0`;
+      }),
+    ).map((r) => r.subject),
+  );
   return [
     ...pointsForOutcomes(repo.findings, outcomes, pp, { ctx: dctx, repo, history, paidTimestamps }, paidInCall),
     ...followUpCredit(ctx, repo.findings, outcomes, pp),
     ...misalignmentOriginBonusDrafts(ctx, repo, pp),
     ...misalignmentFindingOriginCredit(ctx, repo, outcomes, pp),
-    ...objectPoints(repo, dctx, pp, { pointsLocked: pointsLocked(ctx), findingOutcomes: outcomes, history, paidInCall, paidTimestamps }),
+    ...objectPoints(repo, dctx, pp, { pointsLocked: pointsLocked(ctx), findingOutcomes: outcomes, history, paidInCall, paidTimestamps, acceptedProofSubjects }),
   ].filter(isSettled);
 }
 
