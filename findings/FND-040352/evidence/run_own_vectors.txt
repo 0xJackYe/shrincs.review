@@ -1,0 +1,9 @@
+SAME expected=valid node=valid | A1 6000-byte witness element, consumed
+DIFF expected=invalid(Push value size limit exceeded) node=valid | A2 6001-byte witness element, consumed
+DIFF expected=invalid(Push value size limit exceeded) node=valid | A3 100000-byte witness element, consumed
+DIFF expected=valid node=invalid(Stack element over 520 bytes produced or left as the result) | B1 OP_DUP of a 600-byte witness element
+DIFF expected=valid node=invalid(Push value size limit exceeded) | C1 600-byte push in the script
+DIFF expected=valid node=invalid(Push value size limit exceeded) | C2 6000-byte push in the script
+DIFF expected=valid node=invalid(Stack element over 520 bytes produced or left as the result) | D1 600-byte final element
+SAME expected=invalid(Push value size limit exceeded) node=invalid(Push value size limit exceeded) | Z1 control: 600-byte element, script without the opcodes
+TOTAL 8 DIFFER 6
