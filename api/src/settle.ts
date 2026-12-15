@@ -16,7 +16,7 @@ import { all, get } from "./db.ts";
 import { misalignmentFindingOriginCredit } from "./graveyard-mission.ts";
 import { QUESTION_SUFFIX } from "./implementers.ts";
 import { postLedger } from "./ops.ts";
-import { deriveCtx } from "./tasks.ts";
+import { deriveCtx, memoizedReads } from "./tasks.ts";
 import { parseJson } from "./util.ts";
 
 interface LedgerRow {
@@ -120,7 +120,7 @@ export function standingKeys(ctx: Ctx, repo: RepoContent): Set<string> {
 const ledgerKey = (d: LedgerDraft) => `${d.person}|${d.event}|${d.subject}`;
 
 function desiredFor(ctx: Ctx, repo: RepoContent, pp: PointsPolicy): LedgerDraft[] {
-  const base = deriveCtx(ctx);
+  const base = memoizedReads(deriveCtx(ctx));
   const since = acceptedSince(ctx);
   // Full guardrail amnesty: a promoted MISALIGNMENT disputes the GRV-* record as a "What Holds" claim on the site,
   // while leaving the original author's null-result-accepted / failed-refutation-accepted payout intact in settlement.

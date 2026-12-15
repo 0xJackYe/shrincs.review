@@ -31,6 +31,7 @@ import { handleMcpEffect } from "./mcp/server.ts";
 import { parseScope, watchItems, watchRss } from "./implementers.ts";
 import { RateLimiter } from "./ratelimit.ts";
 import { INTAKE_CSP, readSnapshot, renderIntake } from "./snapshot.ts";
+import { loadRepo } from "@shrincs/checker";
 import { importRepo } from "./tasks.ts";
 import { isSchnitzel } from "./throughput.ts";
 import { ApiError, hmacHex, iso } from "./util.ts";
@@ -180,7 +181,7 @@ function isSupersededBootSha(db: Db, bootSha: string | null | undefined): boolea
 
 export function createApp(deps: Deps): App {
   const ctx = makeCtx(deps);
-  importRepo(ctx, "startup", "system:import", deps.repo ?? undefined, {
+  importRepo(ctx, "startup", "system:import", deps.repo ?? loadRepo(ctx.repoRoot, undefined, deps.recordCache), {
     settle: !isSupersededBootSha(ctx.db, deps.bootSha),
   });
   const limiter = new RateLimiter();

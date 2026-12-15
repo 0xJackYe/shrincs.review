@@ -1,4 +1,6 @@
 // Production entry point: `bun api/src/server.ts`. Configuration via environment (see api/README.md).
+import { mkdirSync } from "node:fs";
+import { LeanRecordCache } from "@shrincs/checker";
 import { Clock, ConfigProvider, Console, Deferred, Effect, Redacted } from "effect";
 import { loadApiConfig } from "./api-config.ts";
 import { startApiWorkers } from "./api-workers.ts";
@@ -73,9 +75,19 @@ export const serveApi = Effect.gen(function* () {
   const autoReview = settings.autoReview
     ? { ...settings.autoReview, invoke: yield* Effect.tryPromise(() => asyncLambdaInvoker()) }
     : undefined;
+  // Startup and every content sync share parsed records; bodies live in a file on the state disk, not in the heap.
+  const recordCache = sync
+    ? yield* Effect.try(() => {
+      mkdirSync(sync.stateDir, { recursive: true });
+      return new LeanRecordCache(sync.stateDir);
+    }).pipe(Effect.catch(() => Effect.sync(() => {
+      logShutdownMessage('ALERT content-sync-failed {"msg":"content-sync.record_cache_unavailable"}');
+      return undefined;
+    })))
+    : undefined;
   const { app, sweep, ctx } = yield* Effect.acquireRelease(
     Effect.sync(() => createApp({
-      db, clock: systemClock, github, autoReview, repoRoot, config,
+      db, clock: systemClock, github, autoReview, repoRoot, config, recordCache,
       secrets: {
         internalHmacKey: Redacted.value(settings.internalHmacKey),
         addressHashKey: Redacted.value(settings.addressHashKey),

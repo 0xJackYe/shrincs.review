@@ -1,5 +1,5 @@
 import type { MinisignKey } from "@shrincs/checker";
-import { loadGovernance, loadPolicy, type GovernanceRoster, type Policy, type RepoContent } from "@shrincs/checker";
+import { loadGovernance, loadPolicy, type GovernanceRoster, type Policy, type RecordCache, type RepoContent } from "@shrincs/checker";
 import type { Db } from "./db.ts";
 import type { GitHubClient } from "./github.ts";
 import type { IssueFiler } from "./bugreport.ts";
@@ -49,6 +49,8 @@ export interface Deps {
   policy?: Policy;
   /** Preloaded repository content (tests) to avoid re-reading every file on startup. */
   repo?: RepoContent | null;
+  /** Shared records for the startup load and every content sync (API host); absent = each load parses every file. */
+  recordCache?: RecordCache;
   /** GitHub App issue filer for bug reports (broker path); absent -> manual-filing fallback. */
   issueFiler?: IssueFiler;
   /** Why issueFiler is absent: ISSUE_FILER=0 -> "disabled", no broker named -> "unconfigured" (the default). */
