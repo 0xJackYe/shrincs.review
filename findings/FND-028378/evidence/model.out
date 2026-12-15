@@ -1,0 +1,6 @@
+baseline reserve: 3 | state: next=4
+stale .lock present; sign: Err(SignError::State(Locked)) - no stateless fallback
+after mark_exhausted Ok: state() = exhausted | .lock exists: True
+sign after mark_exhausted: Err(SignError::State(Locked)) - no stateless fallback
+reserve after mark_exhausted: Err(Locked), not Ok(None) as trait contract L67-69 promises for exhausted keys
+after manual .lock removal: sign: stateless signature
