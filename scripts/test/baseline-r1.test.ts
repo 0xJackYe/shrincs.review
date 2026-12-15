@@ -23,11 +23,15 @@ function loadRecords<F>(base: string, re: RegExp): RecordFile<F>[] {
   return out;
 }
 const SEED_TASK_IDS = new Set(["TASK-000301", "TASK-000302", "TASK-000303", "TASK-000304", "TASK-000305"]);
+// Keep only the front-matter fields the checks read, not the task text: tasks/ holds 26,000+ files, about 140 MB as
+// V8 strings, which does not fit the 192 MB Vitest worker heap (vitest.config.ts). Bodies are re-read one at a time.
 interface TaskSummary {
   path: string;
-  raw: string;
   data: { id: string; baseline?: string; pins?: { pin: string }[]; targets?: string[] };
 }
+// V8 keeps a substring of 13 or more characters as a slice of the whole string, so a pin name taken straight from
+// the match would keep its whole task file in memory. Copy it.
+const detach = (s: string) => Buffer.from(s).toString();
 
 function fastParseTask(rel: string, raw: string): TaskSummary | undefined {
   const norm = raw.replace(/\r\n/g, "\n");
@@ -40,8 +44,8 @@ function fastParseTask(rel: string, raw: string): TaskSummary | undefined {
   const baseMatch = /^baseline:\s*"?([A-Za-z0-9_-]+)"?\s*$/m.exec(fm);
   if (/^pins:\s*\[/m.test(fm) && !/^pins:\s*\[\s*\]\s*$/m.test(fm)) return undefined;
   const pins: { pin: string }[] = [];
-  for (const m of fm.matchAll(/^\s*-\s*pin:\s*"?([^"\n]+?)"?\s*$/gm)) pins.push({ pin: m[1]! });
-  return { path: rel, raw, data: { id: idMatch[1]!, baseline: baseMatch?.[1], pins } };
+  for (const m of fm.matchAll(/^\s*-\s*pin:\s*"?([^"\n]+?)"?\s*$/gm)) pins.push({ pin: detach(m[1]!) });
+  return { path: rel, data: { id: idMatch[1]!, baseline: baseMatch?.[1], pins } };
 }
 
 function loadTasks(base: string): TaskSummary[] {
@@ -58,7 +62,7 @@ function loadTasks(base: string): TaskSummary[] {
         if (fast) out.push(fast);
         else {
           const { data } = parseFrontMatter(raw, rel);
-          out.push({ path: rel, raw, data: data as unknown as TaskFrontMatter });
+          out.push({ path: rel, data: data as unknown as TaskFrontMatter });
         }
       }
     }
@@ -171,7 +175,7 @@ describe("R1 board (session 10b, ADR 0026)", () => {
   });
   it("opens every new task with a one-line question and keeps contact out", () => {
     for (const t of repo.tasks.filter((x) => n(x.data.id) >= 306)) {
-      const body = t.raw;
+      const body = readFileSync(join(root, t.path), "utf8");
       expect(body, t.path).toMatch(/\n\*\*Question:\*\* [^\n]+\?\n/);
       expect(body, t.path).not.toMatch(/\b(contact|reach out|notify|email|mailing list|comment on)\b/i);
     }
