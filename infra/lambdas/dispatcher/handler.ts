@@ -10,6 +10,7 @@
 import { createHash } from "node:crypto";
 import { TransformStream } from "node:stream/web";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import type { NormalizedEvent } from "../webhook-ingest/core.ts";
 import {
   BOOT_GRACE_MIN, HOLD_MAX_SECONDS, JOB_TYPES, MAX_EVIDENCE_DIRS, SELFTESTS, TEST_EVIDENCE_DIRS, TEST_PR, TEST_SCENARIOS, TEST_SHA, evidenceDirs, instanceKey, jobHoursUsed, jobId,
@@ -47,6 +48,11 @@ const JOB_EVENTS = new Set(["pull_request.opened", "pull_request.synchronize", "
 const SHA_RE = /^[0-9a-f]{40}$/;
 const CAPACITY_ERRORS = new Set(["InsufficientInstanceCapacity", "SpotMaxPriceTooLow", "MaxSpotInstanceCountExceeded", "InsufficientCapacity", "UnfulfillableCapacity"]);
 const TTL_DAYS = 30;
+/**
+ * How long a CANCELLED row whose terminate or collector call failed is retried by later messages: the jobs queue's
+ * redelivery window (visibility timeout 1800 s x maxReceiveCount 3, infra/modules/runner-fleet) plus slack.
+ */
+export const CANCEL_RETRY_WINDOW_MS = 2 * 3600_000;
 
 const TEST_ID_RE = /^p4-[a-z0-9-]{1,48}$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
@@ -208,8 +214,16 @@ export class Dispatcher {
     if (!jobWorthy(ev)) return ["ignored"];
     if (msg.type === "event") {
       // Debounce (03 §2.3 B, 2 minutes): remember the newest head and look again when the window has passed.
+      // A late delivery (reconciler redelivery, SQS retry) of an older push must not move `latest` back: it would
+      // supersede the newer head and then cancel its jobs. The marker only advances by the PR's `updated_at`.
+      // Read-then-put is race-free here because the dispatcher runs with reserved concurrency 1 (header).
+      const updatedAt = ev.pr.updated_at;
+      const prev = updatedAt === undefined ? undefined : yield* dispatchCall(() => this.d.jobs.getItem(latestKey(ev.pr.number)));
+      if (prev && prev.kind === "latest" && prev.head_sha !== ev.pr.head_sha && isOlderPush(updatedAt, prev.updated_at)) return ["superseded"];
       const now = this.d.now();
-      yield* dispatchCall(() => this.d.jobs.putItem({ kind: "latest", job_id: latestKey(ev.pr.number), head_sha: ev.pr.head_sha, at: iso(now), expires_at: ttl(now) }));
+      yield* dispatchCall(() => this.d.jobs.putItem({
+        kind: "latest", job_id: latestKey(ev.pr.number), head_sha: ev.pr.head_sha, at: iso(now), expires_at: ttl(now), ...(updatedAt !== undefined ? { updated_at: updatedAt } : {}),
+      }));
       yield* dispatchCall(() => this.d.sqs.sendMessage({ MessageBody: JSON.stringify({ type: "debounced", event: ev, deferrals: 0 }), DelaySeconds: Math.min(900, this.d.config.debounceSeconds) }));
       return ["debouncing"];
     }
@@ -240,16 +254,26 @@ export class Dispatcher {
 
   private readonly cancelObsoleteJobs = Effect.fnUntraced({ self: this }, function* (pr: number, headSha: string) {
     const jobs = yield* dispatchCall(() => this.d.jobs.scanJobs());
+    const now = this.d.now();
     // Test rows (pr 0) are never obsolete: real PR numbers are >= 1, and the explicit guard keeps it that way.
-    const old = jobs.filter((j) => !j.test && j.pr === pr && j.head_sha !== headSha && (j.state === "QUEUED" || j.state === "RUNNING"));
+    // A recent CANCELLED row with a VM and no collected result is a cancellation whose terminate or collector call
+    // failed before this message was redelivered: both calls are repeated (terminate is idempotent, the collector
+    // claims once). Only inside the jobs queue's retry window: an older row is left to the reaper's orphan sweep, so
+    // it can never block a later push. The state is written first because the collector only closes a CANCELLED row.
+    const retryable = (j: JobRecord) => j.state === "CANCELLED" && j.instance_id !== undefined && j.collected_at === undefined
+      && j.finished_at !== undefined && now.getTime() - Date.parse(j.finished_at) < CANCEL_RETRY_WINDOW_MS;
+    const old = jobs.filter((j) => !j.test && j.pr === pr && j.head_sha !== headSha && (j.state === "QUEUED" || j.state === "RUNNING" || retryable(j)));
     const done: string[] = [];
     for (const j of old) {
-      const ok = yield* dispatchCall(() => this.d.jobs.updateItem(j.job_id, { state: "CANCELLED", reason: "superseded", finished_at: iso(this.d.now()) }, { state_in: sourcesOf("CANCELLED") }));
-      if (!ok) continue;
+      if (j.state !== "CANCELLED") {
+        const ok = yield* dispatchCall(() => this.d.jobs.updateItem(j.job_id, { state: "CANCELLED", reason: "superseded", finished_at: iso(now) }, { state_in: sourcesOf("CANCELLED") }));
+        if (!ok) continue;
+      }
       done.push(j.job_id);
       const instanceId = j.instance_id;
       if (instanceId) {
-        yield* dispatchCall(() => this.d.ec2.terminateInstances([instanceId]));
+        // An instance EC2 no longer knows (gone about an hour after termination) is terminated.
+        yield* dispatchCall(() => this.d.ec2.terminateInstances([instanceId])).pipe(Effect.catchIf(isInstanceNotFound, () => Effect.void));
         yield* dispatchCall(() => this.d.lambda.invokeCollector({ instance_id: instanceId, outcome: "cancelled", reason: "superseded" }));
       }
     }
@@ -439,13 +463,38 @@ export class Dispatcher {
         onSuccess: () => Effect.succeed(`launched:${job.job_id}`),
         onFailure: (reason) => Effect.gen(function* () {
           d.log("dispatcher: staging failed", { job_id: job.job_id, reason });
-          yield* terminate;
-          yield* dispatchCall(() => d.lambda.invokeCollector({ instance_id: instanceId, outcome: "failure", reason }));
+          // Both run even if the other fails: a redelivery finds the row RUNNING and returns `exists`, so neither is
+          // retried here. A live VM is left to the reaper's orphan sweep, an unclosed row to its no-result rule.
+          const [terminated, reported] = yield* Effect.all([
+            terminate,
+            dispatchCall(() => d.lambda.invokeCollector({ instance_id: instanceId, outcome: "failure", reason })),
+          ], { mode: "result" });
+          const failed = Result.isFailure(terminated) ? terminated : Result.isFailure(reported) ? reported : undefined;
+          if (failed) {
+            d.log("dispatcher: staging compensation failed", { job_id: job.job_id, terminate: Result.isSuccess(terminated), collector: Result.isSuccess(reported) });
+            return yield* Effect.fail(failed.failure);
+          }
           return `failed:${reason}`;
         }),
       }));
     });
   }
+}
+
+/** EC2 `InvalidInstanceID.NotFound`: the instance is gone (the EC2 adapter passes the SDK error through). */
+function isInstanceNotFound(error: unknown): boolean {
+  const e = error as { name?: unknown; Code?: unknown } | null;
+  return typeof e === "object" && e !== null && (e.name === "InvalidInstanceID.NotFound" || e.Code === "InvalidInstanceID.NotFound");
+}
+
+/**
+ * Whether a push whose PR `updated_at` is `at` is strictly older than the recorded `latest`. Unknown or unparseable
+ * times (events and markers from before the field existed) never block: the marker then advances as it always did.
+ */
+export function isOlderPush(at: string | undefined, latestAt: string | undefined): boolean {
+  const a = at === undefined ? Number.NaN : Date.parse(at);
+  const b = latestAt === undefined ? Number.NaN : Date.parse(latestAt);
+  return !Number.isNaN(a) && !Number.isNaN(b) && a < b;
 }
 
 /** Keep port errors intact for Spot capacity checks and per-record SQS logging. */

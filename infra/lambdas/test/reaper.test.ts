@@ -84,9 +84,43 @@ describe("reaper", () => {
     deps.sqs.sendMessage = async () => { throw failure; };
     await expect(r.handle(sched)).rejects.toBe(failure);
     expect(jobs.job("job-0")).toMatchObject({ state: "FAILED", requeued: true });
+    expect(jobs.job("job-0").requeue_sent_at).toBeUndefined();
     expect(jobs.job("job-1").state).toBe("RUNNING");
     expect(calls.terminated).toEqual([]);
     expect(calls.metrics).toEqual([]);
+  });
+
+  it("re-sends a requeue whose send failed on the next sweep, exactly once", async () => {
+    const { r, jobs, deps, calls } = await setup([interrupted], []);
+    const send = deps.sqs.sendMessage;
+    deps.sqs.sendMessage = async () => { throw new Error("queue unavailable"); };
+    await expect(r.sweep()).rejects.toThrow("queue unavailable");
+    expect(jobs.job("job-0")).toMatchObject({ state: "FAILED", requeued: true });
+    deps.sqs.sendMessage = send;
+    expect(await r.sweep()).toEqual(["requeue-resent:job-0"]);
+    expect(calls.sent).toEqual([{ type: "requeue", job_id: "job-0", market: "on-demand" }]);
+    expect(jobs.job("job-0").requeue_sent_at).toEqual(expect.any(String));
+    expect(await r.sweep()).toEqual([]);
+    expect(calls.sent).toHaveLength(1);
+  });
+
+  it("re-sends a requeue whose sent marker failed to record (the dispatcher dedupes the second message)", async () => {
+    const { r, jobs, calls } = await setup([interrupted], []);
+    const update = jobs.updateItem.bind(jobs);
+    let fail = true;
+    jobs.updateItem = async (id, set, cond) => {
+      if (fail && "requeue_sent_at" in set) {
+        fail = false;
+        throw new Error("throttled");
+      }
+      return update(id, set, cond);
+    };
+    await expect(r.sweep()).rejects.toThrow("throttled");
+    expect(calls.sent).toHaveLength(1);
+    expect(await r.sweep()).toEqual(["requeue-resent:job-0"]);
+    expect(calls.sent).toHaveLength(2);
+    expect(await r.sweep()).toEqual([]);
+    expect(calls.sent).toHaveLength(2);
   });
 
   it("marks failure for an on-demand re-run that is interrupted or a VM that died without a result", async () => {
@@ -97,6 +131,52 @@ describe("reaper", () => {
     expect(out.sort()).toEqual(["failed:job-0", "failed:job-1"]);
     expect(calls.collector).toContainEqual({ instance_id: iid(1), outcome: "failure", reason: "spot-interrupted" });
     expect(calls.collector).toContainEqual({ instance_id: iid(2), outcome: "failure", reason: "terminated-without-result" });
+    expect(calls.sent).toEqual([]);
+  });
+
+  it("reports timed_out, not terminated-without-result, when the timeout report failed after termination", async () => {
+    const { r, calls, deps, clock } = await setup([{ deadline_at: "2026-12-10T11:59:00Z" }], [inst(1)]);
+    deps.invokeCollector = async () => { throw new Error("invoke unavailable"); };
+    await expect(r.handle(sched)).rejects.toThrow("invoke unavailable");
+    expect(calls.terminated).toEqual([iid(1)]);
+    deps.invokeCollector = async (p) => void calls.collector.push(p);
+    expect(await r.handle({ "detail-type": "EC2 Instance State-change Notification", detail: { "instance-id": iid(1), state: "terminated" } })).toEqual(["marked:terminated_at:job-0"]);
+    deps.ec2.describeJobInstances = async () => [inst(1, "terminated")];
+    clock.advance(301_000);
+    expect(await r.handle(sched)).toEqual(["timed-out:job-0"]);
+    expect(calls.collector).toEqual([{ instance_id: iid(1), outcome: "timed_out", reason: "timeout" }]);
+  });
+
+  it("reports a VM that died unnoticed past its deadline as failure, not timeout (the reaper did not time it out)", async () => {
+    const { r, calls, clock } = await setup([{ deadline_at: "2026-12-10T11:59:00Z" }], []);
+    expect(await r.handle(sched)).toEqual([]); // first noticed gone now, after the deadline
+    clock.advance(301_000);
+    expect(await r.handle(sched)).toEqual(["failed:job-0"]);
+    expect(calls.collector).toEqual([{ instance_id: iid(1), outcome: "failure", reason: "terminated-without-result" }]);
+  });
+
+  it("isolates a failed requeue re-send: the cap and the metric still run, then the sweep fails", async () => {
+    const failed = { state: "FAILED" as const, requeued: true, finished_at: "2026-12-10T11:58:00Z" };
+    const { r, deps, calls } = await setup([failed, failed, {}], [inst(3), inst(9, "running", "2026-12-10T11:00:00Z")]);
+    const logs: string[] = [];
+    deps.log = (m) => void logs.push(m);
+    const failure = new Error("queue unavailable");
+    let n = 0;
+    deps.sqs.sendMessage = async (m) => {
+      if (n++ === 0) throw failure;
+      calls.sent.push(JSON.parse(m.MessageBody));
+    };
+    await expect(r.sweep()).rejects.toBe(failure);
+    expect(calls.sent).toEqual([{ type: "requeue", job_id: "job-1", market: "on-demand" }]);
+    expect(calls.terminated).toEqual([iid(9)]); // orphan still terminated
+    expect(calls.metrics).toEqual([2]);
+    expect(logs).toEqual(["reaper: requeue resend failed"]);
+    expect(await r.sweep()).toEqual(["requeue-resent:job-0", `orphan:${iid(9)}`]);
+  });
+
+  it("never re-sends the requeue of an old parent (e.g. rows from before requeue_sent_at existed)", async () => {
+    const { r, calls } = await setup([{ state: "FAILED", requeued: true, finished_at: "2026-12-10T05:59:00Z" }], []);
+    expect(await r.sweep()).toEqual([]);
     expect(calls.sent).toEqual([]);
   });
 

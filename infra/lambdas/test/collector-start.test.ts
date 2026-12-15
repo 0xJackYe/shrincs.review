@@ -28,8 +28,9 @@ async function setup() {
   };
   await jobs.putItem(job);
   await jobs.putItem({ kind: "instance", job_id: instanceKey(start.instance_id), target: job.job_id, expires_at: 0 });
+  const clock = new Clock();
   const deps = {
-    jobs, now: new Clock().now, log: vi.fn<CollectorDeps["log"]>(),
+    jobs, now: clock.now, log: vi.fn<CollectorDeps["log"]>(),
     checks: {
       createCheckRun: vi.fn<CollectorDeps["checks"]["createCheckRun"]>().mockResolvedValue({ id: 501 }),
       updateCheckRun: vi.fn<CollectorDeps["checks"]["updateCheckRun"]>().mockResolvedValue(undefined),
@@ -40,7 +41,7 @@ async function setup() {
       repo: "test/repo", resultMaxBytes: 1000, unpackedMaxBytes: 4096, logMaxBytes: 500,
     },
   } satisfies CollectorDeps;
-  return { deps, jobs, job, handle: makeHandler(deps) };
+  return { deps, jobs, job, clock, handle: makeHandler(deps) };
 }
 
 it("closes only the late check when another collector wins the conditional ID write", async () => {
@@ -88,21 +89,70 @@ it("releases a transient read, then settles an adapter size rejection without an
   ]);
 });
 
-it("reports duplicate redelivery after log publication fails with the claim retained", async () => {
+// A failure before the conclusion is recorded (here: publishing the log) releases the claim, so the S3 redelivery
+// collects again. It used to keep `collected_at`, which made every redelivery a `duplicate` and the reaper skip the
+// row: it stayed RUNNING and its check run in_progress for good.
+it("releases the claim when log publication fails, so the redelivery collects", async () => {
   const { deps, jobs, job, handle } = await setup();
   const error = new Error("private publication error");
-  deps.s3.getObject.mockResolvedValueOnce(archive);
-  deps.s3.putObject.mockRejectedValueOnce(error);
+  deps.s3.getObject.mockResolvedValue(archive);
+  deps.s3.putObject.mockRejectedValueOnce(error).mockResolvedValueOnce(undefined);
   await expect(handle(result)).rejects.toBe(error);
-  expect(jobs.job(job.job_id)).toMatchObject({ state: "RUNNING", collected_at: expect.any(String) });
-  await expect(handle(result)).resolves.toEqual({ out: ["duplicate"] });
-  expect(deps.s3.getObject).toHaveBeenCalledTimes(1);
-  expect(deps.s3.putObject).toHaveBeenCalledTimes(1);
-  expect(deps.checks.createCheckRun).not.toHaveBeenCalled();
+  expect(jobs.job(job.job_id)).toMatchObject({ state: "RUNNING" });
+  expect(jobs.job(job.job_id).collected_at).toBeUndefined();
+  await expect(handle(result)).resolves.toEqual({ out: ["collected:private-job"] });
+  expect(jobs.job(job.job_id)).toMatchObject({ state: "DONE", conclusion: "success", check_run_id: 501, check_completed_at: expect.any(String) });
+  expect(deps.s3.getObject).toHaveBeenCalledTimes(2);
+  expect(deps.s3.putObject).toHaveBeenCalledTimes(2);
+  expect(deps.checks.createCheckRun).toHaveBeenCalledOnce();
   expect(deps.log.mock.calls).toEqual([
     ["result-collector: failed", { stage: "publish-log" }],
-    ["result-collector: done", { outcomes: { ...zeroCounts, duplicate: 1 } }],
+    ["result-collector: done", { outcomes: { ...zeroCounts, collected: 1 } }],
   ]);
+});
+
+it("releases the claim when the conclusion write fails, then collects on redelivery", async () => {
+  const { deps, jobs, job, handle } = await setup();
+  const error = new Error("private settle error");
+  deps.s3.getObject.mockResolvedValue(archive);
+  deps.s3.putObject.mockResolvedValue(undefined);
+  const update = jobs.updateItem.bind(jobs);
+  let fail = true;
+  vi.spyOn(jobs, "updateItem").mockImplementation(async (id, set, cond) => {
+    if (fail && "conclusion" in set) {
+      fail = false;
+      throw error;
+    }
+    return update(id, set, cond);
+  });
+  await expect(handle(result)).rejects.toBe(error);
+  expect(jobs.job(job.job_id)).toMatchObject({ state: "RUNNING" });
+  expect(jobs.job(job.job_id).collected_at).toBeUndefined();
+  await expect(handle(result)).resolves.toEqual({ out: ["collected:private-job"] });
+  expect(jobs.job(job.job_id)).toMatchObject({ state: "DONE", conclusion: "success", check_completed_at: expect.any(String) });
+  expect(deps.checks.createCheckRun).toHaveBeenCalledOnce();
+});
+
+it("keeps the claim when the conclusion landed but its write reported failure, and completes the check on redelivery", async () => {
+  const { deps, jobs, job, clock, handle } = await setup();
+  const error = new Error("private settle error");
+  deps.s3.getObject.mockResolvedValue(archive);
+  deps.s3.putObject.mockResolvedValue(undefined);
+  const update = jobs.updateItem.bind(jobs);
+  vi.spyOn(jobs, "updateItem").mockImplementationOnce(update).mockImplementationOnce(async (id, set, cond) => {
+    await update(id, set, cond); // the write lands, the reply is lost
+    throw error;
+  });
+  await expect(handle(result)).rejects.toBe(error);
+  expect(jobs.job(job.job_id)).toMatchObject({ state: "DONE", conclusion: "success", collected_at: expect.any(String) });
+  // No check run ID yet: within the collector's timeout the winner may still be running, so nothing is created.
+  await expect(handle(result)).resolves.toEqual({ out: ["duplicate"] });
+  expect(deps.checks.createCheckRun).not.toHaveBeenCalled();
+  clock.advance(121_000);
+  await expect(handle(result)).resolves.toEqual({ out: ["duplicate:check-completed"] });
+  expect(deps.s3.getObject).toHaveBeenCalledOnce();
+  expect(deps.checks.createCheckRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "completed", conclusion: "success" }));
+  expect(jobs.job(job.job_id).check_completed_at).toEqual(expect.any(String));
 });
 
 it("counts mixed records once per completion without logging IDs", async () => {
