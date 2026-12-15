@@ -10,7 +10,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import { TestClock } from "effect/testing";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Batch } from "../src/batch.ts";
 import type { GqlPull } from "../src/candidates.ts";
 import type { CheckOutcome } from "../src/checks.ts";
@@ -401,6 +401,50 @@ describe("Train.cycle (ADR 5098)", () => {
     writeFileSync(parkFile, JSON.stringify(rows.map((r) => (r.n === 1 ? { ...r, why: "checks-failed" } : r))));
     const r = await run(makeTrainLayer(cfg("live", { parkFile }), fakeGitHubLayer(() => [pull(1), pull(2)])));
     expect(r.pushed?.prs).toEqual([1]);
+  });
+
+  it("a PR whose ref GitHub does not serve is left out, and the rest is pushed", async () => {
+    setup([1, 2, 3, 4]);
+    for (const p of [2, 4]) g(remote, "update-ref", "-d", `refs/pull/${p}/head`);
+    const r = await Effect.runPromise(
+      Effect.gen(function* () {
+        const t = yield* Train.Service;
+        yield* t.ensureMirror();
+        return yield* t.cycle();
+      }).pipe(Effect.provide(makeTrainLayer(cfg("live"), fakeGitHubLayer(() => [pull(1), pull(2), pull(3), pull(4)])))),
+    );
+    expect(r.pushed?.prs).toEqual([1, 3]);
+    expect(r.batch?.dropped).toEqual([{ number: 2, reason: "head-missing" }, { number: 4, reason: "head-missing" }]);
+  });
+
+  it("offers a PR the checks refused again after an hour, behind the PRs not tried yet", async () => {
+    setup([1, 2]);
+    let refuse = true;
+    const checksLayer = Layer.succeed(
+      CheckRunner,
+      CheckRunner.of({
+        run: () => Effect.sync(() => (refuse ? { ok: false, steps: [{ name: "validate" as const, ok: false, code: 1, ms: 1, tail: "error reviews/REV-000001.md: bad" }] } : passOutcome)),
+      }),
+    );
+    const start = Date.now();
+    const now = vi.spyOn(Date, "now").mockImplementation(() => start);
+    try {
+      const prs = await Effect.runPromise(
+        Effect.gen(function* () {
+          const t = yield* Train.Service;
+          yield* t.ensureMirror();
+          const first = yield* t.cycle();
+          refuse = false;
+          now.mockImplementation(() => start + 61 * 60_000);
+          const second = yield* t.cycle();
+          const third = yield* t.cycle();
+          return [first.pushed?.prs, second.pushed?.prs, third.pushed?.prs];
+        }).pipe(Effect.provide(makeTrainLayer(cfg("live", { maxBatch: 1 }), fakeGitHubLayer(() => [pull(1), pull(2)]), { checks: checksLayer }))),
+      );
+      expect(prs).toEqual([undefined, [2], [1]]);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("never pushes a head that moved after the batch was built", async () => {

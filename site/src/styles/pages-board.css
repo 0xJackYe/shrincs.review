@@ -213,6 +213,10 @@
     /* The meta line of a card is set smaller: a pixel more on each side keeps its links at 44px. */
     .bd-card .bd-card-meta a { padding: 12px 0; margin: -12px 0; }
     .lb-join > .btn, .lb-prizes-banner > .btn { width: 100%; }
+    /* Tighter on a phone, so the cost-basis visual still starts on the first screen below the two boxes. */
+    .page-head > div.lb-join { margin-top: 14px; }
+    .lb-join, .lb-prizes-banner { gap: 8px; padding: 10px 12px; }
+    .lb-prizes-banner > p { font-size: 14px; line-height: 1.4; }
     .pz-cycle-side { align-items: flex-start; width: 100%; }
     /* The scoring table shows all four columns at 390px: tighter cells between the columns. */
     .lb-scores :is(th, td) { padding-left: 7px; padding-right: 7px; }

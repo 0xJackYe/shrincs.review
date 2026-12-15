@@ -201,6 +201,8 @@ interface TrainInternalState {
   lastFullScan: number;
   lastWaitingRefresh: number;
   readonly parked: Map<number, ParkedEntry>;
+  /** PRs the checks refused, with the head and gate they had: offered again after every PR not tried yet. */
+  readonly refused: Map<number, string>;
   readonly pushed: Map<number, { readonly head: string; readonly at: number }>;
   readonly heads: Map<string, number>;
   readonly batchedAt: number[];
@@ -260,6 +262,7 @@ export const layer = Layer.effect(
       lastFullScan: 0,
       lastWaitingRefresh: 0,
       parked: loadParkedMap(cfg.parkFile),
+      refused: new Map(),
       pushed: new Map(),
       heads: new Map(),
       batchedAt: [],
@@ -295,6 +298,7 @@ export const layer = Layer.effect(
       const nowMs = yield* Clock.currentTimeMillis;
       const st = yield* Ref.get(stRef);
       st.parked.set(n, { key: keyOf(st, n), until: nowMs + retryMs, why });
+      if (why === "checks-failed") st.refused.set(n, keyOf(st, n));
       if (retryMs === Infinity) saveParkedMap(cfg.parkFile, st.parked);
     });
 
@@ -396,9 +400,11 @@ export const layer = Layer.effect(
         while (st.batchedAt.length && st.batchedAt[0]! < hourAgo) st.batchedAt.shift();
         allowance = Math.max(0, Math.min(cfg.maxBatch, cfg.maxPerHour - st.batchedAt.length));
       }
+      // Without this, the hourly retries (older gates) go first: on 2026-12-15 they took 281 of a batch's 300 places.
+      const retry = (n: number) => (st.refused.get(n) === keyOf(st, n) ? 1 : 0);
       return [...st.eligible.values()]
         .filter((v) => !st.pushed.has(v.number) && !isParked(st, v.number, nowMs))
-        .sort((a, b) => a.gateAt.localeCompare(b.gateAt) || a.number - b.number)
+        .sort((a, b) => retry(a.number) - retry(b.number) || a.gateAt.localeCompare(b.gateAt) || a.number - b.number)
         .slice(0, allowance)
         .map((v) => ({ number: v.number, headOid: v.headOid, title: v.title }));
     };
@@ -467,12 +473,26 @@ export const layer = Layer.effect(
     });
 
     const fetchMirror = Effect.fn("Train.fetchMirror")(function* (prs: readonly number[]) {
-      const refspecs = [
-        `+refs/heads/${cfg.base}:refs/heads/${cfg.base}`,
-        ...prs.map((n) => `+refs/pull/${n}/head:refs/pull/${n}/head`),
-      ];
       const gitEnv = yield* gh.gitEnv();
-      yield* git.run(["fetch", "--quiet", "--no-tags", "--prune", "origin", ...refspecs], { env: gitEnv });
+      // GitHub can list a PR as open and green and still not serve its ref, and git then fails the whole fetch: on
+      // 2026-12-15 one such PR (34115) stopped the train for over an hour. Fetch the others; the batch build drops a
+      // PR whose head the mirror does not have. git names one missing ref per run, hence the loop.
+      let wanted = prs;
+      for (;;) {
+        const refspecs = [
+          `+refs/heads/${cfg.base}:refs/heads/${cfg.base}`,
+          ...wanted.map((n) => `+refs/pull/${n}/head:refs/pull/${n}/head`),
+        ];
+        const missing = yield* git.run(["fetch", "--quiet", "--no-tags", "--prune", "origin", ...refspecs], { env: gitEnv }).pipe(
+          Effect.as(undefined),
+          Effect.catchTag("TrainGit.CommandError", (e) => {
+            const n = Number(/couldn't find remote ref refs\/pull\/(\d+)\/head/.exec(e.stderr)?.[1]);
+            return wanted.includes(n) ? Effect.succeed(n) : Effect.fail(e);
+          }),
+        );
+        if (missing === undefined) break;
+        wanted = wanted.filter((n) => n !== missing);
+      }
       return yield* TrainGit.revParse(`refs/heads/${cfg.base}`).pipe(
         Effect.provideService(TrainGit.Service, git),
       );
