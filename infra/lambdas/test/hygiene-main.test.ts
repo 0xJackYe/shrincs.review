@@ -1049,14 +1049,15 @@ None.
       expect(check(s)?.output.summary).toContain("reasons: ok\nerrors: 0");
       expect(f.requests.filter((q) => q.url.pathname.includes("/tarball/")).map((q) => q.url.pathname.split("/").pop())).toEqual([MERGE]);
     });
-    it("fails and auto-closes with feedback a stale branch that is only over the follow-up rate limit once merged (the case of PRs 557, 569, 573, 585, 591, 600)", async () => {
+    it("fails and keeps open with in-place feedback a stale branch that is only over the follow-up rate limit once merged (the case of PRs 557, 569, 573, 585, 591, 600)", async () => {
       const s = setup(true, { extra: [own], mergeExtra: onMain, rates });
       const r = await s.h(prEvent()) as HygieneResult;
       expect(check(s)?.conclusion).toBe("failure");
       expect(check(s)?.output.summary).toContain("reasons: schema");
       expect(check(s)?.output.summary).toContain("- follow-up.rate-limit ");
-      expect(r.closed).toEqual([5]);
-      expect(s.gh.comments[0]).toContain("How to fix and reopen");
+      expect(r.closed).toEqual([]);
+      expect(s.gh.comments[0]).toContain("remains open");
+      expect(s.gh.comments[0]).not.toContain("gh pr reopen");
       expect(r.intake).toEqual([]);
     });
     it("uses the test merge even when GitHub built it on an older base commit (the tree CI's check ran on)", async () => {
@@ -1080,13 +1081,14 @@ None.
       expect(s.api.events).toEqual([]);
       expect(tarballs(s)).not.toContain(MERGE);
     });
-    it("fails and auto-closes with feedback a PR that conflicts with its base; the head tree is still validated", async () => {
+    it("fails and keeps open with in-place feedback a PR that conflicts with its base; the head tree is still validated", async () => {
       const s = setup(true, { extra: [own], mergeable: [{ mergeable: false, merge_commit_sha: MERGE }] });
       const r = await s.h(prEvent()) as HygieneResult;
       expect(check(s)?.conclusion).toBe("failure");
       expect(check(s)?.output.summary).toContain('- tree.merge-conflict "merge"');
-      expect(r.closed).toEqual([5]);
-      expect(s.gh.comments[0]).toContain("How to fix and reopen");
+      expect(r.closed).toEqual([]);
+      expect(s.gh.comments[0]).toContain("remains open");
+      expect(s.gh.comments[0]).not.toContain("gh pr reopen");
       expect(tarballs(s)).toEqual([HEAD]);
     });
     it("validates the merge group's own commit for a merge group, without asking for a test merge", async () => {

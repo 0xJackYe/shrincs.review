@@ -6,8 +6,10 @@ import {
   LEAD_AUTO_ID,
   STRATA,
   SUBLAYERS_BY_STRATUM,
+  buildKnowledgeAtlas,
   buildLocusIndex,
   classifyRecordMission,
+  deriveFollowUps,
   envelope,
   followUpPolicy,
   neutralizeForContext,
@@ -15,7 +17,9 @@ import {
   strataPolicy,
   tokens,
   type Envelope,
+  type LocusIndex,
   type PinRef,
+  type Policy,
   type RepoContent,
   type Stratum,
   type SublayerDef,
@@ -46,7 +50,6 @@ import {
   toolKey,
   type EligibilityPreload,
 } from "./leases.ts";
-import { corpus } from "./mcp/corpus.ts";
 import {
   effectiveTier,
   isConflicted,
@@ -178,6 +181,7 @@ interface IndexedOpenTask {
   deliverable: string;
   synthetic: boolean;
   subject: string | null;
+  subject_authors: number[];
   direct_question: boolean;
   trusted: boolean;
   author_for_envelope: number | null;
@@ -186,11 +190,16 @@ interface IndexedOpenTask {
   neutral_title: string;
   neutral_excerpt: string;
   lower_title: string;
-  lower_all: string;
-  title_words: Set<string>;
-  target_words: Set<string>;
-  all_words: Set<string>;
+  lower_meta: string;
   dup_texts: string[];
+}
+
+interface RepoTaskMeta {
+  locus: LocusIndex;
+  repoTaskPins: Map<string, PinRef[]>;
+  followUpById: Map<string, { title: string; question: string; author: number | null }>;
+  topicsByTaskId: Map<string, TopicRef[]>;
+  topicsByTarget: Map<string, TopicRef[]>;
 }
 
 interface StaticOpenTaskIndex {
@@ -202,7 +211,72 @@ interface StaticOpenTaskIndex {
   sublayerById: Map<string, SublayerDef>;
 }
 
+const repoMetaCache = new WeakMap<RepoContent, RepoTaskMeta>();
 const indexCache = new WeakMap<Db, StaticOpenTaskIndex>();
+
+function getRepoTaskMeta(repo: RepoContent | null, policy: Policy): RepoTaskMeta {
+  const sp = strataPolicy(policy);
+  if (!repo) {
+    return {
+      locus: buildLocusIndex(null, sp),
+      repoTaskPins: new Map(),
+      followUpById: new Map(),
+      topicsByTaskId: new Map(),
+      topicsByTarget: new Map(),
+    };
+  }
+  const hit = repoMetaCache.get(repo);
+  if (hit) return hit;
+
+  const locus = buildLocusIndex(repo, sp);
+  const followUps = deriveFollowUps(repo);
+  const followUpById = new Map<string, { title: string; question: string; author: number | null }>();
+  for (const fu of followUps) {
+    followUpById.set(fu.id, {
+      title: fu.title,
+      question: fu.question,
+      author: fu.credited?.[0] ?? null,
+    });
+  }
+
+  const repoTaskPins = new Map<string, PinRef[]>();
+  for (const rt of repo.tasks) {
+    if (typeof rt.data.id === "string" && Array.isArray(rt.data.pins)) {
+      repoTaskPins.set(rt.data.id, rt.data.pins);
+    }
+  }
+
+  // Extract lightweight TopicRef maps once per RepoContent import and drop the full KnowledgeAtlas graph immediately
+  // so 60k+ record bodies/edges are never retained on the heap.
+  const atlas = buildKnowledgeAtlas(repo, { policy, followUps });
+  const topicsByTaskId = new Map<string, TopicRef[]>();
+  const topicRefById = new Map<string, TopicRef>();
+  for (const topic of atlas.topics.values()) {
+    const ref: TopicRef = { id: topic.id, slug: topic.slug, title: topic.title };
+    topicRefById.set(topic.id, ref);
+    for (const tid of topic.task_ids) {
+      let arr = topicsByTaskId.get(tid);
+      if (!arr) {
+        arr = [];
+        topicsByTaskId.set(tid, arr);
+      }
+      if (!arr.some((x) => x.id === ref.id)) arr.push(ref);
+    }
+  }
+  const topicsByTarget = new Map<string, TopicRef[]>();
+  for (const [tgt, topIds] of atlas.topicsByTarget) {
+    const refs: TopicRef[] = [];
+    for (const topId of topIds) {
+      const ref = topicRefById.get(topId);
+      if (ref && !refs.some((x) => x.id === ref.id)) refs.push(ref);
+    }
+    if (refs.length > 0) topicsByTarget.set(tgt, refs);
+  }
+
+  const built: RepoTaskMeta = { locus, repoTaskPins, followUpById, topicsByTaskId, topicsByTarget };
+  repoMetaCache.set(repo, built);
+  return built;
+}
 
 function extractWords(text: string): string[] {
   return text
@@ -224,21 +298,19 @@ function dbIndexStamp(ctx: Ctx): string {
       const sql = yield* SqlClient.SqlClient;
       const [r] = yield* sql<{
         open_n: number;
-        back_n: number;
+        open_sum: number;
         max_rowid: number;
-        max_seq: number;
         ie_n: number;
       }>`SELECT
         (SELECT COUNT(*) FROM tasks WHERE base_state = 'open') AS open_n,
-        (SELECT COUNT(*) FROM tasks INDEXED BY tasks_backlog_kind WHERE base_state = 'open' AND backlog = 1) AS back_n,
+        (SELECT COALESCE(SUM(rowid), 0) FROM tasks WHERE base_state = 'open') AS open_sum,
         (SELECT COALESCE(MAX(rowid), 0) FROM tasks) AS max_rowid,
-        (SELECT COALESCE(MAX(seq), 0) FROM audit) AS max_seq,
         (SELECT COUNT(*) FROM implementer_entries) AS ie_n`;
       return r;
     }),
   );
   const pVer = `${String(ctx.policy.dispatch.version ?? "")}:${String(ctx.policy.leases.version ?? "")}:${String(ctx.policy.tiers.version ?? "")}`;
-  return `${row?.open_n ?? 0}:${row?.back_n ?? 0}:${row?.max_rowid ?? 0}:${row?.max_seq ?? 0}:${row?.ie_n ?? 0}:${pVer}`;
+  return `${row?.open_n ?? 0}:${row?.open_sum ?? 0}:${row?.max_rowid ?? 0}:${row?.ie_n ?? 0}:${pVer}`;
 }
 
 function getStaticOpenTaskIndex(ctx: Ctx): StaticOpenTaskIndex {
@@ -248,32 +320,12 @@ function getStaticOpenTaskIndex(ctx: Ctx): StaticOpenTaskIndex {
 
   const reviewKinds = new Set(ctx.policy.leases.review_kinds ?? []);
   const sp = strataPolicy(ctx.policy);
-  const locus = buildLocusIndex(ctx.repo, sp);
-  const c = corpus(ctx);
-  const atlas = c.atlas;
+  const meta = getRepoTaskMeta(ctx.repo, ctx.policy);
   const minDupTokens = followUpPolicy(ctx.policy).min_tokens;
 
   const sublayerById = new Map<string, SublayerDef>();
   for (const s of STRATA) {
     for (const sub of SUBLAYERS_BY_STRATUM[s]) sublayerById.set(sub.id, sub);
-  }
-
-  const repoTaskPins = new Map<string, PinRef[]>();
-  if (ctx.repo) {
-    for (const rt of ctx.repo.tasks) {
-      if (typeof rt.data.id === "string" && Array.isArray(rt.data.pins)) {
-        repoTaskPins.set(rt.data.id, rt.data.pins);
-      }
-    }
-  }
-
-  const followUpById = new Map<string, { title: string; question: string; author: number | null }>();
-  for (const fu of c.followUps) {
-    followUpById.set(fu.id, {
-      title: fu.title,
-      question: fu.question,
-      author: fu.credited?.[0] ?? null,
-    });
   }
 
   const ieById = new Map<string, { subject: string; author: number; body: string; why: string | null }>();
@@ -287,20 +339,6 @@ function getStaticOpenTaskIndex(ctx: Ctx): StaticOpenTaskIndex {
     }),
   );
   for (const r of ieRows) ieById.set(r.id, r);
-
-  // Pre-map explicit task_ids from Knowledge Atlas topics alongside target->topic lookup.
-  const topicsByTaskId = new Map<string, TopicRef[]>();
-  for (const topic of atlas.topics.values()) {
-    const ref: TopicRef = { id: topic.id, slug: topic.slug, title: topic.title };
-    for (const tid of topic.task_ids) {
-      let arr = topicsByTaskId.get(tid);
-      if (!arr) {
-        arr = [];
-        topicsByTaskId.set(tid, arr);
-      }
-      if (!arr.some((x) => x.id === ref.id)) arr.push(ref);
-    }
-  }
 
   const openRows = runSqlRead(
     ctx.db,
@@ -320,7 +358,7 @@ function getStaticOpenTaskIndex(ctx: Ctx): StaticOpenTaskIndex {
 
     const targets = parseJson<string[]>(row.targets, []);
     const pinIds = parseJson<string[]>(row.pins, []);
-    const fullPins = repoTaskPins.get(row.id) ?? pinIds.map((pin) => ({ pin, path: "." }));
+    const fullPins = meta.repoTaskPins.get(row.id) ?? pinIds.map((pin) => ({ pin, path: "." }));
     const pinKeys = [...new Set(pinIds.map((p) => p.replace(/^PIN-R\d+-/, "")).filter(Boolean))];
     const toolsNeeded = parseJson<string[]>(row.tools, []);
     const toolKeys = [...new Set(toolsNeeded.map(toolKey).filter((k) => k && k !== "none"))];
@@ -336,7 +374,7 @@ function getStaticOpenTaskIndex(ctx: Ctx): StaticOpenTaskIndex {
     if (row.synthetic === 1 && row.kind === "lead-research" && typeof row.subject === "string") {
       if (LEAD_AUTO_ID.test(row.subject)) {
         trusted = false;
-        const fu = followUpById.get(row.subject);
+        const fu = meta.followUpById.get(row.subject);
         if (fu) {
           rawTitle = firstLineSummary(fu.title || fu.question || taskDisplayTitle(row), 180);
           rawExcerpt = firstLineSummary(fu.question || fu.title || row.scope, 280);
@@ -373,7 +411,7 @@ function getStaticOpenTaskIndex(ctx: Ctx): StaticOpenTaskIndex {
         title: rawTitle,
         summary: rawExcerpt,
       },
-      locus,
+      meta.locus,
       sp,
       ctx.policy.points,
     );
@@ -385,13 +423,10 @@ function getStaticOpenTaskIndex(ctx: Ctx): StaticOpenTaskIndex {
 
     // Collect Knowledge Atlas topics for this task.
     const topicMap = new Map<string, TopicRef>();
-    for (const tr of topicsByTaskId.get(row.id) ?? []) topicMap.set(tr.id, tr);
+    for (const tr of meta.topicsByTaskId.get(row.id) ?? []) topicMap.set(tr.id, tr);
     for (const tgt of targets) {
-      for (const topId of atlas.topicsByTarget.get(tgt) ?? []) {
-        const top = atlas.topics.get(topId);
-        if (top && !topicMap.has(top.id)) {
-          topicMap.set(top.id, { id: top.id, slug: top.slug, title: top.title });
-        }
+      for (const top of meta.topicsByTarget.get(tgt) ?? []) {
+        if (!topicMap.has(top.id)) topicMap.set(top.id, top);
       }
     }
     const topics = [...topicMap.values()].slice(0, 4);
@@ -399,29 +434,20 @@ function getStaticOpenTaskIndex(ctx: Ctx): StaticOpenTaskIndex {
     const neutralTitle = trusted ? rawTitle : neutralizeForContext(rawTitle);
     const neutralExcerpt = trusted ? rawExcerpt : neutralizeForContext(rawExcerpt);
 
-    const titleWordList = extractWords(rawTitle);
-    const targetWordList = [
+    const allWords = new Set<string>([
+      ...extractWords(rawTitle),
+      ...tokens(rawTitle),
       ...extractWords(row.id),
       ...targets.flatMap(extractWords),
       ...pinIds.flatMap(extractWords),
       ...topics.flatMap((tp) => [...extractWords(tp.slug), ...extractWords(tp.title)]),
       ...extractWords(row.kind),
       ...extractWords(sublayer),
-    ];
-    const allWordList = [
-      ...titleWordList,
-      ...targetWordList,
       ...extractWords(rawExcerpt),
       ...toolKeys.flatMap(extractWords),
       ...extractWords(row.skill_track),
       ...(row.subject ? extractWords(row.subject) : []),
-    ];
-
-    const titleWords = new Set(titleWordList);
-    for (const tk of tokens(rawTitle)) titleWords.add(tk);
-    const targetWords = new Set(targetWordList);
-    const allWords = new Set(allWordList);
-    for (const tk of titleWords) allWords.add(tk);
+    ]);
 
     const dupTexts = dupRawTexts.filter((txt) => tokens(txt).size >= minDupTokens);
     const idx = tasks.length;
@@ -448,6 +474,7 @@ function getStaticOpenTaskIndex(ctx: Ctx): StaticOpenTaskIndex {
       deliverable: row.deliverable,
       synthetic: row.synthetic === 1,
       subject: row.subject,
+      subject_authors: subjectAuthors,
       direct_question: directQuestion,
       trusted,
       author_for_envelope: authorForEnvelope,
@@ -456,10 +483,7 @@ function getStaticOpenTaskIndex(ctx: Ctx): StaticOpenTaskIndex {
       neutral_title: neutralTitle,
       neutral_excerpt: neutralExcerpt,
       lower_title: rawTitle.toLowerCase(),
-      lower_all: `${row.id} ${rawTitle} ${rawExcerpt} ${targets.join(" ")} ${pinIds.join(" ")} ${row.subject ?? ""}`.toLowerCase(),
-      title_words: titleWords,
-      target_words: targetWords,
-      all_words: allWords,
+      lower_meta: `${row.id} ${targets.join(" ")} ${pinIds.join(" ")} ${topics.map((tp) => `${tp.slug} ${tp.title}`).join(" ")} ${row.kind} ${sublayer} ${toolKeys.join(" ")} ${row.skill_track} ${row.subject ?? ""}`.toLowerCase(),
       dup_texts: dupTexts,
     };
     tasks.push(item);
@@ -499,6 +523,7 @@ interface LiveOverlay {
   now: Date;
   nowIso: string;
   windowEnabled: boolean;
+  nonBacklogOpenIds: Set<string>;
   backlogClaimAllowed: boolean;
   questionDelayMs: number;
   strictSet: Set<string>;
@@ -514,6 +539,49 @@ interface LiveOverlay {
   liveDupByKind: Map<string, TitleIndex<"in-progress">>;
 }
 
+interface AnsweredMemo {
+  repo: RepoContent | null;
+  stamp: string;
+  answered: Set<string>;
+  inReview: Set<string>;
+}
+
+const answeredMemoCache = new WeakMap<Db, AnsweredMemo>();
+
+function getAnsweredOrPendingMemo(ctx: Ctx): { answered: Set<string>; inReview: Set<string> } {
+  const stampRow = runSqlRead(
+    ctx.db,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const [r] = yield* sql<{
+        sub_n: number;
+        sub_max: number;
+        sub_cf: number;
+        pr_n: number;
+        pr_open: number;
+        pr_merged: number;
+        pr_leased: number;
+      }>`SELECT
+        (SELECT COUNT(*) FROM submissions) AS sub_n,
+        (SELECT COALESCE(MAX(rowid), 0) FROM submissions) AS sub_max,
+        (SELECT COUNT(*) FROM submissions WHERE closing = 1 OR finding_id IS NOT NULL) AS sub_cf,
+        (SELECT COUNT(*) FROM prs) AS pr_n,
+        (SELECT COUNT(*) FROM prs WHERE state = 'open') AS pr_open,
+        (SELECT COUNT(*) FROM prs WHERE state = 'merged') AS pr_merged,
+        (SELECT COUNT(*) FROM prs WHERE lease IS NOT NULL) AS pr_leased`;
+      return r;
+    }),
+  );
+  const stamp = `${stampRow?.sub_n ?? 0}:${stampRow?.sub_max ?? 0}:${stampRow?.sub_cf ?? 0}:${stampRow?.pr_n ?? 0}:${stampRow?.pr_open ?? 0}:${stampRow?.pr_merged ?? 0}:${stampRow?.pr_leased ?? 0}`;
+  const hit = answeredMemoCache.get(ctx.db);
+  if (hit && hit.repo === ctx.repo && hit.stamp === stamp) {
+    return { answered: hit.answered, inReview: hit.inReview };
+  }
+  const { answered, pending: inReview } = answeredOrPendingTaskIds(ctx);
+  answeredMemoCache.set(ctx.db, { repo: ctx.repo, stamp, answered, inReview });
+  return { answered, inReview };
+}
+
 function buildLiveOverlay(ctx: Ctx, staticIdx: StaticOpenTaskIndex): LiveOverlay {
   const now = ctx.now();
   const nowIso = iso(now);
@@ -521,9 +589,9 @@ function buildLiveOverlay(ctx: Ctx, staticIdx: StaticOpenTaskIndex): LiveOverlay
   const m = mode(ctx);
   const strictList = singleAnswerKinds(ctx);
   const strictSet = new Set(strictList);
-  const { answered, pending: inReview } = answeredOrPendingTaskIds(ctx);
+  const { answered, inReview } = getAnsweredOrPendingMemo(ctx);
 
-  const { activeLeases, fulfilledRows, reservations } = runSqlRead(
+  const { activeLeases, fulfilledRows, reservations, nonBacklogRows } = runSqlRead(
     ctx.db,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -547,9 +615,14 @@ function buildLiveOverlay(ctx: Ctx, staticIdx: StaticOpenTaskIndex): LiveOverlay
       }>`SELECT r.id, r.task, r.holder, r.expires_at, p.login
          FROM lease_reservations r LEFT JOIN people p ON p.id = r.holder
          WHERE r.state = 'pending' AND r.expires_at > ${nowIso}`;
-      return { activeLeases, fulfilledRows, reservations };
+      const nonBacklogRows = yield* sql<{ id: string }>`
+        SELECT id FROM tasks INDEXED BY tasks_active_available WHERE base_state = 'open' AND backlog = 0`;
+      return { activeLeases, fulfilledRows, reservations, nonBacklogRows };
     }),
   );
+
+  const nonBacklogOpenIds = new Set<string>();
+  for (const r of nonBacklogRows) nonBacklogOpenIds.add(r.id);
 
   const holdersByTask = new Map<string, LiveHolder[]>();
   for (const r of activeLeases) {
@@ -594,6 +667,7 @@ function buildLiveOverlay(ctx: Ctx, staticIdx: StaticOpenTaskIndex): LiveOverlay
     now,
     nowIso,
     windowEnabled: taskWindow(ctx).enabled,
+    nonBacklogOpenIds,
     backlogClaimAllowed: allowBacklogClaim(ctx),
     questionDelayMs: delayMin > 0 ? delayMin * MIN : 0,
     strictSet,
@@ -643,7 +717,12 @@ export interface CallerStanding {
 interface CallerOverlay {
   standing: CallerStanding | null;
   person: PersonRow | null;
+  tierRank: number;
+  launchOpenTiers: boolean;
   cap: Capability | null;
+  haveToolKeys: Set<string>;
+  callerClusters: number[][];
+  findingKinds: Set<string>;
   hasExplicitCapability: boolean;
   probationOn: boolean;
   conflicted: boolean;
@@ -663,6 +742,8 @@ function buildCallerOverlay(ctx: Ctx, live: LiveOverlay, input: CallerFilterInpu
   const explicitTracks = isStringArray(input.tracks) ? [...input.tracks] : null;
   const profileObj = input.profile && typeof input.profile === "object" ? (input.profile as Record<string, unknown>) : null;
 
+  const launchOpenTiers = ctx.policy.tiers.launch_open_tiers === true;
+  const findingKinds = new Set(ctx.policy.leases.finding_producing_kinds);
   const p = typeof input.personId === "number" ? personRow(ctx, input.personId) ?? null : null;
   if (!p) {
     const hasAnonFilter = Boolean(explicitTools || explicitTracks || profileObj);
@@ -675,7 +756,12 @@ function buildCallerOverlay(ctx: Ctx, live: LiveOverlay, input: CallerFilterInpu
     return {
       standing: null,
       person: null,
+      tierRank: 0,
+      launchOpenTiers,
       cap: anonCap,
+      haveToolKeys: new Set((anonCap?.tools ?? []).map(toolKey)),
+      callerClusters: [],
+      findingKinds,
       hasExplicitCapability: hasAnonFilter,
       probationOn: false,
       conflicted: false,
@@ -760,6 +846,7 @@ function buildCallerOverlay(ctx: Ctx, live: LiveOverlay, input: CallerFilterInpu
   }
 
   const preload = preloadEligibility(ctx, p.id);
+  const callerClusters = preload.clusterList.filter((members) => members.includes(p.id));
   const declined = declinedTasks(ctx, p.id);
   const reviewDebtBlocksFindings = reviewDebtWithholds(ctx, p, () => openReviewSlotsFor(ctx, p, cap, prob));
 
@@ -789,7 +876,12 @@ function buildCallerOverlay(ctx: Ctx, live: LiveOverlay, input: CallerFilterInpu
   return {
     standing,
     person: p,
+    tierRank: TIER_RANK[tier] ?? 0,
+    launchOpenTiers,
     cap,
+    haveToolKeys: new Set(cap.tools.map(toolKey)),
+    callerClusters,
+    findingKinds,
     hasExplicitCapability,
     probationOn: prob,
     conflicted,
@@ -825,9 +917,9 @@ function evaluateIndexedTask(
   const activeCount = holders.length;
   const fulfilledCount = live.fulfilledByTask.get(item.id) ?? 0;
   const reservation = live.reservationByTask.get(item.id) ?? null;
-  const inBacklog = live.windowEnabled && item.row.backlog === 1;
+  const inBacklog = live.windowEnabled && !live.nonBacklogOpenIds.has(item.id);
   const isStrict = live.strictSet.has(item.kind);
-  const findingKind = ctx.policy.leases.finding_producing_kinds.includes(item.kind);
+  const findingKind = caller.findingKinds.has(item.kind);
 
   let availability: TaskAvailability = "available";
   let unlockAt: string | null = null;
@@ -886,28 +978,43 @@ function evaluateIndexedTask(
       callerEligible = false;
       callerBlockReason = "same-task-pick-cooldown";
     }
-    if (callerEligible && findingKind && !isDirected(ctx, item.row) && caller.reviewDebtBlocksFindings) {
+    if (callerEligible && caller.reviewDebtBlocksFindings && findingKind && !isDirected(ctx, item.row)) {
       callerEligible = false;
       callerBlockReason = "review-debt";
     }
     if (callerEligible) {
-      const e = eligibleFor(ctx, caller.person, item.row, caller.cap, {
-        probation: caller.probationOn,
-        conflicted: caller.conflicted,
-        preload: caller.preload,
-      });
-      if (!e.ok) {
-        if (!caller.hasExplicitCapability && (e.reason === "tools" || e.reason === "track")) {
+      // Fast O(1) pre-parsed check matching `eligibleFor` for non-review, non-sourcing, non-unsolicited map tasks.
+      const needTier = caller.launchOpenTiers ? Math.min(1, TIER_RANK[item.min_tier] ?? 1) : (TIER_RANK[item.min_tier] ?? 1);
+      let failReason: string | null = null;
+      if (caller.tierRank < needTier) failReason = "tier";
+      else if (caller.conflicted) failReason = "conflict";
+      else if (caller.probationOn && findingKind) failReason = "probation";
+      else if (item.skill_track !== "general" && !caller.cap.tracks.includes(item.skill_track)) failReason = "track";
+      else if (item.tool_keys.some((k) => !caller.haveToolKeys.has(k))) failReason = "tools";
+      else if (
+        item.synthetic &&
+        (item.subject?.startsWith("LEAD-auto-") || item.subject?.endsWith("#focus") || item.subject?.endsWith("#question"))
+      ) {
+        if (item.subject_authors.includes(caller.person.id)) {
+          failReason = "independence:own-question";
+        } else if (caller.callerClusters.some((members) => item.subject_authors.some((a) => members.includes(a)))) {
+          failReason = "independence:flagged-cluster";
+        }
+      }
+      if (!failReason && caller.preload?.holderActiveOrFulfilled.has(item.id)) {
+        failReason = "independence:already-holds-slot";
+      }
+      if (failReason) {
+        if (!caller.hasExplicitCapability && (failReason === "tools" || failReason === "track")) {
           needsProfileOverride = true;
         } else {
           callerEligible = false;
-          callerBlockReason = e.reason ?? "not-eligible";
+          callerBlockReason = failReason;
         }
       }
     }
   } else if (caller.cap) {
-    const haveTools = new Set(caller.cap.tools.map(toolKey));
-    if (item.tool_keys.some((k) => !haveTools.has(k))) {
+    if (item.tool_keys.some((k) => !caller.haveToolKeys.has(k))) {
       callerEligible = false;
       callerBlockReason = "tools";
     } else if (item.skill_track !== "general" && !caller.cap.tracks.includes(item.skill_track)) {
@@ -1336,7 +1443,8 @@ export function searchOpenTasks(ctx: Ctx, opts: SearchOpenTasksOptions = {}): Re
     const minHits = queryWords.length <= 2 ? queryWords.length : Math.ceil(queryWords.length * 0.6);
     const matched: number[] = [];
     for (const [idx, hitCount] of counts) {
-      if (hitCount >= minHits || staticIdx.tasks[idx]!.lower_all.includes(lowerQ)) {
+      const t = staticIdx.tasks[idx]!;
+      if (hitCount >= minHits || t.lower_title.includes(lowerQ) || t.lower_meta.includes(lowerQ) || t.raw_excerpt.toLowerCase().includes(lowerQ)) {
         matched.push(idx);
       }
     }
@@ -1397,12 +1505,14 @@ export function searchOpenTasks(ctx: Ctx, opts: SearchOpenTasksOptions = {}): Re
         relevanceBand = 1000;
       } else {
         let rawScore = 0;
+        const titleWordSet = new Set([...extractWords(item.raw_title), ...tokens(item.raw_title)]);
+        const metaWordSet = new Set(extractWords(item.lower_meta));
+        const lowerExcerpt = item.raw_excerpt.toLowerCase();
         for (const qw of queryWords) {
-          if (item.title_words.has(qw)) rawScore += 4;
-          else if (item.target_words.has(qw)) rawScore += 3;
-          else if (item.all_words.has(qw)) rawScore += 1;
+          if (titleWordSet.has(qw)) rawScore += 4;
+          else if (metaWordSet.has(qw)) rawScore += 3;
           else if (item.lower_title.includes(qw)) rawScore += 2;
-          else if (item.lower_all.includes(qw)) rawScore += 1;
+          else if (item.lower_meta.includes(qw) || lowerExcerpt.includes(qw)) rawScore += 1;
         }
         if (lowerQ.length >= 4 && item.lower_title.includes(lowerQ)) rawScore += 4;
         if (rawScore <= 0) continue;

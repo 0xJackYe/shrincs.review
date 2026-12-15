@@ -303,6 +303,9 @@ const MIGRATIONS: string[] = [
    CREATE UNIQUE INDEX leases_one_active_exclusive ON leases(task) WHERE state = 'active' AND exclusive = 1;
    CREATE INDEX leases_holder_picked ON leases(holder, picked, state) WHERE picked = 1;
    CREATE INDEX tasks_open_kind_prio ON tasks(kind, priority DESC, available_at, id) WHERE base_state = 'open';`,
+  // v20: covering index on prs(author, state, failing_since, updated_at) so per-contributor high-clip velocity
+  // and open-PR hygiene checks in throughputOf / snapshot never full-scan the prs table.
+  `CREATE INDEX IF NOT EXISTS prs_author_state_updated ON prs(author, state, failing_since, updated_at);`,
 ];
 
 export function openDb(path = ":memory:"): Db {

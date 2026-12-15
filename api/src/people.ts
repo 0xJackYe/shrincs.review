@@ -557,7 +557,7 @@ export interface Limits {
 
 /** Throughput profile and limits (ADR 0020 + self-driving reputation/high-clip scaling). */
 export function throughput(ctx: Ctx, p: PersonRow, opts?: { suppressEarned?: boolean }): PersonThroughput {
-  return throughputOf(ctx, p.id, limitsKey(ctx, p), opts);
+  return throughputOf(ctx, p.id, limitsKey(ctx, p), { ...opts, person: p });
 }
 
 /** Per-tier limits, admin caps, self-pick 50% ceiling, and REQ-216 hoarding penalty. */
