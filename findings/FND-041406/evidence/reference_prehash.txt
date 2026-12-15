@@ -1,0 +1,35 @@
+Reference pre-hash experiment (MIS-000749 verdict support).
+
+Purpose: does the pinned Python reference verifier reject a wrong-length
+stateless signature before performing any SHA-256?
+
+Setup: impl/shrincs.py was fetched at commit
+4a01ad55578d83931ffa4b29f6a8931691725a12 (SHRINCS/shrincs-bip) and its
+blob verified with git hash-object:
+414ed01cf03ab909cc4c3e1e248b890a33d9b04b (matches PIN-R1-bip-impl).
+To reproduce: download the file at that commit from the pinned
+permalink in the finding front matter, save it beside this script as
+shrincs_ref.py (not copied into this repository), then run the script.
+Before importing it, the script replaces hashlib.sha256 with a
+counting wrapper, then calls slh_dsa_verify (shrincs_ref.py:1643;
+exact-length guard :1671-1672, first hashing call :1678).
+
+Run: python3 reference_prehash.py   (Python 3.15.2)
+
+Results:
+
+  A wrong-length body  -> result=False  sha256_calls=0
+  B exact-length junk  -> result=False  sha256_calls=1573
+  C length+1           -> result=False  sha256_calls=0
+  SPHX_SIGNATURE_SIZE = 5776
+
+Reading:
+- A and C: bodies of the wrong length are rejected with zero SHA-256
+  calls, confirming the reference's length-before-hash behaviour.
+- B: an exact-length random body passes the length guard and is only
+  rejected after real verification work (1573 SHA-256 calls), showing
+  the counter is live and the guard, not the hash, caused A/C to stop.
+
+The Rust and C++ verifiers were not executed (no compiler in this
+session); their order is static code order at the cited lines, recorded
+in the finding body.
