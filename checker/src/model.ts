@@ -525,6 +525,16 @@ export interface GovernanceRoster {
   org_admins?: { id: number; login: string; role: "owner" | "admin"; source: string; date: string }[];
   /** Platform bug and workflow feature report credits (governance/bug-credits.yaml). Optional: absent = none. */
   bug_credits?: BugCreditEntry[];
+  /** Project team accounts omitted from competitive leaderboard rankings while retaining named credit and tier permissions (governance/unranked.yaml). Optional: absent = none. */
+  unranked?: UnrankedAccount[];
+}
+
+export interface UnrankedAccount {
+  id: number;
+  login: string;
+  reason: string;
+  granted_by: string;
+  date: string;
 }
 
 /** One implementer roster entry (ADR 0025). Public; changed only by a maintainer-approved platform PR. */

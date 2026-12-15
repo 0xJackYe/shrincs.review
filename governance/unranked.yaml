@@ -1,0 +1,9 @@
+# Accounts omitted from competitive leaderboard rankings (project team members).
+# Listed accounts retain full named attribution on findings, reviews, records and /people/,
+# and keep their normal tier and throughput permissions. Changed only by a maintainer-approved platform PR.
+unranked:
+  - id: 750999
+    login: "Schnitzel"
+    reason: "Project team member; omitted from competitive leaderboard rankings while retaining full named credit on contributed records."
+    granted_by: "Rob1Ham"
+    date: "2026-12-15"

@@ -105,6 +105,11 @@ for (const x of repo.governance.exceptions ?? []) {
     p.tier_source = "exception";
   }
 }
+const unrankedIds = new Set<number>();
+for (const u of repo.governance.unranked ?? []) {
+  noteLogin(u.id, u.login);
+  unrankedIds.add(u.id);
+}
 for (const i of snapshot.intake) noteLogin(i.author, i.author_login);
 for (const l of snapshot.leases) noteLogin(l.holder, l.holder_login);
 for (const t of snapshot.tasks) for (const h of t.holders ?? []) noteLogin(h.id, h.login);
@@ -772,6 +777,7 @@ export interface BoardRow {
 }
 
 function isRanked(id: number): boolean {
+  if (unrankedIds.has(id)) return false;
   const t = person(id).tier;
   return t !== "T0"; // unknown tier is treated as T1 (the checker's convention); T0 is never ranked (REQ-905)
 }

@@ -2,7 +2,7 @@
 // Governance roster YAML (governance/*.yaml): maintainers, badge grants, eligibility exceptions, conflicts register.
 import { array, bool, checkControlChars, date, int, object, oneOf, opt, req, str, type VCtx } from "./fields.ts";
 import { err, type Issue } from "./issues.ts";
-import { BUG_CREDIT_KINDS, BUG_CREDIT_SEVERITIES, TIERS, type GovernanceRoster, type Implementer, type TierException } from "./model.ts";
+import { BUG_CREDIT_KINDS, BUG_CREDIT_SEVERITIES, TIERS, type GovernanceRoster, type Implementer, type TierException, type UnrankedAccount } from "./model.ts";
 
 const LOGIN = str;
 
@@ -34,6 +34,10 @@ const SPECS = {
     { id: req(int(1)), login: req(LOGIN), role: req(oneOf(["owner", "admin"])), source: req(str), date: req(date) },
     { closed: true },
   ),
+  unranked: object(
+    { id: req(int(1)), login: req(LOGIN), reason: req(str), granted_by: req(str), date: req(date) },
+    { closed: true },
+  ),
 } as const;
 
 export function validateGovernance(g: GovernanceRoster): Issue[] {
@@ -41,7 +45,7 @@ export function validateGovernance(g: GovernanceRoster): Issue[] {
   for (const [key, v] of Object.entries(SPECS) as [keyof GovernanceRoster, (typeof SPECS)[keyof typeof SPECS]][]) {
     const c: VCtx = { path: `governance/${key.replace("_", "-")}.yaml`, out };
     const list = g[key] as unknown;
-    if ((key === "implementers" || key === "org_admins") && list === undefined) continue; // optional (ADR 0025; F10 list)
+    if ((key === "implementers" || key === "org_admins" || key === "unranked") && list === undefined) continue; // optional (ADR 0025; F10 list; unranked team list)
     checkControlChars(list, c, key);
     array(v)(list, c, key);
     if (key === "exceptions" && Array.isArray(list)) out.push(...exceptionIssues(list as TierException[], c.path));
@@ -57,6 +61,18 @@ export function validateGovernance(g: GovernanceRoster): Issue[] {
       list.forEach((e: Record<string, unknown>, i) => {
         if (e && e.id === undefined && e.login === undefined && e.name === undefined) {
           out.push(err(c.path, "governance.conflict-party", `conflicts[${i}]: needs an id, login or name`));
+        }
+      });
+    }
+    if (key === "unranked" && Array.isArray(list)) {
+      const seen = new Set<number>();
+      const maintainers = new Set((g.maintainers ?? []).map((m) => m.login));
+      (list as UnrankedAccount[]).forEach((e, i) => {
+        if (!e || typeof e.id !== "number") return;
+        if (seen.has(e.id)) out.push(err(c.path, "governance.unranked-duplicate", `unranked[${i}]: id ${e.id} already has an entry`));
+        else seen.add(e.id);
+        if (typeof e.granted_by === "string" && e.granted_by.trim() !== "" && !maintainers.has(e.granted_by)) {
+          out.push(err(c.path, "governance.unranked-maintainer", `unranked[${i}].granted_by: "${e.granted_by}" is not a maintainer in governance/maintainers.yaml`));
         }
       });
     }
