@@ -1,0 +1,22 @@
+build bip363 SignatureSize(255-33)=1063 (255-254)=4599
+fmt64 depth 1 index 1 size 548 -> VALID
+fmt64 depth 8 index 200 size 660 -> VALID
+fmt64 depth 31 index 2147483643 size 1031 -> VALID
+fmt64 depth 32 index 4294967295 size 1047 -> VALID
+fmt64 depth 33 index 0 size 1064 -> invalid
+fmt64 depth 33 index 4294967295 size 1064 -> invalid
+fmt64 depth 33 index 4294967296 size 1064 -> invalid
+fmt64 depth 40 index 1099511627775 size 1176 -> invalid
+fmt64 depth 64 index 9223372036854775815 size 1563 -> invalid
+fmt64 depth 65 index 4294967295 size 1579 -> invalid
+fmt64 depth 100 index 12345 size 2139 -> invalid
+fmt64 depth 254 index 0 size 4603 -> invalid
+fmt32 depth 1 index 1 size 548 -> VALID
+fmt32 depth 8 index 200 size 660 -> VALID
+fmt32 depth 31 index 2147483643 size 1031 -> VALID
+fmt32 depth 32 index 4294967295 size 1047 -> VALID
+fmt32 depth 33 index 0 size 1063 -> VALID
+fmt32 depth 33 index 4294967295 size 1063 -> VALID
+fmt32 depth 65 index 4294967295 size 1575 -> VALID
+fmt32 depth 100 index 12345 size 2135 -> VALID
+fmt32 depth 254 index 0 size 4599 -> VALID
