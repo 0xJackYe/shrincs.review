@@ -100,6 +100,8 @@ export const serveApi = Effect.gen(function* () {
   const { app, sweep, ctx } = yield* Effect.acquireRelease(
     Effect.sync(() => runtime.createApp({
       db, clock: systemClock, github, autoReview, pullReader, repoRoot, config, recordCache,
+      // READ_WORKERS=0 runs snapshot builds and MCP searches on the main thread again.
+      ...(sync && recordCache && process.env.READ_WORKERS !== "0" ? { readWorkers: { spoolDir: sync.stateDir } } : {}),
       secrets: {
         internalHmacKey: Redacted.value(settings.internalHmacKey),
         addressHashKey: Redacted.value(settings.addressHashKey),

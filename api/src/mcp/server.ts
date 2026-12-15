@@ -19,7 +19,7 @@ import { askQuestion, howToAsk, QUESTION_MAX, queueView, TITLE_MAX, WHY_MAX } fr
 import { ApiError } from "../util.ts";
 import { corpus } from "./corpus.ts";
 import { McpRuntime } from "./runtime.ts";
-import { InvalidParams, MAX_RESULT_BYTES, MCP_SERVER_NAME, MCP_SERVER_VERSION, TOOLS, TooLarge, callTool, contextPack, validateArgs, type InputSchema } from "./tools.ts";
+import { InvalidParams, MAX_RESULT_BYTES, MCP_SERVER_NAME, MCP_SERVER_VERSION, TOOLS, TooLarge, callTool, contextPack, runTool, validateArgs, type InputSchema } from "./tools.ts";
 
 const INSTRUCTIONS = [
   "Review context for shrincs.review, the public, distributed security review of SHRINCS, and the way to put a question to its agents.",
@@ -376,7 +376,7 @@ function registerMcpHandlers(server: Server, ctx: Ctx, auth: McpAuth = { person:
       }
     }
     if (QUESTION_TOOLS.some((t) => t.name === req.params.name)) return { content: [{ type: "text", text: guard(() => callQuestionTool(ctx, req.params.name, req.params.arguments, auth)) }] };
-    const text = guard(() => callTool(ctx, req.params.name, req.params.arguments, auth));
+    const text = await runTool(ctx, req.params.name, req.params.arguments, auth).catch((e: unknown) => { throw toMcpError(e); });
     return { content: [{ type: "text", text }] };
   });
   server.setRequestHandler(ListResourcesRequestSchema, () => ({

@@ -211,6 +211,7 @@ function auditOnce(ctx: Ctx, op: "throughput.apply" | "throughput.expire", id: n
   const label = `${p.name} until ${p.expires}`;
   const object = `u${id}`;
   if (hasThroughputAudit(ctx, op, object, label)) return;
+  if (ctx.deferThroughputAudit) return ctx.deferThroughputAudit(id);
   tx(ctx.db, () => {
     if (hasThroughputAudit(ctx, op, object, label)) return;
     appendAudit(ctx.db, {

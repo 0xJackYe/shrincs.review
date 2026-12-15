@@ -561,6 +561,14 @@ export interface Limits {
   throughput: PersonThroughput;
 }
 
+/** Write the one-time throughput audit entries a read worker found missing for these people. */
+export function recordThroughputChanges(ctx: Ctx, people: readonly number[]): void {
+  for (const id of people) {
+    const p = personRow(ctx, id);
+    if (p) throughput(ctx, p);
+  }
+}
+
 /** Throughput profile and limits (ADR 0020 + self-driving reputation/high-clip scaling). */
 export function throughput(ctx: Ctx, p: PersonRow, opts?: { suppressEarned?: boolean }): PersonThroughput {
   return throughputOf(ctx, p.id, limitsKey(ctx, p), { ...opts, person: p });

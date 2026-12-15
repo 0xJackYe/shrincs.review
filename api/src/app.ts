@@ -34,6 +34,9 @@ import { parseScope, watchItems, watchRss } from "./implementers.ts";
 import { RateLimiter } from "./ratelimit.ts";
 import { INTAKE_CSP, readSnapshot, renderIntake } from "./snapshot.ts";
 import { loadRepo } from "@shrincs/checker";
+import { recordThroughputChanges } from "./people.ts";
+import { ReadWorker, databaseFile } from "./read-workers.ts";
+import { SNAPSHOT_TTL_MS, SnapshotService, acceptsGzip, type BuiltSnapshot } from "./snapshot-service.ts";
 import { importRepo } from "./tasks.ts";
 import { isSchnitzel } from "./throughput.ts";
 import { ApiError, hmacHex, iso, notFound } from "./util.ts";
@@ -183,6 +186,15 @@ export function shareLargeBody(response: HttpServerResponse.HttpServerResponse):
   });
 }
 
+function snapshotResponse(s: BuiltSnapshot, acceptEncoding: string | undefined, now: number): HttpServerResponse.HttpServerResponse {
+  const gzip = acceptsGzip(acceptEncoding);
+  const maxAge = Math.max(0, Math.floor((SNAPSHOT_TTL_MS - (now - s.builtAtMs)) / 1000));
+  return shareLargeBody(HttpServerResponse.raw(gzip ? s.gzip : s.raw, {
+    status: 200, contentType: "application/json",
+    headers: { "cache-control": `public, max-age=${maxAge}`, vary: "Accept-Encoding", ...(gzip ? { "content-encoding": "gzip" } : {}) },
+  }));
+}
+
 /** Bun otherwise adds a charset to the JSON content type. */
 function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
   const headers = new Headers(init.headers);
@@ -295,6 +307,29 @@ export function createApp(deps: Deps): App {
     ipLimiter.take(`${kind}:${addrKey(c)}`, perMin, perMin / 60_000, nowMs(), `${kind.replace(/_/g, "-")}-per-address`);
   }
 
+  const dbPath = deps.readWorkers ? databaseFile(deps.db) : null;
+  const startWorker = (name: string) => new ReadWorker(ctx, {
+    dbPath: dbPath!, ...deps.readWorkers!,
+    onFailure: (reason) => {
+      try {
+        (deps.console ?? console).log(`ALERT api-worker-failed ${JSON.stringify({ stage: `read-${name}`, error: reason })}`);
+      } catch {
+        // A broken console must not fail the request.
+      }
+    },
+  }, (people) => {
+    try {
+      recordThroughputChanges(ctx, people);
+    } catch {
+      // The next read that sees the change reports it again.
+    }
+  });
+  // Two, so that a snapshot build never delays an MCP search.
+  const snapshotWorker = dbPath ? startWorker("snapshot") : null;
+  const toolWorker = dbPath ? startWorker("mcp") : null;
+  if (toolWorker) ctx.toolWorker = toolWorker;
+  const snapshotService = snapshotWorker ? new SnapshotService((now) => snapshotWorker.snapshot(now), nowMs) : null;
+
   /** Public reads are served from a 15 s snapshot cache (REQ-604): bounded LRU, stale entries dropped on access. */
   const inFlightSnapshots = new Map<string, Deferred.Deferred<HttpServerResponse.HttpServerResponse, unknown>>();
   const snapshotCache = HttpRouter.middleware((next) => Effect.gen(function*() {
@@ -303,6 +338,11 @@ export function createApp(deps: Deps): App {
     const path = requestPath(pathname);
     if (path === "/api/v1/leases" && query.get("include_grace") === "1") return yield* next;
     publicRead(c);
+    if (snapshotService && path === "/api/v1/snapshot") {
+      const ready = yield* Effect.tryPromise(() => snapshotService.get()).pipe(Effect.option);
+      if (ready._tag === "Some") return snapshotResponse(ready.value, c.headers["accept-encoding"], nowMs());
+      // No worker and nothing to serve: build it here, as without workers.
+    }
     const key = cacheKey(path, query);
     const hit = cache.get(key, nowMs());
     if (hit) return shareLargeBody(HttpServerResponse.setHeader(hit.response, "Cache-Control", `public, max-age=${Math.floor(hit.remaining / 1000)}`));
@@ -575,10 +615,15 @@ export function createApp(deps: Deps): App {
       return handler(new Request(url, init));
     },
     ready() {
+      // Load the content in the workers now, so the first requests do not wait for it.
+      for (const worker of [snapshotWorker, toolWorker]) {
+        try { worker?.refresh(); } catch { /* requests fall back to this thread */ }
+      }
       return ensureWebHandler().ready();
     },
     abortRequests: () => shutdown.abort(),
     async dispose() {
+      await Promise.all([snapshotWorker?.dispose(), toolWorker?.dispose()]);
       if (webHandler) await webHandler.dispose();
     },
   };

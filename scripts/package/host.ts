@@ -2,6 +2,7 @@
 // Layout inside the tarball (top directory api-host-<version>/):
 //   bin/bun, bin/litestream            pinned binaries (infra/host/pins.json)
 //   app/server.js                      `bun build --target bun api/src/server.ts`
+//   app/read-worker.js                 `bun build --target bun api/src/read-worker.ts`, loaded by server.js from beside itself
 //   app/hostctl.js                     `bun build --target bun infra/host/src/hostctl.ts` (secrets, snapshot, export)
 //   content/                           the git-tracked files the API reads at run time, all mode 0644 (CONTENT_ROOT; ADR 5010)
 //   host/                              install.sh, systemd units, litestream template, README, pins, api.env.sample
@@ -120,7 +121,9 @@ export async function packageHost(o: HostBuildOptions): Promise<HostManifest> {
   try {
     bunBuild("api/src/server.ts", join(work, "server.js"), o.repoRoot, { target: "bun" });
     bunBuild("infra/host/src/hostctl.ts", join(work, "hostctl.js"), o.repoRoot, { target: "bun" });
+    bunBuild("api/src/read-worker.ts", join(work, "read-worker.js"), o.repoRoot, { target: "bun" });
     add("app/server.js", readFileSync(join(work, "server.js")));
+    add("app/read-worker.js", readFileSync(join(work, "read-worker.js")));
     add("app/hostctl.js", readFileSync(join(work, "hostctl.js")));
   } finally {
     rmSync(work, { recursive: true, force: true });

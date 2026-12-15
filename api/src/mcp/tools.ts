@@ -15,7 +15,7 @@ import { buildOpenTasksMap, checkTaskClaimability, searchOpenTasks, type SearchO
 import { lastSignedProtocolVersion, protocolInfo, statusObject } from "../snapshot.ts";
 import { allTasksPublic, taskPublic, taskRow, type TaskRow } from "../tasks.ts";
 import { parseJson } from "../util.ts";
-import { corpus, ENTRY_KINDS, score, type Corpus, type Entry, type EntryKind } from "./corpus.ts";
+import { corpus, ENTRY_KINDS, scorer, type Corpus, type Entry, type EntryKind } from "./corpus.ts";
 import { BODY_MAX_LIMIT, brief, full } from "./views.ts";
 
 export const MCP_SERVER_NAME = "shrincs-review";
@@ -188,12 +188,13 @@ function search(ctx: Ctx, a: Record<string, unknown>, boundary: string) {
   const q = tokens(raw);
   if (q.size === 0 && !/^[A-Za-z]+-/.test(raw)) throw new InvalidParams("query: needs at least one word of three or more characters, or a record ID");
   const kinds = new Set((a.kinds as string[] | undefined) ?? ENTRY_KINDS);
+  const scoreOf = scorer(ctx, c, q, raw);
   const hits = [...c.entries.values()]
     .filter((e) => kinds.has(e.kind))
     .filter((e) => !a.baseline || e.baseline === a.baseline)
     .filter((e) => !a.severity || e.severity === a.severity)
     .filter((e) => !a.state || e.state === a.state)
-    .map((e) => ({ e, s: score(e, q, raw) }))
+    .map((e) => ({ e, s: scoreOf(e) }))
     .filter((x) => x.s > 0)
     .sort((x, y) => y.s - x.s || x.e.id.localeCompare(y.e.id));
   const p = page(hits, a);
@@ -495,8 +496,8 @@ export function contextPack(ctx: Ctx, a: Record<string, unknown>, boundary: stri
   }
   let searchHits: Entry[] = [];
   if (question) {
-    const q = tokens(question);
-    searchHits = [...c.entries.values()].map((e) => ({ e, s: score(e, q, "") })).filter((x) => x.s > 0).sort((x, y) => y.s - x.s || x.e.id.localeCompare(y.e.id)).slice(0, 8).map((x) => x.e);
+    const scoreOf = scorer(ctx, c, tokens(question), "");
+    searchHits = [...c.entries.values()].map((e) => ({ e, s: scoreOf(e) })).filter((x) => x.s > 0).sort((x, y) => y.s - x.s || x.e.id.localeCompare(y.e.id)).slice(0, 8).map((x) => x.e);
     for (const h of searchHits) {
       anchors.add(h.id);
       for (const t of h.targets) if (c.entries.has(t)) anchors.add(t);
@@ -1341,6 +1342,24 @@ export const TOOLS: ToolDef[] = [
 export const TOOL_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 
 /** Run a tool: validate input, run with one envelope boundary, serialise, cap. Throws InvalidParams / TooLarge. */
+/** Tools answered from the corpus alone. They only read, and building or scanning the corpus takes seconds, so they run on a read worker. */
+const WORKER_TOOLS: ReadonlySet<string> = new Set([
+  "search", "get", "graph_neighbors", "list_findings", "list_leads", "list_follow_ups", "coverage", "baseline", "context_pack", "atlas_map",
+  "topic_synthesis", "lineage_tree", "duplicate_check",
+]);
+
+/** `callTool`, on the read worker when there is one and it can answer. */
+export async function runTool(ctx: Ctx, name: string, args: unknown, auth?: ToolCallerAuth): Promise<string> {
+  if (ctx.toolWorker && WORKER_TOOLS.has(name)) {
+    try {
+      return await ctx.toolWorker.tool(name, args, auth);
+    } catch (e) {
+      if (!(e instanceof Error && e.name === "ReadWorkerUnavailable")) throw e;
+    }
+  }
+  return callTool(ctx, name, args, auth);
+}
+
 export function callTool(ctx: Ctx, name: string, args: unknown, auth?: ToolCallerAuth): string {
   const t = TOOL_BY_NAME.get(name);
   if (!t) throw new InvalidParams(`unknown tool ${name}`);

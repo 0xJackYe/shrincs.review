@@ -123,6 +123,13 @@ function mk(p: Partial<Entry> & Pick<Entry, "id" | "kind">): Entry {
   };
 }
 
+const textSources = new WeakMap<object, object>();
+
+/** The shared, frozen record an entry's text was made from. The same record always gives the same text. */
+export function textSource(text: Entry["text"]): object | undefined {
+  return textSources.get(text);
+}
+
 interface BodySource {
   readonly body: string;
 }
@@ -132,6 +139,7 @@ interface BodySource {
  * (LeanRecordCache); copying them here would bring all of them back into the heap.
  */
 function withBody(text: Record<string, string>, rec: BodySource): Record<string, string> {
+  if (Object.isFrozen(rec)) textSources.set(text, rec);
   return Object.defineProperty(text, "body", { enumerable: true, get: () => rec.body });
 }
 
@@ -466,4 +474,10 @@ export function score(e: Entry, q: Set<string>, raw: string): number {
     else if (inShort(t) || inBody(t)) s += 1;
   }
   return s;
+}
+
+/** `score` as a lookup over the whole corpus: from the word index on a read worker, entry by entry elsewhere. */
+export function scorer(ctx: Ctx, c: Corpus, q: Set<string>, raw: string): (e: Entry) => number {
+  const scores = ctx.searchIndex?.scores(c.entries, q, raw);
+  return scores ? (e) => scores.get(e.id) ?? 0 : (e) => score(e, q, raw);
 }

@@ -3,6 +3,8 @@ import { loadGovernance, loadPolicy, type GovernanceRoster, type Policy, type Re
 import type { Console, Layer } from "effect";
 import type { SqlClient } from "effect/sql";
 import type { Db } from "./db.ts";
+import type { SearchIndex } from "./mcp/search-index.ts";
+import type { ReadWorker } from "./read-workers.ts";
 import type { GitHubClient } from "./github.ts";
 import type { IssueFiler } from "./bugreport.ts";
 import type { AutoReviewRuntime } from "./autoreview.ts";
@@ -81,6 +83,11 @@ export interface Deps {
   pullReader?: PullReader;
   /** Console for HTTP diagnostics (tests capture them); defaults to the Effect default, globalThis.console. */
   console?: Console.Console;
+  /**
+   * Build GET /api/v1/snapshot and run the corpus-based MCP tools in worker threads over read-only connections
+   * (read-workers.ts). Needs a file-backed `db`. Absent = everything runs on the main thread.
+   */
+  readWorkers?: { spoolDir: string; url?: URL };
   /** Defer HttpRouter.toWebHandler() compilation until first HTTP request or ready() (tests). */
   lazyRouter?: boolean;
 }
@@ -92,6 +99,12 @@ export interface Ctx extends Deps {
   repo: RepoContent | null;
   /** Process/app startup instant from the injected clock, used for uptime reporting. */
   startedAt: Date;
+  /** Read workers only: word index that answers `score()` for a whole corpus. */
+  searchIndex?: SearchIndex;
+  /** Read workers only: their connection cannot write, so the main thread records this person's throughput change. */
+  deferThroughputAudit?: (person: number) => void;
+  /** Runs a corpus-based MCP tool on a read worker; absent = on the calling thread. */
+  toolWorker?: Pick<ReadWorker, "tool">;
   random: () => number;
   now(): Date;
 }

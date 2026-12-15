@@ -125,7 +125,7 @@ describe("host release", () => {
     mkdirSync(ex);
     expect(spawnSync("tar", ["-xzf", join(out, m.artifact), "-C", ex]).status).toBe(0);
     const rel = join(ex, "api-host-t1");
-    for (const p of ["bin/bun", "bin/litestream", "app/server.js", "app/hostctl.js", "content/config/project.json", "content/policy/rates.yaml",
+    for (const p of ["bin/bun", "bin/litestream", "app/server.js", "app/read-worker.js", "app/hostctl.js", "content/config/project.json", "content/policy/rates.yaml",
       "content/protocol/protocol.txt", "host/install.sh", "host/pins.json", "host/litestream.yml.tmpl", "host/systemd/shrincs-api.service", "release.json", "SHA256SUMS"]) {
       expect(existsSync(join(rel, p)), p).toBe(true);
     }
