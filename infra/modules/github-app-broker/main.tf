@@ -579,9 +579,10 @@ resource "aws_lambda_function" "fn" {
   reserved_concurrent_executions = local.fn_settings[each.key].reserved
 
   # The gate unpacks each PR head and merge group under /tmp and a warm instance keeps them: on 2026-12-13 the default
-  # 512 MB filled and it failed with ENOSPC on most merge groups until the size was raised.
+  # 512 MB filled and it failed with ENOSPC on most merge groups until the size was raised. The sweeper unpacks main
+  # once per run: more than the 1 GiB lib/tar.ts allows, as every small file takes whole disk blocks.
   ephemeral_storage {
-    size = each.key == "hygiene" ? 10240 : 512
+    size = lookup({ hygiene = 10240, sweeper = 3072 }, each.key, 512)
   }
 
   environment {

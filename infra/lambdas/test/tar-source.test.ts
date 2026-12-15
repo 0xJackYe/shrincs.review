@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -59,5 +59,16 @@ describe("extractTarGz stops reading its source after a failure", () => {
     await settle();
     expect(s.closed).toBe(true);
     expect(s.pulled).toBeLessThan(total / 4);
+  });
+});
+
+describe("default limits (2026-12-15: main passed 400 MiB unpacked and every gate evaluation failed)", () => {
+  it("leave the content repository room to grow, and fit the disk of the Lambdas that unpack it", () => {
+    const MiB = 1024 * 1024;
+    expect(DEFAULT_TAR_LIMITS.maxTotalBytes).toBeGreaterThanOrEqual(2 * 410 * MiB);
+    const tf = readFileSync(new URL("../../modules/github-app-broker/main.tf", import.meta.url), "utf8");
+    const m = /lookup\(\{ hygiene = (\d+), sweeper = (\d+) \}, each\.key, 512\)/.exec(tf);
+    expect(m, "ephemeral_storage sizes").not.toBeNull();
+    for (const size of m!.slice(1)) expect(Number(size) * MiB).toBeGreaterThanOrEqual(2 * DEFAULT_TAR_LIMITS.maxTotalBytes);
   });
 });

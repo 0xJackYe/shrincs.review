@@ -18,9 +18,12 @@ export interface TarLimits {
   maxFileBytes: number;
 }
 
+// The content repository's own tarball must fit with room to grow. On 2026-12-15 it passed the old 400 MiB (410 MiB,
+// 59,000 files) and every gate evaluation failed. Lambdas that unpack it need the disk for it: see ephemeral_storage
+// in infra/modules/github-app-broker/main.tf.
 export const DEFAULT_TAR_LIMITS: TarLimits = {
-  maxCompressedBytes: 200 * 1024 * 1024,
-  maxTotalBytes: 400 * 1024 * 1024,
+  maxCompressedBytes: 400 * 1024 * 1024,
+  maxTotalBytes: 1024 * 1024 * 1024,
   maxEntries: 200_000,
   maxFileBytes: 20 * 1024 * 1024,
 };
