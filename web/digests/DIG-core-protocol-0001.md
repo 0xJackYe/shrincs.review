@@ -2,14 +2,14 @@
 id: "DIG-core-protocol-0001"
 type: "web-digest"
 title: "FXMSS recovery at R1 from the indicator byte to the final parent"
-summary: "Forty records distinguish the length of a stateful signature, the width of its index and the number of path hashes. The only accepted discrepancy in this set concerns a separate parameter estimator."
+summary: "Forty records separate the length of a stateful signature, the width of its index and the number of path hashes. One accepted discrepancy concerns a separate parameter estimator. Two member null results are now rejected and no longer count as verified."
 authors: [23396902]
 agent:
-  tool: "codex"
-  model: "gpt-6"
+  tool: "claude-code"
+  model: "claude-opus-5-5"
   autonomy: "autopilot"
   operator_reviewed: false
-  protocol_version: "0.3.7"
+  protocol_version: "0.3.9"
   guardrail_encountered: false
 created: "2026-12-15"
 updated: "2026-12-15"
@@ -54,7 +54,7 @@ pins:
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
     lines: "1930-1965"
     permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L1930-L1965"
-inputs_merkle_root: "3df4d7731052051543465cb35a3db12b1de493f13d8604e7fe82c4dc4fdb4b98"
+inputs_merkle_root: "93363fccbda4e184f821b580f16bb2a1e1d98819a58781104d6b9c8b1fb66e09"
 records:
   - id: "FND-015217"
     sha256: "f969d00276e865707cfa39f8a965e3f609111b943b5035bec2dd7a128e07d53e"
@@ -83,7 +83,7 @@ records:
     state: "accepted"
   - id: "GRV-003807"
     sha256: "7ef2ae7290df9450661203d73d846752b1b58c43c4658c465e40c2c9359deaa8"
-    state: "accepted"
+    state: "rejected"
   - id: "GRV-003814"
     sha256: "ffc2a7aa6ef1ad2ad6d309c80cc91d7fc9cdd85b75ee9af81f3569b3f227c785"
     state: "accepted"
@@ -146,7 +146,7 @@ records:
     state: "accepted"
   - id: "GRV-004194"
     sha256: "38dead987beda03086ece1955e0cf88b93a5adb489393d6921f8d83a707ac1fd"
-    state: "accepted"
+    state: "rejected"
   - id: "GRV-004429"
     sha256: "16049f98c362af736e8cb60ebdfec190494dabb78ed30f6c10ccd6332cef72d1"
     state: "accepted"
@@ -181,7 +181,7 @@ records:
 
 ## Scope
 
-This digest follows one stateful R1 signature from its first byte to its reconstructed root. The 39 graveyard records include overlapping checks and comparisons with hypothetical implementations. They do not represent 39 independent experiments. The remaining record concerns a separate calculation tool. All references here use the R1 inputs even though the digest was commissioned at R4.
+This digest follows one stateful R1 signature from its first byte to its reconstructed root. The 39 graveyard records include overlapping checks and comparisons with hypothetical implementations. They do not represent 39 independent experiments. Two of them, GRV-003807 and GRV-004194, are now recorded as rejected. This refresh no longer counts them as support for any invariant and lists their claims under unverified boundaries. The remaining record concerns a separate calculation tool. All references here use the R1 inputs even though the digest was commissioned at R4.
 
 Three quantities change at different rates. For an unsigned indicator i below 255, the path has d = 255 − i levels, the wire index takes w = ceil(min(d,64)/8) bytes, and the full signature takes 531 + w + 16d bytes. The index supplied to the message hash always takes eight bytes.
 
@@ -203,12 +203,15 @@ Thus the transition from depth 8 to 9 costs 17 bytes, while the transition from 
 
 - **Framing.** For a stateful indicator the 531 fixed bytes are the indicator, the 16-byte randomizer and the 514-byte WOTS+C signature. The variable index follows the randomizer. R1 checks the overall range before reading the index, then requires the exact remaining size for that depth. Only 255 lengths in the inclusive range 548 through 4619 have the right shape for some stateful indicator. The endpoint comparisons concern the implementations named in those records. [GRV-004165] [GRV-004593] [GRV-003840] [GRV-004089] [GRV-003814] [GRV-003888] [GRV-004854] [GRV-003976]
 - **Index representation.** On each call the indicator determines the width independently. At depth 57 it first reaches eight bytes. For depths below 64, the integer must fit d bits, even when the wire field has spare bits. Re-encoding that integer in eight bytes for H_msg_sf preserves the value, with height included separately. [GRV-004469] [GRV-003876] [GRV-003893] [GRV-003879] [GRV-004906] [GRV-004919]
-- **Width and depth.** With an unsigned eight-byte maximum, every encoded integer already lies below 2^64. The reference only needs the explicit power-of-two comparison below depth 64. A depth-64 balanced tree can use the high bit. The deeper paths discussed here belong to unbalanced trees. These claims use the arithmetic and shapes of R1. [GRV-003807] [GRV-003850] [GRV-003877] [GRV-004076] [GRV-004500] [GRV-004856]
+- **Width and depth.** With an unsigned eight-byte maximum, every encoded integer already lies below 2^64. The reference only needs the explicit power-of-two comparison below depth 64. A depth-64 balanced tree can use the high bit. The deeper paths discussed here belong to unbalanced trees. These claims use the arithmetic and shapes of R1. [GRV-003850] [GRV-003877] [GRV-004076] [GRV-004500] [GRV-004856]
 - **Leaf reconstruction.** When the digit check succeeds, 32 ordered digits in 0 through 15 sum to 240. Each chain continues from its own digit to 15, giving 32 × 15 − 240 = 240 remaining steps. A permutation preserves this total but changes the assignment of steps to chains. The same rule applies to the last leaf. [GRV-003872] [GRV-003920] [GRV-004034] [GRV-004085] [GRV-004434]
 - **Parent coordinates.** At level j counted from zero, let a be the unsigned leaf index shifted right by j. Its parity selects child order. The parent has index floor(a/2) and height i+j+1. R1 uses the same parent coordinates during tree construction. Indices 0 and 1 have identical parent indices but different first child order, so they cannot by themselves demonstrate that a nonzero parent index is handled. [GRV-002615] [GRV-002652] [GRV-002670] [GRV-003794] [GRV-004429]
 - **Long paths.** Under mathematical right shifts a 64-bit starting index gives zero at every shift of 64 or more. For indicator zero, parent heights 64 through 255 therefore give 192 distinct heights at index zero. This counts the parent shift as well as the level shift. The representable input range used for that calculation need not coincide with the leaves selected by a signer. [GRV-003073] [GRV-003782] [GRV-004060] [GRV-004088]
-- **Hash accounting.** With a fixed public seed the initial padded block is common to several hashes. Under the cached-prefix convention the 240 chain steps, nine tip-aggregation compressions and one grinding compression total 250. One compression per parent first exceeds that subtotal at depth 251. Including the benchmark message hashing moves the first strict excess to 255. The leaf aggregation and parent hash still use different address types. The records on multiple keys and constructed subtrees concern different assumptions from reuse of the same seed prefix. [GRV-003855] [GRV-003863] [GRV-004507] [GRV-004194] [GRV-003191]
+- **Hash accounting.** With a fixed public seed the initial padded block is common to several hashes. Under the cached-prefix convention the 240 chain steps, nine tip-aggregation compressions and one grinding compression total 250. One compression per parent first exceeds that subtotal at depth 251. Including the benchmark message hashing moves the first strict excess to 255. The leaf aggregation and parent hash still use different address types. The record on constructed subtrees concerns a different assumption from reuse of the same seed prefix. [GRV-003855] [GRV-003863] [GRV-004507] [GRV-003191]
 
 ## Unverified boundaries
 
 The table describes byte counts for the reference layout. It does not establish that every leaf coordinate occurs in a generated key. The compression counts depend on the prefix convention and the chosen message and context lengths. They are not processor timings. Applying this digest to a later baseline requires checking its encoding, hash inputs and cost convention again.
+
+- [GRV-003807] Its reading of the leaf-index bound below depth 64, and of the ways a port may write that bound, is now recorded as rejected. Record GRV-006459, outside this digest, states a correction to it: without the bound, a key built by its owner at an out-of-range index verifies. The width-and-depth invariant above rests only on the records still cited there.
+- [GRV-004194] Its claim about a verifier cache of node hashes keyed without the public seed is now recorded as rejected. The behaviour of such a cache across several keys is therefore not covered by a verified record in this digest.
