@@ -1,0 +1,21 @@
+0-255-0                      positive=True height=254 depth=1 isize=1 index=1 (bin 0b1) len_ok=True range_ok=True steps=1 odd_steps=1 zero_below_one=False
+0-255-7                      positive=True height=247 depth=8 isize=1 index=1 (bin 0b1) len_ok=True range_ok=True steps=8 odd_steps=1 zero_below_one=False
+0-255-8                      positive=True height=246 depth=9 isize=2 index=1 (bin 0b1) len_ok=True range_ok=True steps=9 odd_steps=1 zero_below_one=False
+0-255-63                     positive=True height=191 depth=64 isize=8 index=1 (bin 0b1) len_ok=True range_ok=True steps=64 odd_steps=1 zero_below_one=False
+0-255-64                     positive=True height=190 depth=65 isize=8 index=1 (bin 0b1) len_ok=True range_ok=True steps=65 odd_steps=1 zero_below_one=False
+0-255-254                    positive=True height=0 depth=255 isize=8 index=1 (bin 0b1) len_ok=True range_ok=True steps=255 odd_steps=1 zero_below_one=False
+0-255-255                    positive=True height=0 depth=255 isize=8 index=0 (bin 0b0) len_ok=True range_ok=True steps=255 odd_steps=0 zero_below_one=False
+0-255-None                   positive=True stateless len=5777
+1-3-0                        positive=True height=252 depth=3 isize=1 index=0 (bin 0b0) len_ok=True range_ok=True steps=3 odd_steps=0 zero_below_one=False
+1-3-7                        positive=True height=252 depth=3 isize=1 index=7 (bin 0b111) len_ok=True range_ok=True steps=3 odd_steps=3 zero_below_one=False
+stateless-0                  positive=True stateless len=5777
+stateless-255                positive=True stateless len=5777
+sparse-8-max-index           positive=True height=247 depth=8 isize=1 index=255 (bin 0b11111111) len_ok=True range_ok=True steps=8 odd_steps=8 zero_below_one=False
+sparse-9-max-index           positive=True height=246 depth=9 isize=2 index=511 (bin 0b111111111) len_ok=True range_ok=True steps=9 odd_steps=9 zero_below_one=False
+sparse-63-max-index          positive=True height=192 depth=63 isize=8 index=9223372036854775807 (bin 0b111111111111111111111111111111111111111111111111111111111111111) len_ok=True range_ok=True steps=63 odd_steps=63 zero_below_one=False
+sparse-64-max-index          positive=True height=191 depth=64 isize=8 index=18446744073709551615 (bin 0b1111111111111111111111111111111111111111111111111111111111111111) len_ok=True range_ok=True steps=64 odd_steps=64 zero_below_one=False
+sparse-65-max-index          positive=True height=190 depth=65 isize=8 index=18446744073709551615 (bin 0b1111111111111111111111111111111111111111111111111111111111111111) len_ok=True range_ok=True steps=65 odd_steps=64 zero_below_one=False
+sparse-255-max-index         positive=True height=0 depth=255 isize=8 index=18446744073709551615 (bin 0b1111111111111111111111111111111111111111111111111111111111111111) len_ok=True range_ok=True steps=255 odd_steps=64 zero_below_one=False
+nonempty-context-1           positive=False height=252 depth=3 isize=1 index=1 (bin 0b1) len_ok=True range_ok=True steps=3 odd_steps=1 zero_below_one=False
+nonempty-context-None        positive=False stateless len=5777
+stateful path steps=1130 odd=282 index_zero=848 even_nonzero=0 bit_vs_gt0_disagree=0
