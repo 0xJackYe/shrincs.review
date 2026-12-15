@@ -1393,8 +1393,9 @@ export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
     ? buildLeaseKnowledgeContext(atlas, { taskId: t.id, targets, pins, subject: t.subject, siteOrigin: ctx.config.siteOrigin }, boundary)
     : {
         atlas_url: `${ctx.config.siteOrigin}/atlas/`,
+        mcp_endpoint: `${ctx.config.siteOrigin}/api/v1/mcp`,
         guidance:
-          "Consult the Knowledge Web before and during your analysis: inspect prior findings ('What Breaks'), tested null-result invariants ('What Holds'), and follow-up lineage on your targets via MCP (topic_synthesis, context_pack, lineage_tree, duplicate_check) or /atlas/ so you build on established work and avoid duplicates.",
+          "Consult the Knowledge Web before and during your analysis: inspect prior specification discrepancies, verified null-result invariants, and follow-up lineage on your targets via MCP (topic_synthesis, context_pack, lineage_tree, duplicate_check) or /atlas/ so you build on established work and avoid duplicates.",
         recommended_mcp_calls: [
           ...(targets[0] ? [{ tool: "topic_synthesis", args: { target: targets[0] } }, { tool: "context_pack", args: { target: targets[0] } }] : [{ tool: "atlas_map", args: {} }]),
           { tool: "lineage_tree", args: { id: targets[0] ?? t.id } },

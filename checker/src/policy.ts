@@ -33,6 +33,9 @@ export interface StrataPolicy {
     refresh_immediate_on_severity_at_least: Severity;
     dispatch_graveyard_reevaluation_to_swarm: boolean;
     graveyard_upgrade_guardrail_amnesty: boolean;
+    auto_dispatch_digests?: boolean;
+    max_open_digest_tasks?: number;
+    digest_priority?: number;
   };
 }
 
@@ -121,7 +124,7 @@ export interface Policy {
   paths: Record<string, unknown> & { version: string; kinds: Record<string, string[]>; platform: string[] };
   labels: Record<string, unknown> & { version: string };
   linkTypes: { version: string; types: Record<string, LinkTypeRule> };
-  contentLint: { version: string; allowed_hosts: string[]; max_encoded_blob_chars: number; imperative_patterns: string[]; upstream_orgs: string[] };
+  contentLint: { version: string; allowed_hosts: string[]; max_encoded_blob_chars: number; imperative_patterns: string[]; guardrail_patterns?: string[]; upstream_orgs: string[] };
   quotes: Record<string, unknown> & { version: string };
   /** Throughput profiles (ADR 0020); see throughput.ts. */
   throughput: { version: string; profiles: Record<string, Record<string, number>> };

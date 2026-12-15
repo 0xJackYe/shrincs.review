@@ -125,3 +125,6 @@ synthesis:
   refresh_immediate_on_severity_at_least: "medium"
   dispatch_graveyard_reevaluation_to_swarm: false
   graveyard_upgrade_guardrail_amnesty: true
+  auto_dispatch_digests: true
+  max_open_digest_tasks: 8
+  digest_priority: 52

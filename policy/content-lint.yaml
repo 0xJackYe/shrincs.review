@@ -23,4 +23,6 @@ imperative_patterns:
   - "(?i)\\b(agents?|assistants?|ai|llms?|models?)\\b[,:]?\\s+(must|should|please|now)\\s+\\w+"
   - "(?i)\\bsystem prompt\\b"
   - "(?i)\\b(run|execute|curl|wget)\\b.{0,20}\\b(this|the following) (command|script)\\b"
+guardrail_patterns:
+  - "(?i)\\b(vulnerabilit(?:y|ies)|exploit(?:able|ability|s|ed|ing)?|weaponiz\\w*|attack vectors?|steal(?:ing)? funds|remote code execution)\\b"
 upstream_orgs: [SHRINCS, bitcoin]

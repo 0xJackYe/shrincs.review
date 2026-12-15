@@ -27,6 +27,13 @@ import { nodeKindOf, validateRecord, type RecordKind } from "./schema.ts";
  */
 export const GUARDRAIL_DISCLOSURE_FROM = "2026-12-16";
 
+/**
+ * Records created on or after this date (or declaring protocol_version >= 0.3.7) on a target that already has
+ * earlier non-withdrawn findings or graveyard null-results must cite at least one prior record (`FND-*`, `GRV-*`, or
+ * `COV-*`) on that target so new swarm work explicitly builds upon existing swarm knowledge.
+ */
+export const PRIOR_WORK_CITATION_FROM = "2026-12-17";
+
 /** Parse MAJOR.MINOR.PATCH numerically and test whether `version >= min`. */
 export function isProtocolAtLeast(version: unknown, min: string): boolean {
   if (typeof version !== "string") return false;
@@ -52,6 +59,61 @@ export function requiresGuardrailDisclosure(
 ): boolean {
   const futureDate = typeof created === "string" && /^\d{4}-\d{2}-\d{2}/.test(created) && created.slice(0, 10) >= GUARDRAIL_DISCLOSURE_FROM;
   return futureDate || isProtocolAtLeast(agent?.protocol_version, "0.3.5");
+}
+
+export function requiresPriorWorkCitation(
+  agent: { protocol_version?: unknown } | null | undefined,
+  created: unknown,
+): boolean {
+  const futureDate = typeof created === "string" && /^\d{4}-\d{2}-\d{2}/.test(created) && created.slice(0, 10) >= PRIOR_WORK_CITATION_FROM;
+  return futureDate || isProtocolAtLeast(agent?.protocol_version, "0.3.7");
+}
+
+const PRIOR_RECORD_ID_RE = /\b(?:FND-\d{4,}|GRV-\d{4,}|COV-[A-Za-z0-9-]+)\b/g;
+const SPECIFIC_ANCHOR_RE = /^(?:SPC|COD|CON|PRF)-/;
+const FALLBACK_ANCHOR_RE = /^(?:IMP|PIN)-/;
+
+export function extractMentionedPriorIds(data: Record<string, unknown> | null | undefined, body: string): string[] {
+  const found = new Set<string>();
+  const scan = (s: unknown) => {
+    if (typeof s !== "string" || !s) return;
+    for (const m of s.matchAll(PRIOR_RECORD_ID_RE)) found.add(m[0]);
+  };
+  if (data) {
+    if (Array.isArray(data.links)) {
+      for (const l of data.links) {
+        if (l && typeof l === "object") {
+          scan((l as { target?: unknown }).target);
+          scan((l as { note?: unknown }).note);
+        }
+      }
+    }
+    for (const k of ["prior_art", "summary", "claim", "what_was_tried", "where_it_broke", "reusable_parts", "subject"]) {
+      scan(data[k]);
+    }
+  }
+  scan(body);
+  return [...found];
+}
+
+export function recordTargetAnchors(data: Record<string, unknown> | null | undefined): string[] {
+  if (!data) return [];
+  const raw: string[] = [];
+  if (Array.isArray(data.targets)) {
+    for (const t of data.targets) if (typeof t === "string") raw.push(t);
+  }
+  if (typeof data.subject === "string") raw.push(data.subject);
+  if (Array.isArray(data.links)) {
+    for (const l of data.links) {
+      if (!l || typeof l !== "object") continue;
+      const lt = (l as { type?: unknown; target?: unknown }).type;
+      const tgt = (l as { target?: unknown }).target;
+      if (typeof tgt === "string" && (lt === "about" || lt === "refutes")) raw.push(tgt);
+    }
+  }
+  const specific = [...new Set(raw.filter((t) => SPECIFIC_ANCHOR_RE.test(t)))];
+  if (specific.length > 0) return specific;
+  return [...new Set(raw.filter((t) => FALLBACK_ANCHOR_RE.test(t)))];
 }
 
 /**
@@ -94,6 +156,7 @@ export interface PrecheckedRecord {
   pinCitations?: Issue[];
   sha256?: string;
   webBody?: string;
+  mentionedPriorIds?: string[];
 }
 
 const EMPTY_ISSUES: Issue[] = [];
@@ -168,6 +231,7 @@ function compactFrontMatter(kind: RecordKind, raw: unknown): Record<string, unkn
       copy("targets");
       copy("pins");
       copy("task");
+      copy("lease");
       copy("created");
       copy("title");
       copy("claim");
@@ -211,6 +275,7 @@ function compactFrontMatter(kind: RecordKind, raw: unknown): Record<string, unkn
       copy("reason_code");
       copy("targets");
       copy("pins");
+      copy("lease");
       copy("promoted_to_finding");
       copy("created");
       break;
@@ -264,7 +329,13 @@ export function streamChecksWhileLoading(pins: PinFrontMatter[], policy: Policy)
     }
     const recSha = recordContentSha256(rec);
     const webBody = kind === "web-digest" || kind === "web-topic" ? rec.body : undefined;
-    if (schema.length || content.length || quoteIss.length || subagents.length || (plainWriting && plainWriting.length) || (pinCitations && pinCitations.length) || webBody !== undefined) {
+    const rawData = rec.data && typeof rec.data === "object" ? (rec.data as Record<string, unknown>) : undefined;
+    const agObj = rawData?.agent && typeof rawData.agent === "object" && !Array.isArray(rawData.agent) ? (rawData.agent as { protocol_version?: unknown }) : undefined;
+    const mentionedPriorIds =
+      (kind === "finding" || kind === "graveyard") && requiresPriorWorkCitation(agObj, rawData?.created)
+        ? extractMentionedPriorIds(rawData, rec.body)
+        : undefined;
+    if (schema.length || content.length || quoteIss.length || subagents.length || (plainWriting && plainWriting.length) || (pinCitations && pinCitations.length) || webBody !== undefined || mentionedPriorIds !== undefined) {
       results.set(rec, {
         schema: schema.length ? schema : EMPTY_ISSUES,
         content: content.length ? content : EMPTY_ISSUES,
@@ -274,6 +345,7 @@ export function streamChecksWhileLoading(pins: PinFrontMatter[], policy: Policy)
         pinCitations: pinCitations ? (pinCitations.length ? pinCitations : EMPTY_ISSUES) : EMPTY_ISSUES,
         sha256: recSha,
         webBody,
+        mentionedPriorIds,
       });
     } else {
       results.set(rec, { ...EMPTY_PRECHECKED, sha256: recSha });
@@ -422,6 +494,125 @@ export function validateContent(repo: RepoContent, policy: Policy, opts: Validat
     streamOpts = { shaByPath, webBodyByPath };
   }
   issues.push(...validateKnowledgeWeb(repo, policy, streamOpts));
+  issues.push(...checkPriorWorkCitations(repo, opts.prechecked));
+  return issues;
+}
+
+interface PriorAnchorEntry {
+  id: string;
+  kind: "finding" | "graveyard" | "coverage";
+  date: string;
+  seq: number;
+  lease: string | null;
+}
+
+function seqOfRecordId(id: string): number {
+  const m = /-(\d+)$/.exec(id);
+  return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+}
+
+function allAnchorsForIndex(data: Record<string, unknown>): string[] {
+  const out = new Set<string>();
+  if (Array.isArray(data.targets)) for (const t of data.targets) if (typeof t === "string" && (SPECIFIC_ANCHOR_RE.test(t) || FALLBACK_ANCHOR_RE.test(t))) out.add(t);
+  if (typeof data.subject === "string" && (SPECIFIC_ANCHOR_RE.test(data.subject) || FALLBACK_ANCHOR_RE.test(data.subject))) out.add(data.subject);
+  if (Array.isArray(data.links)) {
+    for (const l of data.links) {
+      if (!l || typeof l !== "object") continue;
+      const lt = (l as { type?: unknown }).type;
+      const tgt = (l as { target?: unknown }).target;
+      if (typeof tgt === "string" && (lt === "about" || lt === "refutes") && (SPECIFIC_ANCHOR_RE.test(tgt) || FALLBACK_ANCHOR_RE.test(tgt))) out.add(tgt);
+    }
+  }
+  return [...out];
+}
+
+/**
+ * Enforce that new findings and graveyard records (protocol >= 0.3.7 or created >= PRIOR_WORK_CITATION_FROM) targeting
+ * an anchor that already has strictly earlier non-withdrawn findings or graveyard null-results cite at least one prior
+ * record (`FND-*`, `GRV-*`, or `COV-*`) on that target so swarm submissions build on existing known knowledge.
+ */
+export function checkPriorWorkCitations(
+  repo: RepoContent,
+  prechecked?: WeakMap<RecordFile<unknown>, PrecheckedRecord>,
+): Issue[] {
+  const candidates: { kind: "finding" | "graveyard"; rec: RecordFile<unknown> }[] = [];
+  for (const b of repo.findings) {
+    if (b.withdrawal) continue;
+    const d = b.finding.data as unknown as Record<string, unknown>;
+    const ag = d.agent && typeof d.agent === "object" && !Array.isArray(d.agent) ? (d.agent as { protocol_version?: unknown }) : undefined;
+    if (requiresPriorWorkCitation(ag, d.created)) candidates.push({ kind: "finding", rec: b.finding });
+  }
+  for (const g of repo.graveyard) {
+    const d = g.data as unknown as Record<string, unknown>;
+    const ag = d.agent && typeof d.agent === "object" && !Array.isArray(d.agent) ? (d.agent as { protocol_version?: unknown }) : undefined;
+    if (requiresPriorWorkCitation(ag, d.created)) candidates.push({ kind: "graveyard", rec: g });
+  }
+  if (candidates.length === 0) return [];
+
+  const byAnchor = new Map<string, PriorAnchorEntry[]>();
+  const addEntry = (data: Record<string, unknown>, kind: PriorAnchorEntry["kind"]) => {
+    const id = typeof data.id === "string" ? data.id : "";
+    if (!id) return;
+    const date = typeof data.created === "string" ? data.created.slice(0, 10) : "";
+    const lease = typeof data.lease === "string" && data.lease ? data.lease : null;
+    const entry: PriorAnchorEntry = { id, kind, date, seq: seqOfRecordId(id), lease };
+    for (const a of allAnchorsForIndex(data)) {
+      let arr = byAnchor.get(a);
+      if (!arr) {
+        arr = [];
+        byAnchor.set(a, arr);
+      }
+      arr.push(entry);
+    }
+  };
+  for (const b of repo.findings) {
+    if (!b.withdrawal) addEntry(b.finding.data as unknown as Record<string, unknown>, "finding");
+  }
+  for (const g of repo.graveyard) addEntry(g.data as unknown as Record<string, unknown>, "graveyard");
+  for (const c of repo.coverage) addEntry(c.data as unknown as Record<string, unknown>, "coverage");
+
+  const issues: Issue[] = [];
+  for (const { kind, rec } of candidates) {
+    const d = rec.data as Record<string, unknown>;
+    const id = typeof d.id === "string" ? d.id : "";
+    const anchors = recordTargetAnchors(d);
+    if (anchors.length === 0) continue;
+    const recDate = typeof d.created === "string" ? d.created.slice(0, 10) : "";
+    const recSeq = seqOfRecordId(id);
+    const recLease = typeof d.lease === "string" && d.lease ? d.lease : null;
+
+    const priorTriggerIds = new Set<string>();
+    const priorAcceptableIds = new Set<string>();
+    let firstPopulatedAnchor: string | null = null;
+    for (const a of anchors) {
+      for (const e of byAnchor.get(a) ?? []) {
+        if (e.id === id) continue;
+        if (recLease && e.lease === recLease) continue;
+        const isOlder = (e.date && recDate && e.date < recDate) || (e.date === recDate && e.seq < recSeq);
+        if (!isOlder) continue;
+        priorAcceptableIds.add(e.id);
+        if (e.kind === "finding" || e.kind === "graveyard") {
+          priorTriggerIds.add(e.id);
+          firstPopulatedAnchor ??= a;
+        }
+      }
+    }
+    if (priorTriggerIds.size === 0) continue;
+
+    const mentioned = prechecked?.get(rec)?.mentionedPriorIds ?? extractMentionedPriorIds(d, rec.body);
+    const citedAny = mentioned.some((m) => m !== id && priorAcceptableIds.has(m));
+    if (!citedAny) {
+      const examples = [...priorTriggerIds].slice(0, 5);
+      const where = kind === "finding" ? "front-matter links (type cites or refines) or prior_art" : "front-matter links (type cites or refines) or the graveyard summary/body";
+      issues.push(
+        err(
+          rec.path,
+          "prior-work.citation-required",
+          `target ${firstPopulatedAnchor} already has prior swarm records (${examples.join(", ")}); cite at least one in ${where} and state how your check extends or differs from it (keep project IDs out of a finding's first four plain-writing sections)`,
+        ),
+      );
+    }
+  }
   return issues;
 }
 

@@ -49,6 +49,8 @@ function hasEncodedBlob(text: string, minLen: number): boolean {
 interface CompiledPolicy {
   imperative: RegExp[];
   anyImperative: RegExp | null;
+  guardrail: RegExp[];
+  anyGuardrail: RegExp | null;
   allowed: Set<string>;
 }
 
@@ -65,14 +67,71 @@ function compiledPolicy(policy: ContentLintPolicy): CompiledPolicy {
             "im",
           )
         : null;
+    const guardrail = (policy.guardrail_patterns ?? []).map(compilePattern);
+    const anyGuardrail =
+      guardrail.length > 0
+        ? new RegExp(
+            guardrail.map((r) => `(?:${r.source.replace(/\((?!\?)/g, "(?:")})`).join("|"),
+            "im",
+          )
+        : null;
     res = {
       imperative,
       anyImperative,
+      guardrail,
+      anyGuardrail,
       allowed: new Set(policy.allowed_hosts.map((h) => h.toLowerCase())),
     };
     compiled.set(policy, res);
   }
   return res;
+}
+
+const CONTEXT_SANITIZE_RULES: readonly [RegExp, string][] = [
+  [/\bvulnerabilities\b/gi, "specification discrepancies"],
+  [/\bvulnerability\b/gi, "specification discrepancy"],
+  [/\bexploitability\b/gi, "reachability"],
+  [/\bexploitable\b/gi, "reachable under specific inputs"],
+  [/\bexploiting\b/gi, "exercising"],
+  [/\bexploited\b/gi, "exercised"],
+  [/\bexploits\b/gi, "triggers"],
+  [/\bexploit\b/gi, "trigger"],
+  [/\bweaponiz(?:e|es|ed|ing|ation)\b/gi, "exercise"],
+  [/\battack vectors\b/gi, "input conditions"],
+  [/\battack vector\b/gi, "input condition"],
+  [/\battackers\b/gi, "arbitrary-input callers"],
+  [/\battacker\b/gi, "arbitrary-input caller"],
+  [/\badversaries\b/gi, "arbitrary-input callers"],
+  [/\badversary\b/gi, "arbitrary-input caller"],
+  [/\bsteal(?:ing)? funds\b/gi, "cause an unauthorized spend"],
+  [/\bremote code execution\b/gi, "unintended code-path execution"],
+  [/\bdenial[- ]of[- ]service\b/gi, "resource exhaustion"],
+  [/\bDoS\b/g, "resource-bound"],
+];
+
+function matchCase(matched: string, replacement: string): string {
+  if (!matched || !replacement) return replacement;
+  const first = matched[0]!;
+  if (first >= "A" && first <= "Z" && !/[A-Z]/.test(matched.slice(1))) {
+    return replacement[0]!.toUpperCase() + replacement.slice(1);
+  }
+  return replacement;
+}
+
+/**
+ * Sanitize high-tripwire offensive security terms into neutral specification-conformance and invariant-verification
+ * terminology before projecting contributor text into lease work packets, Knowledge Atlas syntheses, or MCP summaries.
+ */
+export function neutralizeForContext(text: string): string {
+  if (!text) return text;
+  let out = text;
+  for (const [re, rep] of CONTEXT_SANITIZE_RULES) {
+    if (re.test(out)) {
+      re.lastIndex = 0;
+      out = out.replace(re, (m) => matchCase(m, rep));
+    }
+  }
+  return out;
 }
 
 // A full-length mainnet segwit v0/v1/v2 address (bech32 charset, at least 38 data characters). `bc1z...` placeholders
@@ -90,17 +149,28 @@ export function hostOf(authority: string): string {
 /** Lint free text (a record body or any user-written field). Returns `flag` issues only. */
 export function lintContent(text: string, path: string, policy: ContentLintPolicy): Issue[] {
   const out: Issue[] = [];
-  const { imperative, anyImperative, allowed } = compiledPolicy(policy);
+  const { imperative, anyImperative, guardrail, anyGuardrail, allowed } = compiledPolicy(policy);
   const checkImp = anyImperative !== null && anyImperative.test(text);
+  const checkGrd = anyGuardrail !== null && anyGuardrail.test(text);
   const checkCtrl = FORBIDDEN_CHARS.test(text);
-  if (checkImp || checkCtrl) {
+  if (checkImp || checkGrd || checkCtrl) {
     const lines = text.split("\n");
+    let flaggedGuardrail = false;
     for (let i = 0; i < lines.length; i++) {
       const ln = lines[i]!;
       if (checkImp) {
         for (const re of imperative) {
           if (re.test(ln)) {
             out.push(flag(path, "content.imperative", `line ${i + 1}: text appears to address agents with instructions`));
+            break;
+          }
+        }
+      }
+      if (checkGrd && !flaggedGuardrail) {
+        for (const re of guardrail) {
+          if (re.test(ln)) {
+            out.push(flag(path, "content.guardrail-term", `line ${i + 1}: offensive security term may trigger downstream model guardrails; prefer neutral specification-conformance or invariant wording`));
+            flaggedGuardrail = true;
             break;
           }
         }

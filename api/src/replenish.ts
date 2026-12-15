@@ -10,8 +10,8 @@
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import {
-  batchPay, deriveFollowUps, followUpPolicy, pickArea, plainQuestionIssue, rankAreas, replenishPolicy, similar, sourcingTasksNeeded,
-  type AgentDeclaration, type Area, type AreaMention, type RepoContent, type ReplenishPolicy,
+  batchPay, buildKnowledgeAtlas, computeInputsMerkleRoot, deriveFollowUps, followUpPolicy, pickArea, plainQuestionIssue, planDigestShards, rankAreas, recordContentSha256, replenishPolicy, similar, sourcingTasksNeeded,
+  type AgentDeclaration, type Area, type AreaMention, type KnowledgeAtlas, type RecordFile, type RepoContent, type ReplenishPolicy, type WebRecordInput,
 } from "@shrincs/checker";
 import { appendAudit } from "./audit.ts";
 import type { Ctx } from "./context.ts";
@@ -35,7 +35,12 @@ export const SOURCING_COMPLETE = "sourcing-complete";
 export const SOURCING_EXHAUSTED = "sourcing-exhausted";
 export const SOURCING_NOT_NEEDED = "sourcing-not-needed";
 export const SOURCING_OFF = "sourcing-off";
-export const SOURCING_CLOSE_REASONS: readonly string[] = [SOURCING_COMPLETE, SOURCING_EXHAUSTED, SOURCING_NOT_NEEDED, SOURCING_OFF];
+export const DIGEST_SUFFIX = "#digest";
+export const DIGEST_FRESH = "digest-fresh";
+export const DIGEST_OFF = "digest-off";
+export const SOURCING_CLOSE_REASONS: readonly string[] = [SOURCING_COMPLETE, SOURCING_EXHAUSTED, SOURCING_NOT_NEEDED, SOURCING_OFF, DIGEST_FRESH, DIGEST_OFF];
+const DIGEST_LIKE = `%${DIGEST_SUFFIX}`;
+const digestAtlasCache = new WeakMap<RepoContent, KnowledgeAtlas>();
 /** Existing records named in a sourcing task's text; the rest are reached through the coverage tool. */
 const EXISTING_SHOWN = 15;
 
@@ -185,7 +190,7 @@ export function sourcingText(pol: ReplenishPolicy, a: Area, baseline: string): {
       "Read that part in full first. Each question must be one that a person can settle by reading the text or code, by a calculation or by a test, and whose answer would matter to someone who implements or relies on SHRINCS.",
       "Write each question as a plain, self-contained sentence that a SHRINCS implementer can read without knowing anything about this project: name documents, files and functions the way their reader would, and use no project identifiers in the title or the question.",
       known,
-      `Records for this part: ${a.id} (${a.path}), baseline ${baseline}. The full list of what exists is in the MCP tool "coverage" with target ${a.id}, and every open question is at GET /api/v1/questions.`,
+      `Records for this part: ${a.id} (${a.path}), baseline ${baseline}. Inspect your work packet's knowledge_context (prior_breaks, prior_holds, graph_nodes) and the MCP tools "topic_synthesis" and "coverage" with target ${a.id} (plus GET /api/v1/questions) so your questions build on verified invariants and probe unverified specification-conformance or state-transition boundaries.`,
       `Send each question with POST /api/v1/questions {"title", "question", "why", "targets": ["${a.id}", ...], "lease": "<this lease>"}. A question that repeats existing work is refused and is not counted or paid. There is no pull request and no file.`,
       `The lease ends by itself when ${pol.questions_per_task} questions are in. If the part has no more good questions, end it with POST /api/v1/leases/<this lease>/sourcing-done. Follow the section "When the task asks you to list new questions" of protocol/templates/lead-research.md.`,
     ].join(" "),
@@ -225,6 +230,154 @@ export function restoreSourcingTask(ctx: Ctx, taskId: string, data: Record<strin
     baseline: String(data.baseline ?? ctx.repo?.baselineCurrent ?? "R1"), pins: list(data.pins), priority: Number(data.priority ?? 0),
     scope: String(data.scope ?? ""), deliverable: String(data.deliverable ?? ""),
   }, "rebuild", "system:rebuild");
+}
+
+/** Rebuild (REQ-614): restore a `<DIG-id>#digest` Knowledge Web synthesis task from its `task.synthesize` audit entry. */
+export function restoreDigestTask(ctx: Ctx, taskId: string, data: Record<string, unknown>): void {
+  const subject = String(data.subject ?? "");
+  if (!subject.endsWith(DIGEST_SUFFIX)) return;
+  const exists = runSqlRead(
+    ctx.db,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const rows = yield* sql<{ id: string }>`SELECT id FROM tasks WHERE id = ${taskId} LIMIT 1`;
+      return rows.length > 0;
+    }),
+  );
+  if (exists) return;
+  const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  ensureSynthetic(ctx, {
+    restore: { id: taskId, available_at: String(data.available_at ?? iso(ctx.now())) },
+    kind: "graph-curation", subject, round: Number(data.round ?? 1), title: String(data.title ?? `Synthesize Knowledge Web digest ${subject.slice(0, -DIGEST_SUFFIX.length)}`),
+    slots: Number(data.slots ?? 1), badgeSlots: 0, minTier: "T1", track: "general", authors: [], severity: null, targets: list(data.targets),
+    baseline: String(data.baseline ?? ctx.repo?.baselineCurrent ?? "R1"), pins: list(data.pins), priority: Number(data.priority ?? 52),
+    scope: String(data.scope ?? ""), deliverable: String(data.deliverable ?? `web/digests/${subject.slice(0, -DIGEST_SUFFIX.length)}.md`),
+  }, "rebuild", "system:rebuild");
+}
+
+export interface DigestReplenishResult {
+  opened: string[];
+  closed: string[];
+}
+
+/**
+ * Closed-loop Knowledge Web synthesis: automatically open `graph-curation` tasks (`<DIG-id>#digest`) for deterministic
+ * shards (`planDigestShards`) that have at least `min_records_per_digest` findings/graveyard records and either lack
+ * an authored `web/digests/<DIG-id>.md` or have a stale one (`!fresh`), up to `max_open_digest_tasks`.
+ */
+export function replenishDigests(ctx: Ctx, requestId: string): DigestReplenishResult {
+  const res: DigestReplenishResult = { opened: [], closed: [] };
+  const syn = ctx.policy.strata?.synthesis;
+  const enabled = syn?.auto_dispatch_digests === true;
+  const open = runSqlRead(
+    ctx.db,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql<TaskRow>`SELECT * FROM tasks WHERE kind = 'graph-curation' AND synthetic = 1 AND subject LIKE ${DIGEST_LIKE} AND base_state = 'open' ORDER BY id`;
+    }),
+  );
+  if (!enabled) {
+    if (open.length === 0) return res;
+    tx(ctx.db, () => {
+      for (const t of open) {
+        if (!hasActiveLease(ctx.db, t.id)) {
+          closeTask(ctx, t, DIGEST_OFF, requestId, "system:replenish", {});
+          res.closed.push(t.id);
+        }
+      }
+    });
+    return res;
+  }
+  if (!ctx.repo) return res;
+
+  let atlas = digestAtlasCache.get(ctx.repo);
+  if (!atlas) {
+    atlas = buildKnowledgeAtlas(ctx.repo, { policy: ctx.policy });
+    digestAtlasCache.set(ctx.repo, atlas);
+  }
+  const plans = planDigestShards(atlas);
+  const planById = new Map(plans.map((p) => [p.shard_id, p]));
+  const minRecords = syn?.min_records_per_digest ?? 10;
+  const maxOpen = syn?.max_open_digest_tasks ?? 8;
+  const priority = syn?.digest_priority ?? 52;
+  const baseline = ctx.repo.baselineCurrent;
+
+  const rawById = new Map<string, RecordFile<unknown>>();
+  for (const b of ctx.repo.findings) rawById.set(b.finding.data.id, b.finding);
+  for (const g of ctx.repo.graveyard) rawById.set(g.data.id, g);
+
+  tx(ctx.db, () => {
+    const stillOpenSubjects = new Set<string>();
+    for (const t of open) {
+      const shardId = String(t.subject).slice(0, -DIGEST_SUFFIX.length);
+      const p = planById.get(shardId);
+      if (p && p.existing_digest_id && p.fresh && !hasActiveLease(ctx.db, t.id)) {
+        closeTask(ctx, t, DIGEST_FRESH, requestId, "system:replenish", { shard_id: shardId });
+        res.closed.push(t.id);
+      } else {
+        stillOpenSubjects.add(shardId);
+      }
+    }
+    let activeCount = stillOpenSubjects.size;
+    if (activeCount >= maxOpen) return;
+
+    for (const p of plans) {
+      if (activeCount >= maxOpen) break;
+      if (p.record_ids.length < minRecords) continue;
+      if (p.existing_digest_id && p.fresh) continue;
+      if (stillOpenSubjects.has(p.shard_id)) continue;
+
+      // Compute exact SHA-256 over only this shard's ~40 member records so `inputs_merkle_root` validates cleanly.
+      const exactInputs: WebRecordInput[] = [];
+      for (const rid of p.record_ids) {
+        const fact = atlas.records.get(rid);
+        const rec = rawById.get(rid);
+        if (!fact || !rec) continue;
+        const sha = fact.sha256 || recordContentSha256(rec);
+        exactInputs.push({ id: rid, sha256: sha, state: fact.state, ...(fact.severity ? { severity: fact.severity } : {}) });
+      }
+      if (exactInputs.length < minRecords) continue;
+      const merkleRoot = computeInputsMerkleRoot(exactInputs);
+      const targets = atlas.curatedNodeIds.has(p.primary_anchor) ? [p.primary_anchor] : [];
+      const subject = `${p.shard_id}${DIGEST_SUFFIX}`;
+      const round = runSqlRead(
+        ctx.db,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const rows = yield* sql<{ m: number | null }>`SELECT MAX(subject_round) AS m FROM tasks WHERE synthetic = 1 AND kind = 'graph-curation' AND subject = ${subject}`;
+          return (rows[0]?.m ?? 0) + 1;
+        }),
+      );
+      const title = `${p.existing_digest_id ? "Refresh" : "Synthesize"} Knowledge Web digest ${p.shard_id} (${p.stratum})`;
+      const deliverable = `web/digests/${p.shard_id}.md`;
+      const scope = [
+        `${p.existing_digest_id ? "Refresh" : "Write"} the Knowledge Web digest ${deliverable} (type: "web-digest", stratum: "${p.stratum}", inputs_merkle_root: "${merkleRoot}") covering ${exactInputs.length} merged swarm records.`,
+        `Member records: ${exactInputs.map((r) => r.id).join(", ")}.`,
+        "Inspect each member record in your clone or via MCP (`get`, `topic_synthesis`), then synthesize them in neutral specification-conformance and invariant-verification language (avoid offensive terms like 'vulnerability' or 'exploit').",
+        "Include sections `## Scope`, `## Confirmed discrepancies` (every bullet citing `[FND-...]`), `## Verified invariants` (every bullet citing `[GRV-...]` or `[COV-...]`, stating the exact assumptions under which the invariant held), and `## Unverified boundaries` (open edge conditions for future leases). Follow protocol/templates/graph-curation.md.",
+      ].join(" ");
+
+      ensureSynthetic(ctx, {
+        kind: "graph-curation", subject, round, title, slots: 1, badgeSlots: 0, minTier: "T1", track: "general",
+        authors: [], severity: null, targets, baseline, pins: [], priority, scope, deliverable,
+        audit: { title, scope, deliverable, targets, baseline, priority },
+      }, requestId, "system:replenish");
+      const createdRow = runSqlRead(
+        ctx.db,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const rows = yield* sql<{ id: string }>`SELECT id FROM tasks WHERE synthetic = 1 AND kind = 'graph-curation' AND subject = ${subject} AND subject_round = ${round} LIMIT 1`;
+          return rows[0];
+        }),
+      );
+      if (createdRow) {
+        res.opened.push(createdRow.id);
+        stillOpenSubjects.add(p.shard_id);
+        activeCount++;
+      }
+    }
+  });
+  return res;
 }
 
 // ---- the rule ------------------------------------------------------------------------------------------------------
@@ -315,6 +468,7 @@ export function replenish(ctx: Ctx, requestId: string, opts: { force?: boolean }
   if (!opts.force && last !== undefined && now - last < pol.check_interval_seconds * 1000 && now >= last) return out;
   lastRun.set(ctx.db as object, now);
   out.ran = true;
+  replenishDigests(ctx, requestId);
   const any = runSqlRead(
     ctx.db,
     Effect.gen(function* () {

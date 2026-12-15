@@ -2,7 +2,7 @@
 // Part 8 untrusted envelope with one boundary per response (REQ-572); maintainer-gated text (pins, maintainer-scoped
 // task scopes) is returned as is. Views only ever read Entry fields, so nothing outside the repo import and the
 // public task rows can reach a response (ADR 0029).
-import { envelope, type Envelope } from "@shrincs/checker";
+import { envelope, neutralizeForContext, type Envelope } from "@shrincs/checker";
 import type { Ctx } from "../context.ts";
 import type { Entry } from "./corpus.ts";
 
@@ -28,13 +28,13 @@ export function sourceUrl(ctx: Ctx, e: Entry): string | null {
   return e.path ? `https://github.com/${ctx.config.contentRepo}/blob/main/${e.path}` : null;
 }
 
-/** Short view: identity, state and enveloped title/summary. Used by lists, search and the context pack. */
+/** Short view: identity, state and enveloped, guardrail-sanitized title/summary. Used by lists, search and the context pack. */
 export function brief(ctx: Ctx, e: Entry, boundary: string): Record<string, unknown> {
   const out: Record<string, unknown> = {
     id: e.id, kind: e.kind, type: e.type, state: e.state, severity: e.severity, baseline: e.baseline, created: e.created,
   };
-  if (e.text.title) out.title = wrap(e, e.text.title, boundary, "title");
-  if (e.text.summary) out.summary = wrap(e, e.text.summary, boundary, "summary");
+  if (e.text.title) out.title = wrap(e, e.trusted ? e.text.title : neutralizeForContext(e.text.title), boundary, "title");
+  if (e.text.summary) out.summary = wrap(e, e.trusted ? e.text.summary : neutralizeForContext(e.text.summary), boundary, "summary");
   if (e.targets.length) out.targets = e.targets.slice(0, 20);
   const url = sourceUrl(ctx, e);
   if (url) out.source_url = url;

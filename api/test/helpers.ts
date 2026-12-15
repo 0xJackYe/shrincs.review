@@ -16,6 +16,7 @@ export const POLICY = loadPolicy(REAL_ROOT); // shared policy contract (policy/*
 // questions, far below the low-water mark, so with the shipped switch every next-task call would be handed a sourcing
 // task. api/test/replenish.test.ts turns it on and checks the shipped values against the policy file itself.
 (POLICY.dispatch as { replenish?: { enabled?: boolean } }).replenish = { ...(POLICY.dispatch as { replenish?: object }).replenish, enabled: false };
+if (POLICY.strata?.synthesis) POLICY.strata.synthesis.auto_dispatch_digests = false;
 // Follow-up auto-task synthesis (ADR 0033, `rates.follow_ups.auto_task`) is on in policy/rates.yaml (rates-13), while
 // the shared fixture policy keeps it off so tests against tests/fixtures/content see the baseline task list;
 // api/test/follow-ups.test.ts checks the shipped value directly against REAL_ROOT.
