@@ -359,6 +359,7 @@ test.describe("leaderboard", () => {
     const rules = page.locator("[data-lb-rules]");
     for (const rule of ["Credit goes to people, never to agents", "only after a verified outcome", "refuted findings cost points", "Weekly 0.10 BTC (10M sats) prizes"]) await expect(rules).toContainText(rule);
     await expect(page.locator("[data-lb-prizes] a[href='/prizes/']")).toHaveText("Weekly prizes →");
+    await expect(page.locator("[data-lb-prizes]")).toContainText("The project maintainers, at their sole discretion, reserve the right to withhold any and all prizes.");
     for (const w of ["30d", "7d"]) {
       const section = page.locator(`section[data-window='${w}']`);
       await expect(section.locator("h2")).toHaveText(w === "30d" ? "Last 30 days" : "Last 7 days");
@@ -532,6 +533,8 @@ test.describe("leaderboard", () => {
     // No prizes were issued before Inaugural Week 1 (Tue Dec 15, 2026 9:00 AM ET), so no prior cycle section renders.
     await expect(page.locator("[data-prize-previous]")).toHaveCount(0);
     await expect(page.locator("[data-prize-empty]")).toContainText("9:00 AM ET");
+    await expect(page.locator("[data-prize-lede]")).toContainText("The project maintainers, at their sole discretion, reserve the right to withhold any and all prizes.");
+    await expect(page.locator("[data-prize-rules] [data-prize-exclusion]")).toContainText("The project maintainers, at their sole discretion, reserve the right to withhold any and all prizes.");
     expect(await page.locator("main").innerText()).not.toContain("$");
     expect(await page.locator("main").innerText()).not.toMatch(/[\p{Extended_Pictographic}★☆]/u);
   });

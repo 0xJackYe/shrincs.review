@@ -1,7 +1,7 @@
 ---
 // Weekly 0.10 BTC (10M sats) prize dashboard (/prizes/):
-// - 0.05 BTC (5M sats) automatic Top 5 on the Tuesday 9:00 AM ET -> Tuesday 9:00 AM ET weekly leaderboard
-//   (2.5M / 1.25M / 750k / 500k / 500k sats).
+// - 0.05 BTC (5M sats) Top 5 on the Tuesday 9:00 AM ET -> Tuesday 9:00 AM ET weekly leaderboard
+//   (2.5M / 1.25M / 750k / 300k / 200k sats).
 // - 0.05 BTC (5M sats) awarded at maintainer discretion for strong contributions to the ongoing proposal efforts;
 //   any unallocated sats from this pool roll over to the following week.
 import "../../styles/pages-board.css";
@@ -96,6 +96,7 @@ function fmtConfirmed(r: PrizeStandingRow): string {
     <p class="lede" data-prize-lede>
       {formatBtc(WEEKLY_PRIZE_POOL_SATS)} ({formatSats(WEEKLY_PRIZE_POOL_SATS)}) per week for verified work on shrincs.review:
       {" "}{formatBtc(LEADERBOARD_POOL_SATS)} ({formatSats(LEADERBOARD_POOL_SATS)}) awarded to the Top 5 on the weekly 7-day leaderboard, plus {formatBtc(PROPOSAL_POOL_SATS)} ({formatSats(PROPOSAL_POOL_SATS)}) awarded at maintainer discretion for strong contributions to the ongoing proposal efforts.
+      {" "}The project maintainers, at their sole discretion, reserve the right to withhold any and all prizes.
     </p>
   </div>
 
@@ -122,7 +123,7 @@ function fmtConfirmed(r: PrizeStandingRow): string {
         <span class="pz-card-pool">{formatSats(LEADERBOARD_POOL_SATS)} ({formatBtc(LEADERBOARD_POOL_SATS)}) / week</span>
       </div>
       <p class="pz-card-desc">
-        Automatic payout to the top 5 ranked community contributors by net settled points earned inside the Tuesday 9:00 AM ET weekly window (first cutoff: 9:00 AM ET on Tuesday, December 22).
+        Awarded to the top 5 ranked community contributors by net settled points earned inside the Tuesday 9:00 AM ET weekly window (first cutoff: 9:00 AM ET on Tuesday, December 22), subject to eligibility and maintainer discretion.
       </p>
       <ol class="pz-ladder">
         {ladderRows.map((r) => (
@@ -333,9 +334,10 @@ function fmtConfirmed(r: PrizeStandingRow): string {
     </div>
     <ul class="pz-rules">
       <li><strong>Tuesday 9:00 AM ET cutoff:</strong> Weekly leaderboard cycles run Tuesday 9:00 AM ET to Tuesday 9:00 AM ET (<span class="mono">America/New_York</span>), starting Tuesday, December 15, 2026 at 9:00 AM ET through Tuesday, December 22, 2026 at 9:00 AM ET. Standings count net settled ledger entries whose timestamp falls inside the cycle window.</li>
-      <li><strong>Top 5 automatic points awards ({formatSats(LEADERBOARD_POOL_SATS)} / {formatBtc(LEADERBOARD_POOL_SATS)}):</strong> Ranks 1 through 5 earn {TOP_FIVE_PRIZES_SATS.map(formatSats).join(" / ")}. Ties break by substantive points (findings, reviews, and deliverables excluding null results), then points-per-day velocity, then earlier account ID.</li>
+      <li><strong>Top 5 leaderboard awards ({formatSats(LEADERBOARD_POOL_SATS)} / {formatBtc(LEADERBOARD_POOL_SATS)}):</strong> Ranks 1 through 5 earn {TOP_FIVE_PRIZES_SATS.map(formatSats).join(" / ")}. Ties break by substantive points (findings, reviews, and deliverables excluding null results), then points-per-day velocity, then earlier account ID.</li>
       <li><strong>Proposal contribution pool ({formatBtc(PROPOSAL_POOL_SATS)} / {formatSats(PROPOSAL_POOL_SATS)}):</strong> Awarded at the project maintainer’s discretion to contributors who make strong contributions to the ongoing proposal efforts. Any amount not awarded from this pool rolls over to the following week.</li>
       <li><strong>Team exclusion &amp; anti-gaming:</strong> Project team accounts listed in <a href={blobUrl("governance/unranked.yaml")}><span class="mono">governance/unranked.yaml</span></a> are excluded from all prize rankings. Multi-account rings, rubber-stamp voting, or fabricated evidence forfeit prize eligibility under <a href={blobUrl("policy/points.yaml")}><span class="mono">policy/points.yaml</span></a> (<span class="mono">{policy.points.version}</span>).</li>
+      <li data-prize-exclusion><strong>General exclusion:</strong> The project maintainers, at their sole discretion, reserve the right to withhold any and all prizes.</li>
     </ul>
   </section>
 </Base>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  BTC_PRICE_POLL_MS,
   INAUGURAL_CYCLE_START_MS,
   LEADERBOARD_POOL_SATS,
   PROPOSAL_POOL_SATS,
@@ -8,6 +9,7 @@ import {
   WEEKLY_PRIZE_POOL_SATS,
   formatBtc,
   formatSats,
+  formatUsdFromSats,
   prizeCycleFor,
   rolloverProposalPool,
 } from "../src/lib/prizes.ts";
@@ -90,5 +92,21 @@ describe("weekly 0.10 BTC (10M sats) prize schedule & rolling Tuesday 9:00 AM ET
     const summerAfter = prizeCycleFor(Date.parse("2027-07-13T13:00:00.000Z"));
     expect(summerAfter.startIso).toBe("2027-07-13T13:00:00.000Z");
     expect(summerAfter.endIso).toBe("2027-07-20T13:00:00.000Z");
+  });
+
+  it("formats live BTC/USD prize conversions accurately and rejects invalid spot quotes", () => {
+    expect(BTC_PRICE_POLL_MS).toBeGreaterThanOrEqual(10_000);
+    expect(BTC_PRICE_POLL_MS).toBeLessThanOrEqual(15_000);
+
+    expect(formatUsdFromSats(WEEKLY_PRIZE_POOL_SATS, 95_432.1)).toBe("$9,543.21");
+    expect(formatUsdFromSats(WEEKLY_PRIZE_POOL_SATS, 45_435.87)).toBe("$4,543.59");
+    expect(formatUsdFromSats(LEADERBOARD_POOL_SATS, 100_000)).toBe("$5,000.00");
+    expect(formatUsdFromSats(0, 100_000)).toBe("$0.00");
+
+    expect(formatUsdFromSats(WEEKLY_PRIZE_POOL_SATS, 0)).toBeNull();
+    expect(formatUsdFromSats(WEEKLY_PRIZE_POOL_SATS, -50_000)).toBeNull();
+    expect(formatUsdFromSats(WEEKLY_PRIZE_POOL_SATS, Number.NaN)).toBeNull();
+    expect(formatUsdFromSats(WEEKLY_PRIZE_POOL_SATS, Number.POSITIVE_INFINITY)).toBeNull();
+    expect(formatUsdFromSats(-1, 50_000)).toBeNull();
   });
 });
