@@ -21,6 +21,7 @@ import { QUEUE_OP, REVIEW_OP, questionViews } from "./questions.ts";
 import { DIGEST_SUFFIX, SOURCING_CLOSE_REASONS, SOURCING_SUFFIX, restoreDigestTask, restoreSourcingTask } from "./replenish.ts";
 import { MISALIGNMENT_SUFFIX, replayGraveyardMissionAudit, restoreMisalignmentTask } from "./graveyard-mission.ts";
 import { canonical, iso, parseIdNumber, parseJson, sha256 } from "./util.ts";
+import { preloadEarnedActivity } from "./throughput.ts";
 import { replayPlacement, replayWindow, windowStatus } from "./window.ts";
 
 const keyring = (ctx: Ctx) => effectiveKeyring(ctx.config.minisignKeys ?? [], ctx.config.minisignPubkey);
@@ -226,6 +227,7 @@ function snapshotContext(ctx: Ctx): Ctx {
 /** Export needs the full history, while HTTP bounds both leases and audit. */
 const readSnapshotSegments = Effect.fn("Snapshot.segments")(function* (ctx: Ctx, history: "all" | number, allTasks = history === "all") {
   const sql = yield* SqlClient.SqlClient;
+  preloadEarnedActivity(ctx);
   // Projecting a profile can audit a throughput grant or expiry. Include it in this same audit head.
   const people = (yield* sql<PersonRow>`SELECT * FROM people ORDER BY id`).map((p) => publicPerson(ctx, p));
   return {

@@ -76,6 +76,94 @@ interface HighClipSpec {
   max_leases?: number;
 }
 
+export interface PreloadedEarnedActivity {
+  open_clean: number;
+  open_failing: number;
+  merged_total: number;
+  merged_window: number;
+  fulfilled_window: number;
+  active_healthy: number;
+}
+
+const preloadedEarnedByCtx = new WeakMap<Ctx, Map<number, PreloadedEarnedActivity>>();
+
+/**
+ * Bulk-preload PR and lease velocity counters across all contributors in 2 aggregate queries for `readSnapshot` / `exportData`,
+ * avoiding 2*N per-person queries when projecting hundreds of contributor profiles in one snapshot.
+ */
+export function preloadEarnedActivity(ctx: Ctx): void {
+  const auto = (ctx.policy.throughput as { auto_climb?: AutoClimbSpec } | undefined)?.auto_climb;
+  if (!auto || auto.enabled === false) return;
+  const now = ctx.now();
+  const nowIso = iso(now);
+  const windowHours = Math.max(1, Number(auto.high_clip?.window_hours ?? 24));
+  const sinceWindow = iso(addMs(now, -windowHours * HOUR));
+
+  const map = runSqlRead(
+    ctx.db,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const prRows = yield* sql<{
+        author: number;
+        open_clean: number;
+        open_failing: number;
+        merged_total: number;
+        merged_window: number;
+      }>`SELECT
+          author,
+          COALESCE(SUM(CASE WHEN state = 'open' AND failing_since IS NULL THEN 1 ELSE 0 END), 0) AS open_clean,
+          COALESCE(SUM(CASE WHEN state = 'open' AND failing_since IS NOT NULL THEN 1 ELSE 0 END), 0) AS open_failing,
+          COALESCE(SUM(CASE WHEN state = 'merged' THEN 1 ELSE 0 END), 0) AS merged_total,
+          COALESCE(SUM(CASE WHEN state = 'merged' AND updated_at >= ${sinceWindow} THEN 1 ELSE 0 END), 0) AS merged_window
+        FROM prs GROUP BY author`;
+      const leaseRows = yield* sql<{
+        holder: number;
+        fulfilled_window: number;
+        active_healthy: number;
+      }>`SELECT
+          holder,
+          COALESCE(SUM(CASE WHEN state = 'fulfilled' AND ended_at >= ${sinceWindow} THEN 1 ELSE 0 END), 0) AS fulfilled_window,
+          COALESCE(SUM(CASE WHEN state = 'active' AND expires_at > ${nowIso} AND hard_deadline > ${nowIso} THEN 1 ELSE 0 END), 0) AS active_healthy
+        FROM leases WHERE state IN ('active', 'fulfilled') GROUP BY holder`;
+      const out = new Map<number, PreloadedEarnedActivity>();
+      for (const r of prRows) {
+        out.set(r.author, {
+          open_clean: r.open_clean,
+          open_failing: r.open_failing,
+          merged_total: r.merged_total,
+          merged_window: r.merged_window,
+          fulfilled_window: 0,
+          active_healthy: 0,
+        });
+      }
+      for (const r of leaseRows) {
+        const cur = out.get(r.holder);
+        if (cur) {
+          cur.fulfilled_window = r.fulfilled_window;
+          cur.active_healthy = r.active_healthy;
+        } else {
+          out.set(r.holder, {
+            open_clean: 0,
+            open_failing: 0,
+            merged_total: 0,
+            merged_window: 0,
+            fulfilled_window: r.fulfilled_window,
+            active_healthy: r.active_healthy,
+          });
+        }
+      }
+      return out;
+    }),
+  );
+  preloadedEarnedByCtx.set(ctx, map);
+}
+
+export interface EarnedPersonHint {
+  tier_inputs: string;
+  probation_started: string | null;
+  suspended_reason: string | null;
+}
+
 interface AutoClimbSpec {
   enabled?: boolean;
   rungs?: AutoRungSpec[];
@@ -137,50 +225,74 @@ function earnedThroughputOf(
   known: ReadonlySet<string>,
   now: Date,
   suppressDynamic = false,
+  personHint?: EarnedPersonHint,
 ): { profileName: string | null; overrides: Partial<Record<ThroughputKey, number>> } {
   if (suppressDynamic || limitsKey === "T0") return { profileName: null, overrides: {} };
   const auto = (ctx.policy.throughput as { auto_climb?: AutoClimbSpec } | undefined)?.auto_climb;
   if (!auto || auto.enabled === false) return { profileName: null, overrides: {} };
 
+  const person =
+    personHint ??
+    runSqlRead(
+      ctx.db,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const pRows = yield* sql<EarnedPersonHint>`
+          SELECT tier_inputs, probation_started, suspended_reason FROM people WHERE id = ${id}`;
+        return pRows[0] ?? null;
+      }),
+    );
+
+  if (!person || person.suspended_reason !== null || person.probation_started !== null) {
+    return { profileName: null, overrides: {} };
+  }
+  const inputs = parseJson<Record<string, unknown>>(person.tier_inputs, {});
+  if (inputs.reversal_last_30d === true || Number(inputs.independence_violations ?? 0) > 0) {
+    return { profileName: null, overrides: {} };
+  }
+
   const nowIso = iso(now);
   const windowHours = Math.max(1, Number(auto.high_clip?.window_hours ?? 24));
   const sinceWindow = iso(addMs(now, -windowHours * HOUR));
 
-  const state = runSqlRead(
-    ctx.db,
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const pRows = yield* sql<{ tier_inputs: string; probation_started: string | null; suspended_reason: string | null }>`
-        SELECT tier_inputs, probation_started, suspended_reason FROM people WHERE id = ${id}`;
-      const person = pRows[0];
-      if (!person) return null;
-      const prRows = yield* sql<{ open_clean: number; open_failing: number; merged_total: number; merged_window: number }>`
-        SELECT
-          COALESCE(SUM(CASE WHEN state = 'open' AND failing_since IS NULL THEN 1 ELSE 0 END), 0) AS open_clean,
-          COALESCE(SUM(CASE WHEN state = 'open' AND failing_since IS NOT NULL THEN 1 ELSE 0 END), 0) AS open_failing,
-          COALESCE(SUM(CASE WHEN state = 'merged' THEN 1 ELSE 0 END), 0) AS merged_total,
-          COALESCE(SUM(CASE WHEN state = 'merged' AND updated_at >= ${sinceWindow} THEN 1 ELSE 0 END), 0) AS merged_window
-        FROM prs WHERE author = ${id}`;
-      const leaseRows = yield* sql<{ fulfilled_window: number; active_healthy: number }>`
-        SELECT
-          COALESCE(SUM(CASE WHEN state = 'fulfilled' AND ended_at >= ${sinceWindow} THEN 1 ELSE 0 END), 0) AS fulfilled_window,
-          COALESCE(SUM(CASE WHEN state = 'active' AND expires_at > ${nowIso} AND hard_deadline > ${nowIso} THEN 1 ELSE 0 END), 0) AS active_healthy
-        FROM leases WHERE holder = ${id} AND state IN ('active', 'fulfilled')`;
-      return {
-        person,
-        prs: prRows[0] ?? { open_clean: 0, open_failing: 0, merged_total: 0, merged_window: 0 },
-        leases: leaseRows[0] ?? { fulfilled_window: 0, active_healthy: 0 },
-      };
-    }),
-  );
-
-  if (!state || state.person.suspended_reason !== null || state.person.probation_started !== null) {
-    return { profileName: null, overrides: {} };
+  const preloadedMap = preloadedEarnedByCtx.get(ctx);
+  let activity: PreloadedEarnedActivity;
+  if (preloadedMap) {
+    activity = preloadedMap.get(id) ?? {
+      open_clean: 0,
+      open_failing: 0,
+      merged_total: 0,
+      merged_window: 0,
+      fulfilled_window: 0,
+      active_healthy: 0,
+    };
+  } else {
+    activity = runSqlRead(
+      ctx.db,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const prRows = yield* sql<{ open_clean: number; open_failing: number; merged_total: number; merged_window: number }>`
+          SELECT
+            COALESCE(SUM(CASE WHEN state = 'open' AND failing_since IS NULL THEN 1 ELSE 0 END), 0) AS open_clean,
+            COALESCE(SUM(CASE WHEN state = 'open' AND failing_since IS NOT NULL THEN 1 ELSE 0 END), 0) AS open_failing,
+            COALESCE(SUM(CASE WHEN state = 'merged' THEN 1 ELSE 0 END), 0) AS merged_total,
+            COALESCE(SUM(CASE WHEN state = 'merged' AND updated_at >= ${sinceWindow} THEN 1 ELSE 0 END), 0) AS merged_window
+          FROM prs WHERE author = ${id}`;
+        const leaseRows = yield* sql<{ fulfilled_window: number; active_healthy: number }>`
+          SELECT
+            COALESCE(SUM(CASE WHEN state = 'fulfilled' AND ended_at >= ${sinceWindow} THEN 1 ELSE 0 END), 0) AS fulfilled_window,
+            COALESCE(SUM(CASE WHEN state = 'active' AND expires_at > ${nowIso} AND hard_deadline > ${nowIso} THEN 1 ELSE 0 END), 0) AS active_healthy
+          FROM leases WHERE holder = ${id} AND state IN ('active', 'fulfilled')`;
+        const pr = prRows[0] ?? { open_clean: 0, open_failing: 0, merged_total: 0, merged_window: 0 };
+        const ls = leaseRows[0] ?? { fulfilled_window: 0, active_healthy: 0 };
+        return { ...pr, ...ls };
+      }),
+    );
   }
-  const inputs = parseJson<Record<string, unknown>>(state.person.tier_inputs, {});
-  if (inputs.reversal_last_30d === true || Number(inputs.independence_violations ?? 0) > 0) {
-    return { profileName: null, overrides: {} };
-  }
+  const state = {
+    prs: activity,
+    leases: activity,
+  };
 
   const tierRank = TIER_RANK[limitsKey] ?? 0;
   const accepted = Number(inputs.accepted_outputs ?? 0);
@@ -260,7 +372,12 @@ function earnedThroughputOf(
 }
 
 /** The person's throughput: profile (if any, unexpired) and resolved limits for their limits key (people.limitsKey). */
-export function throughputOf(ctx: Ctx, id: number, limitsKey: string, opts: { suppressEarned?: boolean } = {}): PersonThroughput {
+export function throughputOf(
+  ctx: Ctx,
+  id: number,
+  limitsKey: string,
+  opts: { suppressEarned?: boolean; person?: EarnedPersonHint } = {},
+): PersonThroughput {
   const now = ctx.now();
   const known = new Set(Object.keys(ctx.policy.throughput?.profiles ?? {}));
   let manualProfile: ThroughputProfile | null = null;
@@ -286,7 +403,7 @@ export function throughputOf(ctx: Ctx, id: number, limitsKey: string, opts: { su
   }
 
   const manualLimits = resolveThroughput(ctx.policy, limitsKey, manualProfile?.name ?? null);
-  const earned = earnedThroughputOf(ctx, id, limitsKey, known, now, opts.suppressEarned === true);
+  const earned = earnedThroughputOf(ctx, id, limitsKey, known, now, opts.suppressEarned === true, opts.person);
   if (!earned.profileName && Object.keys(earned.overrides).length === 0) {
     return { profile: manualProfile, limits: manualLimits };
   }
