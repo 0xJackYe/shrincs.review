@@ -1,8 +1,9 @@
 ---
-// Weekly $5,000 prize dashboard (/prizes/):
-// - $3,500 automatic Top 5 on the weekly Monday 9:00 PM ET -> Monday 9:00 PM ET points leaderboard ($1,250 / $850 / $600 / $450 / $350).
-// - Up to 5 x $300 ($1,500) at sole maintainer discretion for any standout submission across shrincs.review;
-//   any unallocated $300 slots roll forward into the following week's discretionary pool.
+// Weekly 0.10 BTC (10M sats) prize dashboard (/prizes/):
+// - 0.05 BTC (5M sats) automatic Top 5 on the Tuesday 9:00 AM ET -> Tuesday 9:00 AM ET weekly leaderboard
+//   (2.5M / 1.25M / 750k / 500k / 500k sats).
+// - 0.05 BTC (5M sats) awarded at maintainer discretion for strong contributions to the ongoing proposal efforts;
+//   any unallocated sats from this pool roll over to the following week.
 import "../../styles/pages-board.css";
 import Base from "../../layouts/Base.astro";
 import Person from "../../components/Person.astro";
@@ -19,42 +20,39 @@ import {
 import { blobUrl } from "../../lib/config.ts";
 import { plural } from "../../lib/format.ts";
 import {
-  LEADERBOARD_POOL_USD,
-  PROPOSAL_HIT_EACH_USD,
-  PROPOSAL_HIT_SLOTS,
-  PROPOSAL_POOL_USD,
-  TOP_FIVE_PRIZES_USD,
-  WEEKLY_PRIZE_POOL_USD,
-  formatUsd,
+  INAUGURAL_CYCLE_START_MS,
+  LEADERBOARD_POOL_SATS,
+  PROPOSAL_POOL_SATS,
+  TOP_FIVE_PRIZES_SATS,
+  WEEKLY_PRIZE_POOL_SATS,
+  formatBtc,
+  formatSats,
   prizeCycleFor,
 } from "../../lib/prizes.ts";
 
 const STANDINGS_LIMIT = 25;
 const FINDINGS_LIMIT = 15;
 const cycle = prizeCycleFor(buildNow.getTime());
-const standings = prizeStandings(cycle.startMs, cycle.endMs);
-const prevStandings = prizeStandings(cycle.prevStartMs, cycle.prevEndMs);
-const activeFindings = prizeFindingCandidates(cycle.startMs, cycle.endMs);
-const prevFindings = activeFindings.length === 0 ? prizeFindingCandidates(cycle.prevStartMs, cycle.prevEndMs) : [];
+const hasCompletedPrizeCycle = cycle.prevStartMs >= INAUGURAL_CYCLE_START_MS;
+const standings = cycle.upcoming ? [] : prizeStandings(cycle.startMs, cycle.endMs);
+const prevStandings = hasCompletedPrizeCycle ? prizeStandings(cycle.prevStartMs, cycle.prevEndMs) : [];
+const activeFindings = cycle.upcoming ? [] : prizeFindingCandidates(cycle.startMs, cycle.endMs);
+const prevFindings = hasCompletedPrizeCycle && activeFindings.length === 0 ? prizeFindingCandidates(cycle.prevStartMs, cycle.prevEndMs) : [];
 const shownFindings = (activeFindings.length > 0 ? activeFindings : prevFindings).slice(0, FINDINGS_LIMIT);
 const showingPrevFindings = activeFindings.length === 0 && prevFindings.length > 0;
 
-const placeLabels = ["1st", "2nd", "3rd", "4th", "5th"] as const;
-const maxTopPrize = TOP_FIVE_PRIZES_USD[0];
-const ladderRows = TOP_FIVE_PRIZES_USD.map((usd, idx) => ({
+const placeLabels = ["1st place", "2nd place", "3rd place", "4th place", "5th place"] as const;
+const ladderRows = TOP_FIVE_PRIZES_SATS.map((sats, idx) => ({
+  rank: idx + 1,
   place: placeLabels[idx]!,
-  usd,
-  barW: Math.max(8, Math.round((usd / maxTopPrize) * 160)),
-}));
-const proposalSlots = Array.from({ length: PROPOSAL_HIT_SLOTS }, (_, idx) => ({
-  num: idx + 1,
-  usd: PROPOSAL_HIT_EACH_USD,
+  sats,
+  btc: formatBtc(sats),
 }));
 
 const fixLabels = new Map(FIX_STEPS.map((s) => [s.key, s.label]));
 const sentence = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 const fmtShort = (cp: number) => (cp === 0 ? "0" : formatPoints(cp));
-const progressW = Math.max(2, Math.round((cycle.elapsedPct / 100) * 168));
+const progressW = cycle.upcoming ? 2 : Math.max(2, Math.round((cycle.elapsedPct / 100) * 168));
 
 const BAR_W = 144;
 function splitSegments(r: PrizeStandingRow) {
@@ -90,29 +88,29 @@ function fmtConfirmed(r: PrizeStandingRow): string {
 ---
 <Base
   title="Weekly prizes"
-  scripts={["/js/board-freshness.js"]}
-  description="$5,000 in weekly prizes on shrincs.review: $3,500 Top 5 weekly leaderboard plus up to 5 x $300 discretionary submission awards."
+  scripts={["/js/board-freshness.js", "/js/prize-timer.js"]}
+  description="0.10 BTC (10M sats) in weekly prizes on shrincs.review: 0.05 BTC (5M sats) Top 5 weekly leaderboard plus 0.05 BTC (5M sats) discretionary proposal awards."
 >
   <div class="page-head">
     <h1>Weekly prizes</h1>
     <p class="lede" data-prize-lede>
-      {formatUsd(WEEKLY_PRIZE_POOL_USD)} per week for verified work on shrincs.review:
-      {" "}{formatUsd(LEADERBOARD_POOL_USD)} awarded to the Top 5 on the weekly 7-day leaderboard, plus up to {PROPOSAL_HIT_SLOTS} × {formatUsd(PROPOSAL_HIT_EACH_USD)} ({formatUsd(PROPOSAL_POOL_USD)}) at maintainer discretion for any standout submission.
+      {formatBtc(WEEKLY_PRIZE_POOL_SATS)} ({formatSats(WEEKLY_PRIZE_POOL_SATS)}) per week for verified work on shrincs.review:
+      {" "}{formatBtc(LEADERBOARD_POOL_SATS)} ({formatSats(LEADERBOARD_POOL_SATS)}) awarded to the Top 5 on the weekly 7-day leaderboard, plus {formatBtc(PROPOSAL_POOL_SATS)} ({formatSats(PROPOSAL_POOL_SATS)}) awarded at maintainer discretion for strong contributions to the ongoing proposal efforts.
     </p>
   </div>
 
-  <div class="pz-cycle" data-prize-cycle>
+  <div class="pz-cycle" data-prize-cycle data-cycle-start={cycle.startMs} data-cycle-end={cycle.endMs}>
     <div class="pz-cycle-main">
       <p>
-        <strong>Active 7-day cycle:</strong> {cycle.startEtLabel} (<time datetime={cycle.startIsoSec}>{cycle.startUtcLabel}</time>)
+        <strong data-prize-cycle-label>{cycle.upcoming ? "Upcoming 7-day cycle:" : "Active 7-day cycle:"}</strong> {cycle.startEtLabel} (<time datetime={cycle.startIsoSec}>{cycle.startUtcLabel}</time>)
         {" "}→ {cycle.endEtLabel} (<time datetime={cycle.endIsoSec}>{cycle.endUtcLabel}</time>)
       </p>
-      <p class="pz-cycle-sub">Resets every Monday at 9:00 PM ET · Settled under <span class="mono">{policy.points.version}</span></p>
+      <p class="pz-cycle-sub">Resets every Tuesday at 9:00 AM ET · Settled under <span class="mono">{policy.points.version}</span></p>
     </div>
     <div class="pz-cycle-side">
       <span class="pz-remaining" data-prize-remaining>{cycle.remainingLabel}</span>
-      <svg class="pz-progress-svg" viewBox="0 0 168 8" role="img" aria-label={`${cycle.elapsedPct}% of current weekly prize cycle elapsed`}>
-        <rect x="0" y="0" width={progressW} height="8" class="cb-bar-accent" />
+      <svg class="pz-progress-svg" viewBox="0 0 168 8" role="img" aria-label={cycle.upcoming ? "Weekly prize cycle opens Tuesday at 9:00 AM ET" : `${cycle.elapsedPct}% of current weekly prize cycle elapsed`}>
+        <rect x="0" y="0" width={progressW} height="8" class="cb-bar-accent" data-prize-progress />
       </svg>
     </div>
   </div>
@@ -121,19 +119,17 @@ function fmtConfirmed(r: PrizeStandingRow): string {
     <section class="pz-card" aria-labelledby="pz-top5-h" data-prize-bucket="leaderboard">
       <div class="pz-card-head">
         <h2 id="pz-top5-h">1. Weekly 7-day leaderboard (Top 5)</h2>
-        <span class="pz-card-pool">{formatUsd(LEADERBOARD_POOL_USD)} / week</span>
+        <span class="pz-card-pool">{formatSats(LEADERBOARD_POOL_SATS)} ({formatBtc(LEADERBOARD_POOL_SATS)}) / week</span>
       </div>
       <p class="pz-card-desc">
-        Automatic payout to the top 5 ranked community contributors by net settled points earned inside the Monday 9:00 PM ET weekly window. Only 5 leaderboard payouts — high signal, minimal overhead.
+        Automatic payout to the top 5 ranked community contributors by net settled points earned inside the Tuesday 9:00 AM ET weekly window (first cutoff: 9:00 AM ET on Tuesday, December 22).
       </p>
       <ol class="pz-ladder">
         {ladderRows.map((r) => (
-          <li class="pz-ladder-row" data-prize-tier={r.place}>
+          <li class:list={["pz-ladder-row", r.rank === 1 && "pz-ladder-row--top"]} data-prize-tier={r.rank}>
             <span class="pz-ladder-place">{r.place}</span>
-            <svg class="pz-ladder-bar" viewBox="0 0 160 10" aria-hidden="true">
-              <rect x="0" y="0" width={r.barW} height="10" class="cb-bar-good" />
-            </svg>
-            <span class="pz-ladder-usd">{formatUsd(r.usd)}</span>
+            <span class="pz-ladder-btc">{r.btc}</span>
+            <span class="pz-ladder-sats">{formatSats(r.sats)}</span>
           </li>
         ))}
       </ol>
@@ -141,35 +137,43 @@ function fmtConfirmed(r: PrizeStandingRow): string {
 
     <section class="pz-card" aria-labelledby="pz-bip-h" data-prize-bucket="proposal">
       <div class="pz-card-head">
-        <h2 id="pz-bip-h">2. Discretionary submission awards</h2>
-        <span class="pz-card-pool">Up to {formatUsd(PROPOSAL_POOL_USD)} ({PROPOSAL_HIT_SLOTS} × {formatUsd(PROPOSAL_HIT_EACH_USD)})</span>
+        <h2 id="pz-bip-h">2. Proposal contribution awards</h2>
+        <span class="pz-card-pool">{formatBtc(PROPOSAL_POOL_SATS)} ({formatSats(PROPOSAL_POOL_SATS)}) / week</span>
       </div>
       <p class="pz-card-desc">
-        Up to {PROPOSAL_HIT_SLOTS} individual awards of {formatUsd(PROPOSAL_HIT_EACH_USD)} each, selected at the project maintainer’s sole discretion for any submission in general — findings, test vectors, cross-test adapters, formal proofs, syntheses, or decisive refutations.
+        The remaining {formatBtc(PROPOSAL_POOL_SATS)} ({formatSats(PROPOSAL_POOL_SATS)}) is awarded at the project maintainer’s discretion to contributors making strong contributions to the ongoing proposal efforts — spec and consensus refinements, reference and Bitcoin Core validation, cross-test harnesses, formal proofs, or decisive refutations.
       </p>
       <ul class="pz-slots">
-        {proposalSlots.map((s) => (
-          <li class="pz-slot" data-proposal-slot={s.num}>
-            <span class="pz-slot-k">Award #{s.num}</span>
-            <span class="pz-slot-v">{formatUsd(s.usd)}</span>
-          </li>
-        ))}
+        <li class="pz-slot" data-proposal-pool="weekly">
+          <span class="pz-slot-k">Weekly discretionary pool</span>
+          <span class="pz-slot-v">{formatBtc(PROPOSAL_POOL_SATS)} · {formatSats(PROPOSAL_POOL_SATS)}</span>
+        </li>
+        <li class="pz-slot" data-proposal-pool="allocation">
+          <span class="pz-slot-k">Allocation</span>
+          <span class="pz-slot-v">Flexible sat amounts</span>
+        </li>
+        <li class="pz-slot" data-proposal-pool="rollover">
+          <span class="pz-slot-k">Unallocated balance</span>
+          <span class="pz-slot-v">Rolls over to next week</span>
+        </li>
       </ul>
       <p class="pz-card-desc">
-        <strong>Next-week rollover:</strong> Any {formatUsd(PROPOSAL_HIT_EACH_USD)} slots not elected in a given week roll forward into the following week’s discretionary pool.
+        <strong>Next-week rollover:</strong> Any amount not awarded from this {formatBtc(PROPOSAL_POOL_SATS)} discretionary pool rolls over directly into the following week’s proposal pool.
       </p>
     </section>
   </div>
 
   <section aria-labelledby="pz-live-h" class="section" data-prize-standings>
     <div class="section-head">
-      <h2 id="pz-live-h">Current week standings</h2>
+      <h2 id="pz-live-h">{cycle.upcoming ? "Week 1 standings (opens Tuesday 9:00 AM ET)" : "Current week standings"}</h2>
       <p>Top 5 prize zone · {plural(standings.length, "contender", "contenders")} with positive net points</p>
     </div>
     <BoardFreshness />
     {standings.length === 0 ? (
       <p class="empty" data-prize-empty>
-        No settled points have posted since the Monday 9:00 PM ET reset yet. Claim an open task to take the early Top 5 lead: <a href="/join/">how to join</a>.
+        {cycle.upcoming
+          ? <>Scoring for the {cycle.startEtLabel} → {cycle.endEtLabel} prize week begins at 9:00 AM ET. Prepare your setup or claim an open task now: <a href="/join/">how to join</a>.</>
+          : <>No settled points have posted since the Tuesday 9:00 AM ET reset yet. Claim an open task to take the early Top 5 lead: <a href="/join/">how to join</a>.</>}
       </p>
     ) : (
       <div class="table-scroll" tabindex="0" role="region" aria-label="Current weekly prize cycle leaderboard">
@@ -188,7 +192,7 @@ function fmtConfirmed(r: PrizeStandingRow): string {
           </thead>
           <tbody>
             {standings.slice(0, STANDINGS_LIMIT).map((r, i) => {
-              const prize = TOP_FIVE_PRIZES_USD[i] ?? null;
+              const prize = TOP_FIVE_PRIZES_SATS[i] ?? null;
               const segs = splitSegments(r);
               return (
                 <tr
@@ -196,8 +200,8 @@ function fmtConfirmed(r: PrizeStandingRow): string {
                   class:list={[prize !== null && "pz-in-money", i === 4 && standings.length > 5 && "pz-cutoff"]}
                 >
                   <td class="lb-rank">{i + 1}</td>
-                  <td class:list={["pz-prize-cell", prize === null && "pz-prize-out"]} data-prize-usd>
-                    {prize !== null ? formatUsd(prize) : "—"}
+                  <td class:list={["pz-prize-cell", prize === null && "pz-prize-out"]} data-prize-sats>
+                    {prize !== null ? formatSats(prize) : "—"}
                   </td>
                   <td class="lb-person"><Person id={r.id} /></td>
                   <td class="num lb-points" data-lb-points>+{formatPoints(r.centipoints)}</td>
@@ -237,14 +241,14 @@ function fmtConfirmed(r: PrizeStandingRow): string {
         <h2 id="pz-prev-h">Prior completed cycle (Top 5)</h2>
         <p>{cycle.prevStartEtLabel} → {cycle.prevEndEtLabel}</p>
       </div>
-      <div class="table-scroll" tabindex="0" role="region" aria-label="Prior completed weekly cycle Top 5 standings">
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Prior 7-day cycle Top 5 standings">
         <table class="bd-table lb-table" data-leaderboard="prizes/previous">
           <thead>
             <tr>
               <th scope="col">Rank</th>
-              <th scope="col" class="num">Top 5 slot</th>
+              <th scope="col" class="num">Top 5 tier</th>
               <th scope="col">Person</th>
-              <th scope="col" class="num">Cycle points</th>
+              <th scope="col" class="num">Window points</th>
               <th scope="col" class="num">Entries</th>
               <th scope="col">Findings / Reviews / Nulls</th>
             </tr>
@@ -253,7 +257,7 @@ function fmtConfirmed(r: PrizeStandingRow): string {
             {prevStandings.slice(0, 5).map((r, i) => (
               <tr data-prev-row={r.id}>
                 <td class="lb-rank">{i + 1}</td>
-                <td class="pz-prize-cell">{formatUsd(TOP_FIVE_PRIZES_USD[i] ?? 0)}</td>
+                <td class="pz-prize-cell" data-prize-sats>{formatSats(TOP_FIVE_PRIZES_SATS[i] ?? 0)}</td>
                 <td class="lb-person"><Person id={r.id} /></td>
                 <td class="num lb-points">+{formatPoints(r.centipoints)}</td>
                 <td class="num">{r.entries}</td>
@@ -272,12 +276,16 @@ function fmtConfirmed(r: PrizeStandingRow): string {
   <section aria-labelledby="pz-findings-h" class="section" data-prize-findings>
     <div class="section-head">
       <h2 id="pz-findings-h">Accepted findings in {showingPrevFindings ? "prior completed cycle" : "current cycle"}</h2>
-      <p>Recent accepted findings · Up to {PROPOSAL_HIT_SLOTS} × {formatUsd(PROPOSAL_HIT_EACH_USD)} discretionary awards apply to any submission</p>
+      <p>Recent accepted findings · {formatBtc(PROPOSAL_POOL_SATS)} ({formatSats(PROPOSAL_POOL_SATS)}) discretionary pool rewards strong proposal contributions</p>
     </div>
     {shownFindings.length === 0 ? (
-      <p class="empty">No accepted community findings recorded in this cycle yet.</p>
+      <p class="empty">
+        {cycle.upcoming
+          ? "Week 1 finding window opens Tuesday, December 15 at 9:00 AM ET."
+          : "No accepted community findings recorded in this cycle yet."}
+      </p>
     ) : (
-      <div class="table-scroll" tabindex="0" role="region" aria-label="Accepted findings in the current weekly prize cycle">
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Accepted findings in the weekly prize window">
         <table class="bd-table" data-prize-findings-table>
           <thead>
             <tr>
@@ -314,19 +322,19 @@ function fmtConfirmed(r: PrizeStandingRow): string {
       </div>
     )}
     <p class="note">
-      Discretionary {formatUsd(PROPOSAL_HIT_EACH_USD)} awards are open to any submission in general across shrincs.review (findings, test vectors, adapters, formal proofs, syntheses, or reviews), not only findings listed above, and rest solely at the project maintainer’s discretion.
+      Discretionary {formatBtc(PROPOSAL_POOL_SATS)} ({formatSats(PROPOSAL_POOL_SATS)}) awards reward strong contributions to the ongoing proposal efforts across findings, test vectors, cross-test adapters, formal proofs, syntheses, and reviews, at the project maintainer’s sole discretion.
     </p>
   </section>
 
   <section aria-labelledby="pz-rules-h" class="section" data-prize-rules>
     <div class="section-head">
       <h2 id="pz-rules-h">Rules &amp; eligibility</h2>
-      <p>Low-overhead weekly administration</p>
+      <p>Bitcoin-denominated weekly schedule</p>
     </div>
     <ul class="pz-rules">
-      <li><strong>Monday 9:00 PM ET cutoff:</strong> Weekly leaderboard cycles open and close every Monday at 9:00 PM Eastern Time (<span class="mono">America/New_York</span>). Standings count net settled ledger entries whose timestamp falls inside the cycle window.</li>
-      <li><strong>Top 5 automatic points awards ({formatUsd(LEADERBOARD_POOL_USD)}):</strong> Ranks 1 through 5 earn {TOP_FIVE_PRIZES_USD.map(formatUsd).join(" / ")}. Ties break by substantive points (findings, reviews, and deliverables excluding null results), then points-per-day velocity, then earlier account ID.</li>
-      <li><strong>Discretionary submission awards (up to {PROPOSAL_HIT_SLOTS} × {formatUsd(PROPOSAL_HIT_EACH_USD)}):</strong> Selected solely at the project maintainer’s discretion for any submission in general. Any contributor is eligible regardless of overall weekly rank, and any unused {formatUsd(PROPOSAL_HIT_EACH_USD)} slots roll over to the following week’s discretionary pool.</li>
+      <li><strong>Tuesday 9:00 AM ET cutoff:</strong> Weekly leaderboard cycles run Tuesday 9:00 AM ET to Tuesday 9:00 AM ET (<span class="mono">America/New_York</span>), starting Tuesday, December 15, 2026 at 9:00 AM ET through Tuesday, December 22, 2026 at 9:00 AM ET. Standings count net settled ledger entries whose timestamp falls inside the cycle window.</li>
+      <li><strong>Top 5 automatic points awards ({formatSats(LEADERBOARD_POOL_SATS)} / {formatBtc(LEADERBOARD_POOL_SATS)}):</strong> Ranks 1 through 5 earn {TOP_FIVE_PRIZES_SATS.map(formatSats).join(" / ")}. Ties break by substantive points (findings, reviews, and deliverables excluding null results), then points-per-day velocity, then earlier account ID.</li>
+      <li><strong>Proposal contribution pool ({formatBtc(PROPOSAL_POOL_SATS)} / {formatSats(PROPOSAL_POOL_SATS)}):</strong> Awarded at the project maintainer’s discretion to contributors who make strong contributions to the ongoing proposal efforts. Any amount not awarded from this pool rolls over to the following week.</li>
       <li><strong>Team exclusion &amp; anti-gaming:</strong> Project team accounts listed in <a href={blobUrl("governance/unranked.yaml")}><span class="mono">governance/unranked.yaml</span></a> are excluded from all prize rankings. Multi-account rings, rubber-stamp voting, or fabricated evidence forfeit prize eligibility under <a href={blobUrl("policy/points.yaml")}><span class="mono">policy/points.yaml</span></a> (<span class="mono">{policy.points.version}</span>).</li>
     </ul>
   </section>

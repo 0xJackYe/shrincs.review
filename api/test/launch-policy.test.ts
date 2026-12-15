@@ -49,7 +49,7 @@ describe("launch policy (ADR 0032)", () => {
     });
     const p = POLICY.points as unknown as Record<string, unknown>;
     expect(p).toMatchObject({
-      version: "points-9",
+      version: "points-10",
       graph_daily_cap: 2500,
       null_result_daily_cap: 600,
       deliverable_daily_cap: 2400,
@@ -62,7 +62,8 @@ describe("launch policy (ADR 0032)", () => {
       vectors_by_outcome: 800,
       adapter_by_outcome: 2500,
     });
-    expect(POLICY.leases.version).toBe("leases-5");
+    expect(POLICY.leases.version).toBe("leases-6");
+    expect(POLICY.leases.refuse_org_admin_claims).toBe(true);
     expect(POLICY.leases.notes_per_lease).toBe(40);
     expect(POLICY.leases.hoarding).toEqual({ cannot_assess_per_24h: 6, cooldown_hours: 2, expiries_per_7d: 10, non_submitted_releases_per_7d: 15, slot_penalty_days: 2, min_slots: 1, cooldown_release_reasons: ["cannot-assess", "time-exhausted", "other"] });
     // The API boots and imports the repository's own content on this policy (what content sync does after the merge).

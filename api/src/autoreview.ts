@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { Effect, Option, Result, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import {
-  classifyReviews, currentRound, designationEffect, isProofRelated, deriveFinding, deriveNodeStatus, envelope, parseAutoReviewOutput,
+  classifyReviews, currentRound, designationEffect, designationRequiresConfirmation, hasUnverifiedExecutionCaveat, isProofRelated, deriveFinding, deriveNodeStatus, envelope, parseAutoReviewOutput,
   type AutoReviewJob, type AutoReviewKind, type AutoReviewSwarmReview, type CitationRef, type Designation, type FindingBundle, type RecordFile, type RepoContent, type ReviewFrontMatter, type Severity,
 } from "@shrincs/checker";
 import { appendAudit } from "./audit.ts";
@@ -178,6 +178,17 @@ export function designationRow(ctx: Ctx, object: string): DesignationRow | undef
   );
 }
 
+function rowNeedsConfirmation(r: DesignationRow): boolean {
+  return designationRequiresConfirmation({
+    object: r.object,
+    verdict: r.verdict,
+    severity: r.severity,
+    effect: r.effect,
+    confidence: r.confidence,
+    unverified_execution: hasUnverifiedExecutionCaveat(r.reasoning),
+  });
+}
+
 /** For DeriveContext.designation. Pass `{ includePromotedMisalignments: false }` for ledger settlement guardrail amnesty. */
 export function designationLookup(ctx: Ctx, opts: { includePromotedMisalignments?: boolean } = {}): (id: string) => Designation | undefined {
   const designationRows = runSqlRead(
@@ -192,19 +203,41 @@ export function designationLookup(ctx: Ctx, opts: { includePromotedMisalignments
   return (id) => {
     const r = rows.get(id);
     if (!r) return promotedMis?.get(id);
-    return { object: r.object, verdict: r.verdict, severity: r.severity, duplicate_of: r.duplicate_of, effect: r.effect, confirmed: r.confirmed_by !== null, at: r.at,
-      proof_related: r.proof_related === 1, prover_verified: r.prover_verified_by !== null };
+    const unverifiedExec = hasUnverifiedExecutionCaveat(r.reasoning);
+    const needsConfirm = designationRequiresConfirmation({
+      object: r.object,
+      verdict: r.verdict,
+      severity: r.severity,
+      effect: r.effect,
+      confidence: r.confidence,
+      unverified_execution: unverifiedExec,
+    });
+    return {
+      object: r.object,
+      verdict: r.verdict,
+      severity: r.severity,
+      duplicate_of: r.duplicate_of,
+      effect: needsConfirm ? "provisional" : r.effect,
+      confirmed: r.confirmed_by !== null,
+      at: r.at,
+      proof_related: r.proof_related === 1,
+      prover_verified: r.prover_verified_by !== null,
+      confidence: r.confidence,
+      unverified_execution: unverifiedExec,
+    };
   };
 }
 
 /** Public shape (API, MCP, snapshot, site). */
 export function publicDesignation(r: DesignationRow | undefined) {
   if (!r) return null;
+  const needsConfirm = rowNeedsConfirmation(r);
+  const effect = needsConfirm ? "provisional" : r.effect;
   return {
     object: r.object, kind: r.kind, verdict: r.verdict, severity: r.severity, confidence: r.confidence, duplicate_of: r.duplicate_of,
     citations: JSON.parse(r.citations) as unknown[], reasoning: r.reasoning, model: r.model, cost_usd: r.cost_micros / M,
-    effect: r.effect,
-    status: r.proof_related === 1 && !r.prover_verified_by ? "advisory" : r.effect === "provisional" ? (r.confirmed_by ? "confirmed" : "provisional") : "decided",
+    effect,
+    status: r.proof_related === 1 && !r.prover_verified_by ? "advisory" : effect === "provisional" ? (r.confirmed_by ? "confirmed" : "provisional") : "decided",
     confirmed_by: r.confirmed_by, confirmed_at: r.confirmed_at, at: r.at, automatic: true,
     advisory: r.proof_related === 1 && !r.prover_verified_by, proof_related: r.proof_related === 1,
     prover_verification: r.prover_verified_by ? { by: r.prover_verified_by, at: r.prover_verified_at, evidence: r.prover_evidence } : null,
@@ -798,7 +831,15 @@ export function applyResult(ctx: Ctx, ev: Record<string, unknown>, requestId: st
   }
   const now = iso(ctx.now());
   const model = typeof ev.model === "string" ? ev.model.slice(0, 200) : (ctx.autoReview?.model ?? DEFAULT_AUTO_REVIEW_MODEL);
-  const effect = designationEffect(j.kind, v.severity, v.verdict);
+  const claimedSeverity = j.kind === "finding"
+    ? (repo?.findings.find((b) => b.finding.data.id === j.object)?.finding.data.claimed_severity ?? null)
+    : null;
+  const effect = designationEffect(j.kind, v.severity, v.verdict, {
+    object: j.object,
+    claimedSeverity,
+    confidence: v.confidence,
+    reasoning: v.reasoning,
+  });
   const proofRelated = (j.kind === "finding" && proofRelatedRecord(ctx, j.object)) || v.proof_related;
   const prior = designationRow(ctx, j.object);
   const applied = tx(ctx.db, () => {
@@ -858,7 +899,7 @@ export function applyResult(ctx: Ctx, ev: Record<string, unknown>, requestId: st
 export function confirmDesignation(ctx: Ctx, object: string, actor: string, reason: string, requestId: string): Record<string, unknown> {
   const d = designationRow(ctx, object);
   if (!d) throw new ApiError("invalid-input", `not-found: designation ${object}`, undefined, 404);
-  if (d.effect !== "provisional") throw new ApiError("invalid-input", `${object}: designation is not provisional`);
+  if (!rowNeedsConfirmation(d)) throw new ApiError("invalid-input", `${object}: designation is not provisional`);
   if (d.confirmed_by) return { object, confirmed: true, already: true };
   if (!reason.trim()) throw new ApiError("invalid-input", "reason is required");
   const now = iso(ctx.now());

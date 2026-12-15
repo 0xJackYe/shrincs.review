@@ -314,9 +314,41 @@ export function mergePanelVotes(votes: AutoReviewVote[], minAgree: number): Pane
 
 export type DesignationEffect = "decides" | "provisional";
 
-export function designationEffect(kind: AutoReviewKind, severity: Severity | null, verdict: AutoReviewVerdict): DesignationEffect {
-  if (kind === "object") return "decides";
-  if (verdict === "valid" && (severity === "high" || severity === "critical")) return "provisional";
+/** Minimum model confidence for an unconfirmed `valid` designation on a TVS-* or ADP-* deliverable to auto-accept. */
+export const DELIVERABLE_CONFIRM_MIN_CONFIDENCE = 0.75;
+
+const UNVERIFIED_EXECUTION_RE =
+  /\b(could not (be )?verif|cannot (be )?verif|can't (be )?verif|unable to (verif|execut|run)|not independently (verif|execut)|without (running|executing|verifying) (the )?(harness|vectors|adapter|tests?)|harness( output)? (could|can) ?not be|(test )?vectors (could|can) ?not be)\b/i;
+
+/** Whether auto-review reasoning explicitly admits that vectors, adapters, or harness execution could not be verified. */
+export function hasUnverifiedExecutionCaveat(reasoning: string | null | undefined): boolean {
+  return typeof reasoning === "string" && UNVERIFIED_EXECUTION_RE.test(reasoning);
+}
+
+/** Whether `objectId` is a cross-test vector set (`TVS-*`) or adapter (`ADP-*`) whose execution requires verification. */
+export function isExecutionDeliverable(objectId: string | null | undefined): boolean {
+  return typeof objectId === "string" && /^(TVS|ADP)-/.test(objectId);
+}
+
+export function designationEffect(
+  kind: AutoReviewKind,
+  severity: Severity | null,
+  verdict: AutoReviewVerdict,
+  opts?: { object?: string; claimedSeverity?: Severity | null; confidence?: number; reasoning?: string },
+): DesignationEffect {
+  if (kind === "object") {
+    if (
+      verdict === "valid" &&
+      isExecutionDeliverable(opts?.object) &&
+      (hasUnverifiedExecutionCaveat(opts?.reasoning) ||
+        (typeof opts?.confidence === "number" && opts.confidence < DELIVERABLE_CONFIRM_MIN_CONFIDENCE))
+    ) {
+      return "provisional";
+    }
+    return "decides";
+  }
+  const effectiveSev = severity ?? opts?.claimedSeverity ?? null;
+  if (verdict === "valid" && (effectiveSev === "high" || effectiveSev === "critical")) return "provisional";
   return "decides";
 }
 
@@ -361,6 +393,10 @@ export interface Designation {
   /** Prover rule: advisory until prover_verified. */
   proof_related?: boolean;
   prover_verified?: boolean;
+  /** Model confidence in [0, 1] when supplied (used to gate unconfirmed TVS/ADP deliverables). */
+  confidence?: number;
+  /** Whether the model's reasoning admitted vectors/harness/execution could not be independently verified. */
+  unverified_execution?: boolean;
 }
 
 /** Advisory = shown, but sets no outcome (prover rule, before a prover verification is recorded). */
@@ -368,10 +404,31 @@ export function designationAdvisory(d: Pick<Designation, "proof_related" | "prov
   return d.proof_related === true && d.prover_verified !== true;
 }
 
+/**
+ * Whether a designation requires maintainer confirmation (`d.confirmed === true`) before deciding an accepted outcome:
+ * 1. Any designation explicitly marked `effect === "provisional"`;
+ * 2. Any `valid` designation whose designated (or fallback claimed) severity is `high` or `critical`;
+ * 3. Any `valid` designation on a `TVS-*` or `ADP-*` deliverable with confidence < 0.75 or an unverified-execution caveat.
+ */
+export function designationRequiresConfirmation(
+  d: Pick<Designation, "object" | "verdict" | "severity" | "effect" | "confidence" | "unverified_execution">,
+  claimedSeverity?: Severity | null,
+): boolean {
+  if (d.effect === "provisional") return true;
+  if (d.verdict !== "valid") return false;
+  const effectiveSev = d.severity ?? claimedSeverity ?? null;
+  if (effectiveSev === "high" || effectiveSev === "critical") return true;
+  if (isExecutionDeliverable(d.object)) {
+    if (d.unverified_execution === true) return true;
+    if (typeof d.confidence === "number" && d.confidence < DELIVERABLE_CONFIRM_MIN_CONFIDENCE) return true;
+  }
+  return false;
+}
+
 /** The finding state a designation sets, or null when it sets none. */
-export function designationState(d: Designation): "accepted" | "refuted" | "duplicate" | null {
+export function designationState(d: Designation, claimedSeverity?: Severity | null): "accepted" | "refuted" | "duplicate" | null {
   if (designationAdvisory(d)) return null;
-  if (d.effect === "provisional" && !d.confirmed) return null;
+  if (designationRequiresConfirmation(d, claimedSeverity) && !d.confirmed) return null;
   if (d.verdict === "valid") return "accepted";
   if (d.verdict === "invalid" || d.verdict === "out-of-scope") return "refuted";
   if (d.verdict === "duplicate" && d.duplicate_of) return "duplicate";

@@ -8,7 +8,7 @@ import type {
 import { activeException, activeImplementers } from "./governance.ts";
 import { GRAVEYARD_REASONS, SEVERITIES } from "./model.ts";
 import type { Policy } from "./policy.ts";
-import { designationAdvisory, designationState, type Designation } from "./auto-review.ts";
+import { designationAdvisory, designationRequiresConfirmation, designationState, type Designation } from "./auto-review.ts";
 
 export interface ReviewerInfo {
   tier: Tier;
@@ -41,6 +41,11 @@ export interface DeriveContext {
    * lands it makes the final classification (overturnable only by reviews created strictly after the designation or a DEC-).
    */
   requireFinalAutoReview?: boolean;
+  /**
+   * Full ISO-8601 timestamp when a review was recorded (from `review_history` or lease metadata), allowing post-designation
+   * peer reviews submitted later on the same UTC day as `des.at` to count toward overturning bad designations.
+   */
+  reviewRecordedAt?: (reviewId: string, reviewer: number, subjectId: string) => string | undefined;
 }
 
 export interface CountedReview {
@@ -326,7 +331,7 @@ export function deriveFinding(bundle: FindingBundle, ctx: DeriveContext): Findin
   const twoStage = ctx.requireFinalAutoReview === true && minSwarm > 0;
   let designationInfo: FindingOutcome["designation"];
   const des = ctx.designation?.(f.id);
-  if (twoStage && !des && TERMINAL_BY_REVIEW.has(decided.state)) {
+  if (twoStage && TERMINAL_BY_REVIEW.has(decided.state)) {
     decided = {
       state: "in-review",
       escalated: decided.escalated,
@@ -334,14 +339,25 @@ export function deriveFinding(bundle: FindingBundle, ctx: DeriveContext): Findin
     };
   }
   if (des) {
-    const dstate = designationState(des);
+    const needsConfirm = designationRequiresConfirmation(des, f.claimed_severity);
+    const effectiveEffect = needsConfirm ? "provisional" : des.effect;
+    const dstate = designationState(des, f.claimed_severity);
     const desDay = des.at.slice(0, 10);
-    const windowEnd = new Date(Date.parse(des.at) + Number(ctx.policy.quorum.appeal_window_days ?? 14) * DAY_MS).toISOString().slice(0, 10);
+    const desMs = Date.parse(des.at);
+    const windowEnd = new Date(desMs + Number(ctx.policy.quorum.appeal_window_days ?? 14) * DAY_MS).toISOString().slice(0, 10);
     // In two-stage cumulative mode, reviews filed on or before `des.at` were the input swarm reviews Claude just
-    // adjudicated; only post-designation reviews (strictly after `desDay` and within `appeal_window_days`) overturn it.
+    // adjudicated; only post-designation reviews (strictly after `des.at` and within `appeal_window_days`) overturn it.
     const inWindow = reviews.filter((r) => {
-      const day = String(r.created ?? "").slice(0, 10);
-      return day <= windowEnd && (!twoStage || day > desDay);
+      const rawCreated = String(r.created ?? "");
+      const day = rawCreated.slice(0, 10);
+      if (day > windowEnd) return false;
+      if (!twoStage) return true;
+      if (day > desDay) return true;
+      if (day < desDay) return false;
+      const recorded = rawCreated.includes("T") ? rawCreated : ctx.reviewRecordedAt?.(r.id, r.reviewer, f.id);
+      if (!recorded || !recorded.includes("T")) return false;
+      const rMs = Date.parse(recorded);
+      return Number.isFinite(rMs) && Number.isFinite(desMs) && rMs > desMs;
     });
     const byReviews = evaluateRound(f.id, f.claimed_severity, round, inWindow, ctx);
     const reviewsDecided = TERMINAL_BY_REVIEW.has(byReviews.state);
@@ -354,15 +370,15 @@ export function deriveFinding(bundle: FindingBundle, ctx: DeriveContext): Findin
         verified: dstate === "accepted" ? (des.severity ?? f.claimed_severity) : undefined,
         duplicate_of: dstate === "duplicate" ? (des.duplicate_of ?? undefined) : undefined,
         escalated: decided.escalated,
-        explanation: `automatic designation ${des.verdict}${des.severity ? ` (${des.severity})` : ""} on ${desDay}${des.effect === "provisional" ? ", confirmed by a maintainer" : ""}`,
+        explanation: `automatic designation ${des.verdict}${des.severity ? ` (${des.severity})` : ""} on ${desDay}${needsConfirm ? ", confirmed by a maintainer" : ""}`,
       };
       applied = true;
     } else if (designationAdvisory(des)) {
       decided = { ...decided, explanation: `${decided.explanation}; automatic designation ${des.verdict} is advisory: proof-related findings are decided only after a prover verification is recorded` };
-    } else if (des.effect === "provisional" && !des.confirmed) {
+    } else if (needsConfirm && !des.confirmed) {
       decided = { ...decided, explanation: `${decided.explanation}; automatic designation ${des.verdict}${des.severity ? ` (${des.severity})` : ""} is provisional until a maintainer confirms it` };
     }
-    designationInfo = { verdict: des.verdict, severity: des.severity, effect: des.effect, confirmed: des.confirmed, at: des.at, applied, overturned: reviewsDecided && dstate !== null && byReviews.state !== dstate, advisory: designationAdvisory(des), proof_related: des.proof_related === true, prover_verified: des.prover_verified === true };
+    designationInfo = { verdict: des.verdict, severity: des.severity, effect: effectiveEffect, confirmed: des.confirmed, at: des.at, applied, overturned: reviewsDecided && dstate !== null && byReviews.state !== dstate, advisory: designationAdvisory(des), proof_related: des.proof_related === true, prover_verified: des.prover_verified === true };
   }
   // Decisions in the current round override the review tally (maintainer-decision, appeal, rescope).
   for (const dec of decisions.slice(lastRoundDecision + 1)) {
@@ -571,6 +587,7 @@ const TERMINAL_BY_REVIEW = new Set<FindingState>(["accepted", "refuted", "duplic
 
 function designationNodeStatus(d: Designation): NodeStatus | null {
   if (designationAdvisory(d)) return null;
+  if (designationRequiresConfirmation(d) && !d.confirmed) return null;
   if (d.verdict === "valid") return "accepted";
   if (d.verdict === "invalid" || d.verdict === "out-of-scope" || d.verdict === "duplicate") return "rejected";
   return null;

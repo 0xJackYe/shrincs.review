@@ -521,6 +521,7 @@ export interface MissionClassification {
   sublayer: string;
   missionTier: MissionTier;
   anchorTarget: string;
+  anchorTargets: string[];
 }
 
 /**
@@ -633,11 +634,15 @@ export function classifyRecordMission(
     ...effectiveTargets,
     ...(opts.links ?? []).map((l) => l.target),
   ].filter((t) => /^(SPC|COD|CON|IMP|PIN)-/.test(t));
-  const firstPin = opts.pins?.[0];
-  const pinAnchor = firstPin?.pin ? `${firstPin.pin}${firstPin.path ? `:${firstPin.path}` : ""}` : undefined;
+  const pinAnchors = (opts.pins ?? [])
+    .filter((p) => Boolean(p?.pin))
+    .map((p) => `${p.pin}${p.path ? `:${p.path}` : ""}`);
+  const pinAnchor = pinAnchors[0];
   const anchorTarget = anchorCandidates[0] ?? pinAnchor ?? effectiveSubject ?? opts.id ?? "unanchored";
+  const dedupAnchors = [...new Set([...anchorCandidates, ...pinAnchors])];
+  const anchorTargets = dedupAnchors.length > 0 ? dedupAnchors : [anchorTarget];
 
-  return { stratum, sublayer, missionTier, anchorTarget };
+  return { stratum, sublayer, missionTier, anchorTarget, anchorTargets };
 }
 
 // ---------------------------------------------------------------- 2. Merkle Freshness & Citation Validation

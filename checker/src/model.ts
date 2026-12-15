@@ -429,6 +429,8 @@ export interface BreadthBonusPolicy {
   deep_four_strata?: number;
   /** Minimum verified finding severity counted toward cross-stratum breadth milestones (points-9). */
   min_finding_severity?: Severity;
+  /** Whether curated graph nodes (`graph-accepted`) count toward cross-stratum breadth milestones (points-10: false). */
+  include_graph_nodes?: boolean;
 }
 
 export interface ObjectRejectedPenaltyPolicy {
@@ -454,8 +456,12 @@ export interface PointsPolicy {
   review_mismatched_refute?: Record<Severity, number>;
   /** Extra bounty added to refutation pool per overturned false "valid" review on a refuted finding (points-8). Optional. */
   fact_check_overturn_bonus?: Record<Severity, number>;
+  /** Finder multiplier in (0, 1] when claimed_severity is 1 tier above verified_severity (points-10). Optional. */
+  overclaim_one_tier_haircut?: number;
   /** Finder multiplier in (0, 1] when claimed_severity is >=2 tiers above verified_severity (points-8). Optional. */
   overclaim_haircut?: number;
+  /** Scale refutation/rejection penalties by max(1, missionMultiplier) so Core downside matches upside (points-10). Optional. */
+  scale_refutation_penalty_by_mission?: boolean;
   /** Bonus centipoints to supporting reviewers who accurately narrowed/calibrated an overclaimed finding (points-8). Optional. */
   review_calibration_bonus?: number;
   /** Per matched review of a curated node or deliverable (owner decision 2026-12-12). Absent or 0 = not paid. */

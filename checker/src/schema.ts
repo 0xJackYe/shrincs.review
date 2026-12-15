@@ -525,7 +525,11 @@ function semanticChecks(kind: RecordKind, d: Record<string, unknown>, path: stri
     if (shares && typeof shares === "object") {
       const total = Object.values(shares).reduce((a, b) => a + (typeof b === "number" ? b : 0), 0);
       if (Math.abs(total - 1) > 1e-9) out.push(err(path, "finding.shares-sum", "co_finder_shares: shares must sum to 1 (REQ-907)"));
-      for (const k of Object.keys(shares)) if (!authors.includes(Number(k))) out.push(err(path, "finding.shares-author", `co_finder_shares.${k}: is not one of the authors`));
+      for (const k of Object.keys(shares)) {
+        if (!/^[1-9]\d*$/.test(k) || String(Number(k)) !== k || !authors.includes(Number(k))) {
+          out.push(err(path, "finding.shares-author", `co_finder_shares.${k}: is not one of the authors`));
+        }
+      }
     }
   }
   if (kind === "review") {

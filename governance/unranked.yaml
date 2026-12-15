@@ -2,6 +2,11 @@
 # Listed accounts retain full named attribution on findings, reviews, records and /people/,
 # and keep all roles, tier and throughput permissions. Changed only by a maintainer-approved platform PR.
 unranked:
+  - id: 6456095
+    login: "Rob1Ham"
+    reason: "Project owner and maintainer; omitted from competitive leaderboard rankings while retaining all owner/maintainer roles, named credit and permissions."
+    granted_by: "Rob1Ham"
+    date: "2026-12-15"
   - id: 750999
     login: "Schnitzel"
     reason: "Project team member; omitted from competitive leaderboard rankings while retaining full named credit and permissions."

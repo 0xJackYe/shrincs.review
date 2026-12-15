@@ -57,11 +57,28 @@ export function heldFromAgent(ctx: Ctx, agent: Pick<AgentDeclaration, "model" | 
   return [agent.model, ...(agent.subagents ?? []).map((s) => s.model)].some((m) => typeof m === "string" && re.test(m));
 }
 
+interface GuardrailReleaseHolderRow {
+  task: string;
+  holder: number;
+  agent: string | null;
+  probation_started: string | null;
+  suspended_reason: string | null;
+}
+
+function releaseQualifiesForHold(pol: GuardrailPolicy, r: GuardrailReleaseHolderRow): boolean {
+  if (r.probation_started || r.suspended_reason) return false;
+  if (!pol.heldFrom) return true;
+  const parsed = parseJson<Pick<AgentDeclaration, "model" | "subagents"> | null>(r.agent, null);
+  if (!parsed) return false;
+  return [parsed.model, ...(parsed.subagents ?? []).map((s) => s?.model)].some(
+    (m) => typeof m === "string" && pol.heldFrom!.test(m),
+  );
+}
+
 /**
- * Tasks on hold: at least `hold_after_releases` different people released them with reason `guardrail`, plus all
- * `#misalignment` 5-agent verification tasks (which are pre-held from guardrailed models from creation so only
- * open-weight models and Gemini verify them). A held task stays open, but it is not issued to an agent `heldFromAgent`
- * matches, by next-task or by name.
+ * Tasks on hold: at least `hold_after_releases` distinct non-probation/non-suspended holders whose declared agent
+ * actually matches `heldFrom` released them with reason `guardrail`, plus all `#misalignment` 5-agent verification
+ * tasks (which are pre-held from guardrailed models from creation so only open-weight models and Gemini verify them).
  */
 export function guardrailHeldTaskIds(ctx: Ctx): Set<string> {
   const pol = guardrailPolicy(ctx);
@@ -76,8 +93,24 @@ export function guardrailHeldTaskIds(ctx: Ctx): Set<string> {
         for (const r of misalignmentRows) out.add(r.task);
       }
       if (pol.hold_after_releases > 0) {
-        const heldRows = yield* sql<{ task: string }>`SELECT task FROM leases WHERE state = 'released' AND release_reason = ${GUARDRAIL_REASON} GROUP BY task HAVING COUNT(DISTINCT holder) >= ${pol.hold_after_releases}`;
-        for (const r of heldRows) out.add(r.task);
+        const releaseRows = yield* sql<GuardrailReleaseHolderRow>`
+          SELECT l.task, l.holder, l.agent, p.probation_started, p.suspended_reason
+          FROM leases l
+          LEFT JOIN people p ON p.id = l.holder
+          WHERE l.state = 'released' AND l.release_reason = ${GUARDRAIL_REASON}`;
+        const byTask = new Map<string, Set<number>>();
+        for (const r of releaseRows) {
+          if (!releaseQualifiesForHold(pol, r)) continue;
+          let holders = byTask.get(r.task);
+          if (!holders) {
+            holders = new Set();
+            byTask.set(r.task, holders);
+          }
+          holders.add(r.holder);
+        }
+        for (const [taskId, holders] of byTask) {
+          if (holders.size >= pol.hold_after_releases) out.add(taskId);
+        }
       }
       return out;
     }),
@@ -96,8 +129,16 @@ export function isGuardrailHeld(ctx: Ctx, task: string): boolean {
         if (misalignment.length > 0) return true;
       }
       if (pol.hold_after_releases <= 0) return false;
-      const rows = yield* sql<{ n: number }>`SELECT COUNT(DISTINCT holder) AS n FROM leases WHERE task = ${task} AND state = 'released' AND release_reason = ${GUARDRAIL_REASON}`;
-      return (rows[0]?.n ?? 0) >= pol.hold_after_releases;
+      const releaseRows = yield* sql<GuardrailReleaseHolderRow>`
+        SELECT l.task, l.holder, l.agent, p.probation_started, p.suspended_reason
+        FROM leases l
+        LEFT JOIN people p ON p.id = l.holder
+        WHERE l.task = ${task} AND l.state = 'released' AND l.release_reason = ${GUARDRAIL_REASON}`;
+      const holders = new Set<number>();
+      for (const r of releaseRows) {
+        if (releaseQualifiesForHold(pol, r)) holders.add(r.holder);
+      }
+      return holders.size >= pol.hold_after_releases;
     }),
   );
 }

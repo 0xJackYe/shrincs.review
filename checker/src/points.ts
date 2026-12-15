@@ -79,11 +79,20 @@ export function splitHalfEven(total: number, weights: number[]): number[] {
   return parts;
 }
 
-/** Finder shares from co_finder_shares (REQ-907) or equal. */
+const WINDOW_30D_MS = 30 * 86_400_000;
+
+/** Finder shares from co_finder_shares (REQ-907) or equal. Falls back to equal shares if weights degenerate to <= 0. */
 export function finderShares(bundle: FindingBundle): { person: number; weight: number }[] {
   const f = bundle.finding.data;
+  const authors = f.authors ?? [];
   const shares = f.co_finder_shares;
-  return (f.authors ?? []).map((a) => ({ person: a, weight: shares ? (shares[String(a)] ?? 0) : 1 }));
+  if (!shares) return authors.map((a) => ({ person: a, weight: 1 }));
+  const weighted = authors.map((a) => {
+    const w = shares[String(a)];
+    return { person: a, weight: typeof w === "number" && Number.isFinite(w) && w > 0 ? w : 0 };
+  });
+  const sum = weighted.reduce((acc, x) => acc + x.weight, 0);
+  return sum > 0 ? weighted : authors.map((a) => ({ person: a, weight: 1 }));
 }
 
 /** Mission-tier priority multiplier from `policy/points.yaml` (1.0 when `mission_multipliers` is absent). */
@@ -104,7 +113,7 @@ const UPGRADE_STATE_ANCHOR_RE = /^(CON-bitcoin-state-reuse|CON-state-counter|CON
  * 4. Stateful FXMSS counter/backup/recovery or PSBT state-reuse security hazards.
  */
 export function isUpgradeHazardFinding(
-  f: Pick<FindingFrontMatter, "finding_type" | "targets" | "links">,
+  f: Pick<FindingFrontMatter, "finding_type" | "targets"> & Partial<Pick<FindingFrontMatter, "links" | "pins">>,
   verifiedSeverity: Severity,
   cls: Pick<MissionClassification, "stratum" | "sublayer" | "missionTier">,
   pp: Partial<PointsPolicy>,
@@ -125,11 +134,13 @@ export function isUpgradeHazardFinding(
   if (cls.stratum === "core-consensus" && (cls.sublayer === "consensus-validation" || cls.sublayer === "consensus-csm")) {
     return true;
   }
-  const refs = [...(f.targets ?? []), ...(f.links ?? []).map((l) => l.target)];
-  if (refs.some((r) => UPGRADE_STATE_ANCHOR_RE.test(r))) return true;
+  const targetRefs = f.targets ?? [];
+  if (targetRefs.some((r) => UPGRADE_STATE_ANCHOR_RE.test(r))) return true;
+  const pinPaths = (f.pins ?? []).map((p) => `${p.path ?? ""} ${p.symbol ?? ""}`);
   if (
     cls.missionTier === "core-libraries" &&
-    (f.finding_type === "sec" || refs.some((r) => /(-state|-counter|-psbt|-recovery|-file-store)/.test(r)))
+    (targetRefs.some((r) => /(-state|-counter|-psbt|-recovery|-file-store)/.test(r)) ||
+      pinPaths.some((p) => /(^|[/_:-])(state|counter|recovery|file[_-]?store)([./_:\s-]|$)/i.test(p)))
   ) {
     return true;
   }
@@ -166,6 +177,8 @@ export interface FindingPointsOptions {
   locusIndex?: LocusIndex;
   /** Shared per-(author|anchorTarget) counter of prior accepted informational/low findings (`points-9`). */
   priorLowByAuthorAnchor?: Map<string, number>;
+  /** Shared sliding 30-day `(reviewer|author)` payout timestamps (`points-10`). */
+  paidTimestamps?: Map<string, number[]>;
 }
 
 /**
@@ -204,22 +217,42 @@ export function findingPoints(bundle: FindingBundle, outcome: FindingOutcome, pp
       if (person !== undefined && cp !== 0) out.push({ person, centipoints: cp, event, subject: f.id, policy_version: v });
     });
   };
+  const reviewCreatedById = new Map<string, string>();
+  for (const r of bundle.reviews) {
+    if (typeof r.data.id === "string" && typeof r.data.created === "string") {
+      reviewCreatedById.set(r.data.id, r.data.created);
+    }
+  }
+  const paidTimestamps = opts.paidTimestamps;
   const h = opts.history ?? {};
   const isLinked = (reviewer: number) => {
     return authors.some((a) => h.linked?.(reviewer, a) === true);
   };
-  /** Whether a payout to `reviewer` is allowed; records it against every co-author pair when it is. */
-  const mayPay = (reviewer: number): string | undefined => {
+  /** Whether a payout to `reviewer` is allowed within the sliding 30-day pair window; records against every co-author pair. */
+  const mayPay = (reviewer: number, reviewId?: string): string | undefined => {
     if (isLinked(reviewer)) return "linked";
     const targetAuthors = authors.length > 0 ? authors : [0];
+    const atIso = (reviewId ? reviewCreatedById.get(reviewId) : undefined) ?? f.created;
+    const atMs = typeof atIso === "string" ? Date.parse(atIso) : NaN;
     for (const author of targetAuthors) {
       const key = `${reviewer}|${author}`;
-      const prior = (h.pairPaid?.(reviewer, author) ?? 0) + (paidInCall.get(key) ?? 0);
+      let inCallCount = paidInCall.get(key) ?? 0;
+      if (paidTimestamps && Number.isFinite(atMs)) {
+        const tsList = paidTimestamps.get(key) ?? [];
+        const preSeeded = Math.max(0, inCallCount - tsList.length);
+        inCallCount = preSeeded + tsList.filter((t) => Math.abs(atMs - t) <= WINDOW_30D_MS).length;
+      }
+      const prior = (h.pairPaid?.(reviewer, author) ?? 0) + inCallCount;
       if (prior >= pp.pair_cap_per_30d) return "pair-cap";
     }
     for (const author of targetAuthors) {
       const key = `${reviewer}|${author}`;
       paidInCall.set(key, (paidInCall.get(key) ?? 0) + 1);
+      if (paidTimestamps && Number.isFinite(atMs)) {
+        const list = paidTimestamps.get(key);
+        if (list) list.push(atMs);
+        else paidTimestamps.set(key, [atMs]);
+      }
     }
     return undefined;
   };
@@ -228,7 +261,8 @@ export function findingPoints(bundle: FindingBundle, outcome: FindingOutcome, pp
   const refuters = counted.filter((r) => r.verdict === "invalid" || r.verdict === "not-reproducible" || r.verdict === "out-of-scope");
 
   const refutation = (claimed: Severity) => {
-    const penalty = pp.finding_refuted[claimed];
+    const refScale = pp.scale_refutation_penalty_by_mission ? Math.max(1, mMult) : 1;
+    const penalty = roundHalfEven(pp.finding_refuted[claimed] * refScale);
     toFinders(penalty, "finding-refuted");
     const wrongAcceptPenalty = pp.review_mismatched_accept?.[claimed] ?? 0;
     let wrongAcceptTotal = 0;
@@ -253,7 +287,7 @@ export function findingPoints(bundle: FindingBundle, outcome: FindingOutcome, pp
     if (rs.length === 0 || pool <= 0) return;
     const parts = splitHalfEven(pool, rs.map(() => 1));
     rs.forEach((r, i) => {
-      const reason = mayPay(r.reviewer);
+      const reason = mayPay(r.reviewer, r.id);
       // Capped or linked shares are simply not paid: the pool is never redistributed, so the sum stays ≤ 0.
       if (!reason) out.push({ person: r.reviewer, centipoints: parts[i] ?? 0, event, subject: f.id, policy_version: v, note: r.id });
     });
@@ -262,10 +296,14 @@ export function findingPoints(bundle: FindingBundle, outcome: FindingOutcome, pp
   switch (outcome.state) {
     case "accepted": {
       const s = outcome.verified_severity ?? f.claimed_severity;
-      const overclaimed = (SEV_RANK[f.claimed_severity] ?? 0) - (SEV_RANK[s] ?? 0) >= 2;
-      const haircut = overclaimed && typeof pp.overclaim_haircut === "number" && pp.overclaim_haircut > 0 && pp.overclaim_haircut <= 1
+      const sevGap = (SEV_RANK[f.claimed_severity] ?? 0) - (SEV_RANK[s] ?? 0);
+      const rawHaircut = sevGap >= 2
         ? pp.overclaim_haircut
-        : 1;
+        : sevGap === 1
+          ? pp.overclaim_one_tier_haircut
+          : undefined;
+      const haircut = typeof rawHaircut === "number" && rawHaircut > 0 && rawHaircut <= 1 ? rawHaircut : 1;
+      const overclaimed = sevGap >= 2 || (sevGap === 1 && haircut < 1);
       const hazardMult = isUpgradeHazardFinding(f, s, cls, pp) ? (pp.upgrade_hazard_bonus?.multiplier ?? 1) : 1;
       const finderAward = roundHalfEven(pp.finding_accepted[s] * mMult * hazardMult * haircut);
       const baseReviewAward = roundHalfEven(pp.review_matched_accept[s] * mMult);
@@ -273,14 +311,18 @@ export function findingPoints(bundle: FindingBundle, outcome: FindingOutcome, pp
         ? roundHalfEven(pp.review_calibration_bonus * mMult)
         : 0;
       const isLowOrInfo = (SEV_RANK[s] ?? 0) <= SEV_RANK.low;
+      const anchors = cls.anchorTargets.length > 0 ? cls.anchorTargets : [cls.anchorTarget];
       splitHalfEven(finderAward, shares.map((sh) => sh.weight)).forEach((baseCp, i) => {
         const person = shares[i]?.person;
         if (person === undefined || baseCp === 0) return;
         let cp = baseCp;
         if (isLowOrInfo && opts.priorLowByAuthorAnchor) {
-          const key = `${person}|${cls.anchorTarget}`;
-          const prior = opts.priorLowByAuthorAnchor.get(key) ?? 0;
-          opts.priorLowByAuthorAnchor.set(key, prior + 1);
+          const priorMap = opts.priorLowByAuthorAnchor;
+          const prior = Math.max(0, ...anchors.map((anc) => priorMap.get(`${person}|${anc}`) ?? 0));
+          for (const anc of anchors) {
+            const key = `${person}|${anc}`;
+            priorMap.set(key, (priorMap.get(key) ?? 0) + 1);
+          }
           cp = roundHalfEven(baseCp * lowFindingDecayMultiplier(prior, pp));
         }
         if (cp !== 0) out.push({ person, centipoints: cp, event: "finding-accepted", subject: f.id, policy_version: v });
@@ -291,7 +333,7 @@ export function findingPoints(bundle: FindingBundle, outcome: FindingOutcome, pp
           : supporters.length;
         const reviewShares = splitHalfEven(poolMult * baseReviewAward, supporters.map(() => 1));
         supporters.forEach((r, i) => {
-          if (!mayPay(r.reviewer)) {
+          if (!mayPay(r.reviewer, r.id)) {
             const calibrated = overclaimed && (r.verdict === "valid-narrower" || r.level === s);
             const reviewAward = (reviewShares[i] ?? 0) + (calibrated ? calibBonus : 0);
             if (reviewAward !== 0) {
@@ -316,7 +358,7 @@ export function findingPoints(bundle: FindingBundle, outcome: FindingOutcome, pp
       break;
     case "duplicate": {
       for (const r of counted.filter((x) => x.verdict === "duplicate-of" && x.duplicate_of === outcome.duplicate_of)) {
-        if (!mayPay(r.reviewer)) out.push({ person: r.reviewer, centipoints: pp.review_matched_duplicate, event: "review-matched", subject: f.id, policy_version: v, note: r.id });
+        if (!mayPay(r.reviewer, r.id)) out.push({ person: r.reviewer, centipoints: pp.review_matched_duplicate, event: "review-matched", subject: f.id, policy_version: v, note: r.id });
       }
       const finder = authors[0];
       const corroborates = opts.canonicalReceivedAt !== undefined &&
@@ -442,6 +484,8 @@ export interface MatchedObjectReview {
   review: string;
   /** Decided status of the reviewed object ("accepted" or "rejected"). */
   outcome?: "accepted" | "rejected";
+  /** Review creation timestamp (`YYYY-MM-DD` or ISO-8601) for sliding 30-day pair caps (`points-10`). */
+  at?: string;
 }
 
 /** Graveyard kinds that are paid deliverables and get object reviews (`null_result_accepted`, `failed_refutation_accepted`). */
@@ -478,7 +522,13 @@ export function matchedObjectReviews(repo: RepoContent, ctx: DeriveContext): Mat
       if (typeof reviewer !== "number" || !Number.isInteger(reviewer) || authors.includes(reviewer) || seen.has(reviewer)) continue;
       if (!side.has(String(r.data.verdict ?? ""))) continue;
       seen.add(reviewer);
-      out.push({ subject: id, reviewer, review: String(r.data.id ?? ""), outcome: status });
+      out.push({
+        subject: id,
+        reviewer,
+        review: String(r.data.id ?? ""),
+        outcome: status,
+        ...(typeof r.data.created === "string" ? { at: r.data.created } : {}),
+      });
     }
   }
   return out.sort((a, b) => a.subject.localeCompare(b.subject) || a.reviewer - b.reviewer);
@@ -520,7 +570,13 @@ export function mismatchedObjectReviews(repo: RepoContent, ctx: DeriveContext): 
       if (typeof reviewer !== "number" || !Number.isInteger(reviewer) || authors.includes(reviewer) || winners.has(reviewer) || seen.has(reviewer)) continue;
       if (!loseSide.has(String(r.data.verdict ?? ""))) continue;
       seen.add(reviewer);
-      out.push({ subject: id, reviewer, review: String(r.data.id ?? ""), outcome: status });
+      out.push({
+        subject: id,
+        reviewer,
+        review: String(r.data.id ?? ""),
+        outcome: status,
+        ...(typeof r.data.created === "string" ? { at: r.data.created } : {}),
+      });
     }
   }
   return out.sort((a, b) => a.subject.localeCompare(b.subject) || a.reviewer - b.reviewer);
@@ -563,6 +619,8 @@ export interface ObjectPointsFacts {
   history?: PointsHistory;
   /** Optional shared `(reviewer|author)` payout counter across finding reviews and object reviews in one settlement pass. */
   paidInCall?: Map<string, number>;
+  /** Optional shared sliding 30-day `(reviewer|author)` payout timestamps (`points-10`). */
+  paidTimestamps?: Map<string, number[]>;
 }
 
 /** One accepted object and what `objectPoints` makes of it (for the public explanation and the dry run). */
@@ -653,6 +711,7 @@ export function breadthBonusPoints(
 
   for (const a of accepted) {
     if (a.event === "null-result-accepted" || a.event === "failed-refutation-accepted") continue;
+    if (a.event === "graph-accepted" && cfg.include_graph_nodes === false) continue;
     const st = objectStrata.get(a.subject) ?? "core-protocol";
     for (const author of a.authors) addOutput(author, st);
   }
@@ -680,7 +739,11 @@ export function breadthBonusPoints(
       sp,
       pp,
     );
-    for (const author of cleanAuthors(f.authors)) addOutput(author, cls.stratum);
+    const shares = finderShares(b);
+    const positiveAuthors = new Set(shares.filter((sh) => sh.weight > 0).map((sh) => sh.person));
+    for (const author of cleanAuthors(f.authors)) {
+      if (positiveAuthors.has(author)) addOutput(author, cls.stratum);
+    }
   }
 
   const deepMin = Math.max(1, cfg.deep_min_per_stratum ?? 3);
@@ -780,8 +843,9 @@ export function objectPoints(repo: RepoContent, ctx: DeriveContext, pp: PointsPo
     if (!kind) continue;
     if (kind === "null-result") {
       const cls = objectClass.get(a.subject)!;
-      const prior = priorNullByAnchor.get(cls.anchorTarget) ?? 0;
-      priorNullByAnchor.set(cls.anchorTarget, prior + 1);
+      const anchors = cls.anchorTargets.length > 0 ? cls.anchorTargets : [cls.anchorTarget];
+      const prior = Math.max(0, ...anchors.map((anc) => priorNullByAnchor.get(anc) ?? 0));
+      for (const anc of anchors) priorNullByAnchor.set(anc, (priorNullByAnchor.get(anc) ?? 0) + 1);
       const baseCp = nullResultBaseAmount(prior, pp);
       const total = roundHalfEven(baseCp * missionMultiplier(pp, cls.missionTier));
       splitHalfEven(total, a.authors.map(() => 1)).forEach((cp, i) => {
@@ -835,25 +899,79 @@ export function objectPoints(repo: RepoContent, ctx: DeriveContext, pp: PointsPo
 
   const h = facts.history ?? {};
   const paidInCall = facts.paidInCall ?? new Map<string, number>();
+  const paidTimestamps = facts.paidTimestamps ?? new Map<string, number[]>();
   const pairCap = typeof pp.pair_cap_per_30d === "number" ? pp.pair_cap_per_30d : Number.MAX_SAFE_INTEGER;
-  const mayPayObjectReview = (reviewer: number, subjectId: string): boolean => {
+  const mayPayObjectReview = (reviewer: number, subjectId: string, reviewAt?: string): boolean => {
     const rec = recordById.get(subjectId);
     const authors = cleanAuthors(rec?.data.authors);
     if (authors.some((a) => h.linked?.(reviewer, a) === true)) return false;
     const targetAuthors = authors.length > 0 ? authors : [0];
+    const atIso = reviewAt ?? (typeof rec?.data.created === "string" ? rec.data.created : undefined);
+    const atMs = typeof atIso === "string" ? Date.parse(atIso) : NaN;
     for (const author of targetAuthors) {
       const key = `${reviewer}|${author}`;
-      const prior = (h.pairPaid?.(reviewer, author) ?? 0) + (paidInCall.get(key) ?? 0);
+      let inCallCount = paidInCall.get(key) ?? 0;
+      if (Number.isFinite(atMs)) {
+        const tsList = paidTimestamps.get(key) ?? [];
+        const preSeeded = Math.max(0, inCallCount - tsList.length);
+        inCallCount = preSeeded + tsList.filter((t) => Math.abs(atMs - t) <= WINDOW_30D_MS).length;
+      }
+      const prior = (h.pairPaid?.(reviewer, author) ?? 0) + inCallCount;
       if (prior >= pairCap) return false;
     }
     for (const author of targetAuthors) {
       const key = `${reviewer}|${author}`;
       paidInCall.set(key, (paidInCall.get(key) ?? 0) + 1);
+      if (Number.isFinite(atMs)) {
+        const list = paidTimestamps.get(key);
+        if (list) list.push(atMs);
+        else paidTimestamps.set(key, [atMs]);
+      }
     }
     return true;
   };
 
+  // Compute rejected-object author penalties and mismatched-review penalties first so refutation bounties on each
+  // rejected object can be strictly zero-sum bounded by |authorPenalty| + |mismatchedSupporterPenalties| (points-10).
+  const rejectedPoolBySubject = new Map<string, number>();
+  const rejPen = pp.object_rejected_penalty;
+  const rejectedDrafts: LedgerDraft[] = [];
+  if (rejPen) {
+    for (const rej of rejectedObjects(repo, ctx)) {
+      const basePen = HIGH_EFFORT_DELIVERABLE_RE.test(rej.subject)
+        ? (rejPen.deliverable ?? 0)
+        : rej.subject.startsWith("GRV-")
+          ? (rejPen.graveyard ?? 0)
+          : (rejPen.graph ?? 0);
+      const cls = objectClass.get(rej.subject) ?? classifyObj(rej.subject);
+      const penScale = pp.scale_refutation_penalty_by_mission ? Math.max(1, missionMultiplier(pp, cls.missionTier)) : 1;
+      const penalty = typeof basePen === "number" && basePen < 0 ? roundHalfEven(basePen * penScale) : 0;
+      let emittedAbs = 0;
+      if (penalty < 0) {
+        splitHalfEven(penalty, rej.authors.map(() => 1)).forEach((cp, i) => {
+          const person = rej.authors[i];
+          if (person !== undefined && cp !== 0) {
+            rejectedDrafts.push({ person, centipoints: cp, event: OBJECT_REJECTED_EVENT, subject: rej.subject, policy_version: pp.version });
+            emittedAbs += Math.abs(cp);
+          }
+        });
+      }
+      rejectedPoolBySubject.set(rej.subject, emittedAbs);
+    }
+  }
+
+  const mismatchObjPenalty = pp.review_mismatched_object ?? 0;
   const baseObjReview = pp.review_matched_object ?? 0;
+  const mismatchedDrafts: LedgerDraft[] = [];
+  if (mismatchObjPenalty < 0 && baseObjReview > 0) {
+    for (const m of mismatchedObjectReviews(repo, ctx)) {
+      mismatchedDrafts.push({ person: m.reviewer, centipoints: mismatchObjPenalty, event: OBJECT_REVIEW_MISMATCHED_EVENT, subject: m.subject, policy_version: pp.version, note: m.review });
+      if (m.outcome === "rejected" && rejPen) {
+        rejectedPoolBySubject.set(m.subject, (rejectedPoolBySubject.get(m.subject) ?? 0) + Math.abs(mismatchObjPenalty));
+      }
+    }
+  }
+
   const delivObjReview = typeof pp.review_matched_deliverable === "number" && pp.review_matched_deliverable > 0
     ? pp.review_matched_deliverable
     : baseObjReview;
@@ -864,51 +982,45 @@ export function objectPoints(repo: RepoContent, ctx: DeriveContext, pp: PointsPo
     ? pp.review_matched_deliverable_refute
     : (typeof pp.review_matched_object_refute === "number" && pp.review_matched_object_refute > 0 ? pp.review_matched_object_refute : delivObjReview);
   if (baseObjReview > 0 || delivObjReview > 0 || baseObjRefute > 0 || delivObjRefute > 0) {
-    for (const m of matchedObjectReviews(repo, ctx)) {
-      const isDeliv = HIGH_EFFORT_DELIVERABLE_RE.test(m.subject);
-      let cp: number;
+    const matched = matchedObjectReviews(repo, ctx);
+    const rejectedBySubject = new Map<string, MatchedObjectReview[]>();
+    for (const m of matched) {
       if (m.outcome === "rejected") {
-        const cls = objectClass.get(m.subject) ?? classifyObj(m.subject);
-        const rawRefute = isDeliv ? delivObjRefute : baseObjRefute;
-        cp = baseObjReview === 0 && typeof pp.review_matched_object_refute !== "number"
-          ? 0
-          : roundHalfEven(rawRefute * Math.max(1, missionMultiplier(pp, cls.missionTier)));
-      } else {
-        cp = baseObjReview === 0 && typeof pp.review_matched_deliverable !== "number"
-          ? 0
-          : (isDeliv ? delivObjReview : baseObjReview);
+        const list = rejectedBySubject.get(m.subject);
+        if (list) list.push(m);
+        else rejectedBySubject.set(m.subject, [m]);
+        continue;
       }
-      if (cp > 0 && mayPayObjectReview(m.reviewer, m.subject)) {
+      const isDeliv = HIGH_EFFORT_DELIVERABLE_RE.test(m.subject);
+      const cp = baseObjReview === 0 && typeof pp.review_matched_deliverable !== "number"
+        ? 0
+        : (isDeliv ? delivObjReview : baseObjReview);
+      if (cp > 0 && mayPayObjectReview(m.reviewer, m.subject, m.at)) {
         out.push({ person: m.reviewer, centipoints: cp, event: OBJECT_REVIEW_MATCHED_EVENT, subject: m.subject, policy_version: pp.version, note: m.review });
       }
     }
-  }
-
-  const mismatchObjPenalty = pp.review_mismatched_object ?? 0;
-  if (mismatchObjPenalty < 0 && baseObjReview > 0) {
-    for (const m of mismatchedObjectReviews(repo, ctx)) {
-      out.push({ person: m.reviewer, centipoints: mismatchObjPenalty, event: OBJECT_REVIEW_MISMATCHED_EVENT, subject: m.subject, policy_version: pp.version, note: m.review });
+    for (const [subject, refuters] of rejectedBySubject) {
+      const isDeliv = HIGH_EFFORT_DELIVERABLE_RE.test(subject);
+      const cls = objectClass.get(subject) ?? classifyObj(subject);
+      const rawRefute = isDeliv ? delivObjRefute : baseObjRefute;
+      const perRefuter = baseObjReview === 0 && typeof pp.review_matched_object_refute !== "number"
+        ? 0
+        : roundHalfEven(rawRefute * Math.max(1, missionMultiplier(pp, cls.missionTier)));
+      if (perRefuter <= 0 || refuters.length === 0) continue;
+      const uncappedPool = refuters.length * perRefuter;
+      const pool = rejPen ? Math.min(rejectedPoolBySubject.get(subject) ?? 0, uncappedPool) : uncappedPool;
+      if (pool <= 0) continue;
+      const parts = splitHalfEven(pool, refuters.map(() => 1));
+      refuters.forEach((m, idx) => {
+        const cp = parts[idx] ?? 0;
+        if (cp > 0 && mayPayObjectReview(m.reviewer, m.subject, m.at)) {
+          out.push({ person: m.reviewer, centipoints: cp, event: OBJECT_REVIEW_MATCHED_EVENT, subject: m.subject, policy_version: pp.version, note: m.review });
+        }
+      });
     }
   }
 
-  const rejPen = pp.object_rejected_penalty;
-  if (rejPen) {
-    for (const rej of rejectedObjects(repo, ctx)) {
-      const penalty = HIGH_EFFORT_DELIVERABLE_RE.test(rej.subject)
-        ? (rejPen.deliverable ?? 0)
-        : rej.subject.startsWith("GRV-")
-          ? (rejPen.graveyard ?? 0)
-          : (rejPen.graph ?? 0);
-      if (typeof penalty === "number" && penalty < 0) {
-        splitHalfEven(penalty, rej.authors.map(() => 1)).forEach((cp, i) => {
-          const person = rej.authors[i];
-          if (person !== undefined && cp !== 0) {
-            out.push({ person, centipoints: cp, event: OBJECT_REJECTED_EVENT, subject: rej.subject, policy_version: pp.version });
-          }
-        });
-      }
-    }
-  }
+  out.push(...mismatchedDrafts, ...rejectedDrafts);
 
   const bugRates = pp.bug_report_accepted;
   if (bugRates && typeof bugRates === "object" && !Array.isArray(bugRates)) {
@@ -945,6 +1057,8 @@ export function pointsForOutcomes(
   const sp = strataPolicy(opts.ctx.policy);
   const locusIndex = opts.locusIndex ?? (opts.repo ? buildLocusIndex(opts.repo, sp) : undefined);
   const priorLowByAuthorAnchor = opts.priorLowByAuthorAnchor ?? new Map<string, number>();
+  const paidTimestamps = opts.paidTimestamps ?? new Map<string, number[]>();
+  const dupTimestampsByPerson = new Map<number, number[]>();
   const ordered = [...outcomes].sort((a, b) => {
     const ba = byId.get(a.id)?.finding.data;
     const bb = byId.get(b.id)?.finding.data;
@@ -954,8 +1068,32 @@ export function pointsForOutcomes(
   for (const o of ordered) {
     const b = byId.get(o.id);
     if (!b) continue;
+    const f = b.finding.data;
     const canon = o.duplicate_of ? byId.get(o.duplicate_of)?.finding.data.created : undefined;
-    out.push(...findingPoints(b, o, pp, { ...opts, locusIndex, priorLowByAuthorAnchor, canonicalReceivedAt: canon }, paid));
+    const atMs = Date.parse(f.created);
+    const history: PointsHistory = {
+      ...opts.history,
+      duplicates30d: (person) => {
+        const base = opts.history?.duplicates30d?.(person) ?? 0;
+        const list = dupTimestampsByPerson.get(person) ?? [];
+        const recent = Number.isFinite(atMs)
+          ? list.filter((t) => atMs - t >= 0 && atMs - t <= WINDOW_30D_MS).length
+          : list.length;
+        return base + recent;
+      },
+    };
+    out.push(...findingPoints(b, o, pp, { ...opts, history, locusIndex, priorLowByAuthorAnchor, paidTimestamps, canonicalReceivedAt: canon }, paid));
+    if (o.state === "duplicate") {
+      const finder = f.authors?.[0];
+      const corroborates = canon !== undefined &&
+        Math.abs(Date.parse(f.created) - Date.parse(canon)) <= pp.corroboration_window_hours * 3_600_000;
+      if (finder !== undefined && !corroborates) {
+        const list = dupTimestampsByPerson.get(finder);
+        const recMs = Number.isFinite(atMs) ? atMs : 0;
+        if (list) list.push(recMs);
+        else dupTimestampsByPerson.set(finder, [recMs]);
+      }
+    }
   }
   return out;
 }

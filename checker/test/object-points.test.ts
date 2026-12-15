@@ -235,7 +235,7 @@ describe("deliverables (REQ-908)", () => {
         node("graph/code/COD-flockroot-a.md", "COD-flockroot-a", "code-location"),
         conRec("bad"),
         node("crosstest/vectors/TVS-000001.md", "TVS-000001", "test-vector-set"),
-        node("crosstest/adapters/ADP-x/ADP-x.md", "ADP-x", "adapter"),
+        node("crosstest/adapters/ADP-impl-flockroot/ADP-impl-flockroot.md", "ADP-impl-flockroot", "adapter"),
         node("explainer/modules/EXP-01-a.md", "EXP-01-a", "explainer"),
         node("web/digests/DIG-000001.md", "DIG-000001", "web-digest"),
         node("web/topics/TOP-core-protocol-a.md", "TOP-core-protocol-a", "web-topic"),

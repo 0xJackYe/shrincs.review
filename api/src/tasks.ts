@@ -393,6 +393,32 @@ export function deriveCtxWithoutDesignations(ctx: Ctx): DeriveContext {
 }
 
 function buildDeriveCtx(ctx: Ctx, lookup?: typeof designationLookup): DeriveContext {
+  let reviewTimes: { byRevId: Map<string, string>; byPair: Map<string, string> } | null = null;
+  const getReviewTimes = () => {
+    if (reviewTimes) return reviewTimes;
+    const byRevId = new Map<string, string>();
+    const byPair = new Map<string, string>();
+    const leaseIdRows = readAll<{ id: string; issued_at: string }>(
+      ctx.db,
+      (sql) => sql`SELECT i.id, l.issued_at FROM lease_ids i JOIN leases l ON l.id = i.lease WHERE i.id LIKE 'REV-%'`,
+    );
+    for (const r of leaseIdRows) {
+      const prev = byRevId.get(r.id);
+      if (!prev || r.issued_at > prev) byRevId.set(r.id, r.issued_at);
+    }
+    const histRows = readAll<{ reviewer: number; subject: string; at: string }>(
+      ctx.db,
+      (sql) => sql`SELECT reviewer, subject, at FROM review_history WHERE at LIKE '%T%'`,
+    );
+    for (const r of histRows) {
+      const baseSubject = r.subject.split("#")[0] ?? r.subject;
+      const key = `${r.reviewer}|${baseSubject}`;
+      const prev = byPair.get(key);
+      if (!prev || r.at > prev) byPair.set(key, r.at);
+    }
+    reviewTimes = { byRevId, byPair };
+    return reviewTimes;
+  };
   return {
     policy: ctx.policy,
     now: ctx.now(),
@@ -402,6 +428,10 @@ function buildDeriveCtx(ctx: Ctx, lookup?: typeof designationLookup): DeriveCont
     },
     designation: lookup?.(ctx),
     requireFinalAutoReview: requireFinalAutoReview(ctx),
+    reviewRecordedAt: (reviewId, reviewer, subjectId) => {
+      const times = getReviewTimes();
+      return times.byRevId.get(reviewId) ?? times.byPair.get(`${reviewer}|${subjectId}`);
+    },
     activeReviewLeases: (fid: string) =>
       readOne<{ n: number }>(
         ctx.db,

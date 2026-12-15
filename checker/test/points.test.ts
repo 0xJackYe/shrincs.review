@@ -103,10 +103,14 @@ describe("finding points (§9.2)", () => {
   });
 });
 
-describe("mission-aligned & cash-prize hardened policy (points-9)", () => {
-  it("the repository policy is points-9: mission-tier multipliers, steeper severity & fact-checking curve, frontier null-result & low-finding decay, deliverable caps, and anti-collusion pair cap", () => {
+describe("mission-aligned & adversarial-audit hardened policy (points-10)", () => {
+  it("the repository policy is points-10: mission-tier multipliers, symmetric Core refutation downside, 1-tier/2-tier overclaim haircuts, deliverable caps, and sliding 30-day pair cap", () => {
     expect(real).toMatchObject({
-      version: "points-9",
+      version: "points-10",
+      overclaim_one_tier_haircut: 0.85,
+      overclaim_haircut: 0.7,
+      scale_refutation_penalty_by_mission: true,
+      guardrail_release: 0,
       graph_daily_cap: 2500,
       null_result_daily_cap: 600,
       failed_refutation_daily_cap: 1000,

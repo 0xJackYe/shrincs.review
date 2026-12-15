@@ -357,7 +357,7 @@ test.describe("leaderboard", () => {
   test("/leaderboards/ keeps the rules, lists the other boards as sections and plain links, and has no tabs or switcher", async ({ page }) => {
     await page.goto("/leaderboards/");
     const rules = page.locator("[data-lb-rules]");
-    for (const rule of ["Credit goes to people, never to agents", "only after a verified outcome", "refuted findings cost points", "Weekly $5,000 prizes"]) await expect(rules).toContainText(rule);
+    for (const rule of ["Credit goes to people, never to agents", "only after a verified outcome", "refuted findings cost points", "Weekly 0.10 BTC (10M sats) prizes"]) await expect(rules).toContainText(rule);
     await expect(page.locator("[data-lb-prizes] a[href='/prizes/']")).toHaveText("Weekly prizes →");
     for (const w of ["30d", "7d"]) {
       const section = page.locator(`section[data-window='${w}']`);
@@ -514,25 +514,25 @@ test.describe("leaderboard", () => {
     await expect(page.locator("[data-leaderboard-empty] a[href='/join/']")).toHaveCount(1);
   });
 
-  test("/prizes/ renders the $5,000 weekly Top 5 + 5 x $300 discretionary pool, Monday 9:00 PM ET cycle, and live standings", async ({ page }) => {
+  test("/prizes/ renders the 0.10 BTC (10M sats) weekly Top 5 + 0.05 BTC proposal pool, rolling Tuesday 9:00 AM ET cycle, and standings", async ({ page }) => {
     await page.goto("/prizes/");
     await expect(page.locator("h1")).toHaveText("Weekly prizes");
     await expect(page.locator("[data-back-link]")).toHaveText("← Leaderboard");
-    await expect(page.locator("[data-prize-cycle]")).toContainText("Resets every Monday at 9:00 PM ET");
-    await expect(page.locator("[data-prize-bucket='leaderboard']")).toContainText("$3,500 / week");
-    for (const tier of ["$1,250", "$850", "$600", "$450", "$350"]) {
+    await expect(page.locator("[data-prize-cycle]")).toContainText("Resets every Tuesday at 9:00 AM ET");
+    await expect(page.locator("[data-prize-bucket='leaderboard']")).toContainText("5M sats (0.05 BTC) / week");
+    for (const tier of ["2.5M sats", "1.25M sats", "750k sats", "300k sats", "200k sats"]) {
       await expect(page.locator("[data-prize-bucket='leaderboard']")).toContainText(tier);
     }
     const discBucket = page.locator("[data-prize-bucket='proposal']");
-    await expect(discBucket).toContainText("Up to $1,500 (5 × $300)");
-    await expect(discBucket).toContainText("any submission in general");
-    await expect(discBucket).toContainText("roll forward into the following week");
-    await expect(discBucket.locator("[data-proposal-slot]")).toHaveCount(5);
+    await expect(discBucket).toContainText("0.05 BTC (5M sats) / week");
+    await expect(discBucket).toContainText("strong contributions to the ongoing proposal efforts");
+    await expect(discBucket).toContainText("rolls over directly into the following week");
+    await expect(discBucket.locator("[data-proposal-pool]")).toHaveCount(3);
 
-    // Fixture snapshot generated_at is 2026-12-10T12:00:00Z (inside Mon Dec 7 9PM ET -> Mon Dec 14 9PM ET), where Grace earned +4.00 pts.
-    const table = page.locator("table[data-leaderboard='prizes/current']");
-    await expect(table).toHaveCount(1);
-    await expect(table.locator("tbody tr").first().locator("[data-prize-usd]")).toHaveText("$1,250");
+    // No prizes were issued before Inaugural Week 1 (Tue Dec 15, 2026 9:00 AM ET), so no prior cycle section renders.
+    await expect(page.locator("[data-prize-previous]")).toHaveCount(0);
+    await expect(page.locator("[data-prize-empty]")).toContainText("9:00 AM ET");
+    expect(await page.locator("main").innerText()).not.toContain("$");
     expect(await page.locator("main").innerText()).not.toMatch(/[\p{Extended_Pictographic}★☆]/u);
   });
 });

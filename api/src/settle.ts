@@ -8,12 +8,13 @@
 // "new" to the ledger and is posted once, with daily caps applied on each record's own acceptance day.
 import {
   FOLLOW_UP_SUBJECT_PREFIX, OBJECT_POINT_EVENTS, deriveFinding, isReversalEvent, objectPoints, pointsForOutcomes, reconcileLedger, splitHalfEven,
-  type FindingBundle, type FindingOutcome, type LedgerDraft, type PointsPolicy, type RepoContent,
+  type FindingBundle, type FindingOutcome, type LedgerDraft, type PointsHistory, type PointsPolicy, type RepoContent,
 } from "@shrincs/checker";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { designationLookup } from "./autoreview.ts";
 import type { Ctx } from "./context.ts";
+import { clusters } from "./controls.ts";
 import {
   misalignmentFindingOriginCredit,
   misalignmentOriginBonusDrafts,
@@ -131,12 +132,74 @@ export function standingKeys(ctx: Ctx, repo: RepoContent): Set<string> {
     failed_refutation_daily_cap: Number.MAX_SAFE_INTEGER,
     deliverable_daily_cap: Number.MAX_SAFE_INTEGER,
     pair_cap_per_30d: Number.MAX_SAFE_INTEGER,
+    duplicate_free_count_30d: 0,
     misalignment_origin_bonus: Math.max(pp.misalignment_origin_bonus ?? 0, DEFAULT_MISALIGNMENT_ORIGIN_BONUS),
+    breadth_bonus: pp.breadth_bonus
+      ? { ...pp.breadth_bonus, include_graph_nodes: true, min_finding_severity: "informational" }
+      : undefined,
   };
   return new Set(desiredFor(ctx, repo, uncapped).filter((d) => d.centipoints !== 0).map(ledgerKey));
 }
 
 const ledgerKey = (d: LedgerDraft) => `${d.person}|${d.event}|${d.subject}`;
+
+const SECOND_ACCOUNT_RE = /\bsecond account of\s+@?([A-Za-z0-9-]+)\b/i;
+
+function buildSettlementHistory(ctx: Ctx, repo: RepoContent): PointsHistory {
+  const linkedPairs = new Set<string>();
+  const linkBoth = (a: number, b: number) => {
+    if (a !== b && Number.isInteger(a) && Number.isInteger(b)) {
+      linkedPairs.add(`${a}|${b}`);
+      linkedPairs.add(`${b}|${a}`);
+    }
+  };
+  for (const members of clusters(ctx)) {
+    for (let i = 0; i < members.length; i++) {
+      for (let j = i + 1; j < members.length; j++) {
+        linkBoth(members[i]!, members[j]!);
+      }
+    }
+  }
+  const violations = runSqlRead(
+    ctx.db,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql<{ reviewer: number; author: number }>`
+        SELECT DISTINCT reviewer, author FROM review_history WHERE violation = 1`;
+    }),
+  );
+  for (const v of violations) {
+    if (v.reviewer !== v.author) linkedPairs.add(`${v.reviewer}|${v.author}`);
+  }
+  const conflicts = [...(ctx.governance.conflicts ?? []), ...(repo.governance?.conflicts ?? [])];
+  if (conflicts.some((c) => SECOND_ACCOUNT_RE.test(c.relationship ?? ""))) {
+    const idByLogin = new Map<string, number>();
+    for (const p of repo.people ?? []) {
+      const d = p.data as { id?: unknown; login?: unknown };
+      if (typeof d.id === "number" && typeof d.login === "string") idByLogin.set(d.login.toLowerCase(), d.id);
+    }
+    for (const oa of ctx.governance.org_admins ?? []) idByLogin.set(oa.login.toLowerCase(), oa.id);
+    for (const m of ctx.governance.maintainers ?? []) idByLogin.set(m.login.toLowerCase(), m.id);
+    const dbPeople = runSqlRead(
+      ctx.db,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql<{ id: number; login: string }>`SELECT id, login FROM people`;
+      }),
+    );
+    for (const p of dbPeople) idByLogin.set(p.login.toLowerCase(), p.id);
+    for (const c of conflicts) {
+      const m = SECOND_ACCOUNT_RE.exec(c.relationship ?? "");
+      if (!m) continue;
+      const a = typeof c.id === "number" ? c.id : (c.login ? idByLogin.get(c.login.toLowerCase()) : undefined);
+      const b = idByLogin.get(m[1]!.toLowerCase());
+      if (a !== undefined && b !== undefined) linkBoth(a, b);
+    }
+  }
+  return {
+    linked: (a, b) => linkedPairs.has(`${a}|${b}`),
+  };
+}
 
 function desiredFor(ctx: Ctx, repo: RepoContent, pp: PointsPolicy): LedgerDraft[] {
   const base = deriveCtx(ctx);
@@ -153,13 +216,15 @@ function desiredFor(ctx: Ctx, repo: RepoContent, pp: PointsPolicy): LedgerDraft[
     },
   };
   const outcomes = repo.findings.map((b) => deriveFinding(b, dctx));
+  const history = buildSettlementHistory(ctx, repo);
   const paidInCall = new Map<string, number>();
+  const paidTimestamps = new Map<string, number[]>();
   return [
-    ...pointsForOutcomes(repo.findings, outcomes, pp, { ctx: dctx, repo }, paidInCall),
+    ...pointsForOutcomes(repo.findings, outcomes, pp, { ctx: dctx, repo, history, paidTimestamps }, paidInCall),
     ...followUpCredit(ctx, repo.findings, outcomes, pp),
     ...misalignmentOriginBonusDrafts(ctx, repo, pp),
     ...misalignmentFindingOriginCredit(ctx, repo, outcomes, pp),
-    ...objectPoints(repo, dctx, pp, { pointsLocked: pointsLocked(ctx), findingOutcomes: outcomes, paidInCall }),
+    ...objectPoints(repo, dctx, pp, { pointsLocked: pointsLocked(ctx), findingOutcomes: outcomes, history, paidInCall, paidTimestamps }),
   ].filter(isSettled);
 }
 

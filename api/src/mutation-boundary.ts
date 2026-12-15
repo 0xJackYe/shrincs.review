@@ -82,7 +82,7 @@ function authorize(env: MutationEnv, c: TaskRequest, auth: Auth, access: Access)
         yield* sql`INSERT OR REPLACE INTO meta (key, value) VALUES (${key}, ${nextUsed})`;
       }),
     );
-  } else if (!isSchnitzel(auth.person)) {
+  } else if (!isSchnitzel(auth.person, ctx)) {
     const perMin = personLimit(auth.person, "contributor_mutations_per_minute", getRates().contributor_mutations_per_minute ?? 30);
     limiter.take(`mut:${auth.person}`, perMin, perMin / 60_000, nowMs(), "contributor-mutations");
   }

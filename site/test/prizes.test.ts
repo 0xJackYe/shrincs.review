@@ -1,70 +1,94 @@
 import { describe, expect, it } from "vitest";
 import {
-  LEADERBOARD_POOL_USD,
-  PROPOSAL_HIT_EACH_USD,
-  PROPOSAL_HIT_SLOTS,
-  PROPOSAL_POOL_USD,
-  TOP_FIVE_PRIZES_USD,
-  WEEKLY_PRIZE_POOL_USD,
-  formatUsd,
+  INAUGURAL_CYCLE_START_MS,
+  LEADERBOARD_POOL_SATS,
+  PROPOSAL_POOL_SATS,
+  SATS_PER_BTC,
+  TOP_FIVE_PRIZES_SATS,
+  WEEKLY_PRIZE_POOL_SATS,
+  formatBtc,
+  formatSats,
   prizeCycleFor,
   rolloverProposalPool,
 } from "../src/lib/prizes.ts";
 
-describe("weekly $5,000 prize schedule & Monday 9:00 PM ET reset", () => {
-  it("sums the fixed Top 5 ($3,500) and 5 x $300 BIP proposal picks ($1,500) to $5,000, rolling unused $300 picks to next week", () => {
-    expect(TOP_FIVE_PRIZES_USD.reduce((s, v) => s + v, 0)).toBe(LEADERBOARD_POOL_USD);
-    expect(PROPOSAL_HIT_SLOTS * PROPOSAL_HIT_EACH_USD).toBe(PROPOSAL_POOL_USD);
-    expect(LEADERBOARD_POOL_USD + PROPOSAL_POOL_USD).toBe(WEEKLY_PRIZE_POOL_USD);
+describe("weekly 0.10 BTC (10M sats) prize schedule & rolling Tuesday 9:00 AM ET reset", () => {
+  it("sums the fixed Top 5 (5M sats / 0.05 BTC) and 5M sats (0.05 BTC) proposal pool to 10M sats (0.10 BTC), rolling unused sats to next week", () => {
+    expect(TOP_FIVE_PRIZES_SATS).toEqual([2_500_000, 1_250_000, 750_000, 300_000, 200_000]);
+    expect(TOP_FIVE_PRIZES_SATS.reduce((s, v) => s + v, 0)).toBe(LEADERBOARD_POOL_SATS);
+    expect(LEADERBOARD_POOL_SATS).toBe(5_000_000);
+    expect(PROPOSAL_POOL_SATS).toBe(5_000_000);
+    expect(LEADERBOARD_POOL_SATS + PROPOSAL_POOL_SATS).toBe(WEEKLY_PRIZE_POOL_SATS);
+    expect(WEEKLY_PRIZE_POOL_SATS / SATS_PER_BTC).toBe(0.1);
 
-    // All 5 BIP picks awarded -> 0 carried over, next week resets to 5 x $300 = $1,500
-    expect(rolloverProposalPool(5)).toEqual({
-      carriedOutSlots: 0,
-      carriedOutUsd: 0,
-      nextWeekSlots: 5,
-      nextWeekPoolUsd: 1500,
+    expect(TOP_FIVE_PRIZES_SATS.map(formatSats)).toEqual(["2.5M sats", "1.25M sats", "750k sats", "300k sats", "200k sats"]);
+    expect(formatBtc(WEEKLY_PRIZE_POOL_SATS)).toBe("0.10 BTC");
+    expect(formatBtc(LEADERBOARD_POOL_SATS)).toBe("0.05 BTC");
+    expect(formatBtc(2_500_000)).toBe("0.025 BTC");
+    expect(formatBtc(1_250_000)).toBe("0.0125 BTC");
+
+    // Full 5M sats discretionary proposal pool awarded -> 0 carried over, next week resets to 5M sats
+    expect(rolloverProposalPool(5_000_000)).toEqual({
+      availablePoolSats: 5_000_000,
+      awardedSats: 5_000_000,
+      carriedOutSats: 0,
+      nextWeekPoolSats: 5_000_000,
     });
 
-    // Only 2 BIP picks awarded -> 3 x $300 ($900) carries forward so next week has 8 x $300 ($2,400)
-    expect(rolloverProposalPool(2)).toEqual({
-      carriedOutSlots: 3,
-      carriedOutUsd: 900,
-      nextWeekSlots: 8,
-      nextWeekPoolUsd: 2400,
+    // 1.8M sats awarded -> 3.2M sats carries forward so next week has 8.2M sats (0.082 BTC)
+    expect(rolloverProposalPool(1_800_000)).toEqual({
+      availablePoolSats: 5_000_000,
+      awardedSats: 1_800_000,
+      carriedOutSats: 3_200_000,
+      nextWeekPoolSats: 8_200_000,
     });
 
-    // Multi-week accumulation: 3 carried in (8 available), 4 awarded -> 4 carried out -> next week has 9 x $300 ($2,700)
-    expect(rolloverProposalPool(4, 3)).toEqual({
-      carriedOutSlots: 4,
-      carriedOutUsd: 1200,
-      nextWeekSlots: 9,
-      nextWeekPoolUsd: 2700,
+    // Multi-week accumulation: 3.2M carried in (8.2M available), 4.2M awarded -> 4M carried out -> next week has 9M sats
+    expect(rolloverProposalPool(4_200_000, 3_200_000)).toEqual({
+      availablePoolSats: 8_200_000,
+      awardedSats: 4_200_000,
+      carriedOutSats: 4_000_000,
+      nextWeekPoolSats: 9_000_000,
     });
-
-    expect(formatUsd(1250)).toBe("$1,250");
   });
 
-  it("anchors weekly cycles to Monday 9:00 PM America/New_York across EST (UTC-5) and EDT (UTC-4)", () => {
-    // 1 minute before Monday Dec 14, 2026 9:00 PM EST (2026-12-15T01:59:00Z): still in Dec 7 9PM -> Dec 14 9PM cycle
-    const beforeReset = prizeCycleFor(Date.parse("2026-12-15T01:59:00.000Z"));
-    expect(beforeReset.startIso).toBe("2026-12-08T02:00:00.000Z");
-    expect(beforeReset.endIso).toBe("2026-12-15T02:00:00.000Z");
-    expect(beforeReset.remainingLabel).toBe("1m remaining");
+  it("opens Week 1 on Tue Dec 15, 2026 at 9:00 AM ET -> Tue Dec 22, 2026 at 9:00 AM ET and rolls every Tuesday at 9:00 AM ET across EST and EDT", () => {
+    expect(new Date(INAUGURAL_CYCLE_START_MS).toISOString()).toBe("2026-12-15T14:00:00.000Z");
 
-    // Exact Monday Dec 14, 2026 9:00 PM EST (2026-12-15T02:00:00Z): rolls over to Dec 14 9PM -> Dec 21 9PM cycle
-    const atReset = prizeCycleFor(Date.parse("2026-12-15T02:00:00.000Z"));
-    expect(atReset.startIso).toBe("2026-12-15T02:00:00.000Z");
-    expect(atReset.endIso).toBe("2026-12-22T02:00:00.000Z");
-    expect(atReset.prevStartIso).toBe("2026-12-08T02:00:00.000Z");
-    expect(atReset.prevEndIso).toBe("2026-12-15T02:00:00.000Z");
+    // Before Tue Dec 15, 2026 9:00 AM EST (e.g. Mon Dec 14, 2026 10:00 PM EST = 2026-12-15T03:00:00Z): upcoming Week 1
+    const preLaunch = prizeCycleFor(Date.parse("2026-12-15T03:00:00.000Z"));
+    expect(preLaunch.upcoming).toBe(true);
+    expect(preLaunch.startIso).toBe("2026-12-15T14:00:00.000Z");
+    expect(preLaunch.endIso).toBe("2026-12-22T14:00:00.000Z");
+    expect(preLaunch.remainingLabel).toBe("Starts in 11h 0m");
 
-    // Summer EDT (UTC-4): Monday Jul 13, 2026 9:00 PM EDT = 2026-07-14T01:00:00Z
-    const summerBefore = prizeCycleFor(Date.parse("2026-07-14T00:45:00.000Z"));
-    expect(summerBefore.startIso).toBe("2026-07-07T01:00:00.000Z");
-    expect(summerBefore.endIso).toBe("2026-07-14T01:00:00.000Z");
+    // Exact Tue Dec 15, 2026 9:00 AM EST (2026-12-15T14:00:00Z): Week 1 is live for 7 days until Tue Dec 22 9:00 AM EST
+    const week1Start = prizeCycleFor(Date.parse("2026-12-15T14:00:00.000Z"));
+    expect(week1Start.upcoming).toBe(false);
+    expect(week1Start.startIso).toBe("2026-12-15T14:00:00.000Z");
+    expect(week1Start.endIso).toBe("2026-12-22T14:00:00.000Z");
+    expect(week1Start.remainingLabel).toBe("7d 0h remaining");
 
-    const summerAfter = prizeCycleFor(Date.parse("2026-07-14T01:00:00.000Z"));
-    expect(summerAfter.startIso).toBe("2026-07-14T01:00:00.000Z");
-    expect(summerAfter.endIso).toBe("2026-07-21T01:00:00.000Z");
+    // 1 minute before Tue Dec 22, 2026 9:00 AM EST (2026-12-22T13:59:00Z)
+    const beforeWeek2 = prizeCycleFor(Date.parse("2026-12-22T13:59:00.000Z"));
+    expect(beforeWeek2.startIso).toBe("2026-12-15T14:00:00.000Z");
+    expect(beforeWeek2.endIso).toBe("2026-12-22T14:00:00.000Z");
+    expect(beforeWeek2.remainingLabel).toBe("1m remaining");
+
+    // Exact Tue Dec 22, 2026 9:00 AM EST (2026-12-22T14:00:00Z): rolls cleanly to Dec 22 -> Dec 29
+    const week2Start = prizeCycleFor(Date.parse("2026-12-22T14:00:00.000Z"));
+    expect(week2Start.startIso).toBe("2026-12-22T14:00:00.000Z");
+    expect(week2Start.endIso).toBe("2026-12-29T14:00:00.000Z");
+    expect(week2Start.prevStartIso).toBe("2026-12-15T14:00:00.000Z");
+    expect(week2Start.prevEndIso).toBe("2026-12-22T14:00:00.000Z");
+
+    // Summer EDT (UTC-4): Tuesday Jul 13, 2027 9:00 AM EDT = 2027-07-13T13:00:00Z
+    const summerBefore = prizeCycleFor(Date.parse("2027-07-13T12:45:00.000Z"));
+    expect(summerBefore.startIso).toBe("2027-07-06T13:00:00.000Z");
+    expect(summerBefore.endIso).toBe("2027-07-13T13:00:00.000Z");
+
+    const summerAfter = prizeCycleFor(Date.parse("2027-07-13T13:00:00.000Z"));
+    expect(summerAfter.startIso).toBe("2027-07-13T13:00:00.000Z");
+    expect(summerAfter.endIso).toBe("2027-07-20T13:00:00.000Z");
   });
 });

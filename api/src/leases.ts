@@ -851,7 +851,7 @@ function preflight(ctx: Ctx, p: PersonRow, wantResearch: boolean): void {
   if (m === "paused") throw new ApiError("paused", "global-pause");
   if (m === "degraded-no-leases" && wantResearch) throw new ApiError("paused", "degraded-no-leases");
   if ((TIER_RANK[effectiveTier(ctx, p)] ?? 0) < 1 && !isConflicted(ctx, p)) throw new ApiError("not-eligible", "tier");
-  if (!isSchnitzel(p.id)) {
+  if (!isSchnitzel(p.id, ctx)) {
     const att = attention(ctx, p.id, { advisory: false }); // only blocking items matter here
     const blocking = att.blocking_obligations.filter((i) => i.blocks_leasing);
     if (blocking.length) throw new ApiError("attention-required", blocking.map((b) => `${b.kind}:${b.object}`).join(","));
@@ -877,7 +877,7 @@ function preflight(ctx: Ctx, p: PersonRow, wantResearch: boolean): void {
  * take no review task (`review-tasks-are-assigned-only`), so a cooldown has no bearing on them (issue 356).
  */
 function checkCooldown(ctx: Ctx, p: PersonRow): void {
-  if (isSchnitzel(p.id)) return;
+  if (isSchnitzel(p.id, ctx)) return;
   const now = ctx.now();
   if (p.cooldown_until && p.cooldown_until > iso(now)) {
     throw new ApiError("limit-reached", "cannot-assess-cooldown", Math.ceil((new Date(p.cooldown_until).getTime() - now.getTime()) / 1000));
@@ -1399,7 +1399,7 @@ export function heartbeat(ctx: Ctx, person: number, id: string, body: Record<str
     };
     if (l.state !== "active") return respond(l);
     if (seq !== null && seq <= l.hb_seq) return respond(l); // replay of an already-applied heartbeat
-    let minGap = isSchnitzel(person) ? 0 : ctx.policy.leases.heartbeat_min_interval_minutes * MIN;
+    let minGap = isSchnitzel(person, ctx) ? 0 : ctx.policy.leases.heartbeat_min_interval_minutes * MIN;
     const th = throughput(ctx, requirePerson(ctx, person)); // ADR 0020: a profile may shorten (never lengthen) the gap
     if (th.profile && th.limits.heartbeat_min_interval_seconds !== null) minGap = Math.min(minGap, th.limits.heartbeat_min_interval_seconds * 1000);
     const since = now.getTime() - new Date(l.last_heartbeat_at).getTime();
@@ -1522,7 +1522,7 @@ export function release(ctx: Ctx, person: number, id: string, body: Record<strin
     // `hoarding.cooldown_release_reasons` set, only those reasons count (launch phase: the holder's own cannot-assess,
     // time-exhausted and other; not sweep releases, out-of-scope or blocked-*; ADR 0037, issue 356).
     const counted = h.cooldown_release_reasons;
-    if (!isSchnitzel(person) && isReviewKind(ctx, l.kind) && reason !== "submitted" && (!counted || counted.includes(reason))) {
+    if (!isSchnitzel(person, ctx) && isReviewKind(ctx, l.kind) && reason !== "submitted" && (!counted || counted.includes(reason))) {
       const since = iso(new Date(now.getTime() - DAY));
       const n = runSqlRead(
         ctx.db,

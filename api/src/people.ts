@@ -36,7 +36,7 @@ export interface Capability {
 }
 
 export const ACCEPTED_EVENTS = new Set([
-  "finding-accepted", "review-matched", "refutation-correct", "failed-refutation-accepted", "null-result-accepted",
+  "finding-accepted", "review-matched", "refutation-correct", "failed-refutation-accepted",
   "proof-accepted", "proof-recheck-accepted", "vectors-accepted", "adapter-accepted", "model-accepted",
   "explainer-approved", "graph-accepted", "answer-accepted",
 ]);
@@ -516,7 +516,7 @@ export function limits(ctx: Ctx, p: PersonRow): Limits {
       return { expiries: expRows[0]?.n ?? 0, releases: relRows[0]?.n ?? 0 };
     }),
   );
-  const penalty = !isSchnitzel(p.id) && (expiries > h.expiries_per_7d || releases > h.non_submitted_releases_per_7d);
+  const penalty = !isSchnitzel(p.id, ctx) && (expiries > h.expiries_per_7d || releases > h.non_submitted_releases_per_7d);
   if (penalty && leases > 0) leases = Math.max(h.min_slots, leases - 1);
   return { leases, open_prs: th.limits.open_prs ?? base.open_prs, submissions_per_day: th.limits.submissions_per_day, lease_penalty: penalty, throughput: th };
 }

@@ -232,7 +232,7 @@ export function createApp(deps: Deps): App {
   function isSchnitzelBearer(authorization: string | undefined): boolean {
     if (!authorization) return false;
     const a = authenticate(ctx, authorization, undefined);
-    return Boolean(a && a.session.role !== "orchestrator" && isSchnitzel(a.person));
+    return Boolean(a && a.session.role !== "orchestrator" && isSchnitzel(a.person, ctx));
   }
 
   function publicRead(c: Pick<TaskRequest, "headers">): void {
@@ -356,7 +356,7 @@ export function createApp(deps: Deps): App {
       person: mcpAuth && mcpAuth.session.role !== "orchestrator" ? mcpAuth.person : null,
       requestId: c.requestId,
       takeWrite: () => {
-        if (mcpAuth && !isSchnitzel(mcpAuth.person)) {
+        if (mcpAuth && !isSchnitzel(mcpAuth.person, ctx)) {
           const perMin = personLimit(mcpAuth.person, "contributor_mutations_per_minute", getRates().contributor_mutations_per_minute ?? 30);
           limiter.take(`mut:${mcpAuth.person}`, perMin, perMin / 60_000, nowMs(), "contributor-mutations");
         }

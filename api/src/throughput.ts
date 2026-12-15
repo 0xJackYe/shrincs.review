@@ -15,9 +15,21 @@ import { iso } from "./util.ts";
 /** Longest emergency grant through the admin control; anything longer goes through governance/throughput.yaml. */
 export const EMERGENCY_MAX_DAYS = 7;
 
-/** Trusted contributor Schnitzel (governance/throughput.yaml): exempt from rate-limit, cooldown, hoarding and attention brakes, and sole holder of the graveyard cross-check mission. */
+/**
+ * Trusted contributor Schnitzel (`governance/throughput.yaml`): exempt from rate-limit, cooldown, hoarding and attention
+ * brakes, and sole holder of the graveyard cross-check mission while his throughput grant (or an emergency control) is active.
+ */
 export const SCHNITZEL_ID = 750999;
-export const isSchnitzel = (person: number | null | undefined): boolean => person === SCHNITZEL_ID;
+export function isSchnitzel(person: number | null | undefined, ctx?: Ctx): boolean {
+  if (person !== SCHNITZEL_ID) return false;
+  if (!ctx) return true;
+  const known = new Set(Object.keys(ctx.policy.throughput?.profiles ?? {}));
+  const ctl = getControl<EmergencyGrant>(ctx, `throughput:${SCHNITZEL_ID}`)?.value;
+  if (ctl && known.has(ctl.profile) && iso(ctx.now()) < ctl.expires) return true;
+  const g = throughputGrant(ctx.governance, SCHNITZEL_ID, ctx.now());
+  if (g) return g.active && known.has(g.grant.profile);
+  return (ctx.governance.throughput?.length ?? 0) === 0;
+}
 
 export interface ThroughputProfile {
   name: string;

@@ -55,9 +55,11 @@ describe("F10: organisation owners and admins are refused leases", () => {
     await claim(env, other);
   });
 
-  it("flag off (the default in policy/leases.yaml, owner decision 2026-12-11): an org admin can claim", async () => {
+  it("shipped default in policy/leases.yaml (leases-6) refuses org-admin claims; explicit false override allows them", async () => {
+    const shippedEnv = makeEnv();
+    expect(shippedEnv.ctx.policy.leases.refuse_org_admin_claims).toBe(true);
     const env = makeEnv();
-    expect(env.ctx.policy.leases.refuse_org_admin_claims ?? false).toBe(false);
+    env.ctx.policy = { ...env.ctx.policy, leases: { ...env.ctx.policy.leases, refuse_org_admin_claims: false } };
     env.ctx.governance.org_admins = [{ id: 700, login: "OrgOwner", role: "owner", source: "test", date: "2026-12-11" }];
     const t = await contributor(env, 700, "orgowner");
     await claim(env, t);

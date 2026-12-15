@@ -68,8 +68,12 @@ const decay = pts.null_result_target_decay ?? [
 ];
 const maxDecayCp = Math.max(1, ...decay.map((d) => d.centipoints));
 const decaySteps = decay.map((d, idx) => {
-  const prevMax = idx === 0 ? 0 : (decay[idx - 1]!.max_prior ?? 0) + 1;
-  const rangeLabel = d.max_prior === null ? `${prevMax}+ prior` : `${prevMax}–${d.max_prior} prior`;
+  const prevMax = idx === 0 ? 0 : (decay[idx - 1]!.max_prior ?? 0);
+  const rangeLabel = d.max_prior === null
+    ? `${prevMax}+ prior`
+    : prevMax === d.max_prior - 1
+      ? `${prevMax} prior`
+      : `${prevMax}–${d.max_prior - 1} prior`;
   const barH = Math.max(6, Math.round((d.centipoints / maxDecayCp) * 34));
   return { rangeLabel, cp: d.centipoints, barH, x: 16 + idx * 116 };
 });
@@ -80,7 +84,9 @@ const poolCap = pts.accept_review_pool_max_multiples ?? 3;
 const adapterPts = formatPoints(pts.adapter_by_outcome ?? 2500);
 const vectorPts = formatPoints(pts.vectors_by_outcome ?? 800);
 const topicPts = formatPoints(pts.web_topic_accepted ?? 900);
-const haircut = typeof pts.overclaim_haircut === "number" ? `${pts.overclaim_haircut.toFixed(2)}x` : "0.75x";
+const oneTierHaircut = typeof pts.overclaim_one_tier_haircut === "number" ? `${pts.overclaim_one_tier_haircut.toFixed(2)}x` : null;
+const twoTierHaircut = typeof pts.overclaim_haircut === "number" ? `${pts.overclaim_haircut.toFixed(2)}x` : "0.70x";
+const haircut = oneTierHaircut ? `${oneTierHaircut}/${twoTierHaircut}` : twoTierHaircut;
 const objRefuteMin = formatPoints(pts.review_matched_object_refute ?? 150);
 const objRefuteMax = formatPoints(pts.review_matched_deliverable_refute ?? 300);
 const objRejectMin = formatPoints(Math.abs(pts.object_rejected_penalty?.graph ?? -150));
@@ -127,7 +133,7 @@ const breadthMax = formatPoints(pts.breadth_bonus?.deep_four_strata ?? 1500);
     {/* Stage 2: Bitcoin soft-fork critical-path multipliers */}
     <div class="cb-stage" data-cb-stage="mission">
       <h3>2. Bitcoin soft-fork critical path</h3>
-      <p class="cb-desc">Positive awards scale by proximity to SHRINCS consensus activation, Bitcoin Core P2P relay, resource bounds, and reference wallet safety. Penalties stay 1.00x everywhere.</p>
+      <p class="cb-desc">Positive awards scale by proximity to SHRINCS consensus activation, Bitcoin Core P2P relay, resource bounds, and reference wallet safety; refutation penalties scale up on Core strata (1.00x floor).</p>
       <svg class="cb-svg" viewBox="0 0 380 182" role="img" aria-label="Mission perimeter multipliers from 0.35x inventory-only up to 1.50x consensus and 1.80x soft-fork blockers">
         <text x={s2Ref1x} y="13" class="cb-svg-mono cb-svg-muted cb-mid">1.00x base</text>
         <line x1={s2Ref1x} y1="17" x2={s2Ref1x} y2="176" class="cb-axis-dash" />

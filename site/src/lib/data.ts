@@ -4,7 +4,7 @@ import { profileKeys } from "./profile-urls.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  STRATA, buildLocusIndex, classifyRecordMission, deriveFinding, deriveFollowUps, isReversalEvent, missionMultiplier, parseFrontMatter, deriveGraveyard, deriveNodeStatus, emptySnapshot, escalationClosedFromSnapshot, loadPolicy, loadRepo, requireFinalAutoReviewFromSnapshot,
+  STRATA, buildLocusIndex, classifyRecordMission, deriveFinding, deriveFollowUps, hasUnverifiedExecutionCaveat, isReversalEvent, missionMultiplier, parseFrontMatter, deriveGraveyard, deriveNodeStatus, emptySnapshot, escalationClosedFromSnapshot, loadPolicy, loadRepo, requireFinalAutoReviewFromSnapshot,
   type ApiSnapshot, type DecisionFrontMatter, type DerivedLead, type CommonFrontMatter, type DeriveContext, type DerivedGraveyardEntry, type FindingBundle,
   type FindingOutcome, type FindingState, type Link, type MissionTier, type NodeStatus, type PinRef, type PointsPolicy, type Policy, type RecordFile, type RepoContent,
   type ReviewFrontMatter, type ReviewerInfo, type Severity, type SnapshotDesignation, type SnapshotImplementerEntry, type SnapshotIntake, type SnapshotPerson, type SnapshotQuestion, type SnapshotTaskLive, type Stratum, type TaskFrontMatter,
@@ -171,6 +171,17 @@ export function designationFor(id: string): SiteDesignation | undefined {
   return designations.get(id);
 }
 
+const reviewLeaseIssuedAt = new Map<string, string>();
+for (const l of snapshot.leases ?? []) {
+  if (!l || typeof l.issued_at !== "string") continue;
+  for (const rid of l.reserved_ids ?? []) {
+    if (typeof rid === "string" && rid.startsWith("REV-")) {
+      const prev = reviewLeaseIssuedAt.get(rid);
+      if (!prev || l.issued_at > prev) reviewLeaseIssuedAt.set(rid, l.issued_at);
+    }
+  }
+}
+
 export const deriveCtx: DeriveContext = {
   policy,
   people: reviewerInfo,
@@ -181,8 +192,20 @@ export const deriveCtx: DeriveContext = {
     if (!d) return undefined;
     // Prover rule (owner decision 2026-12-11): pass the advisory flags through for a checker that reads them.
     const prover = { advisory: d.advisory === true || d.proof_related === true, proof_related: d.proof_related === true, prover_verified: !!d.prover_verification };
-    return { ...prover, object: d.object, verdict: d.verdict, severity: (d.severity ?? null) as Severity | null, duplicate_of: d.duplicate_of ?? null, effect: d.effect, confirmed: d.status === "confirmed", at: d.at };
+    return {
+      ...prover,
+      object: d.object,
+      verdict: d.verdict,
+      severity: (d.severity ?? null) as Severity | null,
+      duplicate_of: d.duplicate_of ?? null,
+      effect: d.effect,
+      confirmed: d.status === "confirmed" || Boolean(d.confirmed_by),
+      at: d.at,
+      confidence: typeof d.confidence === "number" ? d.confidence : undefined,
+      unverified_execution: hasUnverifiedExecutionCaveat(d.reasoning),
+    };
   },
+  reviewRecordedAt: (reviewId) => reviewLeaseIssuedAt.get(reviewId),
   // Two-stage review, as in the API (api/src/tasks.ts deriveCtx): once automatic review runs, the reviews filed before
   // a designation are its input and do not decide the finding on their own. Uses the snapshot's explicit flag when
   // present and falls back to whether the snapshot carries any designation for older snapshots without it.

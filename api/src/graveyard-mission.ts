@@ -111,9 +111,9 @@ export function isMisalignmentTask(t: { synthetic?: number | null; subject?: str
   return Boolean(t && t.synthetic === 1 && isMisalignmentSubject(t.subject));
 }
 
-/** Reject anyone who is not Schnitzel (`id: 750999`) with HTTP 403 `not-eligible: schnitzel-only`. */
+/** Reject anyone who is not Schnitzel (`id: 750999`) with an active throughput grant (`not-eligible: schnitzel-only`). */
 export function requireSchnitzel(ctx: Ctx, person: number, requestId = "schnitzel-check"): void {
-  if (!isSchnitzel(person)) throw new ApiError("not-eligible", "schnitzel-only");
+  if (!isSchnitzel(person, ctx)) throw new ApiError("not-eligible", "schnitzel-only");
   const p = syncException(ctx, requirePerson(ctx, person), requestId);
   if (p.suspended_reason) throw new ApiError("not-eligible", "suspended");
 }
@@ -1216,7 +1216,7 @@ export function verifyMisalignment(ctx: Ctx, person: number, misId: string, body
   return tx(ctx.db, () => {
     const mis = queryOne<MisalignmentRow>(ctx.db, (sql) => sql`SELECT * FROM misalignments WHERE id = ${misId}`);
     if (!mis) throw new ApiError("invalid-input", `not-found: ${misId}`, undefined, 404);
-    if (person === mis.proposer || isSchnitzel(person)) {
+    if (person === mis.proposer || person === SCHNITZEL_ID) {
       throw new ApiError("not-eligible", "own-proposal: proposer cannot verify their own misalignment");
     }
     const item = queryOne<MissionItemRow>(ctx.db, (sql) => sql`SELECT * FROM graveyard_mission_items WHERE grv_id = ${mis.grv_id}`);
@@ -1336,7 +1336,7 @@ export function settleMisalignmentRepoDeliverables(ctx: Ctx, repo: RepoContent, 
       );
     }
     if (!lease) return;
-    if (lease.holder === mis.proposer || isSchnitzel(lease.holder)) return;
+    if (lease.holder === mis.proposer || lease.holder === SCHNITZEL_ID) return;
     const agent = parseJson<AgentDeclaration>(lease.agent, { tool: "", model: "", autonomy: "autopilot", operator_reviewed: false, protocol_version: "0.3.4" });
     if (heldFromAgent(ctx, agent)) return;
     const activeLease = lease;
@@ -1489,15 +1489,47 @@ export function misalignmentFindingOriginCredit(
   if (promoted.length === 0 && byAmnestyFinding.size === 0) return [];
 
   const byId = new Map(repo.findings.map((b) => [b.finding.data.id, b]));
+  const grvAnchorsById = new Map<string, Set<string>>();
+  for (const g of repo.graveyard) {
+    const anchors = new Set<string>();
+    const gd = g.data as unknown as { subject?: unknown; targets?: unknown; pins?: unknown };
+    if (typeof gd.subject === "string" && /^(SPC|COD|CON|IMP|PIN)-/.test(gd.subject)) anchors.add(gd.subject);
+    if (Array.isArray(gd.targets)) {
+      for (const t of gd.targets) if (typeof t === "string" && !t.startsWith("GRV-")) anchors.add(t);
+    }
+    if (Array.isArray(gd.pins)) {
+      for (const p of gd.pins as { pin?: unknown; path?: unknown }[]) {
+        if (p && typeof p.pin === "string") {
+          anchors.add(typeof p.path === "string" && p.path ? `${p.pin}:${p.path}` : p.pin);
+        }
+      }
+    }
+    grvAnchorsById.set(g.data.id, anchors);
+  }
+  const sharesConcreteAnchor = (f: typeof repo.findings[number]["finding"]["data"], candidateGrvId: string): boolean => {
+    const grvAnchors = grvAnchorsById.get(candidateGrvId);
+    if (!grvAnchors || grvAnchors.size === 0) return false;
+    for (const t of f.targets ?? []) {
+      if (typeof t === "string" && grvAnchors.has(t)) return true;
+    }
+    for (const p of f.pins ?? []) {
+      if (!p || typeof p.pin !== "string") continue;
+      const key = p.path ? `${p.pin}:${p.path}` : p.pin;
+      if (grvAnchors.has(key) || grvAnchors.has(p.pin)) return true;
+    }
+    return false;
+  };
   const out: LedgerDraft[] = [];
   for (const o of outcomes) {
     if (o.state !== "accepted") continue;
     const f = byId.get(o.id)?.finding.data;
     if (!f) continue;
-    const targetHit = (Array.isArray(f.targets) ? f.targets : []).find((t) => typeof t === "string" && promotedGrvIds.has(t));
+    const targetHit = (Array.isArray(f.targets) ? f.targets : []).find(
+      (t) => typeof t === "string" && promotedGrvIds.has(t) && sharesConcreteAnchor(f, t),
+    );
     const linkHit = (Array.isArray(f.links) ? f.links : [])
       .map((l) => (l as { target?: unknown })?.target)
-      .find((t): t is string => typeof t === "string" && promotedGrvIds.has(t));
+      .find((t): t is string => typeof t === "string" && promotedGrvIds.has(t) && sharesConcreteAnchor(f, t));
     const grvId =
       byCheckRecord.get(f.id)
       ?? (typeof f.lease === "string" ? byLease.get(f.lease) : undefined)

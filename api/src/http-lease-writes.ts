@@ -131,7 +131,7 @@ function makeLeaseWrites({ ctx, limiter, nowMs, personLimit, getRates }: Mutatio
   type Body = Record<string, unknown>;
   return {
     next: (person: number, body: Body, rid: string) => attemptSync(() => {
-      if (!isSchnitzel(person)) {
+      if (!isSchnitzel(person, ctx)) {
         const gap = personLimit(person, "next_task_min_interval_seconds", getRates().next_task_min_interval_seconds ?? 10);
         limiter.interval(`next:${person}`, gap * 1000, nowMs(), "next-task-interval");
       }

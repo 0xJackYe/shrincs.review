@@ -444,3 +444,14 @@ test("390px: one column in reading order, readable figure labels, a clean counte
   const btn = page.locator("[data-merkle-toggle]");
   if (await btn.isVisible()) expect((await btn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 });
+
+test("compact weekly Bitcoin prize blurb sits right below the hero with a direct CTA to /prizes/", async ({ page }) => {
+  await page.goto("/");
+  const strip = page.locator("[data-home-prizes]");
+  await expect(strip).toBeVisible();
+  await expect(strip).toContainText("0.10 BTC (10M sats) weekly prizes:");
+  await expect(strip).toContainText("Rolling Tuesday 9:00 AM ET timer");
+  const cta = strip.locator("a[href='/prizes/']");
+  await expect(cta).toHaveText("View weekly prizes →");
+  expect((await cta.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+});

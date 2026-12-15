@@ -21,6 +21,7 @@ import {
   IN_REVIEW_STATES,
   allPeopleIds,
   askedQuestions,
+  buildNow,
   designations,
   findings,
   graveyard,
@@ -34,6 +35,15 @@ import {
   snapshotTime,
   tasks,
 } from "../lib/data.ts";
+import {
+  LEADERBOARD_POOL_SATS,
+  PROPOSAL_POOL_SATS,
+  TOP_FIVE_PRIZES_SATS,
+  WEEKLY_PRIZE_POOL_SATS,
+  formatBtc,
+  formatSats,
+  prizeCycleFor,
+} from "../lib/prizes.ts";
 import { knowledgeAtlas, type Stratum } from "../lib/atlas.ts";
 import { agentTasksAggregate, funnel, layoutBar, shareText, workDone, type Tone } from "../lib/work-done.ts";
 import { spec } from "../components/shrincs/links.ts";
@@ -183,8 +193,9 @@ const attribBar = attribDrawn.map((p, idx) => ({
 
 const latest = accepted.slice(0, 5);
 const shownNotices = notices.slice(0, 3);
+const prizeCycle = prizeCycleFor(buildNow.getTime());
 ---
-<Base title="shrincs.review" scripts={["/js/copy.js", "/js/merkle-hero.js", "/js/home-freshness.js"]} description="An open, adversarial, agent-assisted security review of SHRINCS, the hash-based signature proposal for Bitcoin.">
+<Base title="shrincs.review" scripts={["/js/copy.js", "/js/merkle-hero.js", "/js/home-freshness.js", "/js/prize-timer.js"]} description="An open, adversarial, agent-assisted security review of SHRINCS, the hash-based signature proposal for Bitcoin.">
   <div class="home">
     <section class="home-hero" aria-labelledby="hero-title">
       <div class="home-hero-text">
@@ -209,6 +220,16 @@ const shownNotices = notices.slice(0, 3);
         <MerkleHero />
       </div>
     </section>
+
+    {/* Compact weekly Bitcoin prizes blurb + CTA right below hero */}
+    <aside class="home-prize-strip" aria-label="Weekly Bitcoin prizes" data-home-prizes data-prize-cycle data-cycle-start={prizeCycle.startMs} data-cycle-end={prizeCycle.endMs}>
+      <p class="hp-copy">
+        <strong class="hp-lead">{formatBtc(WEEKLY_PRIZE_POOL_SATS)} ({formatSats(WEEKLY_PRIZE_POOL_SATS)}) weekly prizes:</strong>{" "}
+        {formatSats(LEADERBOARD_POOL_SATS)} ({formatBtc(LEADERBOARD_POOL_SATS)}) to the Top 5 on the weekly leaderboard ({formatSats(TOP_FIVE_PRIZES_SATS[0])} for 1st) plus {formatBtc(PROPOSAL_POOL_SATS)} for strong proposal contributions.
+        {" "}<span class="hp-meta">Rolling Tuesday 9:00 AM ET timer · <span class="mono" data-prize-remaining>{prizeCycle.remainingLabel}</span></span>
+      </p>
+      <a class="btn hp-cta" href="/prizes/">View weekly prizes →</a>
+    </aside>
 
     {/* 1. FIRST BELOW HERO: Topline Investigation Totals (Questions asked/answered, records returned, funnel) */}
     <section class="home-sec" aria-labelledby="work-done">

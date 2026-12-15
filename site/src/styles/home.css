@@ -28,6 +28,41 @@
   /* A little more air above the hero when the viewport is tall enough to keep everything in view. */
   @media (min-width: 1080px) and (min-height: 820px) { .home { --home-top: 40px; } }
 
+  /* Compact weekly Bitcoin prizes strip right under the hero. */
+  .home-prize-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 24px;
+    margin-top: 24px;
+    padding: 14px 18px;
+    border: 1px solid var(--color-line-strong);
+    border-left: 3px solid var(--color-accent);
+    border-radius: 2px;
+    background: var(--color-panel);
+  }
+  .home .hp-copy {
+    margin: 0;
+    max-width: 84ch;
+    font-size: 15px;
+    line-height: 1.5;
+    color: var(--color-ink);
+  }
+  .hp-lead {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+  .hp-meta {
+    color: var(--color-muted);
+    white-space: nowrap;
+  }
+  .hp-cta {
+    white-space: nowrap;
+    min-height: 44px;
+  }
+
   /* Sections under the hero: a caps-mono label (.label.label-strong, alone or in a .section-head), a 1px rule
      between sections, 48px of air. */
   .home-sec { padding: 48px 0; border-bottom: 1px solid var(--color-line); }
@@ -497,6 +532,8 @@
        order still matches what is seen. */
     .home .home-lede { order: 1; font-size: 16px; line-height: 1.5; }
     .home-sec { padding: 36px 0; }
+    .home-prize-strip { margin-top: 18px; padding: 12px 14px; }
+    .hp-meta { white-space: normal; }
     .home-sec--last { padding-bottom: 32px; }
     .home .section-head { margin-bottom: 16px; }
     .sitrep-cell { padding: 14px 16px; }

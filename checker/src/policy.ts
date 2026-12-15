@@ -318,11 +318,16 @@ export function validatePointsPolicy(policy: Policy): Issue[] {
       out.push(err(pPath, "points.policy-shape", "review_mismatched_object: must be a non-positive integer"));
     }
   }
-  if (raw.overclaim_haircut !== undefined) {
-    const v = raw.overclaim_haircut;
-    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || v > 1) {
-      out.push(err(pPath, "points.policy-shape", "overclaim_haircut: must be a finite number in (0, 1]"));
+  for (const hKey of ["overclaim_haircut", "overclaim_one_tier_haircut"] as const) {
+    if (raw[hKey] !== undefined) {
+      const v = raw[hKey];
+      if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || v > 1) {
+        out.push(err(pPath, "points.policy-shape", `${hKey}: must be a finite number in (0, 1]`));
+      }
     }
+  }
+  if (raw.scale_refutation_penalty_by_mission !== undefined && typeof raw.scale_refutation_penalty_by_mission !== "boolean") {
+    out.push(err(pPath, "points.policy-shape", "scale_refutation_penalty_by_mission: must be a boolean"));
   }
   for (const mapKey of ["review_mismatched_accept", "review_mismatched_refute"] as const) {
     const m = raw[mapKey];
@@ -415,6 +420,10 @@ export function validatePointsPolicy(policy: Policy): Issue[] {
         if (k === "min_finding_severity") {
           if (!(SEVERITIES as readonly string[]).includes(String(v))) {
             out.push(err(pPath, "points.breadth-bonus", `breadth_bonus.min_finding_severity: must be one of ${SEVERITIES.join(", ")}`));
+          }
+        } else if (k === "include_graph_nodes") {
+          if (typeof v !== "boolean") {
+            out.push(err(pPath, "points.breadth-bonus", "breadth_bonus.include_graph_nodes: must be a boolean"));
           }
         } else if (!intAllowed.has(k)) {
           out.push(err(pPath, "points.breadth-bonus", `breadth_bonus.${k}: unknown key`));

@@ -5,7 +5,18 @@
 import { describe, expect, it } from "vitest";
 import { all } from "../src/db.ts";
 import { limits, personRow } from "../src/people.ts";
-import { AGENT, MIN, makeEnv, type TestEnv } from "./helpers.ts";
+import type { Policy } from "@shrincs/checker";
+import { AGENT, MIN, POLICY, makeEnv, type TestEnv } from "./helpers.ts";
+
+function makePaidSingleHoldPolicy(): Policy {
+  const pol = structuredClone(POLICY) as Policy;
+  (pol.points as Record<string, unknown>).guardrail_release = 50;
+  (pol.leases as unknown as { guardrail: Record<string, unknown> }).guardrail = {
+    ...((pol.leases as unknown as { guardrail?: Record<string, unknown> }).guardrail ?? {}),
+    hold_after_releases: 1,
+  };
+  return pol;
+}
 
 const profile = { capability: { tracks: ["cryptography", "engineering", "general"], tools: ["python"] } };
 const ASKER = 9_500_001;
@@ -48,8 +59,8 @@ const ledger = (env: TestEnv, person: number) =>
   all<{ event: string; centipoints: number; subject: string }>(env.ctx.db, "SELECT event, centipoints, subject FROM ledger WHERE person = ? AND event = 'guardrail-release' ORDER BY seq", person);
 
 describe("guardrail releases (ADR 0043)", () => {
-  it("pays a guardrail release like a null result when the lease has an outcome note, and tells the agent where to go next", async () => {
-    const env = makeEnv();
+  it("pays a guardrail release when guardrail_release > 0 and the lease has an outcome note, and tells the agent where to go next", async () => {
+    const env = makeEnv({ policy: makePaidSingleHoldPolicy() });
     emptyQueue(env);
     task(env, "TASK-009701");
     const a = await contributor(env, 9_500_101);
@@ -66,7 +77,7 @@ describe("guardrail releases (ADR 0043)", () => {
   });
 
   it("pays nothing without an outcome note, and nothing twice for the same person and task", async () => {
-    const env = makeEnv();
+    const env = makeEnv({ policy: makePaidSingleHoldPolicy() });
     emptyQueue(env);
     task(env, "TASK-009702");
     const a = await contributor(env, 9_500_102);
@@ -82,7 +93,7 @@ describe("guardrail releases (ADR 0043)", () => {
   });
 
   it("stops paying at the daily cap and does not count toward the slot penalty", async () => {
-    const env = makeEnv();
+    const env = makeEnv({ policy: makePaidSingleHoldPolicy() });
     emptyQueue(env);
     const a = await contributor(env, 9_500_103);
     const cap = 3;
@@ -106,7 +117,7 @@ describe("guardrail releases (ADR 0043)", () => {
   });
 
   it("puts the task on hold for Anthropic and OpenAI models, by next-task and by name, and leaves it open to others", async () => {
-    const env = makeEnv();
+    const env = makeEnv({ policy: makePaidSingleHoldPolicy() });
     emptyQueue(env);
     task(env, "TASK-009731");
     const a = await contributor(env, 9_500_104);
@@ -131,7 +142,7 @@ describe("guardrail releases (ADR 0043)", () => {
   });
 
   it("publishes the rate by task kind and model and the list of held tasks", async () => {
-    const env = makeEnv();
+    const env = makeEnv({ policy: makePaidSingleHoldPolicy() });
     emptyQueue(env);
     task(env, "TASK-009741");
     task(env, "TASK-009742");
@@ -152,5 +163,41 @@ describe("guardrail releases (ADR 0043)", () => {
     // The snapshot carries the same section for the site.
     const snap = await j(await env.req("GET", "/api/v1/snapshot"));
     expect(snap.guardrails.held.map((h: any) => h.task)).toEqual(["TASK-009741"]);
+  });
+
+  it("shipped points-10 / leases-6 anti-griefing defaults: pays 0 cp, requires 2 distinct held-model non-probation holders, and ignores open-weight releases", async () => {
+    const env = makeEnv();
+    emptyQueue(env);
+    task(env, "TASK-009751");
+    const openHolder = await contributor(env, 9_500_201);
+    const probHolder = await contributor(env, 9_500_202);
+    const claude1 = await contributor(env, 9_500_203);
+    const claude2 = await contributor(env, 9_500_204);
+    const gptCaller = await contributor(env, 9_500_205);
+
+    // Put probHolder on probation -> their guardrail release cannot count toward holding a task.
+    env.ctx.db.prepare("UPDATE people SET probation_started = '2026-12-01T00:00:00Z' WHERE id = ?").run(9_500_202);
+
+    // 1. Open-weight release + probationary Claude release + 1 clean Claude release = only 1 qualifying holder (< 2)!
+    for (const [tok, ag] of [[openHolder, OPEN], [probHolder, CLAUDE], [claude1, CLAUDE]] as const) {
+      const lid = (await claim(env, tok, "TASK-009751", ag)).lease.id as string;
+      await note(env, tok, lid);
+      const rel = await release(env, tok, lid);
+      expect(rel.guardrail).toMatchObject({ paid: 0, unpaid: "pay-off" });
+    }
+    // Still NOT held from GPT yet (only 1 qualifying held-model holder so far)!
+    const stillOpen = await claim(env, gptCaller, "TASK-009751", GPT);
+    expect(stillOpen.lease).toMatchObject({ task: "TASK-009751", state: "active" });
+    await env.req("POST", `/api/v1/leases/${stillOpen.lease.id}/release`, { token: gptCaller, body: { reason: "other" } });
+
+    // 2. Second distinct non-probation held-model holder releases -> now held (2 >= hold_after_releases)!
+    const lid2 = (await claim(env, claude2, "TASK-009751", GPT)).lease.id as string;
+    await note(env, claude2, lid2);
+    await release(env, claude2, lid2);
+
+    const freshClaude = await contributor(env, 9_500_206);
+    const nowHeld = await claim(env, freshClaude, "TASK-009751", CLAUDE);
+    expect(nowHeld.lease).toBeUndefined();
+    expect(JSON.stringify(nowHeld)).toContain("guardrail-held");
   });
 });

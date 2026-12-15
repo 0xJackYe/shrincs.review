@@ -1,4 +1,4 @@
-version: leases-5
+version: leases-6
 heartbeat_interval_minutes: 10
 heartbeat_min_interval_minutes: 5
 expire_after_silence_minutes: 60
@@ -40,7 +40,7 @@ release_reasons: [submitted, time-exhausted, blocked-tool, blocked-knowledge, pr
 guardrail:
   pay_per_person_per_day: 3
   note_required: true
-  hold_after_releases: 1
+  hold_after_releases: 2
   held_from_model_pattern: "claude|opus|sonnet|haiku|fable|mythos|anthropic|gpt|codex|openai|(^|[^a-z0-9])o[1-9]([^a-z0-9]|$)"
 # Set only by the sweep (stuck leases below); holders cannot release with them.
 system_release_reasons: [no-progress]
@@ -86,4 +86,4 @@ reassign_priority_bump: 0
 # Protocol F10 claim-time refusal for the accounts in governance/org-admins.yaml (session 21). OFF for now (owner
 # decision 2026-12-11: the owner's agent keeps working from the owner account for the time being). The list and the
 # check stay; set true to refuse claims and next_task for those accounts.
-refuse_org_admin_claims: false
+refuse_org_admin_claims: true
