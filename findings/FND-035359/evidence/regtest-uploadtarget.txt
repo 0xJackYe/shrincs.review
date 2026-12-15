@@ -1,0 +1,48 @@
+Regtest check of the -maxuploadtarget historical-block buffer (written for this finding)
+
+Node: shrincsnet/bitcoin-dev built from source at d8b78453361927175ce9c3c4465bd9294659f26a
+(PIN-R4-net-node; same commit as PIN-R1-net-node), CMake build, binary reports "v32.1.0".
+Network: local regtest only. Fresh data directory per run under /private/tmp/shrincs-regtest-XXXXXX,
+-listen=0 -connect=0 -dnsseed=0 -disablewallet. No peers, no blocks mined, no transactions.
+Both nodes were stopped and their data directories deleted after the call. Run 2026-12-15 (UTC).
+
+Commands (B = build/bin of the commit above; one fresh datadir D and RPC port P per run):
+
+  $B/bitcoind -regtest -datadir=$D -listen=0 -connect=0 -dnsseed=0 -rpcport=$P \
+      -maxuploadtarget=<T> -daemon -disablewallet
+  $B/bitcoin-cli -regtest -datadir=$D -rpcport=$P getnettotals     # field "uploadtarget"
+  $B/bitcoin-cli -regtest -datadir=$D -rpcport=$P stop
+
+Output ("uploadtarget" object of getnettotals, verbatim):
+
+  -maxuploadtarget=549M
+  {"timeframe": 86400, "target": 575668224, "target_reached": false, "serve_historical_blocks": false,
+   "bytes_left_in_cycle": 575668224, "time_left_in_cycle": 86400}
+
+  -maxuploadtarget=550M
+  {"timeframe": 86400, "target": 576716800, "target_reached": false, "serve_historical_blocks": true,
+   "bytes_left_in_cycle": 576716800, "time_left_in_cycle": 86400}
+
+Reading: serve_historical_blocks is !OutboundTargetReached(true) (src/rpc/net.cpp L640). With no
+bytes sent and a full cycle left, OutboundTargetReached(true) is true exactly when the buffer is
+at least the target (src/net.cpp L4042-L4044). The switch between 575,668,224 and 576,716,800 bytes
+matches the buffer 86,400 s / 600 s * 4,000,000 B = 144 * 4,000,000 B = 576,000,000 B.
+
+Regtest has a fixed 600 s spacing (src/kernel/chainparams.cpp, CRegTestParams), and -signetblocktime
+is accepted only with -signetchallenge on a signet, so this run cannot vary the spacing. That part
+is shown from the source: the buffer expression (src/net.cpp L4042) reads only the time left in the
+cycle, a fixed std::chrono::minutes{10} and MAX_BLOCK_SERIALIZED_SIZE; nothing on that path reads
+the consensus parameters.
+
+Expected buffer under the comment "keep a large enough buffer to at least relay each block once"
+(src/net.cpp L4040), counting one MAX_BLOCK_SERIALIZED_SIZE block per target interval, at a fresh cycle:
+
+  spacing S   blocks per 24 h   buffer the code keeps   one block per interval   shortfall
+  600 s       144               576,000,000 B           576,000,000 B            0
+  300 s       288               576,000,000 B           1,152,000,000 B          576,000,000 B
+  150 s       576               576,000,000 B           2,304,000,000 B          1,728,000,000 B
+   60 s       1,440             576,000,000 B           5,760,000,000 B          5,184,000,000 B
+
+2,304,000,000 B = 2,197.27 MiB. So at S = 150 s, any -maxuploadtarget from 550M to 2197M gives
+serve_historical_blocks = true at the start of a cycle, while one block per interval would leave
+no room for historical blocks at all.
