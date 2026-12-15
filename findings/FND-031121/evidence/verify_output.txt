@@ -1,0 +1,7 @@
+=== FND-031121 Clean-Room Verification ===
+[1a] Raw 32B sighash 324-byte stateful signature replays unchanged across Bitcoin/Liquid/Lightning: True
+[1b] Unframed ctx||m boundary collision accepted under (ctx_b, msg_b): True; length-framed rejected: True
+[2] Byte-slice sig[16:308] (292 B) extracted from 324 B OP_SHRINCS witness verifies directly under standalone OP_WOTS (keypair=1, PK.seed, PK.root -> wots_pk_1=229a48bab33945db6ff9791020d68766): True
+[3a] Decomposed OP_PORS S-CEO/S-DEO break in O(1) (1 evaluation, 0 secret knowledge): honest_pk=6d9a50d069de82433f5ff1321fa05c11 != evil_pk=8a58ccf921846fd9eec285e7f3f15a4c
+[3b] Decomposed internal OP_WOTS/OP_XMSS S-DEO break on chosen m' != m succeeded in 339 trials (expected ~741): PK.seed'=cafebabe000000000000000000000153, recovered_pk'=568cab5f0b6e4b7097318771dc12a460
+ALL CHECKS PASSED.
