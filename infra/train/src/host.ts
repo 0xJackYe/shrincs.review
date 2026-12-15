@@ -169,6 +169,7 @@ export async function main(env: Record<string, string | undefined> = process.env
     { mode: cfg.TRAIN_MODE as Mode, owner, name, base: env.DEFAULT_BRANCH ?? "main", mirrorDir: cfg.MIRROR_DIR, workDir: cfg.WORK_DIR,
       maxBatch: positive(env.MAX_BATCH, 100), maxPerHour: positive(env.MAX_PER_HOUR, 1200), minGraphqlRemaining: positive(env.MIN_GRAPHQL_REMAINING, 3000),
       parkFile: join(cfg.WORK_DIR, "..", "parked.json"),
+      holdForQueue: env.HOLD_FOR_GITHUB_QUEUE === "true", queueStarveMs: positive(env.QUEUE_STARVE_MINUTES, 20) * 60_000,
       ignoreHoldInDryRun: env.IGNORE_HOLD_IN_DRY_RUN === "true", scanPageDelayMs: positive(env.SCAN_PAGE_DELAY_MS, 1000),
       identity: { name: env.GIT_IDENTITY_NAME ?? "shrincs-review-train[bot]", email: env.GIT_IDENTITY_EMAIL ?? "shrincs-review-train[bot]@users.noreply.github.com" } },
     gh,

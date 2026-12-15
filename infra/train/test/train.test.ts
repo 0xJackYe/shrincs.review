@@ -61,12 +61,12 @@ function pull(p: number, over: Partial<GqlPull> = {}): GqlPull {
 }
 
 /** GraphQL by query shape: the open-PR scan, the per-number refresh and the hold query. */
-function fakeGitHub(pulls: () => GqlPull[], queueEntries = () => 0): GitHub {
+function fakeGitHub(pulls: () => GqlPull[], queueEntries = () => 0, enqueuedAt = () => new Date().toISOString()): GitHub {
   return {
     spent: 0,
     lastRate: undefined,
     async graphql(query: string) {
-      if (query.includes("mergeQueue")) return { repository: { mergeQueue: { entries: { totalCount: queueEntries() } } } };
+      if (query.includes("mergeQueue")) return { repository: { mergeQueue: { entries: { totalCount: queueEntries(), nodes: queueEntries() ? [{ enqueuedAt: enqueuedAt() }] : [] } } } };
       if (query.includes("pullRequests(states: OPEN")) return { repository: { pullRequests: { pageInfo: { hasNextPage: false, endCursor: "" }, nodes: pulls() } } };
       const repo: Record<string, GqlPull> = {};
       for (const p of pulls()) if (query.includes(`p${p.number}: pullRequest`)) repo[`p${p.number}`] = { ...p, state: "OPEN" };
@@ -90,14 +90,33 @@ const cfg = (mode: "dry-run" | "live") => ({
 beforeEach(() => void (states.length = 0));
 
 describe("Train.cycle (ADR 5098)", () => {
-  it("holds while GitHub's queue has entries", async () => {
+  it("with holdForQueue it holds while GitHub's queue has entries", async () => {
     const base = setup([1, 2]);
-    const t = new Train(cfg("live"), fakeGitHub(() => [pull(1), pull(2)], () => 3), pass, sink, allGreen);
+    const t = new Train({ ...cfg("live"), holdForQueue: true }, fakeGitHub(() => [pull(1), pull(2)], () => 3), pass, sink, allGreen);
     await t.ensureMirror();
     const r = await t.cycle();
     expect(r.held).toBe("github-queue-has-3-entries");
     expect(r.batch).toBeUndefined();
     expect(g(remote, "rev-parse", "main")).toBe(base);
+  });
+
+  it("by default it pushes while GitHub's queue has entries, and yields once the head of that queue has waited too long", async () => {
+    const base = setup([1, 2]);
+    let enqueued = new Date(Date.now() - 5 * 60_000).toISOString();
+    let open = [pull(1)];
+    const t = new Train({ ...cfg("live"), queueStarveMs: 20 * 60_000 }, fakeGitHub(() => open, () => 1, () => enqueued), pass, sink, allGreen);
+    await t.ensureMirror();
+    const r = await t.cycle();
+    expect(r.held).toBeUndefined();
+    expect(r.pushed).toMatchObject({ prs: [1], dryRun: false });
+    const after = g(remote, "rev-parse", "main");
+    expect(after).not.toBe(base);
+    // The same entry has now waited 25 minutes: the train yields to it.
+    enqueued = new Date(Date.now() - 25 * 60_000).toISOString();
+    open = [pull(2)];
+    const held = await t.cycle();
+    expect(held.held).toBe("github-queue-entry-waiting-25-min");
+    expect(g(remote, "rev-parse", "main")).toBe(after);
   });
 
   it("dry-run builds and checks a batch but never pushes", async () => {
@@ -190,6 +209,27 @@ describe("Train.cycle (ADR 5098)", () => {
     expect(r.pushed).toBeUndefined();
     expect(r.batch?.dropped).toContainEqual({ number: 1, reason: "head-moved", detail: "changed before the push" });
     expect(g(remote, "rev-parse", "main")).toBe(base);
+  });
+
+  it("a head that moves after the build is left out and the rest is rebuilt, checked again and pushed in the same cycle", async () => {
+    const base = setup([1, 2, 3]);
+    let moved = false;
+    let checked = 0;
+    const gh = fakeGitHub(() => [pull(1), moved ? pull(2, { headRefOid: "f".repeat(40) }) : pull(2), pull(3)]);
+    const checks: CheckRunner = async () => {
+      checked++;
+      moved = true;
+      return pass({} as never);
+    };
+    const t = new Train(cfg("live"), gh, checks, sink, allGreen);
+    await t.ensureMirror();
+    const r = await t.cycle();
+    expect(r.pushed).toMatchObject({ prs: [1, 3], dryRun: false });
+    expect(r.batch?.dropped).toContainEqual({ number: 2, reason: "head-moved", detail: "changed before the push" });
+    expect(r.batch?.rebuilds).toBe(1);
+    expect(checked).toBe(2); // the pushed tree is one the checks passed
+    expect(g(remote, "rev-list", "--first-parent", "--count", `${base}..main`)).toBe("2");
+    expect(() => g(remote, "merge-base", "--is-ancestor", heads.get(2)!, "main")).toThrow();
   });
 
   it("two live cycles in a row: pushed PRs are not rebuilt while GitHub still shows them open, new ones are", async () => {

@@ -139,7 +139,10 @@ SSM add `IGNORE_HOLD_IN_DRY_RUN=true` to `/etc/shrincs/train.env` and `sudo syst
 `MIN_GRAPHQL_REMAINING` (3000).
 
 A few cycles are enough: `would-merge` batches of up to 100 with `verdict: "passed"`, checks passing, and the timings.
-While GitHub's queue has entries the train reports `held` and builds nothing; that is the hold rule working. The first
+Since 2026-12-15 (owner decision) the train pushes while GitHub's queue has entries: each push restarts the merge
+groups GitHub is checking, so it yields (`held: github-queue-entry-waiting-<n>-min`) once the entry at the head of
+that queue has waited `QUEUE_STARVE_MINUTES` (default 20), until it is gone. `HOLD_FOR_GITHUB_QUEUE=true` in
+`/etc/shrincs/train.env` restores the old rule (hold whenever the queue has entries). The first
 cycle scans every open PR (about 6 minutes for 2,700); later ones read only what changed.
 
 ## E. Prove the bypass push (scratch repo; train App only)

@@ -36,6 +36,10 @@ export interface TrainConfig {
    * budget, and starving that Lambda is how the queue froze on 2026-12-13.
    */
   minGraphqlRemaining?: number;
+  /** Hold whenever GitHub's queue has entries (the rule until 2026-12-15). Default: push regardless. */
+  holdForQueue?: boolean;
+  /** Without `holdForQueue`: yield once the head of GitHub's queue has waited this long (ms; default 20 minutes). */
+  queueStarveMs?: number;
   /** Pause between scan pages (ms). */
   scanPageDelayMs?: number;
   /** File that keeps the parked PRs across restarts (a restart otherwise re-discovers every refused PR). */
@@ -70,7 +74,7 @@ export interface StateSink {
 
 const HOLD_QUERY = `query($owner: String!, $name: String!, $base: String!) {
   rateLimit { cost remaining resetAt }
-  repository(owner: $owner, name: $name) { mergeQueue(branch: $base) { entries(first: 1) { totalCount } } }
+  repository(owner: $owner, name: $name) { mergeQueue(branch: $base) { entries(first: 1) { totalCount nodes { enqueuedAt } } } }
 }`;
 
 /** Skips that can clear without the PR's updatedAt changing (a check run finishing or being re-run). */
@@ -225,11 +229,23 @@ export class Train {
     return out;
   }
 
-  /** GitHub's queue has entries: a push now would restart them all. */
+  /**
+   * Whether to wait for GitHub's queue. A push to main restarts the merge groups GitHub is checking, and the train
+   * pushes more often than a group takes to check, so:
+   *   - `holdForQueue` (the rule until 2026-12-15): hold whenever the queue has entries;
+   *   - otherwise (default, owner decision 2026-12-15: "we always want to be moving forward"): push regardless, but
+   *     yield once the entry at the head of the queue has waited `queueStarveMs` (default 20 minutes), until it is
+   *     gone. Without that a platform PR could be restarted for ever.
+   */
   async holdReason(): Promise<string | undefined> {
-    const d = await this.gh.graphql<{ repository: { mergeQueue: { entries: { totalCount: number } } | null } }>(HOLD_QUERY, { owner: this.cfg.owner, name: this.cfg.name, base: this.cfg.base });
+    const d = await this.gh.graphql<{ repository: { mergeQueue: { entries: { totalCount: number; nodes?: ({ enqueuedAt?: string } | null)[] } } | null } }>(HOLD_QUERY, { owner: this.cfg.owner, name: this.cfg.name, base: this.cfg.base });
     const n = d.repository.mergeQueue?.entries.totalCount ?? 0;
-    return n > 0 ? `github-queue-has-${n}-entries` : undefined;
+    if (n === 0) return undefined;
+    if (this.cfg.holdForQueue) return `github-queue-has-${n}-entries`;
+    const since = Date.parse(d.repository.mergeQueue?.entries.nodes?.[0]?.enqueuedAt ?? "");
+    const waited = this.now().getTime() - since;
+    const limit = this.cfg.queueStarveMs ?? 20 * 60_000;
+    return Number.isFinite(waited) && waited > limit ? `github-queue-entry-waiting-${Math.floor(waited / 60_000)}-min` : undefined;
   }
 
   /** How many more PRs the hourly cap allows now. */
@@ -412,20 +428,32 @@ export class Train {
     b.prs = batch.entries.map((e) => e.number);
 
     // Re-read every head just before the push: a PR pushed to, closed, held or whose gate turned red since the
-    // batch was built is left out by rebuilding without it in the next cycle (never pushed with a stale head).
-    t = Date.now();
-    const live = await this.refresh(b.prs);
-    ms.verify = Date.now() - t;
-    const stale = batch.entries.filter((e) => {
-      const v = this.eligible.get(e.number);
-      return !live.has(e.number) || !v || v.headOid !== e.headOid;
-    });
-    if (stale.length) {
+    // batch was built is never pushed with a stale head. It is left out and the rest is rebuilt and checked again in
+    // this cycle (at most 3 times): with 300 PRs and a four-minute cycle a head moves in many cycles, and throwing
+    // the whole batch away each time (the rule until 2026-12-15) cost a full cycle for one PR.
+    for (let round = 0; ; round++) {
+      t = Date.now();
+      const live = await this.refresh(b.prs);
+      ms.verify += Date.now() - t;
+      const stale = batch.entries.filter((e) => {
+        const v = this.eligible.get(e.number);
+        return !live.has(e.number) || !v || v.headOid !== e.headOid;
+      });
+      if (stale.length === 0) break;
       for (const e of stale) {
         b.dropped.push({ number: e.number, reason: "head-moved", detail: "changed before the push" });
         this.park(e.number, "head-moved", true);
       }
-      return finish();
+      const out = new Set(stale.map((e) => e.number));
+      const keep = batch.entries.filter((e) => !out.has(e.number)).map((e) => ({ number: e.number, headOid: e.headOid, title: this.eligible.get(e.number)?.title ?? "" }));
+      if (round >= 3 || keep.length === 0 || keep.some((c) => !c.title)) return finish();
+      const rebuilt = await this.buildChecked(base, keep, when, b, ms);
+      for (const d of b.dropped) if (!this.parked.has(d.number)) this.park(d.number, d.reason, d.reason === "head-missing" || d.reason === "head-moved");
+      if (!rebuilt) return finish();
+      batch = rebuilt;
+      b.tip = batch.tip;
+      b.prs = batch.entries.map((e) => e.number);
+      b.rebuilds++;
     }
 
     // The merge-group gate for every PR in the batch (lease, approvals, tier, form), as GitHub's queue gets it today.
