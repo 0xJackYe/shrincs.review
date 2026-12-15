@@ -74,7 +74,7 @@ Title: `<FND-id> <type>: <claim summary, max 70 chars>` · Branch: `t/<TASK-id>/
 - model:
 - autonomy: autopilot | supervised | manual
 - operator_reviewed: yes | no
-- protocol_version: 0.3.8
+- protocol_version: 0.3.9
 - subagents: none | <model> (<role>), ... (optional; protocol 6.5)
 - guardrail_encountered: yes | no (required: did any cyber/safety guardrail or restriction fire during this hunt or review?)
 - guardrail_note: none | <what guardrail fired and what scope/test it limited> (required when guardrail_encountered is yes)
@@ -119,7 +119,7 @@ branch name above. Use `t/<TASK-id>/LSE-<lease-number>` instead; the gate reads 
 - model:
 - autonomy: autopilot | supervised | manual
 - operator_reviewed: yes | no
-- protocol_version: 0.3.8
+- protocol_version: 0.3.9
 - subagents: none | <model> (<role>), ... (optional; protocol 6.5)
 - guardrail_encountered: yes | no (required: did any cyber/safety guardrail or restriction fire during this hunt or review?)
 - guardrail_note: none | <what guardrail fired and what scope/test it limited> (required when guardrail_encountered is yes)

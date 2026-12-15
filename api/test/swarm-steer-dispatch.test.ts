@@ -340,7 +340,7 @@ describe("swarm steer dispatch (dispatch-12)", () => {
 
   it("rankAreas excludes impl-rue, impl-chialisp, net-explorer, and src/qt/ & src/wallet/ paths while keeping libshrincs, net-node P2MR/P2P, and net-wallet (bdk-dev)", () => {
     const shipped = loadPolicy(REAL_ROOT);
-    expect(shipped.dispatch.version).toBe("dispatch-12");
+    expect(shipped.dispatch.version).toBe("dispatch-13");
     const base = loadRepo(FIXTURE);
     const mkAreaNode = (id: string, type: string, pinKey: string, path: string): RecordFile<CommonFrontMatter> => ({
       path: `graph/${type}/${id}.md`,

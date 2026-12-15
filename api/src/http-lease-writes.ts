@@ -3,7 +3,7 @@ import { Context, Effect, Layer, Schema, Struct } from "effect";
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint as Endpoint, HttpApiGroup } from "effect/http-api";
 import { attemptSync, checkedOutput } from "./http-boundary.ts";
 import {
-  LeaseRow, claimTask, extend, heartbeat, leaseRow, linkSubmission, nextTask, postNote, release, reserveIds, settleLease, sweepIfStale,
+  LeaseRow, cancelReservation, claimTask, confirmReservation, extend, heartbeat, leaseRow, linkSubmission, nextTask, postNote, release, reserveIds, reserveTask, settleLease, sweepIfStale,
 } from "./leases.ts";
 import { Mutations, mutationErrors as error, type MutationEnv } from "./mutation-boundary.ts";
 import { sourcingDone } from "./replenish.ts";
@@ -82,12 +82,62 @@ const submission = Schema.Struct({
   guardrail_encountered: Schema.optionalKey(Schema.Boolean), guardrail_note: optionalText,
 });
 const reservation = Schema.Struct({ ids: strings, lease: Schema.NullOr(Schema.String) });
+const taskReservation = Schema.Struct({
+  status: Schema.Literal("reserved"),
+  reservation_id: Schema.String,
+  task_id: Schema.String,
+  holder: Schema.Int,
+  holder_login: Schema.String,
+  created_at: Schema.String,
+  expires_at: Schema.String,
+  ttl_seconds: Schema.Int,
+  will_promote_from_backlog: Schema.Boolean,
+  claim_command: Schema.String,
+});
+const cancelledReservation = Schema.Struct({
+  reservation_id: Schema.String,
+  state: Schema.Literal("cancelled"),
+});
 
 /** Protocol aliases are part of the contract; the transaction owns precedence and holder checks. */
 export const api = HttpApi.make("LeaseWrites").add(HttpApiGroup.make("leaseWrites").add(
   Endpoint.post("next", "/api/v1/leases/next", { payload: Schema.Struct(dispatch), success: packet, error }),
   Endpoint.post("claim", "/api/v1/leases/claim", {
-    payload: Schema.Struct({ ...dispatch, task: optionalText, task_id: optionalText }), success: packet, error,
+    payload: Schema.Struct({
+      ...dispatch,
+      task: optionalText,
+      task_id: optionalText,
+      include_alternatives: Schema.optionalKey(Schema.Boolean),
+    }),
+    success: packet,
+    error,
+  }),
+  Endpoint.post("reserveTask", "/api/v1/leases/reserve", {
+    payload: Schema.Struct({
+      task: optionalText,
+      task_id: optionalText,
+      agent: Schema.optionalKey(agentDeclarationSchema),
+      profile: Schema.optionalKey(Schema.JsonObject),
+      replace_existing: Schema.optionalKey(Schema.Boolean),
+    }),
+    success: taskReservation,
+    error,
+  }),
+  Endpoint.post("confirmReservation", "/api/v1/leases/confirm", {
+    payload: Schema.Struct({
+      reservation_id: optionalText,
+      hold_id: optionalText,
+      agent: Schema.optionalKey(agentDeclarationSchema),
+      profile: Schema.optionalKey(Schema.JsonObject),
+    }),
+    success: packet,
+    error,
+  }),
+  Endpoint.post("cancelReservation", "/api/v1/leases/reservations/:id/cancel", {
+    params,
+    payload: Schema.Struct({}),
+    success: cancelledReservation,
+    error,
   }),
   Endpoint.post("heartbeat", "/api/v1/leases/:id/heartbeat", {
     params, payload: heartbeatInput, success: pulse, error,
@@ -128,6 +178,8 @@ function makeLeaseWrites({ ctx, limiter, nowMs, personLimit, getRates }: Mutatio
   const done = checkedOutput(sourced);
   const linked = checkedOutput(submission);
   const reserved = checkedOutput(reservation);
+  const taskReserved = checkedOutput(taskReservation);
+  const taskCancelled = checkedOutput(cancelledReservation);
   type Body = Record<string, unknown>;
   return {
     next: (person: number, body: Body, rid: string) => attemptSync(() => {
@@ -142,6 +194,19 @@ function makeLeaseWrites({ ctx, limiter, nowMs, personLimit, getRates }: Mutatio
       sweepIfStale(ctx);
       return work(claimTask(ctx, person, body, rid));
     }),
+    reserveTask: (person: number, body: Body, rid: string) => attemptSync(() => {
+      if (!isSchnitzel(person, ctx)) {
+        const maxPerHour = Number((ctx.policy.leases as { reservations?: { max_per_person_per_hour?: unknown } }).reservations?.max_per_person_per_hour ?? 15);
+        limiter.take(`reserve:${person}`, maxPerHour, maxPerHour / 3_600_000, nowMs(), "lease-reservation-rate");
+      }
+      sweepIfStale(ctx);
+      return taskReserved(reserveTask(ctx, person, body, rid));
+    }),
+    confirmReservation: (person: number, body: Body, rid: string) => attemptSync(() => {
+      sweepIfStale(ctx);
+      return work(confirmReservation(ctx, person, body, rid));
+    }),
+    cancelReservation: (person: number, id: string) => attemptSync(() => taskCancelled(cancelReservation(ctx, person, id))),
     heartbeat: (person: number, id: string, body: typeof heartbeatInput.Type, rid: string) => attemptSync(() => {
       settleLease(ctx, id);
       return beat(heartbeat(ctx, person, id, body, rid));
@@ -170,6 +235,9 @@ export const layer = (env: MutationEnv) => HttpApiBuilder.layer(api).pipe(
     return handlers
       .handleRaw("next", () => run((a, b, rid) => service.next(a.person, b, rid)))
       .handleRaw("claim", () => run((a, b, rid) => service.claim(a.person, b, rid)))
+      .handleRaw("reserveTask", () => run((a, b, rid) => service.reserveTask(a.person, b, rid)))
+      .handleRaw("confirmReservation", () => run((a, b, rid) => service.confirmReservation(a.person, b, rid)))
+      .handleRaw("cancelReservation", ({ params: { id } }) => run((a) => service.cancelReservation(a.person, id)))
       .handleRaw("heartbeat", ({ params: { id } }) => run((a, b, rid) => {
         // A nonnumeric field has always meant "not supplied", independently for each counter.
         return service.heartbeat(a.person, id, {

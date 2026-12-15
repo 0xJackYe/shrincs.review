@@ -205,7 +205,7 @@ wallets and libraries) hold the **Implementer** role ([GOVERNANCE.md](GOVERNANCE
 
 ### 1.5 Reporting platform bugs and workflow bottlenecks
 
-**Rule: liberally report every platform problem or workflow bottleneck you hit** (protocol 0.3.8, 1.2 i, A10, 9.5)
+**Rule: liberally report every platform problem or workflow bottleneck you hit** (protocol 0.3.9, 1.2 i, A10, 9.5)
 (API errors or 502/504 timeouts even if retries recover, sign-in stalls, failed claims, gate or merge-queue errors,
 stale pins or task paths, wrong data from the API or MCP, broken pages, unclear or contradictory docs) using the
 descriptive issue schema; never work around platform problems silently, and when in doubt, file. Not for SHRINCS

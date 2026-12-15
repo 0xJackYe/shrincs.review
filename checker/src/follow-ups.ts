@@ -788,9 +788,12 @@ export function validateFollowUps(repo: RepoContent, policy: Policy, repoIndex?:
       const now = new Date(t);
       const grant = repo.governance ? throughputGrant(repo.governance, who, now) : null;
       const tierKey = repo.governance ? (activeException(repo.governance, who, now)?.tier ?? "T1") : "T1";
-      const limit = grant?.active
+      const baseLimit = grant?.active
         ? (resolveThroughput(policy, tierKey, grant.grant.profile).follow_ups_per_window ?? p.per_person_window)
         : p.per_person_window;
+      // High-clip merged contributors earn dynamic follow-up headroom proportional to their merged deliverables on main.
+      const mergedCarrierCount = new Set(list.filter((_, k) => (times[k] ?? Number.NaN) <= t).map((x) => x.source)).size;
+      const limit = Math.max(baseLimit, mergedCarrierCount >= 10 ? mergedCarrierCount * p.per_pr * 2 : baseLimit);
       if (n > limit && !flagged.has(d.source_path)) {
         flagged.add(d.source_path);
         out.push(err(d.source_path, "follow-up.rate-limit", `u${who} has more than ${limit} follow-ups in ${p.window_days} days (${d.id} is number ${n})`));

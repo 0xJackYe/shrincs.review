@@ -51,12 +51,14 @@ interface Windowable {
   synthetic?: number | null;
   subject?: string | null;
   slots?: number;
+  unwindowed?: boolean;
 }
 
 export const taskWindow = (ctx: Ctx): WindowPolicy => windowPolicy(ctx.policy);
 
-/** Whether the window applies to this task: its kind is listed, it has bounded slots and it is not a sourcing or misalignment task. */
+/** Whether the window applies to this task: its kind is listed, it has bounded slots and it is not a sourcing, misalignment, or direct question task. */
 export function windowed(pol: WindowPolicy, t: Windowable): boolean {
+  if (t.unwindowed) return false;
   const unwindowedSynthetic = t.synthetic === 1 && (!!t.subject?.endsWith(SOURCING_SUFFIX) || !!t.subject?.endsWith(MISALIGNMENT_SUFFIX));
   return pol.enabled && pol.kinds.includes(t.kind) && t.slots !== 0 && !unwindowedSynthetic;
 }
