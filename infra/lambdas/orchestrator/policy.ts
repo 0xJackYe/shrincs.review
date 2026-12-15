@@ -70,6 +70,11 @@ export const ORCHESTRATOR_POLICY: OrchestratorPolicy = {
   },
   prices_usd_per_mtok: {
     "bedrock:us.anthropic.claude-opus-5-5": { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 },
+    // auto-reviewer panel (policy/orchestrator.yaml, infra/lambdas/auto-reviewer/main.ts).
+    "bedrock:global.amazon.ergo-1.0": { input: 1, output: 3, cache_read: 0.03, cache_write: 1.25 },
+    "bedrock:global.xai.grok-4.7": { input: 2, output: 6, cache_read: 0.5, cache_write: 2.5 },
+    "bedrock:global.moonshotai.kimi-k3.1": { input: 4.4, output: 22, cache_read: 0.44, cache_write: 5.5 },
+    "bedrock:global.zai.glm-5.4": { input: 1.54, output: 4.84, cache_read: 0.3, cache_write: 1.925 },
   },
 };
 

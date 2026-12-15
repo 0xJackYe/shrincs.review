@@ -1,18 +1,37 @@
 // `auto-reviewer` Lambda (ADR 0035). Invoked asynchronously by the API with one AutoReviewJob. It fetches the cited
-// excerpts from GitHub raw at the pinned commits (checking each path and line range exists), asks the model through
-// the orchestrator's Bedrock provider (Converse, NO tools), validates the strict JSON output (one retry), and reports
-// the result to the API over the HMAC /internal/events path. Budget: the worst-case cost of every call is checked
-// against the item's remaining budget BEFORE the call; the API already reserved the item against the day and month caps.
+// excerpts from GitHub raw at the pinned commits (checking each path and line range exists), asks the model panel
+// through the orchestrator's Bedrock provider (Converse, NO tools), validates each strict JSON output (one retry per
+// model), merges the votes (checker mergePanelVotes) and reports the result to the API over the HMAC
+// /internal/events path. Budget: the worst-case cost of every call, plus the worst case of calls still in flight, is
+// checked against the item's remaining budget BEFORE the call; the API already reserved the item against the day and
+// month caps.
+//
+// Panel (owner decision 2026-12-14, cheapest first): the first `quorum` members review in parallel. If they agree,
+// that is the result and the remaining members are never called. Otherwise the next member is asked, one at a time,
+// until a strict majority of at least `quorum` voters exists. A single-member panel behaves exactly as before.
 import {
-  AUTO_REVIEW_SYSTEM, RETRY_NOTE, buildAutoReviewPrompt, parseAutoReviewOutput, type AutoReviewJob, type CitationExcerpt, type CitationRef,
+  AUTO_REVIEW_SYSTEM, RETRY_NOTE, buildAutoReviewPrompt, mergePanelVotes, panelUnanimous, parseAutoReviewOutput, shortModelName,
+  type AutoReviewJob, type AutoReviewOutput, type AutoReviewVote, type CitationExcerpt, type CitationRef,
 } from "@shrincs/checker";
-import { Cache, Duration, Effect } from "effect";
+import { Cache, Duration, Effect, Result } from "effect";
 import { actualMicros, rejectedBeforeInference, worstCaseMicros, type ModelProvider, type ModelRequest } from "../orchestrator/providers.ts";
 import type { Price } from "../orchestrator/policy.ts";
 
-export interface AutoReviewerDeps {
+export interface PanelMember {
   provider: ModelProvider;
   price: Price | undefined;
+  /** Output cap for this model (reasoning models spend part of it thinking). Default: deps.maxOutputTokens. */
+  maxOutputTokens?: number;
+}
+
+export interface AutoReviewerDeps {
+  /** Single model (the original path). Ignored when `panel` is set. */
+  provider?: ModelProvider;
+  price?: Price | undefined;
+  /** Models in call order, cheapest first. */
+  panel?: PanelMember[];
+  /** Voters that must agree (default 2, capped at the panel size). */
+  quorum?: number;
   /** Fetch a URL's text; null on 404. */
   fetchText(url: string): Promise<string | null>;
   /** POST the event to /internal/events (HMAC). */
@@ -85,46 +104,99 @@ const fetchExcerpts = Effect.fnUntraced(function* (citations: CitationRef[], dep
 /** Report once after accounting for every dispatched attempt. */
 export async function handle(job: AutoReviewJob, deps: AutoReviewerDeps): Promise<Record<string, unknown>> {
   const log = deps.log ?? ((l: string) => console.log(l));
+  const panel: PanelMember[] = deps.panel ?? (deps.provider ? [{ provider: deps.provider, price: deps.price }] : []);
+  if (panel.length === 0) throw new Error("auto-reviewer: no model configured");
+  const quorum = Math.max(1, Math.min(deps.quorum ?? 2, panel.length));
   let spent = 0;
-  const review = Effect.gen(function* () {
-    const { price } = deps;
-    if (!price) return yield* Effect.fail(`no price for ${deps.provider.name}:${deps.provider.model}`);
-    const excerpts = yield* fetchExcerpts(job.citations, deps);
-    const user = buildAutoReviewPrompt(job, excerpts);
-    const maxTokens = deps.maxOutputTokens ?? 4000;
+  /** Worst cases of calls in flight (parallel panel members), so they never jointly exceed the item's budget. */
+  let inFlight = 0;
+  let calls = 0;
+  const voted: string[] = [];
+
+  /** One model: up to two attempts. Fails with the error string the single-model path has always reported. */
+  const reviewOne = (m: PanelMember, user: string) => Effect.gen(function* () {
+    const { price, provider } = m;
+    if (!price) return yield* Effect.fail(`no price for ${provider.name}:${provider.model}`);
+    const maxTokens = m.maxOutputTokens ?? deps.maxOutputTokens ?? 4000;
     const infer = Effect.fnUntraced(function* (attempt: 1 | 2) {
       const req: ModelRequest = { system: AUTO_REVIEW_SYSTEM, user: attempt === 1 ? user : user + RETRY_NOTE, maxTokens };
       const worst = worstCaseMicros(req, price, deps.overheadTokens ?? 2000);
-      if (spent + worst > job.budget_micros) {
-        return yield* Effect.fail(`budget: call worst case ${worst} µUSD exceeds the item's remaining ${job.budget_micros - spent} µUSD`);
+      if (spent + inFlight + worst > job.budget_micros) {
+        return yield* Effect.fail(`budget: call worst case ${worst} µUSD exceeds the item's remaining ${job.budget_micros - spent - inFlight} µUSD`);
       }
+      inFlight += worst;
+      calls++;
       const res = yield* Effect.tryPromise({
-        try: () => deps.provider.complete(req),
+        try: () => provider.complete(req),
         catch: (e) => {
+          inFlight -= worst;
           const msg = `${String((e as Error).name ?? "Error")}: ${String((e as Error).message)}`.slice(0, 200);
           if (rejectedBeforeInference(e)) return `${MODEL_CALL_REJECTED}: ${msg}`;
           spent += worst; // Unknown whether billed.
           return `model call failed: ${msg}`;
         },
       });
+      inFlight -= worst;
       spent += res.usage ? actualMicros(res.usage, price) : worst;
       const parsed = parseAutoReviewOutput(res.text, job.kind, job.citations);
-      if (!parsed.ok) log(JSON.stringify({ msg: "auto-review.invalid-output", job: job.job_id, attempt, error: parsed.error }));
+      if (!parsed.ok) log(JSON.stringify({ msg: "auto-review.invalid-output", job: job.job_id, model: provider.model, attempt, error: parsed.error, stop: res.stopReason }));
       return parsed;
     });
     const first = yield* infer(1);
     const parsed = first.ok ? first : yield* infer(2);
     if (!parsed.ok) return yield* Effect.fail("model output failed validation twice");
+    return parsed.value;
+  });
+
+  const review = Effect.gen(function* () {
+    const excerpts = yield* fetchExcerpts(job.citations, deps);
+    const user = buildAutoReviewPrompt(job, excerpts);
+    let output: AutoReviewOutput;
+    if (panel.length === 1) {
+      output = yield* reviewOne(panel[0]!, user);
+      voted.push(panel[0]!.provider.model);
+    } else {
+      const votes: AutoReviewVote[] = [];
+      const failures: string[] = [];
+      const record = (m: PanelMember, r: Result.Result<AutoReviewOutput, string>) => {
+        if (Result.isSuccess(r)) {
+          votes.push({ model: m.provider.model, output: r.success });
+          voted.push(m.provider.model);
+        } else failures.push(`${shortModelName(m.provider.model)}: ${r.failure}`);
+      };
+      const opening = panel.slice(0, quorum);
+      const firstRound = yield* Effect.all(opening.map((m) => Effect.result(reviewOne(m, user))), { concurrency: "unbounded" });
+      opening.forEach((m, i) => record(m, firstRound[i]!));
+      let merged = votes.length === quorum && panelUnanimous(votes) ? mergePanelVotes(votes, quorum) : null;
+      for (const m of panel.slice(quorum)) {
+        if (merged?.ok) break;
+        record(m, yield* Effect.result(reviewOne(m, user)));
+        const attempt = mergePanelVotes(votes, quorum);
+        if (attempt.ok) merged = attempt;
+      }
+      merged ??= mergePanelVotes(votes, quorum);
+      log(JSON.stringify({
+        msg: "auto-review.panel", job: job.job_id, object: job.object,
+        votes: votes.map((v) => ({ model: v.model, verdict: v.output.verdict, severity: v.output.severity, duplicate_of: v.output.duplicate_of, confidence: v.output.confidence })),
+        failures, result: merged.ok ? { verdict: merged.value.verdict, severity: merged.value.severity, majority: merged.majority, total: merged.total } : merged.error,
+        cost_micros: spent,
+      }));
+      if (!merged.ok) {
+        const why = [merged.error, ...failures].join("; ");
+        return yield* Effect.fail(`panel: ${why}`.slice(0, 480));
+      }
+      output = merged.value;
+    }
     // Excerpts that were not found are recorded as such whatever the model said.
     const result = {
-      ...parsed.value,
-      citations: parsed.value.citations.map((c) => {
+      ...output,
+      citations: output.citations.map((c) => {
         const match = excerpts.find((e) => e.pin === c.pin && e.path === c.path && (e.lines ?? "") === (c.lines ?? ""))
           ?? excerpts.find((e) => e.pin === c.pin && e.path === c.path);
         return match?.found === false ? { ...c, check: "not-found" as const } : c;
       }),
     };
-    return { ok: true, result, input_citations: job.citations, attempts: first.ok ? 1 : 2 };
+    return { ok: true, result, input_citations: job.citations, attempts: calls };
   });
   const outcome = await Effect.runPromise(Effect.match(review, {
     onSuccess: (value) => value,
@@ -133,7 +205,9 @@ export async function handle(job: AutoReviewJob, deps: AutoReviewerDeps): Promis
       return { ok: false, error };
     },
   }));
-  const ev = { type: "auto-review.result", job_id: job.job_id, ...outcome, cost_micros: spent, model: deps.provider.model };
+  // The designation records which models voted (all of them when it failed); 200 characters at most on the API side.
+  const model = (voted.length > 0 ? voted : panel.map((m) => m.provider.model)).join("+");
+  const ev = { type: "auto-review.result", job_id: job.job_id, ...outcome, cost_micros: spent, model };
   await deps.report(ev);
   return ev;
 }

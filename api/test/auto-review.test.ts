@@ -517,7 +517,8 @@ describe("auto-review provider rejection and retry (session 23)", () => {
     expect(autoReviewStatus(s.env.ctx)).toMatchObject({ enabled: true, model: "us.anthropic.claude-opus-5-5", function_name: "test-auto-reviewer" });
     delete s.env.ctx.autoReview;
     expect(autoReviewStatus(s.env.ctx)).toMatchObject({ enabled: false, model: null });
-    expect(autoReviewStatus(s.env.ctx, { AUTO_REVIEW_FUNCTION_NAME: "p-auto-reviewer" })).toMatchObject({ enabled: true, model: "us.anthropic.claude-opus-5-5", function_name: "p-auto-reviewer" });
+    expect(autoReviewStatus(s.env.ctx, { AUTO_REVIEW_FUNCTION_NAME: "p-auto-reviewer" })).toMatchObject({ enabled: true, model: "global.amazon.ergo-1.0,global.xai.grok-4.7,global.moonshotai.kimi-k3.1", function_name: "p-auto-reviewer" });
+    expect(autoReviewStatus(s.env.ctx, { AUTO_REVIEW_FUNCTION_NAME: "p-auto-reviewer", AUTO_REVIEW_MODELS: "m1,m2" })).toMatchObject({ enabled: true, model: "m1,m2", function_name: "p-auto-reviewer" });
     expect(autoReviewStatus(s.env.ctx, { AUTO_REVIEW_FUNCTION_NAME: "p-auto-reviewer", AUTO_REVIEW: "0" })).toMatchObject({ enabled: false, model: null });
     s.env.ctx.autoReview = rt;
   });

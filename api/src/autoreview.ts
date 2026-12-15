@@ -38,7 +38,8 @@ import { ApiError, iso } from "./util.ts";
 // Owner decision 2026-12-13: $2,000 a day (raised from $500; $50 initially) and $30,000 a month so auto-review can
 // triage high PR volume without throttling on budget.
 export const AUTO_REVIEW_LIMITS = { perItemUsd: 2, perDayUsd: 2000, perMonthUsd: 30000 } as const;
-export const DEFAULT_AUTO_REVIEW_MODEL = "us.anthropic.claude-opus-5-5";
+/** The auto-reviewer's panel, cheapest first (owner decision 2026-12-14). The Lambda's AUTO_REVIEW_MODELS wins. */
+export const DEFAULT_AUTO_REVIEW_MODEL = "global.amazon.ergo-1.0,global.xai.grok-4.7,global.moonshotai.kimi-k3.1";
 const M = 1_000_000;
 /** Max jobs dispatched per sweep (bounded by maxInFlight backpressure). */
 const DISPATCH_PER_SWEEP = 15;
@@ -69,7 +70,7 @@ export function autoReviewEnabled(env: Record<string, string | undefined>): { fu
   if (!fn) return null;
   const parsed = Number(env.AUTO_REVIEW_MAX_IN_FLIGHT);
   const maxInFlight = Number.isFinite(parsed) && parsed >= 1 ? Math.floor(parsed) : DEFAULT_MAX_IN_FLIGHT;
-  return { functionName: fn, model: env.AUTO_REVIEW_MODEL?.trim() || DEFAULT_AUTO_REVIEW_MODEL, maxInFlight };
+  return { functionName: fn, model: env.AUTO_REVIEW_MODELS?.trim() || env.AUTO_REVIEW_MODEL?.trim() || DEFAULT_AUTO_REVIEW_MODEL, maxInFlight };
 }
 
 interface JobRow {

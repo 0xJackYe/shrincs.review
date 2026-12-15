@@ -1,6 +1,7 @@
 // Lambda entrypoint for `auto-reviewer` (Node 22, ESM; ADR 0035). Outside the VPC: Bedrock, GitHub raw and the
-// API's public origin are reached directly. Env: AUTO_REVIEW_MODEL (default us.anthropic.claude-opus-5-5),
-// TASK_API_BASE, INTERNAL_HMAC_SECRET_ARN, AWS_REGION; prices from policy/orchestrator.yaml bundled at build.
+// API's public origin are reached directly. Env: AUTO_REVIEW_MODELS (comma-separated review panel, cheapest first;
+// default DEFAULT_PANEL), TASK_API_BASE, INTERNAL_HMAC_SECRET_ARN, AWS_REGION; prices from policy/orchestrator.yaml
+// bundled at build. A single model in AUTO_REVIEW_MODELS (or the older AUTO_REVIEW_MODEL) is the original one-model path.
 import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
 import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { autoReviewDeliveryKey, type AutoReviewJob } from "@shrincs/checker";
@@ -8,19 +9,55 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { CachedSecretStore } from "../lib/aws/secrets.ts";
 import { TaskApiClient } from "../lib/task-api.ts";
-import { BedrockProvider, type ConverseOutput } from "../orchestrator/providers.ts";
+import { BedrockProvider, type ConverseClient, type ConverseOutput } from "../orchestrator/providers.ts";
 import { handle } from "./handler.ts";
 
 export const REQUIRED_ENV = ["TASK_API_BASE", "INTERNAL_HMAC_SECRET_ARN", "AWS_REGION"] as const;
 /**
- * USD per million tokens: UPPER BOUNDS, kept at or above the Opus 5.5 list price ($4 input, $20 output, $0.20 cache read;
- * cache write not listed, taken as 1.25x input of the bound). Bedrock's own rate is not verified, so every worst-case
- * check over-reserves. Keep in step with policy/orchestrator.yaml (a unit test checks they are equal and >= list).
+ * Review panel (owner decision 2026-12-14: multi-lab Bedrock ensemble instead of Claude Opus 5.5, optimised for price
+ * over latency). Cheapest first: Ergo 1.0 and Grok 4.7 review every item in parallel; Kimi K3.1 is called only when
+ * they disagree or one fails. `global.zai.glm-5.4` is also priced below so it can be swapped in via `bedrock_model_ids`
+ * once AWS allowlists `zai.glm-5.4` on this account.
+ */
+export const DEFAULT_PANEL = ["global.amazon.ergo-1.0", "global.xai.grok-4.7", "global.moonshotai.kimi-k3.1"] as const;
+/**
+ * USD per million tokens. Opus 5.5: UPPER BOUNDS above its list price ($4 input, $20 output, $0.20 cache read).
+ * Ergo 1.0 (global) and Grok 4.7 (global): AWS Price List API rates, 2026-12-14 (Grok 4.7 cache write not listed,
+ * taken as 1.25x input). Kimi K3.1 and GLM 5.4 are not in the Price List yet: the highest published Bedrock rates
+ * (US tier) as upper bounds. Keep in step with policy/orchestrator.yaml (a unit test checks they are equal and >= list).
  */
 export const LIST_PRICE_OPUS_5_5 = { input: 4, output: 20, cache_read: 0.2 } as const;
+export const LIST_PRICES: Record<string, { input: number; output: number; cache_read: number }> = {
+  "bedrock:global.amazon.ergo-1.0": { input: 1, output: 3, cache_read: 0.03 },
+  "bedrock:global.xai.grok-4.7": { input: 2, output: 6, cache_read: 0.5 },
+  "bedrock:global.moonshotai.kimi-k3.1": { input: 4.4, output: 22, cache_read: 0.44 },
+  "bedrock:global.zai.glm-5.4": { input: 1.4, output: 4.4, cache_read: 0.28 },
+};
 export const PRICES: Record<string, { input: number; output: number; cache_read: number; cache_write: number }> = {
   "bedrock:us.anthropic.claude-opus-5-5": { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 },
+  "bedrock:global.amazon.ergo-1.0": { input: 1, output: 3, cache_read: 0.03, cache_write: 1.25 },
+  "bedrock:global.xai.grok-4.7": { input: 2, output: 6, cache_read: 0.5, cache_write: 2.5 },
+  "bedrock:global.moonshotai.kimi-k3.1": { input: 4.4, output: 22, cache_read: 0.44, cache_write: 5.5 },
+  "bedrock:global.zai.glm-5.4": { input: 1.54, output: 4.84, cache_read: 0.3, cache_write: 1.925 },
 };
+/**
+ * Output caps. Reasoning models return thinking blocks that count as output tokens before the JSON answer, so 4,000
+ * tokens can end a review mid-thought (stop reason max_tokens, invalid output). Only tokens used are billed; the cap
+ * only raises the worst case reserved before each call.
+ */
+export const MAX_OUTPUT_TOKENS: Record<string, number> = {
+  "global.amazon.ergo-1.0": 16_000,
+  "global.xai.grok-4.7": 16_000,
+  "global.moonshotai.kimi-k3.1": 16_000,
+  "global.zai.glm-5.4": 16_000,
+};
+
+/** AUTO_REVIEW_MODELS, else AUTO_REVIEW_MODEL, else the job's model, else the default panel. */
+export function panelModels(env: Record<string, string | undefined>, jobModel: string | undefined): string[] {
+  const raw = env.AUTO_REVIEW_MODELS || env.AUTO_REVIEW_MODEL || jobModel || DEFAULT_PANEL.join(",");
+  const ids = raw.split(/[,+]/).map((s) => s.trim()).filter(Boolean);
+  return ids.length > 0 ? [...new Set(ids)] : [...DEFAULT_PANEL];
+}
 
 const MAX_FETCH_BYTES = 2 * 1024 * 1024; // 2 MiB cap to prevent 512 MiB Lambda OOM DoS
 
@@ -120,11 +157,16 @@ export async function handler(job: AutoReviewJob): Promise<Record<string, unknow
   if (process.env.AUTO_REVIEW === "0") return { skipped: "AUTO_REVIEW=0" };
   for (const k of REQUIRED_ENV) if (!process.env[k]) throw new Error(`missing ${k}`);
   const region = process.env.AWS_REGION as string;
-  const model = process.env.AUTO_REVIEW_MODEL || job.model;
+  const models = panelModels(process.env, job.model);
   const { bedrock, api } = getClients(region, process.env.TASK_API_BASE as string, process.env.INTERNAL_HMAC_SECRET_ARN as string);
-  const provider = new BedrockProvider({ converse: async (input) => (await bedrock.send(new ConverseCommand(input))) as ConverseOutput }, model);
+  const converse: ConverseClient = { converse: async (input) => (await bedrock.send(new ConverseCommand(input))) as ConverseOutput };
+  const panel = models.map((model) => ({
+    provider: new BedrockProvider(converse, model),
+    price: PRICES[`bedrock:${model}`],
+    ...(MAX_OUTPUT_TOKENS[model] ? { maxOutputTokens: MAX_OUTPUT_TOKENS[model] } : {}),
+  }));
   return handle(job, {
-    provider, price: PRICES[`bedrock:${model}`],
+    panel,
     fetchText: fetchCappedText,
     report: async (ev) => {
       await api.postEvent(ev, autoReviewDeliveryKey(job));

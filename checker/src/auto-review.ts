@@ -178,7 +178,7 @@ Method:
 
 Output: ONLY one JSON object, no prose, no code fence, exactly these keys:
 {"verdict":"valid|invalid|duplicate|needs-info|out-of-scope","severity":"informational|low|medium|high|critical"|null,"confidence":0..1,"citations":[{"pin":"...","path":"...","lines":"a-b","check":"supports|contradicts|not-found","note":"..."}],"duplicate_of":"FND-nnnnnn"|null,"reasoning":"at most 300 words","proof_related":true|false}
-Every citation listed in the input must appear once in "citations". severity is null for graph objects and for non-valid findings.`;
+Every citation listed in the input must appear once in "citations". severity is null for graph objects and for non-valid findings. Peer reviews use spellings such as "valid-narrower" or "duplicate-of"; NEVER use those in "verdict" — use "valid" (with the narrowed severity) or "duplicate" (with duplicate_of set).`;
 
 /** The user message. Record and neighbours stay inside their envelopes; excerpts are wrapped too (upstream text is data). */
 export function buildAutoReviewPrompt(job: AutoReviewJob, excerpts: CitationExcerpt[]): string {
@@ -215,6 +215,102 @@ export function buildAutoReviewPrompt(job: AutoReviewJob, excerpts: CitationExce
 }
 
 export const RETRY_NOTE = "\n\nYour previous answer was not a valid JSON object matching the required schema. Return ONLY the JSON object.";
+
+// ---------------------------------------------------------------- review panel (owner decision 2026-12-14)
+//
+// The Lambda asks a panel of models, cheapest first. The first two review every item; when they agree on verdict,
+// severity and duplicate_of, that is the result. Otherwise (or when one fails) the next model is asked, and the
+// result is the strict majority verdict. No strict majority (e.g. a three-way split) fails the job: it stays
+// auto-review-failed for an operator, it is never guessed. Rules for the merged output:
+//   severity      upper median of the majority voters' severities (two voters: the higher one)
+//   duplicate_of  only for a duplicate verdict: most common among majority voters, ties to the earliest finding
+//   confidence    mean of the majority voters' confidence x share of votes in the majority
+//   proof_related any voter (the prover rule makes the designation advisory, the cautious side)
+//   citations     plurality per citation over all voters; ties to contradicts, then not-found, then supports
+//   reasoning     the first majority voter's reasoning (one whose severity matches), then a tally suffix
+
+export interface AutoReviewVote {
+  model: string;
+  output: AutoReviewOutput;
+}
+
+export type PanelResult = { ok: true; value: AutoReviewOutput; majority: number; total: number } | { ok: false; error: string };
+
+/** `global.amazon.ergo-1.0` -> `ergo-1.0`, `deepseek.v3.2` -> `deepseek.v3.2` (labels in reasoning and errors). */
+export function shortModelName(model: string): string {
+  const withoutGeo = model.replace(/^(?:global|us|eu|apac)\./, "");
+  const stripped = withoutGeo.replace(/^[a-z0-9-]+\./, "");
+  return /^v?\d/i.test(stripped) ? withoutGeo : stripped;
+}
+
+const voteLabel = (v: AutoReviewVote) =>
+  `${shortModelName(v.model)}: ${v.output.verdict}${v.output.verdict === "valid" && v.output.severity ? `/${v.output.severity}` : ""}${v.output.verdict === "duplicate" && v.output.duplicate_of ? `/${v.output.duplicate_of}` : ""}`;
+
+/** All votes agree on everything that sets the designation's effect (verdict, severity, duplicate_of). */
+export function panelUnanimous(votes: AutoReviewVote[]): boolean {
+  if (votes.length === 0) return false;
+  const [a] = votes;
+  return votes.every((v) => v.output.verdict === a!.output.verdict
+    && (v.output.verdict !== "valid" || v.output.severity === a!.output.severity)
+    && (v.output.verdict !== "duplicate" || v.output.duplicate_of === a!.output.duplicate_of));
+}
+
+const CHECK_TIE_ORDER: CitationCheck[] = ["contradicts", "not-found", "supports"];
+
+/** Merge panel votes into one output (rules above). `minAgree` is the least number of voters that must agree. */
+export function mergePanelVotes(votes: AutoReviewVote[], minAgree: number): PanelResult {
+  const n = votes.length;
+  const tally = (): string => votes.map(voteLabel).join("; ");
+  if (n === 0) return { ok: false, error: "no votes" };
+  const counts = new Map<AutoReviewVerdict, number>();
+  for (const v of votes) counts.set(v.output.verdict, (counts.get(v.output.verdict) ?? 0) + 1);
+  const [verdict, c] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]!;
+  if (c * 2 <= n || c < minAgree) return { ok: false, error: `no majority (${tally()})` };
+  const majority = votes.filter((v) => v.output.verdict === verdict);
+
+  // Severity only means something for a valid verdict (the prompt asks for null otherwise).
+  let severity: Severity | null = null;
+  const sevs = verdict !== "valid" ? [] : majority.map((v) => v.output.severity).filter((s): s is Severity => s !== null).sort((a, b) => SEVERITIES.indexOf(a) - SEVERITIES.indexOf(b));
+  if (sevs.length > 0) severity = sevs[Math.floor(sevs.length / 2)]!;
+
+  let duplicate_of: string | null = null;
+  if (verdict === "duplicate") {
+    const dups = new Map<string, number>();
+    for (const v of majority) if (v.output.duplicate_of) dups.set(v.output.duplicate_of, (dups.get(v.output.duplicate_of) ?? 0) + 1);
+    duplicate_of = [...dups.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? null;
+  }
+
+  const confidence = Math.round((majority.reduce((a, v) => a + v.output.confidence, 0) / majority.length) * (c / n) * 100) / 100;
+
+  const byKey = new Map<string, AutoReviewCitation[]>();
+  for (const v of votes) {
+    for (const cit of v.output.citations) {
+      const key = `${cit.pin}\u0000${cit.path}\u0000${cit.lines ?? ""}`;
+      const list = byKey.get(key);
+      if (list) list.push(cit);
+      else byKey.set(key, [cit]);
+    }
+  }
+  const citations: AutoReviewCitation[] = [...byKey.values()].map((list) => {
+    const checks = new Map<CitationCheck, number>();
+    for (const x of list) checks.set(x.check, (checks.get(x.check) ?? 0) + 1);
+    const check = [...checks.entries()].sort((a, b) => b[1] - a[1] || CHECK_TIE_ORDER.indexOf(a[0]) - CHECK_TIE_ORDER.indexOf(b[0]))[0]![0];
+    const pick = list.find((x) => x.check === check)!;
+    return { pin: pick.pin, path: pick.path, ...(pick.lines !== undefined ? { lines: pick.lines } : {}), check, ...(pick.note !== undefined ? { note: pick.note } : {}) };
+  });
+
+  const lead = majority.find((v) => v.output.severity === severity) ?? majority[0]!;
+  const suffix = n > 1 ? ` [Panel ${c}/${n}: ${tally()}]` : "";
+  const room = Math.max(1, REASONING_MAX_WORDS - words(suffix));
+  const leadWords = lead.output.reasoning.trim().split(/\s+/);
+  const body = leadWords.length > room ? `${leadWords.slice(0, room - 1).join(" ")} …` : leadWords.join(" ");
+  const reasoning = `${body}${suffix}`;
+
+  return {
+    ok: true, majority: c, total: n,
+    value: { verdict, severity, confidence, citations, duplicate_of, reasoning, proof_related: votes.some((v) => v.output.proof_related) },
+  };
+}
 
 export type DesignationEffect = "decides" | "provisional";
 

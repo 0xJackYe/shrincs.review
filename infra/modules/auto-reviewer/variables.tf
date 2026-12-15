@@ -42,20 +42,24 @@ variable "enabled" {
   default     = true
 }
 
-variable "bedrock_inference_profile_id" {
-  description = "Cross-region inference profile (owner decision: Claude Opus 5.5)."
-  type        = string
-  default     = "us.anthropic.claude-opus-5-5"
+variable "bedrock_model_ids" {
+  description = "Review panel in call order, cheapest first (owner decision 2026-12-14: Ergo 1.0 + Grok 4.7, Kimi K3.1 tie-breaker)."
+  type        = list(string)
+  default     = ["global.amazon.ergo-1.0", "global.xai.grok-4.7", "global.moonshotai.kimi-k3.1"]
 }
 
 variable "bedrock_foundation_model_arns" {
-  description = "Foundation-model ARNs the inference profile routes to (IAM needs both the profile and these)."
+  description = "Foundation-model ARNs the panel uses or its inference profiles route to (IAM needs both any profile ARN and these)."
   type        = list(string)
-  # UNVERIFIED: confirm with `aws bedrock get-inference-profile --inference-profile-identifier us.anthropic.claude-opus-5-5`.
+  # Verified 2026-12-14 with `aws bedrock get-inference-profile` (global profiles route to :::foundation-model/<id> and
+  # destination regional foundation-model ARNs).
   default = [
-    "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-opus-5-5*",
-    "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-opus-5-5*",
-    "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-opus-5-5*",
+    "arn:aws:bedrock:::foundation-model/amazon.ergo-1.0",
+    "arn:aws:bedrock:*::foundation-model/amazon.ergo-1.0",
+    "arn:aws:bedrock:::foundation-model/xai.grok-4.7",
+    "arn:aws:bedrock:*::foundation-model/xai.grok-4.7",
+    "arn:aws:bedrock:::foundation-model/moonshotai.kimi-k3.1",
+    "arn:aws:bedrock:*::foundation-model/moonshotai.kimi-k3.1",
   ]
 }
 

@@ -17,10 +17,15 @@ designation that can decide the outcome, while human and agent reviews still cou
    from GitHub raw at the pinned commits, checks that each path and line range exists, calls the model through the
    orchestrator's `BedrockProvider` (Converse, **no tools**), validates the strict JSON output (one retry), and posts
    `auto-review.result` on the HMAC `/internal/events` path. The API validates it again before storing anything.
-2. **Model and isolation.** Bedrock inference profile `us.anthropic.claude-opus-5-5`. The Lambda runs **outside the
+2. **Model and isolation.** (Amended 2026-12-14, owner decision: cheapest-first Bedrock review panel instead of single
+   `us.anthropic.claude-opus-5-5`.) Panel: `global.amazon.ergo-1.0`, `global.xai.grok-4.7`, and
+   `global.moonshotai.kimi-k3.1` (`global.zai.glm-5.4` is also priced for swap-in once AWS allowlists `zai.glm-5.4` on
+   this account). The first two review in parallel; when they agree
+   on verdict, severity and `duplicate_of`, Kimi K3.1 is skipped; otherwise Kimi K3.1 breaks the tie (strict majority;
+   a three-way split fails without guessing). The Lambda runs **outside the
    VPC** [design choice]: it needs Bedrock, `raw.githubusercontent.com` and the API's public origin, holds no GitHub
-   credential and no write path except the HMAC event. Its role has `bedrock:InvokeModel` on the profile and its
-   foundation-model ARNs only, and `secretsmanager:GetSecretValue` on the internal HMAC secret only
+   credential and no write path except the HMAC event. Its role has `bedrock:InvokeModel` on the panel's inference
+   profiles and foundation-model ARNs only, and `secretsmanager:GetSecretValue` on the internal HMAC secret only
    (`infra/modules/auto-reviewer`, behind `enable_auto_reviewer`, default off). Contributor text and upstream excerpts
    reach the model inside untrusted envelopes (protocol Part 8).
 3. **Budget.** $2 per item, $2,000 per UTC day, $30,000 per month (owner decision 2026-12-13; previously $500/$5,000, first $50/$1,000). The API holds the day and month totals in SQLite and

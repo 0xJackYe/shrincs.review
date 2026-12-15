@@ -17,11 +17,16 @@ locals {
   fn_name    = "${var.name_prefix}-auto-reviewer"
   zip        = "${var.lambda_dist_dir}/auto-reviewer.zip"
 
-  # The inference profile and the foundation-model ARNs it routes to (IAM needs both); nothing else.
-  bedrock_resources = concat(
-    ["arn:aws:bedrock:${var.region}:${local.account_id}:inference-profile/${var.bedrock_inference_profile_id}"],
+  # Inference profiles in the panel (global./us./eu./apac. IDs) and the foundation-model ARNs the panel routes to; nothing else.
+  inference_profile_arns = [
+    for id in var.bedrock_model_ids :
+    "arn:aws:bedrock:${var.region}:${local.account_id}:inference-profile/${id}"
+    if can(regex("^(global|us|eu|apac)\\.", id))
+  ]
+  bedrock_resources = distinct(concat(
+    local.inference_profile_arns,
     var.bedrock_foundation_model_arns,
-  )
+  ))
 
   # ALERT markers (api/src/autoreview.ts, infra/lambdas/auto-reviewer/handler.ts) -> metric -> alarm.
   alerts = {
@@ -67,7 +72,7 @@ data "aws_iam_policy_document" "auto_reviewer" {
   }
   # Converse is authorised by bedrock:InvokeModel. No streaming, no other model, no tools.
   statement {
-    sid       = "BedrockOpusInferenceProfileOnly"
+    sid       = "BedrockReviewPanelOnly"
     actions   = ["bedrock:InvokeModel"]
     resources = local.bedrock_resources
   }
@@ -95,11 +100,11 @@ resource "aws_lambda_function" "auto_reviewer" {
   # No vpc_config: outside the VPC by design (ADR 0035).
 
   environment {
-    # REQUIRED_ENV of infra/lambdas/auto-reviewer/main.ts (AWS_REGION is set by Lambda), plus the model.
+    # REQUIRED_ENV of infra/lambdas/auto-reviewer/main.ts (AWS_REGION is set by Lambda), plus the review panel.
     variables = {
       TASK_API_BASE            = var.task_api_base
       INTERNAL_HMAC_SECRET_ARN = var.internal_hmac_secret_arn
-      AUTO_REVIEW_MODEL        = var.bedrock_inference_profile_id
+      AUTO_REVIEW_MODELS       = join(",", var.bedrock_model_ids)
       AUTO_REVIEW              = var.enabled ? "1" : "0"
     }
   }

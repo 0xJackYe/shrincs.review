@@ -20,11 +20,13 @@ describe("modules/auto-reviewer (ADR 0035)", () => {
     expect(fn).toMatch(/function_name\s+= local\.fn_name/);
     expect(MOD).toMatch(/fn_name\s+= "\$\{var\.name_prefix\}-auto-reviewer"/);
   });
-  it("grants bedrock:InvokeModel only, on the inference profile and its foundation models", () => {
+  it("grants bedrock:InvokeModel only, on the review panel's inference profiles and foundation models", () => {
     const bedrock = [...MOD.matchAll(/"bedrock:[A-Za-z]+"/g)].map((m) => m[0]);
     expect(new Set(bedrock)).toEqual(new Set(['"bedrock:InvokeModel"']));
-    expect(MOD).toMatch(/inference-profile\/\$\{var\.bedrock_inference_profile_id\}/);
-    expect(read(join(INFRA, "modules/auto-reviewer/variables.tf"))).toMatch(/default\s+= "us\.anthropic\.claude-opus-5-5"/);
+    expect(MOD).toMatch(/inference-profile\/\$\{id\}/);
+    expect(fn).toMatch(/AUTO_REVIEW_MODELS\s+= join\(","/);
+    const vars = read(join(INFRA, "modules/auto-reviewer/variables.tf"));
+    expect(vars).toMatch(/default\s+= \["global\.amazon\.ergo-1\.0", "global\.xai\.grok-4\.7", "global\.moonshotai\.kimi-k3\.1"\]/);
     expect(MOD).not.toMatch(/"\*"/);
   });
   it("reads only the internal HMAC secret", () => {

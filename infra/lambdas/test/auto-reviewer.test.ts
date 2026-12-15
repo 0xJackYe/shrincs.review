@@ -1,6 +1,7 @@
-import { envelope, RETRY_NOTE, type AutoReviewJob } from "@shrincs/checker";
-import { expect, it, vi } from "vitest";
-import { handle, MODEL_CALL_REJECTED } from "../auto-reviewer/handler.ts";
+import { envelope, mergePanelVotes, parseAutoReviewOutput, REASONING_MAX_WORDS, RETRY_NOTE, shortModelName, type AutoReviewJob } from "@shrincs/checker";
+import { describe, expect, it, vi } from "vitest";
+import { handle, MODEL_CALL_REJECTED, type PanelMember } from "../auto-reviewer/handler.ts";
+import { DEFAULT_PANEL, panelModels } from "../auto-reviewer/main.ts";
 import type { ModelProvider } from "../orchestrator/providers.ts";
 
 const job: AutoReviewJob = {
@@ -115,3 +116,113 @@ it.each([[400, 0, MODEL_CALL_REJECTED], [500, 10, "model call failed"]] as const
     expect(deps.provider.complete).toHaveBeenCalledTimes(1);
   },
 );
+
+describe("cheapest-first review panel", () => {
+  const findingJob: AutoReviewJob = {
+    ...job, kind: "finding", object: "FND-000010", budget_micros: 1_000,
+    citations: [{ pin: "PIN-1", path: "a.ts", repo: "org/repo", commit: "a".repeat(40) }],
+  };
+  const price = { input: 0, output: 1, cache_read: 0, cache_write: 0 };
+  const member = (model: string, payload: unknown, fail?: Error): PanelMember & { complete: ReturnType<typeof vi.fn<ModelProvider["complete"]>> } => {
+    const complete = fail
+      ? vi.fn<ModelProvider["complete"]>().mockRejectedValue(fail)
+      : vi.fn<ModelProvider["complete"]>().mockResolvedValue(answer(typeof payload === "string" ? payload : JSON.stringify(payload)));
+    return { provider: { name: "bedrock", model, complete }, price, maxOutputTokens: 10, complete };
+  };
+  const baseOut = {
+    verdict: "valid", severity: "low", confidence: 0.9,
+    citations: [{ pin: "PIN-1", path: "a.ts", check: "supports" }],
+    duplicate_of: null, reasoning: "verified against excerpt", proof_related: false,
+  };
+
+  it("skips the tie-breaker when the first two models agree on verdict and severity", async () => {
+    const m1 = member("global.amazon.ergo-1.0", baseOut);
+    const m2 = member("global.xai.grok-4.7", { ...baseOut, confidence: 0.8 });
+    const m3 = member("global.moonshotai.kimi-k3.1", { ...baseOut, verdict: "invalid", severity: null });
+    const report = vi.fn(async () => {});
+    const ev = await handle(findingJob, { panel: [m1, m2, m3], fetchText: async () => "code", report, log: () => {} });
+    expect(m1.complete).toHaveBeenCalledOnce();
+    expect(m2.complete).toHaveBeenCalledOnce();
+    expect(m3.complete).not.toHaveBeenCalled();
+    expect(ev).toMatchObject({
+      ok: true, cost_micros: 6, attempts: 2, model: "global.amazon.ergo-1.0+global.xai.grok-4.7",
+      result: { verdict: "valid", severity: "low", confidence: 0.85 },
+    });
+    expect(parseAutoReviewOutput(JSON.stringify(ev.result), "finding", findingJob.citations).ok).toBe(true);
+  });
+
+  it("escalates to the tie-breaker on severity or verdict disagreement and merges 2/3 majority", async () => {
+    const longWords = Array.from({ length: REASONING_MAX_WORDS }, (_, i) => `w${i}`).join(" ");
+    const m1 = member("global.amazon.ergo-1.0", { ...baseOut, severity: "low", proof_related: true });
+    const m2 = member("global.xai.grok-4.7", { ...baseOut, verdict: "invalid", severity: null, citations: [{ pin: "PIN-1", path: "a.ts", check: "contradicts" }] });
+    const m3 = member("global.moonshotai.kimi-k3.1", { ...baseOut, severity: "medium", reasoning: longWords });
+    const ev = await handle(findingJob, { panel: [m1, m2, m3], fetchText: async () => "code", report: async () => {}, log: () => {} });
+    expect(m3.complete).toHaveBeenCalledOnce();
+    expect(ev).toMatchObject({
+      ok: true, cost_micros: 9, attempts: 3,
+      model: "global.amazon.ergo-1.0+global.xai.grok-4.7+global.moonshotai.kimi-k3.1",
+      result: {
+        verdict: "valid", severity: "medium", // upper median of [low, medium]
+        proof_related: true, // OR across all voters
+        citations: [{ pin: "PIN-1", path: "a.ts", check: "supports" }], // 2/3 plurality
+      },
+    });
+    const parsed = parseAutoReviewOutput(JSON.stringify(ev.result), "finding", findingJob.citations);
+    expect(parsed.ok).toBe(true);
+    expect(String((ev.result as { reasoning: string }).reasoning)).toContain("[Panel 2/3: ergo-1.0:");
+  });
+
+  it("recovers via the tie-breaker when one of the cheap models fails", async () => {
+    const m1 = member("global.amazon.ergo-1.0", baseOut);
+    const m2 = member("global.xai.grok-4.7", null, Object.assign(new Error("denied"), { $metadata: { httpStatusCode: 403 } }));
+    const m3 = member("global.moonshotai.kimi-k3.1", baseOut);
+    const ev = await handle(findingJob, { panel: [m1, m2, m3], fetchText: async () => "code", report: async () => {}, log: () => {} });
+    expect(m3.complete).toHaveBeenCalledOnce();
+    expect(ev).toMatchObject({
+      ok: true, cost_micros: 6, model: "global.amazon.ergo-1.0+global.moonshotai.kimi-k3.1",
+      result: { verdict: "valid", severity: "low" },
+    });
+  });
+
+  it("fails cleanly without guessing on a three-way verdict split", async () => {
+    const m1 = member("global.amazon.ergo-1.0", baseOut);
+    const m2 = member("global.xai.grok-4.7", { ...baseOut, verdict: "invalid", severity: null });
+    const m3 = member("global.moonshotai.kimi-k3.1", { ...baseOut, verdict: "needs-info", severity: null });
+    const ev = await handle(findingJob, { panel: [m1, m2, m3], fetchText: async () => "code", report: async () => {}, log: () => {} });
+    expect(ev).toMatchObject({ ok: false, cost_micros: 9, error: expect.stringMatching(/^panel: no majority/) });
+  });
+
+  it("accounts for in-flight parallel calls against the item budget and escalates if tie-breaker still fits", async () => {
+    // Each call's worst case is 10 µUSD (maxOutputTokens 10 * output 1). Budget 15 fits m1 (inFlight=10), blocks m2
+    // in parallel (10 + 10 > 15), and once m1 settles at actual 3 µUSD, m3 fits (3 + 10 <= 15).
+    const m1 = member("global.amazon.ergo-1.0", baseOut);
+    const m2 = member("global.xai.grok-4.7", baseOut);
+    const m3 = member("global.moonshotai.kimi-k3.1", baseOut);
+    const ev = await handle({ ...findingJob, budget_micros: 15 }, { panel: [m1, m2, m3], fetchText: async () => "code", report: async () => {}, log: () => {} });
+    expect(m1.complete).toHaveBeenCalledOnce();
+    expect(m2.complete).not.toHaveBeenCalled();
+    expect(m3.complete).toHaveBeenCalledOnce();
+    expect(ev).toMatchObject({ ok: true, cost_micros: 6 });
+  });
+
+  it("resolves duplicate_of ties to the earliest finding and citation ties conservatively", () => {
+    const merged = mergePanelVotes([
+      { model: "global.amazon.ergo-1.0", output: { ...baseOut, verdict: "duplicate", severity: null, duplicate_of: "FND-000009", citations: [{ pin: "PIN-1", path: "a.ts", check: "supports" }] } },
+      { model: "global.xai.grok-4.7", output: { ...baseOut, verdict: "duplicate", severity: null, duplicate_of: "FND-000003", citations: [{ pin: "PIN-1", path: "a.ts", check: "contradicts" }] } },
+    ], 2);
+    expect(merged).toMatchObject({
+      ok: true,
+      value: { verdict: "duplicate", severity: null, duplicate_of: "FND-000003", citations: [{ pin: "PIN-1", path: "a.ts", check: "contradicts" }] },
+    });
+  });
+
+  it("parses panelModels and shortModelName cleanly", () => {
+    expect(panelModels({}, undefined)).toEqual([...DEFAULT_PANEL]);
+    expect(panelModels({ AUTO_REVIEW_MODELS: " a , b , a " }, "ignored")).toEqual(["a", "b"]);
+    expect(panelModels({ AUTO_REVIEW_MODEL: "us.anthropic.claude-opus-5-5" }, "ignored")).toEqual(["us.anthropic.claude-opus-5-5"]);
+    expect(panelModels({}, "m1+m2")).toEqual(["m1", "m2"]);
+    expect(shortModelName("global.xai.grok-4.7")).toBe("grok-4.7");
+    expect(shortModelName("global.amazon.ergo-1.0")).toBe("ergo-1.0");
+    expect(shortModelName("global.zai.glm-5.4")).toBe("glm-5.4");
+  });
+});
