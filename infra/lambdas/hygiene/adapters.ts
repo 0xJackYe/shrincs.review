@@ -210,6 +210,8 @@ export class HeadTrees {
   private readonly heads = new Map<string, { paths: ReadonlySet<string>; root: Promise<string> }>();
   /** Per head SHA: paths the tarball held as symlinks, hard links or other non-regular entries (never extracted). */
   private readonly specials = new Map<string, Set<string>>();
+  /** Per head SHA: regular file paths carrying executable mode bits (`0o111`) in the archive. */
+  private readonly executables = new Map<string, Set<string>>();
   private readonly runExtract = Effect.fn("hygiene.headTrees.extract")(function* (
     trees: HeadTrees,
     sha: string,
@@ -258,6 +260,7 @@ export class HeadTrees {
             catch: (e) => e,
           });
           trees.specials.set(sha, new Set());
+          trees.executables.set(sha, new Set());
           trees.headFiles?.rememberBytes(sha, single, bytes);
           t?.count("head_file_api");
           return targetDir;
@@ -270,6 +273,7 @@ export class HeadTrees {
       const unpack = port(() => extractTarGz(a.body, targetDir, trees.limits, paths, checkout?.add.bind(checkout)));
       const r = yield* (t ? t.timeEffect(paths ? "extract_head" : "extract", unpack) : unpack);
       trees.specials.set(sha, new Set(r.special));
+      trees.executables.set(sha, new Set(r.executable ?? []));
       if (eligibleSingle && trees.headFiles && r.files === 1 && !r.special.includes(single)) {
         yield* Effect.try({
           try: () => trees.headFiles!.remember(sha, single, join(targetDir, single)),
@@ -373,12 +377,20 @@ export class HeadTrees {
     return this.specials.get(sha)?.has(path) ?? false;
   }
 
+  /** Whether the head tree holds an executable regular file (`mode & 0o111`) at `path`. */
+  async isExecutable(sha: string, path: string): Promise<boolean> {
+    const head = this.heads.get(sha);
+    await (head?.paths.has(path) ? head.root : this.root(sha));
+    return this.executables.get(sha)?.has(path) ?? false;
+  }
+
   cleanup(): void {
     const all = [...this.roots.values(), ...Array.from(this.heads.values(), (h) => h.root)];
     for (const p of all) void p.then((d) => rmSync(d, { recursive: true, force: true })).catch(() => {});
     this.heads.clear();
     this.roots.clear();
     this.specials.clear();
+    this.executables.clear();
   }
 }
 
@@ -639,6 +651,7 @@ export function makeGithubPort(gh: GitHubClient, trees: HeadTrees, trusted: Trus
         if (local) {
           entry.bytes = local.size;
           entry.binary = yield* Effect.try({ try: () => isBinary(local.abs), catch: (e) => e });
+          if (yield* port(() => trees.isExecutable(p.head.sha, f.filename))) entry.executable = true;
         } else {
           entry.tree = (yield* port(() => trees.isSpecial(p.head.sha, f.filename))) ? "special" : "missing";
         }
@@ -655,6 +668,28 @@ export function makeGithubPort(gh: GitHubClient, trees: HeadTrees, trusted: Trus
       try: () => (isBinary(local.abs) ? undefined : readFileSync(local.abs, "utf8")),
       catch: (e) => e,
     });
+  });
+
+  const readBaseFileEffect = Effect.fn("hygiene.github.readBaseFile")(function* (n: number, path: string): Effect.fn.Return<string | undefined, unknown> {
+    const p = yield* pullEffect(n);
+    const baseSha = p.base?.sha;
+    if (!baseSha) return undefined;
+    if (typeof gh.getHeadFile === "function") {
+      const bytes = yield* port(() => gh.getHeadFile(baseSha, path)).pipe(
+        Effect.catchIf(
+          (error) => !(error instanceof RateLimitedError || error instanceof BudgetExhaustedError),
+          () => Effect.succeed(undefined),
+        ),
+      );
+      if (bytes) return bytes.includes(0) ? undefined : bytes.toString("utf8");
+    }
+    const enc = path.split("/").map(encodeURIComponent).join("/");
+    const r = yield* port(() => gh.request<unknown>("GET", `/repos/${gh.repo}/contents/${enc}`, { query: { ref: baseSha }, allow: [404] }));
+    if (r.status === 404) return undefined;
+    const d = r.data as { type?: unknown; encoding?: unknown; content?: unknown } | null;
+    if (!d || typeof d !== "object" || d.type !== "file" || d.encoding !== "base64" || typeof d.content !== "string") return undefined;
+    const buf = Buffer.from(d.content, "base64");
+    return buf.includes(0) ? undefined : buf.toString("utf8");
   });
 
   const listApprovalsEffect = Effect.fn("hygiene.github.listApprovals")(function* (n: number): Effect.fn.Return<{ user_id: number }[], unknown> {
@@ -729,6 +764,7 @@ export function makeGithubPort(gh: GitHubClient, trees: HeadTrees, trusted: Trus
     listCommits: (n) => Effect.runPromise(listCommitsEffect(n)),
     listFiles: (n) => Effect.runPromise(listFilesEffect(n)),
     readFile: (sha, path) => Effect.runPromise(readFileEffect(sha, path)),
+    readBaseFile: (n, path) => Effect.runPromise(readBaseFileEffect(n, path)),
     listApprovals: (n) => Effect.runPromise(listApprovalsEffect(n)),
     prsForMergeGroup: (headSha) => Effect.runPromise(prsForMergeGroupEffect(headSha)),
     queueHeadChanged: (n, groupSha) => Effect.runPromise(queueHeadChangedEffect(n, groupSha)),

@@ -70,10 +70,12 @@ function blocks(lines: string[]): Block[] {
   const out: Block[] = [];
   for (let i = 0; i < lines.length; ) {
     const ln = lines[i] ?? "";
-    const fence = /^ {0,3}(`{3,}|~{3,})/.exec(ln);
-    if (fence) {
+    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(ln);
+    if (fence && !(fence[1]![0] === "`" && (fence[2] ?? "").includes("`"))) {
+      const open = fence[1]!;
+      const closeRe = new RegExp(`^ {0,3}${open[0]}{${open.length},}[ \\t]*$`);
       let j = i + 1;
-      while (j < lines.length && !(lines[j] ?? "").trimStart().startsWith(fence[1] ?? "```")) j++;
+      while (j < lines.length && !closeRe.test(lines[j] ?? "")) j++;
       out.push({ start: i, end: Math.min(j + 1, lines.length), text: lines.slice(i + 1, j), kind: "code" });
       i = j + 1;
       continue;

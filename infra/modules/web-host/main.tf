@@ -602,6 +602,70 @@ resource "aws_wafv2_web_acl" "site" {
     }
   }
 
+  rule {
+    name     = "rate-limit-internal"
+    priority = 60
+    action {
+      block {}
+    }
+    statement {
+      rate_based_statement {
+        limit              = 300
+        aggregate_key_type = "IP"
+        scope_down_statement {
+          byte_match_statement {
+            search_string         = "/internal/"
+            positional_constraint = "STARTS_WITH"
+            field_to_match {
+              uri_path {}
+            }
+            text_transformation {
+              priority = 0
+              type     = "LOWERCASE"
+            }
+          }
+        }
+      }
+    }
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${var.name_prefix}-waf-rate-internal"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  rule {
+    name     = "rate-limit-findings"
+    priority = 70
+    action {
+      block {}
+    }
+    statement {
+      rate_based_statement {
+        limit              = 1000
+        aggregate_key_type = "IP"
+        scope_down_statement {
+          byte_match_statement {
+            search_string         = "/findings/"
+            positional_constraint = "STARTS_WITH"
+            field_to_match {
+              uri_path {}
+            }
+            text_transformation {
+              priority = 0
+              type     = "LOWERCASE"
+            }
+          }
+        }
+      }
+    }
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${var.name_prefix}-waf-rate-findings"
+      sampled_requests_enabled   = true
+    }
+  }
+
   visibility_config {
     cloudwatch_metrics_enabled = true
     metric_name                = "${var.name_prefix}-site-waf"
@@ -873,12 +937,13 @@ resource "aws_security_group" "api" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "api_from_cloudfront" {
+  count             = var.vpc_origin_service_sg_id == "" ? 1 : 0
   security_group_id = aws_security_group.api.id
   ip_protocol       = "tcp"
   from_port         = var.api_port
   to_port           = var.api_port
   prefix_list_id    = data.aws_ec2_managed_prefix_list.cloudfront_origin.id
-  description       = "CloudFront origin-facing prefix list"
+  description       = "CloudFront origin-facing prefix list (until VPC-origin service SG is set)"
 }
 
 # AWS creates the CloudFront-VPCOrigins-Service-SG in this VPC when the VPC origin is created. Set its ID

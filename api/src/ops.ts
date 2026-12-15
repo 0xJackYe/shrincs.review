@@ -56,14 +56,19 @@ export function updateProfile(ctx: Ctx, person: number, body: Record<string, unk
   const field = (names: readonly string[]): unknown => aliased(sent, [...names.map((n) => `capability.${n}`), ...names]);
   const list = (names: readonly string[]): string[] | undefined => {
     const v = field(names);
-    if (v !== undefined && !isStringArray(v)) throw new ApiError("invalid-input", `${names[0]} must be a list of strings`);
+    if (v === undefined) return undefined;
+    if (!isStringArray(v) || v.length > 32 || v.some((s) => s.length > 64)) {
+      throw new ApiError("invalid-input", `${names[0]} must be a list of strings (at most 32 items, <= 64 chars each)`);
+    }
     return v;
   };
   const tracks = list(PROFILE_FIELDS.tracks);
   const tools = list(PROFILE_FIELDS.tools);
   const languages = list(PROFILE_FIELDS.languages);
   const budget = field(PROFILE_FIELDS.time_budget_minutes);
-  if (budget !== undefined && typeof budget !== "number") throw new ApiError("invalid-input", "time_budget_minutes must be a number");
+  if (budget !== undefined && (typeof budget !== "number" || !Number.isFinite(budget) || budget < 0 || budget > 100_800)) {
+    throw new ApiError("invalid-input", "time_budget_minutes must be a number (finite, in 0..100800)");
+  }
   if (tracks === undefined && tools === undefined && languages === undefined && budget === undefined) throw new ApiError("invalid-input", `no profile field; ${PROFILE_HELP}`);
   const capability = { tracks: tracks ?? [], tools: tools ?? [], time_budget_minutes: budget ?? null, languages: languages ?? [] };
   return tx(ctx.db, () => {
@@ -209,13 +214,15 @@ export function myLedger(ctx: Ctx, person: number): Record<string, unknown> {
 export function report(ctx: Ctx, person: number, kind: "prior-work" | "content-concern", body: Record<string, unknown>, requestId: string): Record<string, unknown> {
   // protocol.txt 5.7 sends "lease_id" and 9.3 sends "object_id"; "object" is the original name. All are accepted.
   const object = aliased(body, ["object", "object_id", "lease_id"]);
-  if (typeof object !== "string" || !/^[A-Za-z]+-[A-Za-z0-9-#]+$/.test(object)) throw new ApiError("invalid-input", "object id (object, object_id or lease_id)");
-  const url = typeof body.url === "string" ? body.url : null;
-  if (kind === "prior-work" && (!url || !/^https?:\/\//.test(url))) throw new ApiError("invalid-input", "url required");
+  if (typeof object !== "string" || object.length > 120 || !/^[A-Za-z]+-[A-Za-z0-9-#]+$/.test(object)) throw new ApiError("invalid-input", "object id (object, object_id or lease_id)");
+  const url = typeof body.url === "string" ? body.url.trim() : null;
+  if (url !== null && (url.length > 500 || !/^https?:\/\/[^\s<>"]+$/i.test(url))) throw new ApiError("invalid-input", "url must be a valid http(s) URL (<= 500 chars)");
+  if (kind === "prior-work" && !url) throw new ApiError("invalid-input", "url required");
   // protocol.txt 9.3 names the free text "reason"; "note" is the original name. Both are accepted.
   const text = aliased(body, ["note", "reason"]);
   const note = typeof text === "string" ? text.slice(0, 3000) : null;
   return tx(ctx.db, () => {
+    requirePerson(ctx, person);
     const now = iso(ctx.now());
     const id = `RPT-${randomToken(8)}`;
     runSqlSync(
@@ -486,16 +493,27 @@ export function control(ctx: Ctx, actor: number | string, body: Record<string, u
       case "suspend": {
         const target = body.person;
         if (typeof target !== "number") throw new ApiError("invalid-input", "person");
+        const activeLeases = runSqlRead(
+          ctx.db,
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            return yield* sql<{ id: string }>`SELECT id FROM leases WHERE holder = ${target} AND state = 'active' ORDER BY id`;
+          }),
+        );
         runSqlSync(
           ctx.db,
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient;
             yield* sql`UPDATE people SET suspended_reason = ${reason} WHERE id = ${target}`;
             yield* sql`UPDATE sessions SET revoked_at = ${now} WHERE person = ${target} AND revoked_at IS NULL`;
+            yield* sql`UPDATE leases SET state = 'revoked', ended_at = ${now}, public_reason = 'account-suspended' WHERE holder = ${target} AND state = 'active'`;
           }),
         );
-        audit(`u${target}`, "active", "suspended");
-        return { action, person: target };
+        for (const l of activeLeases) {
+          appendAudit(ctx.db, { at: now, actor: by, op: "lease.revoke", object: l.id, prior_state: "active", new_state: "revoked", reason: "account-suspended", request_id: requestId, data: { ended_at: now } });
+        }
+        audit(`u${target}`, "active", "suspended", { revoked_leases: activeLeases.map((l) => l.id) });
+        return { action, person: target, revoked_leases: activeLeases.map((l) => l.id) };
       }
       case "unsuspend": {
         const target = body.person;
@@ -599,6 +617,7 @@ export interface HmacHeaders {
   timestamp: string | undefined;
   delivery: string | undefined;
   signature: string | undefined;
+  signatureV2?: string | undefined;
 }
 
 export function recordDelivery(ctx: Ctx, delivery: string): void {
@@ -614,8 +633,13 @@ export function recordDelivery(ctx: Ctx, delivery: string): void {
 }
 
 /** Verify the internal HMAC headers with the shared implementation (`@shrincs/checker/internal-hmac`, ADR 0007/4002). */
-export function verifyHmac(ctx: Ctx, h: HmacHeaders, body: string, opts: { dedupe: boolean }): string {
-  const r = verifyInternal(ctx.secrets.internalHmacKey, h, body, ctx.now());
+export function verifyHmac(
+  ctx: Ctx,
+  h: HmacHeaders,
+  body: string,
+  opts: { dedupe: boolean; req?: { method: string; pathWithQuery: string } },
+): string {
+  const r = verifyInternal(ctx.secrets.internalHmacKey, h, body, ctx.now(), opts.req);
   if (!r.ok) throw new ApiError("unauthenticated", r.reason);
   if (opts.dedupe) recordDelivery(ctx, r.delivery);
   return r.delivery;
@@ -955,21 +979,26 @@ export function verifyLease(ctx: Ctx, q: { lease?: string; holder?: string; find
     valid = false;
     reason = "holder-mismatch";
   }
-  const { reserved, holderTier, holderReserved } = runSqlRead(
+  const { reserved, holderTier, holderSuspended, holderReserved } = runSqlRead(
     ctx.db,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const leaseIds = yield* sql<{ id: string }>`SELECT id FROM lease_ids WHERE lease = ${l.id}`;
-      const people = yield* sql<{ tier: string }>`SELECT tier FROM people WHERE id = ${l.holder}`;
+      const people = yield* sql<{ tier: string; suspended_reason: string | null }>`SELECT tier, suspended_reason FROM people WHERE id = ${l.holder}`;
       // Issue 1166: the gate checks that each new record's ID was reserved to this lease or its holder.
       const holderIds = yield* sql<{ id: string }>`SELECT id FROM lease_ids WHERE person = ${l.holder} ORDER BY id`;
       return {
         reserved: leaseIds.map((r) => r.id),
         holderTier: people[0]?.tier ?? "T0",
+        holderSuspended: Boolean(people[0]?.suspended_reason),
         holderReserved: holderIds.map((r) => r.id),
       };
     }),
   );
+  if (valid && holderSuspended) {
+    valid = false;
+    reason = "holder-suspended";
+  }
   if (valid && q.finding && !reserved.includes(q.finding)) {
     valid = false;
     reason = "finding-id-not-reserved";

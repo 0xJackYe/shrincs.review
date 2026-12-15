@@ -109,7 +109,7 @@ export const dynamoStateLayer = (table: string) =>
         return n(Math.floor(nowMs / 1000) + days * DAY);
       });
 
-      const lock = Effect.fn("TrainHost.DynamoState.lock")(function* (owner: string, leaseSeconds = 120) {
+      const lock = Effect.fn("TrainHost.DynamoState.lock")(function* (owner: string, leaseSeconds = 300) {
         const nowSec = Math.floor((yield* Clock.currentTimeMillis) / 1000);
         return yield* aws.ddb("PutItem", {
           TableName: table,

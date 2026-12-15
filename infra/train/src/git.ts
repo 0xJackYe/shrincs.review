@@ -88,11 +88,11 @@ export const revParse = Effect.fn("TrainGit.revParse")(function* (rev: string) {
   return oid;
 });
 
-/** Merged tree of `ours` and `theirs`, or `Option.none()` on a conflict (exit 1). */
+/** Merged tree of `ours` and `theirs`, or `Option.none()` on a conflict (exit 1) or unrelated histories. */
 export const mergeTree = Effect.fn("TrainGit.mergeTree")(function* (ours: string, theirs: string) {
   const git = yield* Service;
   const r = yield* git.run(["merge-tree", "--write-tree", "--no-messages", ours, theirs], { allowFail: true });
-  if (r.code === 1) return Option.none<string>();
+  if (r.code === 1 || (r.code !== 0 && /unrelated histories/i.test(r.stderr))) return Option.none<string>();
   if (r.code !== 0) {
     return yield* new GitCommandError({ command: "merge-tree", code: r.code, stderr: r.stderr.trim().slice(0, 500) });
   }

@@ -496,7 +496,7 @@ export const REVIEWED_GRAVEYARD_KINDS: readonly string[] = ["null-result", "fail
  * object (owner decision 2026-12-12).
  */
 export function matchedObjectReviews(repo: RepoContent, ctx: DeriveContext): MatchedObjectReview[] {
-  const sup = supersessions(repo);
+  const sup = supersessions(repo, ctx);
   const bySubject = new Map<string, RecordFile<ReviewFrontMatter>[]>();
   for (const r of repo.reviews) {
     const list = bySubject.get(r.data.subject);
@@ -536,7 +536,7 @@ export function matchedObjectReviews(repo: RepoContent, ctx: DeriveContext): Mat
  * winning side), one per reviewer and object.
  */
 export function mismatchedObjectReviews(repo: RepoContent, ctx: DeriveContext): MatchedObjectReview[] {
-  const sup = supersessions(repo);
+  const sup = supersessions(repo, ctx);
   const bySubject = new Map<string, RecordFile<ReviewFrontMatter>[]>();
   for (const r of repo.reviews) {
     const list = bySubject.get(r.data.subject);
@@ -575,7 +575,7 @@ export function mismatchedObjectReviews(repo: RepoContent, ctx: DeriveContext): 
 
 /** Quorum-rejected non-amnesty objects (curated nodes, deliverables, and graveyard claims) and their authors. */
 export function rejectedObjects(repo: RepoContent, ctx: DeriveContext): { subject: string; authors: number[] }[] {
-  const sup = supersessions(repo);
+  const sup = supersessions(repo, ctx);
   const bySubject = new Map<string, RecordFile<ReviewFrontMatter>[]>();
   for (const r of repo.reviews) {
     const list = bySubject.get(r.data.subject);
@@ -639,7 +639,7 @@ function cleanAuthors(a: unknown): number[] {
  * verdict plus statement-check quorum) is not what `deriveNodeStatus` evaluates.
  */
 export function acceptedObjects(repo: RepoContent, ctx: DeriveContext): AcceptedObject[] {
-  const sup = supersessions(repo);
+  const sup = supersessions(repo, ctx);
   const bySubject = new Map<string, RecordFile<ReviewFrontMatter>[]>();
   for (const r of repo.reviews) {
     const list = bySubject.get(r.data.subject);
@@ -711,7 +711,7 @@ export function breadthBonusPoints(
   }
 
   // Accepted REQ-908 `PRF-*` proofs (`policy/points.yaml` lists proofs as eligible breadth outputs, issue #29120).
-  const sup = supersessions(repo);
+  const sup = supersessions(repo, ctx);
   const reviewsBySubject = new Map<string, RecordFile<ReviewFrontMatter>[]>();
   for (const r of repo.reviews) {
     const list = reviewsBySubject.get(r.data.subject);

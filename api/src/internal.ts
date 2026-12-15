@@ -196,7 +196,20 @@ export function releaseOnClose(ctx: Ctx, pr: number, ev: Record<string, unknown>
   if (!id) return { lease: null, released: false, reason: "no-linked-lease" };
   const l = leaseRow(ctx, id);
   if (!l) return { lease: id, released: false, reason: "not-found" };
-  if (l.state !== "active") return { lease: id, released: false, reason: `lease-${l.state}` };
+  if (l.state !== "active" && l.state !== "fulfilled") return { lease: id, released: false, reason: `lease-${l.state}` };
+  if (l.state === "fulfilled") {
+    const otherLive = runSqlRead(
+      ctx.db,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const rows = yield* sql<{ x: number }>`SELECT 1 AS x FROM submissions s LEFT JOIN prs p ON p.pr = s.pr
+          WHERE s.lease = ${l.id} AND s.pr != ${pr} AND s.closing = 1 AND COALESCE(p.state, 'open') IN ('open', 'merged') LIMIT 1`;
+        return rows.length > 0;
+      }),
+    );
+    if (otherLive) return { lease: id, released: false, reason: "other-open-or-merged-submission" };
+  }
+  const priorState = l.state;
   const now = iso(ctx.now());
   const leaseId = id;
   runSqlSync(
@@ -207,7 +220,7 @@ export function releaseOnClose(ctx: Ctx, pr: number, ev: Record<string, unknown>
     }),
   );
   appendAudit(ctx.db, {
-    at: now, actor: "internal:webhook", op: "lease.release", object: id, prior_state: "active", new_state: "released", reason: code, request_id: requestId,
+    at: now, actor: "internal:webhook", op: "lease.release", object: id, prior_state: priorState, new_state: "released", reason: code, request_id: requestId,
     data: { ended_at: now, release_reason: code, pr, close_reason: closeReason },
   });
   return { lease: id, released: true, release_reason: code, close_reason: closeReason };

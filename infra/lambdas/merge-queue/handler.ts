@@ -152,6 +152,10 @@ export function removalHold(
     .filter((r) => Number.isFinite(r.at))
     .sort((a, b) => a.at - b.at);
   if (parsed.some((r) => r.reason === "manual" && r.at >= passedAt)) return "queue-removed-manually";
+  const allSinceGate = parsed.filter((r) => r.reason !== "manual" && r.at >= passedAt);
+  if (allSinceGate.length >= maxRemovals * 3) {
+    return allSinceGate.some((r) => r.reason === "failed_checks") ? "queue-failed-checks" : "queue-retry-limit";
+  }
   const effectiveAt = Math.max(passedAt, greenAt);
   const removals = parsed.filter((r) => r.reason !== "manual" && r.at >= effectiveAt);
   if (!removals.length) return undefined;
@@ -586,7 +590,14 @@ export class MergeQueue {
     if (c.waitForChecks && pendingChecks(runs, sha, c.gateCheckName, c.ignoredChecks).length) return skip("check-pending");
     if (c.requireCiMergeGroup) {
       const ciName = c.ciMergeGroupCheck ?? "ci-merge-group";
-      const hasCi = runs.some((r) => r.head_sha === sha && r.name === ciName && r.status === "completed");
+      const hasCi = runs.some(
+        (r) =>
+          r.head_sha === sha &&
+          r.name === ciName &&
+          r.status === "completed" &&
+          (r.conclusion === "success" || r.conclusion === "skipped") &&
+          (!r.app || r.app.slug === "github-actions"),
+      );
       if (!hasCi) return skip("check-pending");
     }
     let history: { queued: boolean; removed: QueueRemoval[] } | null = null;

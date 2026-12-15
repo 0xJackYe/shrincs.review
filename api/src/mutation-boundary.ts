@@ -60,6 +60,7 @@ type Command = (auth: Auth, body: Record<string, unknown>, requestId: string, ca
 
 function checkRoleAndCsrf(ctx: Ctx, c: TaskRequest, auth: Auth, access: Access) {
   const orchestrator = auth.session.role === "orchestrator";
+  if (access === "contributor" && orchestrator) throw new ApiError("not-eligible", "contributor-role-required");
   if (access === "maintainer" || (access === "steward" && !orchestrator)) checkMaintainerFresh(ctx, auth);
   if (auth.viaCookie) checkOriginAndCsrf(ctx, auth, c.headers.origin, c.headers["x-csrf-token"]);
 }
@@ -67,6 +68,7 @@ function checkRoleAndCsrf(ctx: Ctx, c: TaskRequest, auth: Auth, access: Access) 
 function authorize(env: MutationEnv, c: TaskRequest, auth: Auth, access: Access) {
   const { ctx, getRates, limiter, personLimit, nowMs } = env;
   const orchestrator = auth.session.role === "orchestrator";
+  if (access === "contributor" && orchestrator) throw new ApiError("not-eligible", "contributor-role-required");
   if (access === "maintainer" || (access === "steward" && !orchestrator)) checkMaintainerFresh(ctx, auth);
   if (auth.viaCookie) checkOriginAndCsrf(ctx, auth, c.headers.origin, c.headers["x-csrf-token"]);
   if (orchestrator) {

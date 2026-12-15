@@ -26,6 +26,8 @@ export function retryDelay(ms: number, sleep?: Sleep) {
     : Effect.sleep(ms);
 }
 
+export const DEFAULT_HTTP_MAX_BYTES = 16 * 1024 * 1024;
+
 /**
  * One deadline covers headers and body. Keep FetchLike for the production undici
  * proxy. Only an explicitly transferred stream outlives the attempt; its native
@@ -34,7 +36,9 @@ export function retryDelay(ms: number, sleep?: Sleep) {
 export function httpAttempt(fetchFn: FetchLike, url: string, init: RequestInit, timeoutMs: number, options: {
   transfer?: (res: Response) => boolean;
   onHeaders?: (res: Response) => void;
+  maxBytes?: number;
 } = {}) {
+  const maxBytes = options.maxBytes ?? DEFAULT_HTTP_MAX_BYTES;
   return Effect.gen(function* () {
     const controller = new AbortController();
     const signal = options.transfer ? AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]) : controller.signal;
@@ -65,10 +69,16 @@ export function httpAttempt(fetchFn: FetchLike, url: string, init: RequestInit, 
         reader = stream;
         const decoder = new TextDecoder();
         let result = "";
+        let bytesRead = 0;
         try {
           for (;;) {
             const chunk = await stream.read();
             if (chunk.done) return result + decoder.decode();
+            bytesRead += chunk.value.byteLength;
+            if (bytesRead > maxBytes) {
+              await stream.cancel().catch(() => {});
+              throw new RangeError(`HTTP response body exceeded ${maxBytes} bytes`);
+            }
             result += decoder.decode(chunk.value, { stream: true });
           }
         } finally {

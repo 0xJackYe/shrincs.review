@@ -1,10 +1,10 @@
 // Loads repo content, policy and the API snapshot once per build and derives everything pages need.
 // Derived status always comes from @shrincs/checker (REQ-311, REQ-5101); this module only joins and indexes.
-import { profileKeys } from "./profile-urls.ts";
+import { GITHUB_LOGIN_RE, profileKeys } from "./profile-urls.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  STRATA, buildLocusIndex, classifyRecordMission, deriveFinding, deriveFollowUps, hasUnverifiedExecutionCaveat, isReversalEvent, missionMultiplier, parseFrontMatter, deriveGraveyard, deriveNodeStatus, emptySnapshot, escalationClosedFromSnapshot, loadPolicy, loadRepo, requireFinalAutoReviewFromSnapshot,
+  STRATA, buildLocusIndex, classifyRecordMission, deriveFinding, deriveFollowUps, hasUnverifiedExecutionCaveat, isReversalEvent, missionMultiplier, parseFrontMatter, deriveGraveyard, deriveNodeStatus, emptySnapshot, escalationClosedFromSnapshot, loadPolicy, loadRepo, requireFinalAutoReviewFromSnapshot, supersessions,
   type ApiSnapshot, type DecisionFrontMatter, type DerivedLead, type CommonFrontMatter, type DeriveContext, type DerivedGraveyardEntry, type FindingBundle,
   type FindingOutcome, type FindingState, type Link, type MissionTier, type NodeStatus, type PinRef, type PointsPolicy, type Policy, type RecordFile, type RepoContent,
   type ReviewFrontMatter, type ReviewerInfo, type Severity, type SnapshotDesignation, type SnapshotImplementerEntry, type SnapshotIntake, type SnapshotPerson, type SnapshotQuestion, type SnapshotTaskLive, type Stratum, type TaskFrontMatter,
@@ -69,11 +69,11 @@ function person(id: number): PersonInfo {
 function noteLogin(id: unknown, login: unknown) {
   if (typeof id !== "number" || !Number.isFinite(id)) return;
   const p = person(id);
-  if (!p.login && typeof login === "string" && /^[A-Za-z0-9-]{1,39}$/.test(login)) p.login = login;
+  if (!p.login && typeof login === "string" && GITHUB_LOGIN_RE.test(login)) p.login = login;
 }
 for (const sp of snapshot.people) {
   const p = person(sp.id);
-  p.login = sp.login;
+  if (typeof sp.login === "string" && GITHUB_LOGIN_RE.test(sp.login)) p.login = sp.login;
   p.tier = sp.tier;
   p.badge = sp.badge;
   p.maintainer = sp.maintainer;
@@ -547,6 +547,7 @@ for (const d of repo.decisions) {
   }
   list.push(d);
 }
+let acceptedSupCache: Map<string, string[]> | undefined;
 const nodeStatusCache = new Map<string, NodeStatus | null>();
 export function nodeStatus(id: string): NodeStatus | null {
   if (nodeStatusCache.has(id)) return nodeStatusCache.get(id)!;
@@ -557,11 +558,12 @@ export function nodeStatus(id: string): NodeStatus | null {
   }
   let status: NodeStatus;
   try {
+    acceptedSupCache ??= supersessions(repo, deriveCtx);
     status = deriveNodeStatus(
       { path: n.path, data: n.data as unknown as CommonFrontMatter, body: n.body },
       reviewsBySubject.get(id) ?? [],
       deriveCtx,
-      undefined,
+      acceptedSupCache.get(id),
       decisionsBySubject.get(id) ?? [],
     );
   } catch {

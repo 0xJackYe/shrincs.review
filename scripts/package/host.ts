@@ -6,7 +6,7 @@
 //   content/                           the git-tracked files the API reads at run time, all mode 0644 (CONTENT_ROOT; ADR 5010)
 //   host/                              install.sh, systemd units, litestream template, README, pins, api.env.sample
 //   release.json, SHA256SUMS
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { readTar, createTarGz, type TarEntry } from "./tar.ts";
@@ -130,7 +130,7 @@ export async function packageHost(o: HostBuildOptions): Promise<HostManifest> {
   // Excludes site/, infra/, tests/, docs/, and untrusted executable crosstest harnesses; forces 0o644 on all content.
   const isRuntimeContent = (rel: string): boolean => {
     if (rel === "AGENTS.md") return true;
-    if (/^(?:config|policy|governance|protocol|baseline|tasks|findings|reviews|decisions|leads|graveyard|graph|people|notices)\//.test(rel)) return true;
+    if (/^(?:config|policy|governance|protocol|baseline|tasks|findings|reviews|decisions|leads|graveyard|graph|web|people|notices)\//.test(rel)) return true;
     if (/^explainer\/modules\/[^/]+\.md$/.test(rel) || /^proofs\/registry\/[^/]+\.md$/.test(rel)) return true;
     if (/^crosstest\/vectors\/TVS-[^/]+\.md$/.test(rel) || /^crosstest\/adapters\/ADP-[^/]+\/ADP-[^/]+\.md$/.test(rel)) return true;
     return false;
@@ -139,7 +139,7 @@ export async function packageHost(o: HostBuildOptions): Promise<HostManifest> {
   for (const rel of tracked) {
     if (!isRuntimeContent(rel)) continue;
     const abs = join(o.repoRoot, rel);
-    if (!existsSync(abs) || !statSync(abs).isFile()) continue; // deleted in the work tree, or a submodule
+    if (!existsSync(abs) || lstatSync(abs).isSymbolicLink() || !statSync(abs).isFile()) continue; // deleted, symlink, or submodule
     add(`content/${rel}`, readFileSync(abs), 0o644);
   }
 

@@ -92,6 +92,10 @@ export interface IngestDeps {
    * label-loop filter matches on these IDs only; when unset it falls back to the bot logins.
    */
   botSenderIds?: ReadonlySet<number>;
+  /** Optional override for fallback bot sender logins (`BOT_SENDER_LOGINS`). */
+  botSenderLogins?: ReadonlySet<string>;
+  /** Optional override for maximum webhook body bytes (`MAX_BODY_BYTES`). */
+  maxBodyBytes?: number;
   /** When set, also route to merge-queue / site-deployer / orchestrator (sideRoutesFor). */
   sideRoutes?: SideRouteConfig;
 }
@@ -278,7 +282,8 @@ export function toApiEvent(ev: NormalizedEvent): Record<string, unknown> | null 
 }
 
 export async function ingest(req: IngestRequest, deps: IngestDeps): Promise<IngestResult> {
-  if (Buffer.byteLength(req.body, "utf8") > MAX_BODY_BYTES) return { status: 413, outcome: "too-large" };
+  const maxBytes = deps.maxBodyBytes ?? MAX_BODY_BYTES;
+  if (Buffer.byteLength(req.body, "utf8") > maxBytes) return { status: 413, outcome: "too-large" };
   if (!verifyGithubSignature(deps.webhookSecret, req.body, req.headers["x-hub-signature-256"])) {
     return { status: 401, outcome: "bad-signature" };
   }
@@ -293,7 +298,7 @@ export async function ingest(req: IngestRequest, deps: IngestDeps): Promise<Inge
   }
   const action = str(payload.action);
   // Drop self-triggered label loops early (03 §2.3 D step 2).
-  if ((action === "labeled" || action === "unlabeled") && isBotSender(payload, deps.botSenderIds)) {
+  if ((action === "labeled" || action === "unlabeled") && isBotSender(payload, deps.botSenderIds, deps.botSenderLogins)) {
     return { status: 202, outcome: "ignored-bot-label" };
   }
   const routes: Route[] = routesFor(eventName, action, payload);
@@ -306,12 +311,13 @@ export function bodyHash(body: string): string {
 }
 
 /** Bot label-loop filter: numeric sender IDs when configured, else the bot logins. */
-export function isBotSender(p: Json, ids: ReadonlySet<number> | undefined): boolean {
+export function isBotSender(p: Json, ids: ReadonlySet<number> | undefined, logins?: ReadonlySet<string>): boolean {
   if (ids && ids.size > 0) {
     const id = num(p.sender?.id);
     return id !== null && ids.has(id);
   }
-  return BOT_SENDERS.has(str(p.sender?.login) ?? "");
+  const allowLogins = logins && logins.size > 0 ? logins : BOT_SENDERS;
+  return allowLogins.has(str(p.sender?.login) ?? "");
 }
 
 function deliveryIO<A>(work: () => Promise<A>) {

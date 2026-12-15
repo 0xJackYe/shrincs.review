@@ -191,7 +191,8 @@ function applyGuardrailDisclosure(
   }
 
   const prev = parseJson<Record<string, unknown>>(l.agent, {});
-  const next: Record<string, unknown> = fullAgent ? { ...fullAgent } : { ...prev };
+  const hasPrevIdentity = typeof prev.model === "string" && typeof prev.tool === "string";
+  const next: Record<string, unknown> = hasPrevIdentity ? { ...prev } : fullAgent ? { ...fullAgent } : { ...prev };
   if (encountered !== undefined) {
     next.guardrail_encountered = encountered;
     if (!encountered && note === undefined) delete next.guardrail_note;
@@ -1683,48 +1684,61 @@ export function release(ctx: Ctx, person: number, id: string, body: Record<strin
 
 /** Timer-driven expiry (§4.5) plus housekeeping. Idempotent. */
 /** The sweeper's expiry of one silent or overdue active lease: state, end time and audit entry. */
-function expireLease(ctx: Ctx, l: LeaseRow, now: Date, requestId: string): void {
+function expireLease(ctx: Ctx, l: LeaseRow, now: Date, requestId: string): boolean {
   const at = l.expires_at < l.hard_deadline ? l.expires_at : l.hard_deadline;
-  runSqlSync(
+  const res = runSqlSync(
     ctx.db,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`UPDATE leases SET state = 'expired', ended_at = ${at} WHERE id = ${l.id}`;
+      return (yield* sql`UPDATE leases SET state = 'expired', ended_at = ${at} WHERE id = ${l.id} AND state = 'active'`.raw) as { changes: number | bigint };
     }),
   );
+  if (Number(res.changes) === 0) return false;
   appendAudit(ctx.db, { at: iso(now), actor: "system:sweeper", op: "lease.expire", object: l.id, prior_state: "active", new_state: "expired", reason: at === l.hard_deadline ? "hard-deadline" : "heartbeat-silence", request_id: requestId, data: { ended_at: at } });
+  return true;
 }
 
 /** The sweeper's release of one stuck active lease (session 21): no-progress, notes kept, slot freed. */
-function releaseStuckLease(ctx: Ctx, l: LeaseRow, st: StuckState, now: Date, requestId: string): void {
+function releaseStuckLease(ctx: Ctx, l: LeaseRow, st: StuckState, now: Date, requestId: string): boolean {
   const nowIso = iso(now);
-  runSqlSync(
+  const res = runSqlSync(
     ctx.db,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`UPDATE leases SET state = 'released', release_reason = 'no-progress', ended_at = ${nowIso} WHERE id = ${l.id}`;
+      return (yield* sql`UPDATE leases SET state = 'released', release_reason = 'no-progress', ended_at = ${nowIso} WHERE id = ${l.id} AND state = 'active'`.raw) as { changes: number | bigint };
     }),
   );
+  if (Number(res.changes) === 0) return false;
   appendAudit(ctx.db, {
     at: nowIso, actor: "system:sweeper", op: "lease.release", object: l.id, prior_state: "active", new_state: "released", reason: "no-progress", request_id: requestId,
     data: { ended_at: nowIso, release_reason: "no-progress", stuck: st.why, stuck_since: st.since },
   });
+  return true;
 }
 
-/**
- * What a full sweep would do to this one lease, and nothing else: expire it if overdue, else release it if stuck. Same
- * state change and audit entry as `sweep`. Request paths that act on one lease (the gate's lease check, heartbeats,
- * submission links) call this instead of sweeping every active lease: a sweep scans all of them with three queries
- * each, inside a write transaction, and on a single-threaded server every lease check and heartbeat paid for it
- * (2026-12-14: lease checks timed out under gate load). The full sweep still runs on its timer (api-workers, 30 s).
- */
 export function settleLease(ctx: Ctx, id: string, now: Date = ctx.now(), requestId = `sweep-${now.toISOString()}`): void {
-  const l = leaseRow(ctx, id);
-  if (!l || l.state !== "active") return;
-  const due = l.expires_at <= iso(now) || l.hard_deadline <= iso(now);
-  if (due) return tx(ctx.db, () => expireLease(ctx, l, now, requestId));
-  const st = stuckState(ctx, l, now);
-  if (st?.release) tx(ctx.db, () => releaseStuckLease(ctx, l, st, now, requestId));
+  const pre = leaseRow(ctx, id);
+  if (!pre || pre.state !== "active") return;
+  const nowIso = iso(now);
+  const preDue = pre.expires_at <= nowIso || pre.hard_deadline <= nowIso;
+  if (preDue) {
+    tx(ctx.db, () => {
+      const fresh = leaseRow(ctx, id);
+      if (fresh && fresh.state === "active" && (fresh.expires_at <= nowIso || fresh.hard_deadline <= nowIso)) {
+        expireLease(ctx, fresh, now, requestId);
+      }
+    });
+    return;
+  }
+  const st = stuckState(ctx, pre, now);
+  if (st?.release) {
+    tx(ctx.db, () => {
+      const fresh = leaseRow(ctx, id);
+      if (!fresh || fresh.state !== "active") return;
+      const freshSt = stuckState(ctx, fresh, now);
+      if (freshSt?.release) releaseStuckLease(ctx, fresh, freshSt, now, requestId);
+    });
+  }
 }
 
 const lastSweep = new WeakMap<Ctx, number>();
@@ -1901,7 +1915,7 @@ export function linkSubmission(ctx: Ctx, actor: string, l: LeaseRow, body: Recor
     const urlPr = prNumberFromUrl(ctx.config.contentRepo, body.pr_url);
     if (body.pr === undefined && body.pr_url !== undefined && urlPr === null) throw new ApiError("invalid-input", "pr_url");
     const pr = body.pr ?? urlPr;
-    if (typeof pr !== "number" || !Number.isInteger(pr) || pr < 1) throw new ApiError("invalid-input", "pr");
+    if (typeof pr !== "number" || !Number.isInteger(pr) || pr < 1 || pr > 10_000_000) throw new ApiError("invalid-input", "pr");
     if (urlPr !== null && urlPr !== pr) throw new ApiError("invalid-input", "pr_url");
     const prUrl = `https://github.com/${ctx.config.contentRepo}/pull/${pr}`;
     const claim = typeof body.claim === "string" ? body.claim : "";
@@ -1912,6 +1926,26 @@ export function linkSubmission(ctx: Ctx, actor: string, l: LeaseRow, body: Recor
     const now = ctx.now();
     const linkable = fresh.state === "active" || fresh.state === "fulfilled" || ((fresh.state === "expired" || (fresh.state === "released" && fresh.release_reason === "submitted")) && inGrace(ctx, fresh, now));
     if (!linkable) throw new ApiError("invalid-input", `lease-${fresh.state}-outside-grace`);
+    const { knownPr, otherLeaseSub, unverifiedFulfilled } = runSqlRead(
+      ctx.db,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const prRows = yield* sql<{ author: number; state: string; lease: string | null }>`SELECT author, state, lease FROM prs WHERE pr = ${pr} LIMIT 1`;
+        const subRows = yield* sql<{ lease: string }>`SELECT lease FROM submissions WHERE pr = ${pr} AND lease != ${fresh.id} LIMIT 1`;
+        const unvRows = yield* sql<{ n: number }>`SELECT COUNT(DISTINCT l.id) AS n
+          FROM leases l
+          JOIN submissions s ON s.lease = l.id AND s.closing = 1
+          LEFT JOIN prs p ON p.pr = s.pr
+          WHERE l.holder = ${fresh.holder} AND l.state = 'fulfilled' AND l.id != ${fresh.id} AND p.pr IS NULL`;
+        return { knownPr: prRows[0] ?? null, otherLeaseSub: subRows[0] ?? null, unverifiedFulfilled: unvRows[0]?.n ?? 0 };
+      }),
+    );
+    if (knownPr) {
+      if (knownPr.author !== fresh.holder) throw new ApiError("not-eligible", "pr-author-mismatch");
+      if (knownPr.state === "closed") throw new ApiError("invalid-input", "pr-closed");
+      if (knownPr.lease !== null && knownPr.lease !== fresh.id) throw new ApiError("invalid-input", "pr-linked-to-another-lease");
+    }
+    if (otherLeaseSub) throw new ApiError("invalid-input", "pr-linked-to-another-lease");
     if (findingId) {
       const reserved = runSqlRead(
         ctx.db,
@@ -1926,6 +1960,9 @@ export function linkSubmission(ctx: Ctx, actor: string, l: LeaseRow, body: Recor
     const guardrail = applyGuardrailDisclosure(ctx, fresh, body);
     const multi = fresh.kind === "area-review" || fresh.kind === "lead-research";
     const closing = typeof body.closing === "boolean" ? body.closing : !(multi && findingId);
+    if (closing && !knownPr && (fresh.state === "active" || fresh.state === "expired") && unverifiedFulfilled >= 8) {
+      throw new ApiError("limit-reached", "unverified-submissions");
+    }
     const hash = claimHash(claim, targets, evidence);
     const prev = runSqlRead(
       ctx.db,
@@ -2039,7 +2076,9 @@ export function reserveIds(ctx: Ctx, person: number, body: Record<string, unknow
       if (extra + count > ctx.policy.leases.extra_fnd_ids_per_lease) throw new ApiError("limit-reached", "extra-fnd-ids-per-lease");
       leaseId = l.id;
     } else if (typeof body.lease === "string") {
-      leaseId = holderLease(ctx, person, body.lease).id;
+      const l = holderLease(ctx, person, body.lease);
+      if (l.state !== "active") throw new ApiError("invalid-input", `lease-${l.state}`);
+      leaseId = l.id;
     }
     const ids: string[] = [];
     const now = iso(ctx.now());

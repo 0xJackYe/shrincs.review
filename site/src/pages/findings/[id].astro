@@ -94,7 +94,7 @@ const note = readingNotes.get(f.id);
       <section class="callout" aria-labelledby="intake-note" data-intake>
         <h2 id="intake-note">Open pull request, not yet reviewed</h2>
         <p>This claim passed the submission gate and is public at once, but nobody has reviewed it. Received
-          <Time iso={f.intake.received_at} /> in <a href={f.intake.pr_url} rel="ugc nofollow noopener">pull request #{f.intake.pr}</a>.
+          <Time iso={f.intake.received_at} /> in {typeof f.intake.pr_url === "string" && isHttps(f.intake.pr_url) ? <a href={f.intake.pr_url} rel="ugc nofollow noopener">pull request #{f.intake.pr}</a> : <span>pull request #{f.intake.pr}</span>}.
           This page is updated when the pull request is merged.</p>
         <SnapshotNote />
       </section>

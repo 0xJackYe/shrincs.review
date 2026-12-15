@@ -22,7 +22,7 @@ export const REQUIRED_ENV = [
   "WEBHOOK_SECRET_ARN", "AUDIT_BUCKET", "JOB_QUEUE_URL", "ORCHESTRATOR_QUEUE_URL", "TRAIN_QUEUE_URL", "HYGIENE_FUNCTION_NAME", "MERGE_QUEUE_FUNCTION_NAME",
   "SITE_DEPLOYER_FUNCTION_NAME", "TASK_API_BASE", "INTERNAL_HMAC_SECRET_ARN", "CONTENT_REPO", "PLATFORM_REPO", "AWS_REGION",
 ] as const;
-export const OPTIONAL_ENV = ["SITE_WORKFLOW_PATH", "BOT_SENDER_IDS", "DEDUP_LOCK_TTL_SECONDS"] as const;
+export const OPTIONAL_ENV = ["SITE_WORKFLOW_PATH", "BOT_SENDER_IDS", "BOT_SENDER_LOGINS", "MAX_BODY_BYTES", "DEDUP_LOCK_TTL_SECONDS"] as const;
 export const DEFAULT_SITE_WORKFLOW = ".github/workflows/site.yml";
 
 export type WebhookConfig = Record<(typeof REQUIRED_ENV)[number], string> & Partial<Record<(typeof OPTIONAL_ENV)[number], string>>;
@@ -71,6 +71,10 @@ export function makeWebhookHandler(cfg: WebhookConfig, ports: WebhookPorts) {
   const api = new TaskApiClient({ base: cfg.TASK_API_BASE, secret: () => ports.secrets.getString(cfg.INTERNAL_HMAC_SECRET_ARN), fetch: ports.fetch, sleep: ports.sleep, now: ports.now });
   const repos = new Set([cfg.CONTENT_REPO, cfg.PLATFORM_REPO]);
   const botSenderIds = parseBotSenderIds(cfg.BOT_SENDER_IDS);
+  const botSenderLogins = cfg.BOT_SENDER_LOGINS?.trim()
+    ? new Set(cfg.BOT_SENDER_LOGINS.split(",").map((s) => s.trim()).filter(Boolean))
+    : undefined;
+  const maxBodyBytes = intEnv(cfg.MAX_BODY_BYTES, MAX_BODY_BYTES, 1024, 10 * 1024 * 1024);
   const lockTtlMs = intEnv(cfg.DEDUP_LOCK_TTL_SECONDS, 120, 31, 3600) * 1000;
   const nowMs = () => (ports.now ? ports.now().getTime() : Date.now());
 
@@ -111,7 +115,7 @@ export function makeWebhookHandler(cfg: WebhookConfig, ports: WebhookPorts) {
   return async (event: FunctionUrlEvent): Promise<FunctionUrlResult> => {
     const raw = event.body ?? "";
     // Cheap size check before decoding, reading secrets or writing anything.
-    if ((event.isBase64Encoded ? Math.floor((raw.length * 3) / 4) - 2 : Buffer.byteLength(raw, "utf8")) > MAX_BODY_BYTES) return reply(413, "too-large");
+    if ((event.isBase64Encoded ? Math.floor((raw.length * 3) / 4) - 2 : Buffer.byteLength(raw, "utf8")) > maxBodyBytes) return reply(413, "too-large");
     const body = event.isBase64Encoded ? Buffer.from(raw, "base64").toString("utf8") : raw;
     const headers: Record<string, string | undefined> = {};
     for (const [k, v] of Object.entries(event.headers ?? {})) headers[k.toLowerCase()] = v;
@@ -127,6 +131,8 @@ export function makeWebhookHandler(cfg: WebhookConfig, ports: WebhookPorts) {
         logger: log,
         onFanoutFailure: (detail) => { failure = detail; },
         botSenderIds,
+        botSenderLogins,
+        maxBodyBytes,
         putIfAbsent: (key, b) => ports.store.putIfAbsent(cfg.AUDIT_BUCKET, key, b, { contentType: "application/json" }),
         send: async (route, ev) => {
           if (ev.repo !== null && !repos.has(ev.repo)) {

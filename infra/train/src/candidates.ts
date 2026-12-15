@@ -12,10 +12,10 @@ export const RECORD_PR_CHECK = "record-pr";
 export const ACTIONS_APP = "github-actions";
 
 const PR_FIELDS = `number id isDraft headRefName headRefOid baseRefName isCrossRepository mergeable changedFiles isInMergeQueue title updatedAt
-  labels(first: 20) { nodes { name } }
+  labels(first: 50) { pageInfo { hasNextPage } nodes { name } }
   files(first: 20) { nodes { path changeType } }
   commits(last: 1) { nodes { commit { oid
-    checkSuites(first: 20) { nodes { app { slug } checkRuns(first: 30) { nodes { databaseId name status conclusion externalId completedAt } } } }
+    checkSuites(first: 30) { pageInfo { hasNextPage } nodes { app { slug } checkRuns(last: 50) { pageInfo { hasNextPage } nodes { databaseId name status conclusion externalId completedAt } } } }
   } } }`;
 
 /** Open PRs to `base`, most recently updated first: a scan stops at its previous checkpoint. */
@@ -45,6 +45,8 @@ export const GqlRun = Schema.Struct({
 });
 export interface GqlRun extends Schema.Schema.Type<typeof GqlRun> {}
 
+const PageInfo = Schema.optionalKey(Schema.Struct({ hasNextPage: Schema.Boolean }));
+
 export const GqlPull = Schema.Struct({
   number: Schema.Number,
   id: Schema.String,
@@ -59,16 +61,17 @@ export const GqlPull = Schema.Struct({
   isInMergeQueue: Schema.Boolean,
   title: Schema.String,
   updatedAt: Schema.String,
-  labels: Schema.Struct({ nodes: Schema.Array(Schema.Struct({ name: Schema.String })) }),
+  labels: Schema.Struct({ pageInfo: PageInfo, nodes: Schema.Array(Schema.Struct({ name: Schema.String })) }),
   files: Schema.NullOr(Schema.Struct({ nodes: Schema.Array(Schema.Struct({ path: Schema.String, changeType: Schema.String })) })),
   commits: Schema.Struct({
     nodes: Schema.Array(Schema.Struct({
       commit: Schema.Struct({
         oid: Schema.String,
         checkSuites: Schema.Struct({
+          pageInfo: PageInfo,
           nodes: Schema.Array(Schema.Struct({
             app: Schema.NullOr(Schema.Struct({ slug: Schema.String })),
-            checkRuns: Schema.Struct({ nodes: Schema.Array(GqlRun) }),
+            checkRuns: Schema.Struct({ pageInfo: PageInfo, nodes: Schema.Array(GqlRun) }),
           })),
         }),
       }),
@@ -106,16 +109,20 @@ export function evaluate(p: GqlPull, base = "main"): Verdict {
   if (p.state !== undefined && p.state !== "OPEN") return no("closed");
   if (p.isDraft) return no("draft");
   if (p.baseRefName !== base) return no("base");
-  if (p.labels.nodes.some((l) => HOLD_LABELS.has(l.name))) return no("held");
+  if (p.labels.nodes.some((l) => HOLD_LABELS.has(l.name)) || p.labels.pageInfo?.hasNextPage) return no("held");
   if (p.headRefName.startsWith("m/")) return no("platform-branch");
   if (p.isInMergeQueue) return no("in-github-queue");
   if (p.mergeable === "CONFLICTING") return no("conflicting");
   // A first look only: the mirror classifies the real diff (modes, renames, more than 20 files).
   const files = p.files?.nodes ?? [];
   if (files.length === p.changedFiles && !files.every((f) => f.changeType === "ADDED" && RECORD_ONLY_PATH_RE.test(f.path))) return no("not-record-only");
-  const runs = checkRuns(p);
+  const commit = p.commits.nodes[0]?.commit;
   const head = p.headRefOid;
-  if (p.commits.nodes[0]?.commit.oid !== head) return no("gate-missing", "head commit not listed");
+  if (commit?.oid !== head) return no("gate-missing", "head commit not listed");
+  if (commit.checkSuites.pageInfo?.hasNextPage || commit.checkSuites.nodes.some((s) => s.checkRuns.pageInfo?.hasNextPage)) {
+    return no("gate-missing", "check suites or check runs truncated");
+  }
+  const runs = checkRuns(p);
   // The bot's run, or one whose App this token cannot see (confirmed over REST before batching). Never another App's.
   const gate = runs.filter((r) => r.name === GATE_CHECK && (r.app === null || r.app.slug === GATE_APP)).sort((a, b) => b.id - a.id)[0];
   if (!gate || gate.external_id !== `pr:${p.number}`) return no("gate-missing");

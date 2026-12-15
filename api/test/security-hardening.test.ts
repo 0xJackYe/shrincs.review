@@ -1,0 +1,135 @@
+import { signInternal } from "@shrincs/checker/internal-hmac";
+import { describe, expect, it } from "vitest";
+import { PR_RECONCILE, reconcilePrs } from "../src/pr-reconcile.ts";
+import { AGENT, MIN, makeEnv } from "./helpers.ts";
+
+describe("security hardening (api)", () => {
+  const CAP = { capability: { tracks: ["cryptography", "engineering", "general"], tools: ["python"] } };
+
+  it("SEC-API-H01: blocks hijacking foreign/closed/cross-lease PRs in linkSubmission, caps unverified submissions, and reconciles 404 orphan PRs", async () => {
+    const env = makeEnv();
+    const alice = await env.signIn(6101, "alice");
+    const bob = await env.signIn(6102, "bob");
+    await env.req("PUT", "/api/v1/me/profile", { token: alice, body: CAP });
+    await env.req("PUT", "/api/v1/me/profile", { token: bob, body: CAP });
+
+    // Alice claims TASK-000001 and opens PR #500
+    const cAlice = await (await env.req("POST", "/api/v1/leases/claim", { token: alice, body: { agent: AGENT, task: "TASK-000001" } })).json() as any;
+    const leaseAlice = cAlice.lease.id as string;
+    await env.internal("/internal/events", { type: "pr.opened", pr: 500, author: 6101, lease: leaseAlice, checks: "passing" });
+
+    // Bob claims TASK-000002 and attempts to link Alice's PR #500 -> rejected (pr-author-mismatch)
+    const cBob = await (await env.req("POST", "/api/v1/leases/claim", { token: bob, body: { agent: AGENT, task: "TASK-000002" } })).json() as any;
+    const leaseBob = cBob.lease.id as string;
+    const hijack = await env.req("POST", `/api/v1/leases/${leaseBob}/submissions`, { token: bob, body: { pr: 500, claim: "c", evidence: "e" } });
+    expect(hijack.status).toBe(403);
+    expect(await hijack.json()).toMatchObject({ error: "not-eligible", reason: "pr-author-mismatch" });
+
+    // Closed PR cannot be linked
+    await env.internal("/internal/events", { type: "pr.opened", pr: 501, author: 6102, checks: "passing" });
+    await env.internal("/internal/events", { type: "pr.closed", pr: 501 });
+    const closedLink = await env.req("POST", `/api/v1/leases/${leaseBob}/submissions`, { token: bob, body: { pr: 501, claim: "c", evidence: "e" } });
+    expect(closedLink.status).toBe(400);
+    expect(await closedLink.json()).toMatchObject({ error: "invalid-input", reason: "pr-closed" });
+
+    // Alice links PR #500 to her lease; she cannot reuse PR #500 on a second lease
+    expect((await env.req("POST", `/api/v1/leases/${leaseAlice}/submissions`, { token: alice, body: { pr: 500, claim: "c", evidence: "e" } })).status).toBe(200);
+    const cAlice2 = await (await env.req("POST", "/api/v1/leases/claim", { token: alice, body: { agent: AGENT, task: "unsolicited-finding" } })).json() as any;
+    const reuse = await env.req("POST", `/api/v1/leases/${cAlice2.lease.id}/submissions`, {
+      token: alice,
+      body: { pr: 500, claim: "c", evidence: "e", finding_id: cAlice2.reserved_ids[0], closing: true },
+    });
+    expect(reuse.status).toBe(400);
+    expect(await reuse.json()).toMatchObject({ error: "invalid-input", reason: "pr-linked-to-another-lease" });
+
+    // Bob links a bogus non-existent PR #999111 -> pr-reconcile discovers 404 on GitHub after settleMs and releases the slot!
+    expect((await env.req("POST", `/api/v1/leases/${leaseBob}/submissions`, { token: bob, body: { pr: 999111, claim: "c", evidence: "e", closing: true } })).status).toBe(200);
+    expect((env.ctx.db.prepare("SELECT state FROM leases WHERE id = ?").get(leaseBob) as { state: string }).state).toBe("fulfilled");
+    env.clock.advance(PR_RECONCILE.settleMs + MIN);
+    const recRes = await reconcilePrs(env.ctx, { pull: async () => null }, new Map(), undefined, () => {});
+    expect(recRes.closed).toContain(999111);
+    expect((env.ctx.db.prepare("SELECT state FROM leases WHERE id = ?").get(leaseBob) as { state: string }).state).toBe("released");
+  });
+
+  it("SEC-API-H02 & M03 & M06: suspending an account revokes active leases, invalidates /internal/leases/verify, blocks bug/prior-work reports, and returns clean 403 on /me", async () => {
+    const env = makeEnv();
+    const { cookie, csrf } = await env.browserSignIn(1, "maint");
+    const mh = { cookie, origin: env.ctx.config.siteOrigin, "x-csrf-token": csrf };
+
+    const mallory = await env.signIn(6201, "mallory");
+    await env.req("PUT", "/api/v1/me/profile", { token: mallory, body: CAP });
+    const claim = await (await env.req("POST", "/api/v1/leases/claim", { token: mallory, body: { agent: AGENT, task: "TASK-000001" } })).json() as any;
+    const leaseId = claim.lease.id as string;
+
+    // Suspend mallory via operator control
+    const susp = await env.req("POST", "/api/v1/admin/control", { headers: mh, body: { action: "suspend", person: 6201, reason: "abuse" } });
+    expect(susp.status).toBe(200);
+    expect((await susp.json()) as any).toMatchObject({ revoked_leases: [leaseId] });
+
+    // Lease is now revoked AND verifyLease reports valid: false
+    const ts = String(Math.floor(env.clock.now().getTime() / 1000));
+    const verifyRes = await env.app.request(`/internal/leases/verify?lease=${leaseId}&holder=6201`, {
+      method: "GET",
+      headers: { ...signInternal(env.hmacKey, ts, "v-susp-1", "") },
+    });
+    expect(await verifyRes.json()).toMatchObject({ valid: false });
+
+    // Even if a session row were active while people.suspended_reason is set, /me and /reports/prior-work reject with 401
+    env.ctx.db.prepare("UPDATE sessions SET revoked_at = NULL WHERE person = 6201").run();
+    const meRes = await env.req("GET", "/api/v1/me", { token: mallory });
+    expect(meRes.status).toBe(401);
+
+    const priorRes = await env.req("POST", "/api/v1/reports/prior-work", {
+      token: mallory,
+      body: { object: "FND-000001", url: "https://example.org/prior" },
+    });
+    expect(priorRes.status).toBe(401);
+  });
+
+  it("SEC-API-H04: rejects cross-endpoint replay when x-shrincs-signature-v2-256 is bound to another route or query", async () => {
+    const env = makeEnv();
+    const ts = String(Math.floor(env.clock.now().getTime() / 1000));
+    const signedForPeople = signInternal(env.hmacKey, ts, "v2-bind-1", "", { method: "GET", pathWithQuery: "/internal/people" });
+
+    // Valid on /internal/people:
+    const okRes = await env.app.request("/internal/people", { method: "GET", headers: signedForPeople });
+    expect(okRes.status).toBe(200);
+
+    // Replayed onto /internal/leases/reassignable -> 401 bad-signature:
+    const replayRes = await env.app.request("/internal/leases/reassignable", { method: "GET", headers: signedForPeople });
+    expect(replayRes.status).toBe(401);
+  });
+
+  it("SEC-API-M02, M05 & L02: blocks orchestrator tokens on contributor mutations, rejects MCP JSON-RPC batch arrays, and freezes lease agent identity", async () => {
+    const env = makeEnv();
+    const cred = (await (await env.internal("/internal/orchestrator/credential", { run_id: "orch-sec-test" })).json()) as any;
+    const claimAsOrch = await env.req("POST", "/api/v1/leases/next", { token: cred.access_token, body: { agent: AGENT } });
+    expect(claimAsOrch.status).toBe(403);
+    expect(await claimAsOrch.json()).toMatchObject({ error: "not-eligible", reason: "contributor-role-required" });
+
+    // MCP JSON-RPC batch array rejected with 400 -32600
+    const mcpBatch = await env.app.request("/api/v1/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "tools/list" }, { jsonrpc: "2.0", id: 2, method: "tools/list" }]),
+    });
+    expect(mcpBatch.status).toBe(400);
+
+    // Lease agent model stays immutable when guardrail disclosure sends a different model on /notes
+    const u = await env.signIn(6301, "honest");
+    await env.req("PUT", "/api/v1/me/profile", { token: u, body: CAP });
+    const c = (await (await env.req("POST", "/api/v1/leases/claim", { token: u, body: { agent: AGENT, task: "TASK-000001" } })).json()) as any;
+    const noteRes = await env.req("POST", `/api/v1/leases/${c.lease.id}/notes`, {
+      token: u,
+      body: {
+        type: "progress",
+        content: "Checking invariants",
+        agent: { ...AGENT, model: "spoofed-other-family-model", guardrail_encountered: false },
+      },
+    });
+    expect(noteRes.status).toBe(200);
+    const storedAgent = JSON.parse((env.ctx.db.prepare("SELECT agent FROM leases WHERE id = ?").get(c.lease.id) as { agent: string }).agent);
+    expect(storedAgent.model).toBe(AGENT.model);
+    expect(storedAgent.guardrail_encountered).toBe(false);
+  });
+});

@@ -124,7 +124,14 @@ export class TaskApiClient {
         catch: (cause) => new HttpPortFailure("token", cause),
       });
       const signingNow = self.o.now ? self.o.now() : new Date(yield* Clock.currentTimeMillis);
-      Object.assign(headers, signInternalNow(secret, body, { now: signingNow, delivery: o.delivery ?? randomUUID() }));
+      Object.assign(
+        headers,
+        signInternalNow(secret, body, {
+          now: signingNow,
+          delivery: o.delivery ?? randomUUID(),
+          req: { method, pathWithQuery: `${url.pathname}${url.search}` },
+        }),
+      );
     }
 
     const onTimeout = signed && method === "POST" && path === "/internal/events" ? self.o.onPostEventTimeout : undefined;

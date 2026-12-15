@@ -214,11 +214,11 @@ const FILES: Record<Exclude<keyof Policy, "strata">, string> = {
 export function loadPolicy(repoRoot: string): Policy {
   const out: Record<string, unknown> = {};
   for (const [key, file] of Object.entries(FILES)) {
-    out[key] = parseYaml(readFileSync(join(repoRoot, "policy", file), "utf8"), { schema: "core" });
+    out[key] = parseYaml(readFileSync(join(repoRoot, "policy", file), "utf8"), { schema: "core", uniqueKeys: true, maxAliasCount: 0 });
   }
   const strataPath = join(repoRoot, "policy", "strata.yaml");
   out.strata = existsSync(strataPath)
-    ? (parseYaml(readFileSync(strataPath, "utf8"), { schema: "core" }) as StrataPolicy)
+    ? (parseYaml(readFileSync(strataPath, "utf8"), { schema: "core", uniqueKeys: true, maxAliasCount: 0 }) as StrataPolicy)
     : DEFAULT_STRATA_POLICY;
   return out as unknown as Policy;
 }

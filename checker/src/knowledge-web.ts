@@ -802,12 +802,13 @@ export function validateKnowledgeWeb(
       }
     }
 
-    // Merkle freshness check (flag, never a blocking error on historical drift so GRV -> FND upgrades never break main CI)
-    const freshness = atlas.webFreshness.get(d.id);
-    if (freshness && !freshness.fresh) {
-      if (freshness.dirty_records.length === 0) {
-        issues.push(err(n.path, "web.merkle-mismatch", `inputs_merkle_root ${d.inputs_merkle_root} does not match declared inputs (${freshness.computed_merkle_root})`));
-      } else {
+    // Always verify inputs_merkle_root against the record's own declared inputs; flag historical child-record drift separately.
+    const declaredMerkleRoot = computeInputsMerkleRoot(allInputs);
+    if (declaredMerkleRoot !== d.inputs_merkle_root) {
+      issues.push(err(n.path, "web.merkle-mismatch", `inputs_merkle_root ${d.inputs_merkle_root} does not match declared inputs (${declaredMerkleRoot})`));
+    } else {
+      const freshness = atlas.webFreshness.get(d.id);
+      if (freshness && !freshness.fresh && freshness.dirty_records.length > 0) {
         issues.push(flag(n.path, "web.stale-merkle", `${d.id} has ${freshness.dirty_records.length} updated child record(s) (${freshness.dirty_records.slice(0, 5).map((x) => `${x.id}:${x.reason}`).join(", ")})`));
       }
     }

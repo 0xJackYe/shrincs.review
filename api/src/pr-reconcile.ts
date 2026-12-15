@@ -7,8 +7,11 @@
 import { Effect, Result } from "effect";
 import { SqlClient } from "effect/sql";
 import type { Ctx } from "./context.ts";
+import { appendAudit } from "./audit.ts";
+import { tx } from "./db.ts";
 import { GITHUB_TIMEOUT_MS, type ReadCredential } from "./github.ts";
 import { handleEvent } from "./ops.ts";
+import { runSqlSync } from "./sqlite-client.ts";
 import { runSqlRead } from "./sqlite-reads.ts";
 import { MIN, iso } from "./util.ts";
 
@@ -62,11 +65,24 @@ export function reconcileCandidates(ctx: Ctx, checked: CheckedAt, limit: number 
     ctx.db,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      return yield* sql<{ pr: number }>`SELECT p.pr FROM prs p WHERE p.state = 'open' AND p.updated_at < ${cutoff}
-        ORDER BY CASE
-          WHEN p.failing_since IS NOT NULL THEN 0
-          WHEN EXISTS (SELECT 1 FROM submissions s JOIN leases l ON l.id = s.lease WHERE s.pr = p.pr AND s.closing = 1 AND l.state = 'fulfilled') THEN 1
-          ELSE 2 END, p.updated_at, p.pr`;
+      return yield* sql<{ pr: number }>`SELECT pr FROM (
+          SELECT p.pr AS pr,
+            CASE
+              WHEN p.failing_since IS NOT NULL THEN 0
+              WHEN EXISTS (SELECT 1 FROM submissions s JOIN leases l ON l.id = s.lease WHERE s.pr = p.pr AND s.closing = 1 AND l.state = 'fulfilled') THEN 1
+              ELSE 2
+            END AS prio,
+            p.updated_at AS updated_at
+          FROM prs p WHERE p.state = 'open' AND p.updated_at < ${cutoff}
+          UNION ALL
+          SELECT s.pr AS pr, 1 AS prio, MIN(s.at) AS updated_at
+          FROM submissions s
+          JOIN leases l ON l.id = s.lease
+          LEFT JOIN prs p ON p.pr = s.pr
+          WHERE p.pr IS NULL AND s.closing = 1 AND l.state = 'fulfilled' AND s.at < ${cutoff}
+          GROUP BY s.pr
+        )
+        ORDER BY prio, updated_at, pr`;
     }),
   );
   const out: number[] = [];
@@ -87,13 +103,54 @@ export interface ReconcileResult {
   failed: number;
 }
 
+function releaseBogusOrphanSubmissions(ctx: Ctx, pr: number, requestId: string): boolean {
+  return tx(ctx.db, () => {
+    const affected = runSqlRead(
+      ctx.db,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql<{ id: string }>`SELECT DISTINCT l.id
+          FROM submissions s
+          JOIN leases l ON l.id = s.lease
+          LEFT JOIN prs p ON p.pr = s.pr
+          WHERE s.pr = ${pr} AND s.closing = 1 AND l.state = 'fulfilled' AND p.pr IS NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM submissions s2 LEFT JOIN prs p2 ON p2.pr = s2.pr
+              WHERE s2.lease = l.id AND s2.pr != ${pr} AND s2.closing = 1 AND COALESCE(p2.state, 'open') IN ('open', 'merged')
+            )`;
+      }),
+    );
+    if (affected.length === 0) return false;
+    const nowIso = iso(ctx.now());
+    runSqlSync(
+      ctx.db,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        for (const l of affected) {
+          yield* sql`UPDATE leases SET state = 'released', release_reason = 'no-progress', ended_at = ${nowIso} WHERE id = ${l.id} AND state = 'fulfilled'`;
+          yield* sql`DELETE FROM submissions WHERE lease = ${l.id} AND pr = ${pr}`;
+        }
+      }),
+    );
+    for (const l of affected) {
+      appendAudit(ctx.db, {
+        at: nowIso,
+        actor: "system:pr-reconcile",
+        op: "lease.release",
+        object: l.id,
+        prior_state: "fulfilled",
+        new_state: "released",
+        reason: "no-progress",
+        request_id: requestId,
+        data: { pr, release_reason: "no-progress", orphan_pr_missing_or_closed: true },
+      });
+    }
+    return true;
+  });
+}
+
 // A webhook may have arrived during the read. Keep the recheck and event in one synchronous turn.
 function applyPullState(ctx: Ctx, checked: CheckedAt, pr: number, live: PullState | null, requestId: string, res: ReconcileResult) {
-  if (!live || live.state === "open") {
-    checked.set(pr, ctx.now().getTime());
-    return;
-  }
-  checked.delete(pr);
   const row = runSqlRead(
     ctx.db,
     Effect.gen(function* () {
@@ -102,7 +159,29 @@ function applyPullState(ctx: Ctx, checked: CheckedAt, pr: number, live: PullStat
       return rows[0];
     }),
   );
-  if (row?.state !== "open") return;
+  if (!row) {
+    // Orphan submission with no `prs` row: if GitHub reports 404 or closed-unmerged, release the bogus fulfilled slot.
+    if (!live || (live.state === "closed" && !live.merged)) {
+      checked.delete(pr);
+      if (releaseBogusOrphanSubmissions(ctx, pr, requestId)) res.closed.push(pr);
+      return;
+    }
+    if (live.state === "open") {
+      checked.set(pr, ctx.now().getTime());
+      return;
+    }
+    checked.delete(pr);
+    const mergedAt = live.merged_at && Number.isFinite(Date.parse(live.merged_at)) ? iso(new Date(live.merged_at)) : null;
+    handleEvent(ctx, { type: "pr.merged", pr, ...(mergedAt ? { merged_at: mergedAt } : {}) }, requestId);
+    res.merged.push(pr);
+    return;
+  }
+  if (!live || live.state === "open") {
+    checked.set(pr, ctx.now().getTime());
+    return;
+  }
+  checked.delete(pr);
+  if (row.state !== "open") return;
   if (live.merged) {
     const mergedAt = live.merged_at && Number.isFinite(Date.parse(live.merged_at)) ? iso(new Date(live.merged_at)) : null;
     handleEvent(ctx, { type: "pr.merged", pr, ...(mergedAt ? { merged_at: mergedAt } : {}) }, requestId);

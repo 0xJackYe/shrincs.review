@@ -2,11 +2,55 @@
 // cross-repo backlinks toward upstream. These are errors (binding in shrincs-gate).
 import { err, type Issue } from "./issues.ts";
 
+/**
+ * Mask closed CommonMark fenced code blocks with spaces (keeping `\n` positions).
+ * - Backtick fences (` ``` `) MUST NOT contain a backtick in their info string (CommonMark §4.5); otherwise GFM renders
+ *   the line as inline code rather than a fenced block.
+ * - Closing fences must use the same fence character with length >= opening fence length and trailing spaces/tabs only.
+ * - Unclosed fences fail closed (not masked to EOF) so bare `@mentions` or upstream backlinks cannot hide behind a stray ` ``` `.
+ */
+function maskFencedCode(text: string): string {
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; ) {
+    const m = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/.exec(lines[i]!);
+    if (!m) {
+      i++;
+      continue;
+    }
+    const open = m[1]!;
+    const info = m[2]!;
+    const ch = open[0]!;
+    if (ch === "`" && info.includes("`")) {
+      i++;
+      continue;
+    }
+    const closeRe = new RegExp(`^ {0,3}${ch}{${open.length},}[ \\t]*$`);
+    let closeIdx = -1;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (closeRe.test(lines[j]!)) {
+        closeIdx = j;
+        break;
+      }
+    }
+    if (closeIdx === -1) {
+      i++;
+      continue;
+    }
+    for (let k = i; k <= closeIdx; k++) {
+      lines[k] = " ".repeat(lines[k]!.length);
+    }
+    i = closeIdx + 1;
+  }
+  return lines.join("\n");
+}
+
+const BLOCK_INTERRUPT_LINE_RE =
+  /^ {0,3}(?:`{3,}[^`\n]*(?:\n|$)|~{3,}|#{1,6}(?:[ \t]|\n|$)|>|[*-+][ \t]|\d{1,9}\.[ \t])/;
+
 /** Replace fenced code blocks and inline code spans with spaces, keeping line/column positions (linear-time O(L)). */
 export function maskCode(text: string): string {
-  const blank = (s: string) => s.replace(/[^\n]/g, " ");
-  let out = text.replace(/^( {0,3})(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\2[`~]*[ \t]*$|(?![\s\S]))/gm, blank);
-  // Single-pass CommonMark inline code span scanner (never spans blank lines; no catastrophic backtracking).
+  const out = maskFencedCode(text);
+  // Single-pass CommonMark inline code span scanner (never spans blank lines or paragraph-interrupting blocks).
   const chars = out.split("");
   let i = 0;
   while (i < chars.length) {
@@ -16,7 +60,9 @@ export function maskCode(text: string): string {
     let j = i + ticks;
     let found = -1;
     while (j < chars.length) {
-      if (chars[j] === "\n" && chars[j + 1] === "\n") break; // never span blank lines
+      if (chars[j] === "\n") {
+        if (chars[j + 1] === "\n" || BLOCK_INTERRUPT_LINE_RE.test(out.slice(j + 1, j + 256))) break;
+      }
       if (chars[j] === "`") {
         let close = 0;
         while (j + close < chars.length && chars[j + close] === "`") close++;
@@ -59,7 +105,7 @@ function lineOf(text: string, idx: number): number {
  * and URLs inside the `shrincsnet` organisation.
  */
 const EXTERNAL_ACTIVITY_URL_RE =
-  /^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/[^/\s]+\/(?:issues|pull|pulls|discussions|commit|commits)(?:\/|[?#]|$)/i;
+  /^https?:\/\/(?:www\.)?github\.com\.?\/+([^/\s]+)\/[^/\s]+\/(?:issues|pull|pulls|discussions|commit|commits)(?:\/|[?#]|$)/i;
 
 export function lintNotifications(text: string, where: string, upstreamOrgs: string[] = []): Issue[] {
   const out: Issue[] = [];

@@ -314,6 +314,8 @@ export interface PrFile {
    * too large to extract). Unset when the file was read, or when the caller did not look.
    */
   tree?: "special" | "missing";
+  /** True when the head tree entry carries executable permission bits (e.g. git mode 100755). */
+  executable?: boolean;
 }
 
 /**
@@ -329,13 +331,14 @@ export function withRenameSources(files: PrFile[]): PrFile[] {
   return out;
 }
 
-/** A changed path must be a regular file the checks could read: no symlinks, submodules or unextracted files. */
-export function checkTreeEntries(files: PrFile[]): Issue[] {
+/** A changed path must be a regular file the checks could read: no symlinks, submodules, executables or unextracted files. */
+export function checkTreeEntries(files: PrFile[], opts: { allowExecutable?: boolean } = {}): Issue[] {
   const out: Issue[] = [];
   for (const f of files) {
     if (f.status === "removed") continue;
     if (f.tree === "special") out.push(err(f.path, "paths.special", "only regular files are allowed: no symlinks or links"));
     else if (f.tree === "missing") out.push(err(f.path, "paths.unreadable", "the head tree holds no readable file at this path (submodule or oversized file)"));
+    else if (f.executable && !opts.allowExecutable) out.push(err(f.path, "paths.executable", "executable files (mode 100755) are not allowed in record pull requests"));
   }
   return out;
 }
@@ -389,6 +392,8 @@ export function allowedGlobs(kind: string, policy: Policy): string[] | undefined
  * REQ-563: a record PR touches only the paths its kind allows. Globs are narrowed to the PR's own
  * FND-/REV- IDs when the branch names them. Deleting files in record/orchestrator PRs is refused (REQ-341, REQ-1105).
  */
+const ADD_ONLY_RECORD_PREFIXES = ["findings/", "reviews/", "decisions/"];
+
 export function checkPaths(kind: string, files: PrFile[], policy: Policy, ids: { finding?: string; review?: string } = {}): Issue[] {
   const globs = allowedGlobs(kind, policy);
   if (!globs) return [err("files", "paths.kind", `no path rule for kind ${kind}`)];
@@ -402,6 +407,13 @@ export function checkPaths(kind: string, files: PrFile[], policy: Policy, ids: {
   for (const f of files) {
     if (isUnsafePath(f.path) || !narrowed.some((g) => matchGlob(f.path, g))) out.push(err(f.path, "paths.not-allowed", `a ${kind} PR may not touch this path (REQ-563)`));
     else if (f.status === "removed") out.push(err(f.path, "paths.deletion", "record files are never deleted; deprecate or supersede instead"));
+    else if (
+      f.status === "modified" &&
+      kind !== "amendment" &&
+      ADD_ONLY_RECORD_PREFIXES.some((p) => f.path.startsWith(p))
+    ) {
+      out.push(err(f.path, "paths.immutable", "existing finding, review and decision records are immutable; add a new record or use an a/<FND-id> amendment branch"));
+    }
   }
   return out;
 }
@@ -500,7 +512,7 @@ export function checkPr(input: PrInput, policy: Policy): PrCheckResult {
   input.commits.forEach((c, i) => issues.push(...lintNotifications(c.message, `commit ${c.sha ?? i + 1}`, orgs)));
   const files = withRenameSources(input.files);
   if (input.filesIncomplete) issues.push(err("files", "paths.incomplete", "the PR changes more files than could be listed; split it"));
-  issues.push(...checkTreeEntries(files));
+  issues.push(...checkTreeEntries(files, { allowExecutable: branch?.kind === "maintainer" }));
   const paths = classifyPaths(files, policy);
   issues.push(...checkFileSizes(files, policy, { platformBrand: branch?.kind === "maintainer" && paths.platform.length > 0 }));
   const kind = branch && pathKind(branch, input.taskKind);

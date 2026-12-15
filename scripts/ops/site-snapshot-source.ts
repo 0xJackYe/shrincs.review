@@ -74,7 +74,7 @@ export function snapshotProblems(value: unknown, ctx: ShapeContext, now: number)
     typeof t?.id === "string" && t.id && TASK_STATES.includes(t.state) && count(t.slots) &&
     count(t.active) && count(t.fulfilled) && Array.isArray(t.holders) && t.holders.length === t.active)) out.push("invalid task or holder counts");
   if (Array.isArray(value.people) && !value.people.every((p) =>
-    count(p?.id) && typeof p.login === "string" && typeof p.tier === "string")) out.push("invalid person");
+    count(p?.id) && typeof p.login === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(p.login) && typeof p.tier === "string")) out.push("invalid person");
   if (Array.isArray(value.ledger) && !value.ledger.every((e) =>
     count(e?.person) && count(e.seq) && Number.isSafeInteger(e.centipoints) && typeof e.event === "string" &&
     typeof e.subject === "string" && typeof e.at === "string" && Number.isFinite(Date.parse(e.at)))) out.push("invalid ledger entry");

@@ -108,13 +108,15 @@ export const object = (spec: Record<string, FieldSpec>, opts: { closed?: boolean
   checkFields(v as Record<string, unknown>, spec, c, `${f}.`, opts.closed ?? false);
 };
 
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 export const record = (key: RegExp, val: V, what: string): V => (v, c, f) => {
   if (v === null || typeof v !== "object" || Array.isArray(v)) {
     bad(c, "schema.type", f, "must be a mapping");
     return;
   }
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-    if (!key.test(k)) bad(c, "schema.format", `${f}.${k}`, `key must be ${what}`);
+    if (FORBIDDEN_KEYS.has(k) || !key.test(k)) bad(c, "schema.format", `${f}.${k}`, `key must be ${what}`);
     val(x, c, `${f}.${k}`);
   }
 };
@@ -124,6 +126,9 @@ export const record = (key: RegExp, val: V, what: string): V => (v, c, f) => {
  * top-level unknown fields are left to the caller.
  */
 export function checkFields(data: Record<string, unknown>, spec: Record<string, FieldSpec>, c: VCtx, prefix = "", closed = false): void {
+  for (const k of FORBIDDEN_KEYS) {
+    if (Object.hasOwn(data, k)) bad(c, "schema.unknown-field", prefix + k, "is not a known field");
+  }
   for (const name in spec) {
     if (!Object.hasOwn(spec, name)) continue;
     const fs = spec[name]!;
@@ -135,7 +140,7 @@ export function checkFields(data: Record<string, unknown>, spec: Record<string, 
     fs.v(v, c, prefix + name);
   }
   if (closed) {
-    for (const k in data) if (Object.hasOwn(data, k) && !Object.hasOwn(spec, k)) bad(c, "schema.unknown-field", prefix + k, "is not a known field");
+    for (const k in data) if (Object.hasOwn(data, k) && !FORBIDDEN_KEYS.has(k) && !Object.hasOwn(spec, k)) bad(c, "schema.unknown-field", prefix + k, "is not a known field");
   }
 }
 

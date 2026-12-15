@@ -581,15 +581,37 @@ export const recheckTierEffect = Effect.fnUntraced(function* (ctx: Ctx, person: 
   const now = ctx.now();
   const today = utcDay(now);
   const key = `recheck:${person}:${today}`;
-  if (getMeta(ctx.db, key)) {
-    const tomorrow = new Date(`${today}T00:00:00.000Z`).getTime() + DAY;
-    return yield* Effect.fail(new ApiError("rate-limited", "recheck-tier-1-per-day", Math.ceil((tomorrow - now.getTime()) / 1000)));
-  }
+  const tomorrow = new Date(`${today}T00:00:00.000Z`).getTime() + DAY;
+  // Atomically reserve the daily slot before external GitHub I/O so parallel requests cannot fan out N GraphQL calls.
+  yield* authTransaction(ctx, cancellation, () => {
+    if (getMeta(ctx.db, key)) {
+      throw new ApiError("rate-limited", "recheck-tier-1-per-day", Math.ceil((tomorrow - now.getTime()) / 1000));
+    }
+    setMeta(ctx.db, key, iso(now));
+  });
+  const releaseKey = () =>
+    runSqlSync(
+      ctx.db,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DELETE FROM meta WHERE key = ${key}`;
+      }),
+    );
   const from = new Date(now.getTime() - 365 * DAY);
-  const v = hasNativeGitHubEffect(ctx.github, "fetchUser")
-    ? yield* runGitHubEffect(cancellation, ctx.github.fetchUserEffect!(p.login, from, now))
-    : yield* githubRequestEffect(cancellation, (signal) => ctx.github.fetchUser(p.login, from, now, signal));
-  if (v.databaseId !== person) return yield* Effect.fail(new ApiError("invalid-input", "login-now-belongs-to-another-account"));
+  const ghResult = yield* Effect.result(
+    hasNativeGitHubEffect(ctx.github, "fetchUser")
+      ? runGitHubEffect(cancellation, ctx.github.fetchUserEffect!(p.login, from, now))
+      : githubRequestEffect(cancellation, (signal) => ctx.github.fetchUser(p.login, from, now, signal)),
+  );
+  if (ghResult._tag === "Failure") {
+    releaseKey();
+    return yield* Effect.fail(ghResult.failure);
+  }
+  const v = ghResult.success;
+  if (v.databaseId !== person) {
+    releaseKey();
+    return yield* Effect.fail(new ApiError("invalid-input", "login-now-belongs-to-another-account"));
+  }
   const entryInputs = entryBar(ctx, v, ctx.now()).inputs;
   return yield* authTransaction(ctx, cancellation, () => {
     setMeta(ctx.db, key, iso(ctx.now()));

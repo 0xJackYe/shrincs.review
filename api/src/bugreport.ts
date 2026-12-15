@@ -359,14 +359,18 @@ export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
   ctx: Ctx, person: number, body: Record<string, unknown>, requestId: string,
 ) {
   const { clean, removed } = redact(yield* Effect.fromResult(parseBug(body)));
-  const login = runSqlRead(
+  const personRow = runSqlRead(
     ctx.db,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const rows = yield* sql<{ login: string }>`SELECT login FROM people WHERE id = ${person}`;
-      return rows[0]?.login ?? `u${person}`;
+      const rows = yield* sql<{ login: string; suspended_reason: string | null }>`SELECT login, suspended_reason FROM people WHERE id = ${person}`;
+      return rows[0];
     }),
   );
+  if (personRow?.suspended_reason) {
+    return yield* Effect.fail(new ApiError("not-eligible", "suspended"));
+  }
+  const login = personRow?.login || `u${person}`;
   const d = utcDay(ctx.now());
   let releaseNewIssue = (): void => {};
   return yield* Effect.gen(function* () {

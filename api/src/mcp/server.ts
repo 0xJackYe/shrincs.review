@@ -30,8 +30,12 @@ const INSTRUCTIONS = [
 
 const RECORD_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
 
+const SAFE_MCP_CODES = new Set<number>([ErrorCode.InvalidParams, ErrorCode.InvalidRequest, ErrorCode.MethodNotFound, -32000]);
+
 function toMcpError(e: unknown): McpError {
-  if (e instanceof McpError) return e;
+  if (e instanceof McpError) {
+    return SAFE_MCP_CODES.has(e.code) ? e : new McpError(ErrorCode.InternalError, "internal error");
+  }
   if (e instanceof InvalidParams) return new McpError(ErrorCode.InvalidParams, e.message);
   if (e instanceof TooLarge) return new McpError(ErrorCode.InternalError, e.message);
   console.error(e);
@@ -367,7 +371,7 @@ function registerMcpHandlers(server: Server, ctx: Ctx, auth: McpAuth = { person:
       } catch (e) {
         if (e instanceof ApiError && e.category === "invalid-input") throw new McpError(ErrorCode.InvalidParams, e.message);
         if (e instanceof ApiError) throw new McpError(-32000, e.message, e.retryAfter !== undefined ? { retry_after: e.retryAfter } : undefined);
-        throw e;
+        throw toMcpError(e);
       }
     }
     if (QUESTION_TOOLS.some((t) => t.name === req.params.name)) return { content: [{ type: "text", text: guard(() => callQuestionTool(ctx, req.params.name, req.params.arguments, auth)) }] };
@@ -388,7 +392,7 @@ function registerMcpHandlers(server: Server, ctx: Ctx, auth: McpAuth = { person:
   server.setRequestHandler(ListPromptsRequestSchema, () => ({
     prompts: [ASK_QUESTION_PROMPT, ...PROMPTS.map((p) => ({ name: p.name, title: p.title, description: p.description, arguments: [...p.arguments] })), REPORT_BUG_PROMPT, REVIEW_QUEUE_PROMPT],
   }));
-  server.setRequestHandler(GetPromptRequestSchema, (req) => getPrompt(ctx, req.params.name, req.params.arguments));
+  server.setRequestHandler(GetPromptRequestSchema, (req) => guard(() => getPrompt(ctx, req.params.name, req.params.arguments)));
   return server;
 }
 

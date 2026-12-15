@@ -1,5 +1,5 @@
 import type { OrchestratorCredentialResponse } from "@shrincs/checker/internal-dto";
-import { HEADER_DELIVERY, HEADER_SIGNATURE, HEADER_TIMESTAMP } from "@shrincs/checker/internal-hmac";
+import { HEADER_DELIVERY, HEADER_SIGNATURE, HEADER_SIGNATURE_V2, HEADER_TIMESTAMP } from "@shrincs/checker/internal-hmac";
 import { Context, Effect, Layer, Schema } from "effect";
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint as Endpoint, HttpApiGroup } from "effect/http-api";
 import { SqlClient } from "effect/sql";
@@ -12,14 +12,19 @@ import {
   finishRequest, jsonReply, parseJsonObject, readBody, type TaskRequest,
 } from "./http-boundary.ts";
 import { approverInvolvement, reassignableLeases } from "./internal.ts";
-import { settleLease, sweep } from "./leases.ts";
+import { settleLease, sweepIfStale } from "./leases.ts";
 import { mutationErrors as error } from "./mutation-boundary.ts";
 import { consumeQuota, handleEvent, recordDelivery, verifyHmac, verifyLease } from "./ops.ts";
 import { publicPerson, type PersonRow } from "./people.ts";
 import { ApiError, DAY, MIN, iso } from "./util.ts";
 
 const optionalHeader = Schema.optionalKey(Schema.String);
-const headers = { [HEADER_TIMESTAMP]: optionalHeader, [HEADER_DELIVERY]: optionalHeader, [HEADER_SIGNATURE]: optionalHeader };
+const headers = {
+  [HEADER_TIMESTAMP]: optionalHeader,
+  [HEADER_DELIVERY]: optionalHeader,
+  [HEADER_SIGNATURE]: optionalHeader,
+  [HEADER_SIGNATURE_V2]: optionalHeader,
+};
 const queryValue = Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)]));
 const strings = Schema.Array(Schema.String);
 const people = Schema.Array(Schema.Number);
@@ -81,9 +86,20 @@ export const api = HttpApi.make("InternalApi").add(HttpApiGroup.make("internal")
 ));
 
 function makeInternal(ctx: Ctx) {
-  const verify = (c: TaskRequest, raw: string) => verifyHmac(ctx, {
-    timestamp: c.headers[HEADER_TIMESTAMP], delivery: c.headers[HEADER_DELIVERY], signature: c.headers[HEADER_SIGNATURE],
-  }, raw, { dedupe: false });
+  const verify = (c: TaskRequest, raw: string) => {
+    const reqUrl = new URL(c.request.url);
+    return verifyHmac(
+      ctx,
+      {
+        timestamp: c.headers[HEADER_TIMESTAMP],
+        delivery: c.headers[HEADER_DELIVERY],
+        signature: c.headers[HEADER_SIGNATURE],
+        signatureV2: c.headers[HEADER_SIGNATURE_V2],
+      },
+      raw,
+      { dedupe: false, req: { method: c.request.method, pathWithQuery: `${reqUrl.pathname}${reqUrl.search}` } },
+    );
+  };
   const signedBody = Effect.fnUntraced(function* (limit: number) {
     const c = yield* CurrentRequest;
     const raw = yield* readBody(c, limit);
@@ -163,7 +179,7 @@ function makeInternal(ctx: Ctx) {
     reassignable: Effect.gen(function* () {
       const q = yield* signedQuery;
       return yield* attemptSync(() => {
-        sweep(ctx);
+        sweepIfStale(ctx);
         return checkPage(reassignableLeases(ctx, { after: q("after"), limit: q("limit") }));
       });
     }),

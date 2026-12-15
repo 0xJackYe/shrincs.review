@@ -153,7 +153,7 @@ export function parseGovernance(
     const path = paths[key];
     try {
       const text = read(path);
-      const data = text === undefined ? undefined : parseYaml(text, { schema: "core", uniqueKeys: true }) as GovernanceRoster;
+      const data = text === undefined ? undefined : parseYaml(text, { schema: "core", uniqueKeys: true, maxAliasCount: 0 }) as GovernanceRoster;
       roster[key] = data?.[key] ?? [];
     } catch (e) {
       if (!issues) throw e;

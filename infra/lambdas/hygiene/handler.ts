@@ -38,6 +38,8 @@ export interface GithubPort {
   listFiles(number: number): Promise<PrFile[]>;
   /** File text at a commit; undefined when missing or not text. */
   readFile(sha: string, path: string): Promise<string | undefined>;
+  /** Optional base-branch text lookup for record ownership and immutability checks on withdrawals/amendments/edits. */
+  readBaseFile?(number: number, path: string): Promise<string | undefined>;
   listApprovals(number: number): Promise<{ user_id: number }[]>;
   /** PRs for a head SHA in a merge_group batch. */
   prsForMergeGroup(headSha: string): Promise<number[]>;
@@ -207,6 +209,24 @@ export const evaluatePrEffect = Effect.fnUntraced(function* (deps: HygieneDeps, 
     const t = yield* port(() => gh.readFile(pr.head_sha, f.path));
     if (t !== undefined) contents[f.path] = t;
   }
+  let baseContents: Record<string, string> | undefined;
+  const parsedBranch = parseBranch(pr.head_ref);
+  if (!maintainer && gh.readBaseFile) {
+    const basePaths = new Set<string>();
+    if ((parsedBranch?.kind === "withdrawal" || parsedBranch?.kind === "amendment") && parsedBranch.finding) {
+      basePaths.add(`findings/${parsedBranch.finding}/finding.md`);
+    }
+    for (const f of files) {
+      if (f.status === "modified" && f.path.endsWith(".md") && !f.path.startsWith("people/")) basePaths.add(f.path);
+    }
+    if (basePaths.size > 0) {
+      baseContents = {};
+      for (const bp of basePaths) {
+        const bt = yield* port(() => gh.readBaseFile!(number, bp));
+        if (bt !== undefined) baseContents[bp] = bt;
+      }
+    }
+  }
   // After the contents: a review PR may name its lease only in the review record it adds.
   const tiers = authorUnverified ? undefined : new Map<number, Tier>([[pr.author_id, maintainer ? "T3" : author.tier]]);
   // Wait for the lease read even if tree resolution fails: no retry should outlive this evaluation.
@@ -223,10 +243,11 @@ export const evaluatePrEffect = Effect.fnUntraced(function* (deps: HygieneDeps, 
     event,
     pr: { number, head_sha: pr.head_sha, branch: pr.head_ref, title: pr.title, body, author_id: pr.author_id, author_login: pr.author_login },
     commits, files, filesIncomplete: pr.changed_files === undefined || files.length < pr.changed_files,
-    contents, form: parsePrForm(body), author: { ...author, maintainer, unverified: authorUnverified }, lease, approvals, treeIssues,
+    contents, ...(baseContents ? { baseContents } : {}), form: parsePrForm(body), author: { ...author, maintainer, unverified: authorUnverified }, lease, approvals, treeIssues,
     sameRepository: pr.sameRepository,
     orchestratorBotUserId: deps.orchestratorBotUserId,
     queueHeadChanged,
+    now: new Date(deps.nowMs?.() ?? Date.now()).toISOString(),
   }, deps.policy);
   return { pr, decision };
 });

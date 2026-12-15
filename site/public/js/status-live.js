@@ -93,11 +93,16 @@
     return span;
   }
 
+  function isSafeHref(href) {
+    return typeof href === "string" && (/^\/(?!\/)/.test(href) || /^https:\/\//i.test(href) || /^#[A-Za-z0-9_.-]+$/.test(href));
+  }
+
   function makeLink(href, text, cls = "") {
+    if (!isSafeHref(href)) return makeSpan(cls, text);
     const a = document.createElement("a");
     a.href = href;
     if (cls) a.className = cls;
-    if (/^https?:\/\//.test(href)) a.rel = "noopener";
+    if (/^https?:\/\//i.test(href)) a.rel = "noopener";
     a.textContent = text;
     return a;
   }

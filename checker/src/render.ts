@@ -12,8 +12,8 @@ import type { Root, Element } from "hast";
 const schema = {
   ...defaultSchema,
   clobberPrefix: "ugc-",
-  protocols: { href: ["http", "https", "mailto"], src: [] as string[] },
-  tagNames: (defaultSchema.tagNames ?? []).filter((t) => t !== "img" && t !== "input"),
+  protocols: { ...defaultSchema.protocols, href: ["http", "https", "mailto"], src: ["https"], cite: ["http", "https"] },
+  tagNames: (defaultSchema.tagNames ?? []).filter((t) => t !== "img" && t !== "input" && t !== "picture" && t !== "source"),
 };
 
 function relUgc() {

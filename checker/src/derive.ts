@@ -403,7 +403,15 @@ export function deriveFinding(bundle: FindingBundle, ctx: DeriveContext): Findin
     const prior = evaluateRound(f.id, f.claimed_severity, round, before, ctx);
     const terminal: FindingState[] = ["accepted", "refuted", "duplicate", "rescoped"];
     const priorDecision = decisions.some((d) => String(d.data.created ?? "") <= at && terminal.includes(d.data.outcome as FindingState));
-    if (!terminal.includes(prior.state) && !priorDecision) {
+    const desAt = String(des?.at ?? "");
+    const priorDesignation = Boolean(
+      des &&
+        designationInfo?.applied &&
+        terminal.includes(decided.state) &&
+        desAt &&
+        (at.includes("T") ? desAt <= at : desAt.slice(0, 10) <= at.slice(0, 10)),
+    );
+    if (!terminal.includes(prior.state) && !priorDecision && !priorDesignation) {
       withdrawnAfterRefutation = before.some((r) => r.counted && REFUTE.has(r.verdict));
       decided = { state: "withdrawn", explanation: `withdrawn by the finder on ${at}${withdrawnAfterRefutation ? " after a refuting review was submitted" : ""}` };
       decidedBy = undefined;
@@ -672,11 +680,53 @@ export interface DerivedAll {
   graveyard: DerivedGraveyardEntry[];
 }
 
-/** Supersession: `supersedes` links (declared on the newer node) deprecate their targets (§11.2). */
-export function supersessions(repo: RepoContent): Map<string, string[]> {
+/**
+ * Supersession: `supersedes` links (declared on the newer node) deprecate their targets (§11.2).
+ * When `ctx` is supplied, only nodes whose own unsuperseded derived status is `"accepted"` can deprecate targets
+ * (and mutual/cyclic supersession claims never deprecate an already-accepted node via an unaccepted or cyclic peer).
+ */
+export function supersessions(repo: RepoContent, ctx?: DeriveContext): Map<string, string[]> {
+  const allNodes = [...repo.nodes, ...repo.graveyard] as RecordFile<CommonFrontMatter>[];
+  let acceptedIds: Set<string> | null = null;
+  if (ctx) {
+    const reviewsBySubject = new Map<string, RecordFile<ReviewFrontMatter>[]>();
+    for (const r of repo.reviews) {
+      const list = reviewsBySubject.get(r.data.subject);
+      if (list) list.push(r);
+      else reviewsBySubject.set(r.data.subject, [r]);
+    }
+    const decisionsBySubject = new Map<string, RecordFile<DecisionFrontMatter>[]>();
+    for (const d of repo.decisions) {
+      const list = decisionsBySubject.get(d.data.subject);
+      if (list) list.push(d);
+      else decisionsBySubject.set(d.data.subject, [d]);
+    }
+    acceptedIds = new Set<string>();
+    for (const n of allNodes) {
+      const id = n.data.id;
+      if (typeof id !== "string") continue;
+      if (deriveNodeStatus(n, reviewsBySubject.get(id) ?? [], ctx, undefined, decisionsBySubject.get(id) ?? []) === "accepted") {
+        acceptedIds.add(id);
+      }
+    }
+  }
   const m = new Map<string, string[]>();
-  for (const n of [...repo.nodes, ...repo.graveyard] as RecordFile<CommonFrontMatter>[]) {
-    for (const l of n.data.links ?? []) if (l.type === "supersedes") m.set(l.target, [...(m.get(l.target) ?? []), n.data.id]);
+  for (const n of allNodes) {
+    if (acceptedIds && !acceptedIds.has(n.data.id)) continue;
+    for (const l of n.data.links ?? []) {
+      if (l.type === "supersedes" && l.target !== n.data.id) {
+        m.set(l.target, [...(m.get(l.target) ?? []), n.data.id]);
+      }
+    }
+  }
+  // Guard against mutual A <-> B supersession cycles annihilating both accepted nodes:
+  if (acceptedIds && m.size > 0) {
+    const snapshot = new Map(m);
+    for (const [target, by] of snapshot) {
+      const acyclic = by.filter((src) => !(snapshot.get(src)?.includes(target) && src > target));
+      if (acyclic.length === 0) m.delete(target);
+      else if (acyclic.length !== by.length) m.set(target, acyclic);
+    }
   }
   return m;
 }
@@ -684,7 +734,7 @@ export function supersessions(repo: RepoContent): Map<string, string[]> {
 /** Run the whole rule over a repo: every finding outcome, node status and graveyard entry (REQ-5101). */
 export function deriveAll(repo: RepoContent, ctx: DeriveContext, releasedLeases: ReleasedLease[] = []): DerivedAll {
   const findings = repo.findings.map((b) => deriveFinding(b, ctx));
-  const sup = supersessions(repo);
+  const sup = supersessions(repo, ctx);
   const reviewsBySubject = new Map<string, RecordFile<ReviewFrontMatter>[]>();
   for (const r of repo.reviews) {
     const list = reviewsBySubject.get(r.data.subject);

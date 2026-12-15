@@ -14,6 +14,7 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { designationLookup } from "./autoreview.ts";
 import type { Ctx } from "./context.ts";
+import { tx } from "./db.ts";
 import { clusters } from "./controls.ts";
 import {
   misalignmentFindingOriginCredit,
@@ -311,33 +312,35 @@ function agentLookup(repo: RepoContent): (person: number, event: string, subject
  * order); only `reversal` counts for tiers (ADR 4004 amendment of 2026-12-12).
  */
 export function settleLedger(ctx: Ctx, repo: RepoContent, requestId: string): number {
-  const pp = ctx.policy.points as unknown as PointsPolicy;
-  const desired = desiredLedger(ctx, repo);
-  const rows = runSqlRead(
-    ctx.db,
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      return yield* sql<LedgerRow>`SELECT seq, person, centipoints, event, subject, policy_version, reverses, agent FROM ledger ORDER BY seq`;
-    }),
-  );
-  const posted = postedDrafts(rows).filter(isSettled);
-  let standing: Set<string> | undefined;
-  const stands = (d: LedgerDraft) => (standing ??= standingKeys(ctx, repo)).has(ledgerKey(d));
-  const delta = reconcileLedger(posted, desired, pp.version, { stands });
-  const agentOf = agentLookup(repo);
-  const bySeq = new Map(rows.map((r) => [r.seq, r]));
-  const revIndex = buildReversalIndex(rows);
-  for (const d of delta) {
-    // A take-back must point at the row it reverses, so the next settlement counts it (and never reverses twice).
-    const reverses = isReversalEvent(d.event) ? takeReversalTarget(revIndex, d) : null;
-    // A take-back carries the agent of the row it takes back; a row from before agents were recorded has none, so
-    // the record on main is asked instead, under the event that was reversed.
-    const reversed = reverses !== null ? bySeq.get(reverses) : undefined;
-    const event = isReversalEvent(d.event) ? (reversed?.event ?? (d.note?.startsWith("reversal-of:") ? d.note.slice("reversal-of:".length) : d.event)) : d.event;
-    const agent = (reversed?.agent ? agentBlock(parseJson<unknown>(reversed.agent, null)) : null) ?? agentOf(d.person, event, d.subject);
-    postLedger(ctx, { person: d.person, centipoints: d.centipoints, event: d.event, subject: d.subject, ...(agent ? { agent } : {}) }, "system:settle", requestId, reverses);
-  }
-  return delta.length;
+  return tx(ctx.db, () => {
+    const pp = ctx.policy.points as unknown as PointsPolicy;
+    const desired = desiredLedger(ctx, repo);
+    const rows = runSqlRead(
+      ctx.db,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql<LedgerRow>`SELECT seq, person, centipoints, event, subject, policy_version, reverses, agent FROM ledger ORDER BY seq`;
+      }),
+    );
+    const posted = postedDrafts(rows).filter(isSettled);
+    let standing: Set<string> | undefined;
+    const stands = (d: LedgerDraft) => (standing ??= standingKeys(ctx, repo)).has(ledgerKey(d));
+    const delta = reconcileLedger(posted, desired, pp.version, { stands });
+    const agentOf = agentLookup(repo);
+    const bySeq = new Map(rows.map((r) => [r.seq, r]));
+    const revIndex = buildReversalIndex(rows);
+    for (const d of delta) {
+      // A take-back must point at the row it reverses, so the next settlement counts it (and never reverses twice).
+      const reverses = isReversalEvent(d.event) ? takeReversalTarget(revIndex, d) : null;
+      // A take-back carries the agent of the row it takes back; a row from before agents were recorded has none, so
+      // the record on main is asked instead, under the event that was reversed.
+      const reversed = reverses !== null ? bySeq.get(reverses) : undefined;
+      const event = isReversalEvent(d.event) ? (reversed?.event ?? (d.note?.startsWith("reversal-of:") ? d.note.slice("reversal-of:".length) : d.event)) : d.event;
+      const agent = (reversed?.agent ? agentBlock(parseJson<unknown>(reversed.agent, null)) : null) ?? agentOf(d.person, event, d.subject);
+      postLedger(ctx, { person: d.person, centipoints: d.centipoints, event: d.event, subject: d.subject, ...(agent ? { agent } : {}) }, "system:settle", requestId, reverses);
+    }
+    return delta.length;
+  });
 }
 
 /**

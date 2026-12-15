@@ -132,7 +132,7 @@ export function githubPort(gh: GitHubClient, repo: string): SweeperGithubPort {
       try: () => gh.request<{ check_runs: SweepCheckRun[] }>(
         "GET",
         `/repos/${repo}/commits/${ref}/check-runs`,
-        { query: { check_name: q.check_name, per_page: 100 } },
+        { query: { check_name: q.check_name, filter: "latest", per_page: 100 } },
       ),
       catch: (error) => error,
     }).pipe(Effect.map((res) => res.data.check_runs ?? []))),

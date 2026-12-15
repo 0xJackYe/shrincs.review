@@ -318,9 +318,11 @@ export async function loadValidatedRepoAsync(
     return [start, items.length] as const;
   };
 
-  // Same order as `loadRepoWith`: nodes (graph, explainer, proofs, vectors, adapters), pins, tasks, findings, reviews, decisions, leads, graveyard, coverage, people.
+  // Same order as `loadRepoWith`: nodes (graph, web/digests, web/topics, explainer, proofs, vectors, adapters), pins, tasks, findings, reviews, decisions, leads, graveyard, coverage, people.
   const nodesStart = items.length;
   addWalk("graph", /^(CON|SPC|COD|IMP|QST)-.+\.md$/, nodeKindOf);
+  addWalk("web/digests", /^DIG-.+\.md$/, nodeKindOf);
+  addWalk("web/topics", /^TOP-.+\.md$/, nodeKindOf);
   addWalk("explainer/modules", /^EXP-.+\.md$/, nodeKindOf);
   addWalk("proofs/registry", /^PRF-.+\.md$/, nodeKindOf);
   addWalk("crosstest/vectors", /^TVS-.+\.md$/, nodeKindOf);

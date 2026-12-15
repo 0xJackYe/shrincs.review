@@ -140,19 +140,24 @@ export function parseAutoReviewOutput(text: string, kind: AutoReviewKind, citati
   if (typeof o.confidence !== "number" || !Number.isFinite(o.confidence) || o.confidence < 0 || o.confidence > 1) return { ok: false, error: "confidence" };
   if (!Array.isArray(o.citations)) return { ok: false, error: "citations" };
   const known = new Set(citations.map((c) => `${c.pin}\u0000${c.path}`));
+  const seenCit = new Set<string>();
   const cits: AutoReviewCitation[] = [];
   for (const c of o.citations as unknown[]) {
     if (typeof c !== "object" || c === null) return { ok: false, error: "citation" };
     const r = c as Record<string, unknown>;
     if (typeof r.pin !== "string" || typeof r.path !== "string" || !CITATION_CHECKS.includes(r.check as CitationCheck)) return { ok: false, error: "citation fields" };
-    if (!known.has(`${r.pin}\u0000${r.path}`)) return { ok: false, error: `citation ${r.pin} ${r.path} was not in the input` };
+    const citKey = `${r.pin}\u0000${r.path}`;
+    if (!known.has(citKey)) return { ok: false, error: `citation ${r.pin} ${r.path} was not in the input` };
+    if (seenCit.has(citKey)) return { ok: false, error: `duplicate citation ${r.pin} ${r.path}` };
+    seenCit.add(citKey);
     cits.push({ pin: r.pin, path: r.path, ...(typeof r.lines === "string" ? { lines: r.lines } : {}), check: r.check as CitationCheck, ...(typeof r.note === "string" ? { note: r.note.slice(0, 500) } : {}) });
   }
   // Every cited excerpt must be judged.
   for (const c of citations) if (!cits.some((x) => x.pin === c.pin && x.path === c.path)) return { ok: false, error: `citation ${c.pin} ${c.path} not judged` };
   let dup: string | null = null;
   if (o.duplicate_of !== null && o.duplicate_of !== undefined) {
-    if (typeof o.duplicate_of !== "string" || !/^FND-\d{6}$/.test(o.duplicate_of)) return { ok: false, error: "duplicate_of" };
+    if (typeof o.duplicate_of !== "string" || !/^FND-\d{6,}$/.test(o.duplicate_of)) return { ok: false, error: "duplicate_of" };
+    if (verdict !== "duplicate") return { ok: false, error: "duplicate_of is only valid when verdict is duplicate" };
     dup = o.duplicate_of;
   }
   if (verdict === "duplicate" && !dup) return { ok: false, error: "duplicate verdict needs duplicate_of" };

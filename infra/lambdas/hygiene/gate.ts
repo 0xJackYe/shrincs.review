@@ -49,6 +49,8 @@ export interface GateInput {
   filesIncomplete?: boolean;
   /** Text of added/changed content files (path → text), for content lint. */
   contents: Record<string, string>;
+  /** Optional base-branch text of target/modified record files, for author-ownership and immutability checks. */
+  baseContents?: Record<string, string>;
   form?: PrForm;
   author: { tier: Tier; open_prs: number; maintainer: boolean; open_prs_limit?: number; unverified?: boolean };
   lease: LeaseVerification;
@@ -99,6 +101,9 @@ export const OPEN_PR_LIMIT_LABEL = "hygiene:open-pr-limit";
 export const GUARDRAIL_REPORTED_LABEL = "state:guardrail-reported";
 /** Future-PR threshold from which record PRs must explicitly disclose `agent.guardrail_encountered`. */
 export const GUARDRAIL_PR_NUMBER_MIN = 24600;
+/** Future-PR threshold from which new records enforce `authors[0] === pr.author_id` and `created` freshness. */
+export const AUTHOR_CHECK_PR_NUMBER_MIN = 31500;
+const RECORD_CREATED_SLACK_MS = 3 * 86_400_000;
 
 /** Tiers whose approval counts towards the two peer approvals on tasks/, leads/ and baseline/ (REQ-755). */
 const APPROVER_TIERS: ReadonlySet<Tier> = new Set<Tier>(["T3"]);
@@ -179,6 +184,140 @@ function inspectGuardrails(
   return { reported, issues };
 }
 
+function checkRecordOwnershipAndImmutability(
+  input: GateInput,
+  kind: string | undefined,
+  findingId: string | undefined,
+  isRecordPr: boolean,
+): Issue[] {
+  if (!isRecordPr || input.author.maintainer || kind === "orchestrator") return [];
+  const out: Issue[] = [];
+  const authorId = input.pr.author_id;
+
+  // 1. Contributor profile files `people/u<id>.md` may only be created or edited by user `<id>`.
+  for (const f of input.files) {
+    const m = /^people\/u(\d+)\.md$/.exec(f.path);
+    if (m && Number(m[1]) !== authorId) {
+      out.push({
+        path: f.path,
+        rule: "paths.foreign-profile",
+        message: `contributors may only touch their own people/u${authorId}.md file`,
+        level: "error",
+      });
+    }
+  }
+
+  // 2. Newly added records on future PRs must carry `authors[0] === pr.author_id` and a fresh `created` date.
+  if (input.pr.number >= AUTHOR_CHECK_PR_NUMBER_MIN) {
+    const added = new Set(input.files.filter((f) => f.status === "added" || f.status === "renamed").map((f) => f.path));
+    const nowMs = input.now !== undefined ? Date.parse(input.now) : NaN;
+    for (const [path, text] of Object.entries(input.contents)) {
+      if (!path.endsWith(".md") || !added.has(path)) continue;
+      let data: Record<string, unknown>;
+      try {
+        data = parseFrontMatter(text, path).data;
+      } catch {
+        continue;
+      }
+      if (Array.isArray(data.authors) && data.authors.length > 0 && data.authors[0] !== authorId) {
+        out.push({
+          path,
+          rule: "gate.author-mismatch",
+          message: "new record authors[0] must match the pull request author",
+          level: "error",
+        });
+      }
+      if (Number.isFinite(nowMs) && typeof data.created === "string") {
+        const createdMs = Date.parse(data.created);
+        if (Number.isNaN(createdMs) || Math.abs(nowMs - createdMs) > RECORD_CREATED_SLACK_MS) {
+          out.push({
+            path,
+            rule: "gate.created-stale",
+            message: "new record created date must be within 3 days of submission",
+            level: "error",
+          });
+        }
+      }
+    }
+  }
+
+  // 3. Base-branch ownership & metadata immutability checks when baseContents are available.
+  if (input.baseContents) {
+    if ((kind === "withdrawal" || kind === "amendment") && findingId) {
+      const fndPath = `findings/${findingId}/finding.md`;
+      const baseText = input.baseContents[fndPath];
+      if (baseText === undefined) {
+        out.push({
+          path: fndPath,
+          rule: "gate.missing-base-finding",
+          message: `${fndPath} does not exist on the base branch`,
+          level: "error",
+        });
+      } else {
+        try {
+          const baseData = parseFrontMatter(baseText, fndPath).data;
+          const baseAuthors = Array.isArray(baseData.authors) ? baseData.authors : [];
+          if (!baseAuthors.includes(authorId)) {
+            out.push({
+              path: fndPath,
+              rule: "gate.not-finding-author",
+              message: "only an author of the finding may withdraw or amend it",
+              level: "error",
+            });
+          } else if (kind === "amendment" && input.contents[fndPath] !== undefined) {
+            const headData = parseFrontMatter(input.contents[fndPath]!, fndPath).data;
+            if (
+              headData.id !== baseData.id ||
+              String(headData.created ?? "") !== String(baseData.created ?? "") ||
+              JSON.stringify(headData.authors ?? []) !== JSON.stringify(baseAuthors)
+            ) {
+              out.push({
+                path: fndPath,
+                rule: "gate.immutable-metadata",
+                message: "amendments may not alter finding id, created date, or authors",
+                level: "error",
+              });
+            }
+          }
+        } catch {
+          // Malformed YAML is reported by schema validation.
+        }
+      }
+    }
+
+    for (const f of input.files) {
+      if (f.status !== "modified" || !f.path.endsWith(".md")) continue;
+      if (f.path.startsWith("people/") || (kind === "amendment" && findingId && f.path === `findings/${findingId}/finding.md`)) continue;
+      const baseText = input.baseContents[f.path];
+      const headText = input.contents[f.path];
+      if (baseText === undefined || headText === undefined) continue;
+      try {
+        const baseData = parseFrontMatter(baseText, f.path).data;
+        const headData = parseFrontMatter(headText, f.path).data;
+        const baseAuthors = Array.isArray(baseData.authors) ? baseData.authors : [];
+        const headAuthors = Array.isArray(headData.authors) ? headData.authors : [];
+        const removedExistingAuthor = baseAuthors.some((a) => !headAuthors.includes(a));
+        if (
+          (baseData.id !== undefined && headData.id !== baseData.id) ||
+          (baseData.created !== undefined && String(headData.created ?? "") !== String(baseData.created)) ||
+          removedExistingAuthor
+        ) {
+          out.push({
+            path: f.path,
+            rule: "gate.immutable-metadata",
+            message: "modified records may not alter id, created date, or remove existing authors",
+            level: "error",
+          });
+        }
+      } catch {
+        // Malformed YAML is reported by schema validation.
+      }
+    }
+  }
+
+  return out;
+}
+
 function reasonFor(rule: string): ReasonCode {
   if (rule === ID_NOT_RESERVED) return "id-not-reserved";
   if (rule.startsWith("pr.trailer") || rule === "pr.commit-count") return "trailers";
@@ -238,6 +377,11 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
   const orchestratorVerified = kind === "orchestrator" && input.sameRepository === true && Number.isSafeInteger(input.pr.author_id)
     && input.pr.author_id > 0 && String(input.pr.author_id) === input.orchestratorBotUserId;
   const isRecordPr = !r.platform && kind !== "maintainer";
+
+  for (const e of checkRecordOwnershipAndImmutability(input, kind, r.branch?.finding, isRecordPr)) {
+    errors.push(e);
+    reasons.add(reasonFor(e.rule));
+  }
 
   if (isRecordPr && input.author.unverified && !input.author.maintainer) {
     reasons.add("lease-unverified");

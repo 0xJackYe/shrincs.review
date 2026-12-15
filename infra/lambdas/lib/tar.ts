@@ -4,7 +4,7 @@
 // - the first path component (`<owner>-<repo>-<sha>/`) is stripped; absolute paths and `..` segments are refused;
 // - limits on compressed bytes, decompressed bytes, entry count and per-file size (larger files are skipped and listed).
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join, normalize, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { createGunzip } from "node:zlib";
 import * as Effect from "effect/Effect";
@@ -35,18 +35,40 @@ export interface TarResult {
   skipped: string[];
   /** Paths of entries that are not regular files, directories or metadata (symlinks, hard links, devices, FIFOs). */
   special: string[];
+  /** Paths of regular files whose tar mode carries any executable bit (`0o111`). */
+  executable?: string[];
 }
 
-function octal(b: Buffer, start: number, len: number): number {
+function octal(b: Buffer, start: number, len: number, strict = true): number {
   const f = b.subarray(start, start + len);
   if ((f[0]! & 0x80) !== 0) {
-    // base-256 (GNU) for large sizes
-    let n = 0;
-    for (let i = 1; i < f.length; i++) n = n * 256 + f[i]!;
+    // base-256 (GNU) for large non-negative sizes; reject negative two's-complement bit 0x40
+    if ((f[0]! & 0x40) !== 0) {
+      if (strict) throw new TarLimitError("negative base-256 tar header field");
+      return Number.MAX_SAFE_INTEGER;
+    }
+    let n = f[0]! & 0x3f;
+    for (let i = 1; i < f.length; i++) {
+      n = n * 256 + f[i]!;
+      if (!Number.isSafeInteger(n)) {
+        if (strict) throw new TarLimitError("tar header size exceeds safe integer");
+        return Number.MAX_SAFE_INTEGER;
+      }
+    }
     return n;
   }
   const s = f.toString("ascii").replace(/\0.*$/s, "").trim();
-  return s ? parseInt(s, 8) : 0;
+  if (!s) return 0;
+  if (!/^[0-7]+$/.test(s)) {
+    if (strict) throw new TarLimitError("malformed octal tar header field");
+    return Number.MAX_SAFE_INTEGER;
+  }
+  const n = parseInt(s, 8);
+  if (!Number.isSafeInteger(n) || n < 0) {
+    if (strict) throw new TarLimitError("invalid tar header size");
+    return Number.MAX_SAFE_INTEGER;
+  }
+  return n;
 }
 
 function cstr(b: Buffer, start: number, len: number): string {
@@ -55,20 +77,33 @@ function cstr(b: Buffer, start: number, len: number): string {
   return f.subarray(0, z < 0 ? f.length : z).toString("utf8");
 }
 
-function paxPath(data: Buffer): string | undefined {
+function paxMeta(data: Buffer): { path?: string; size?: number } {
   let i = 0;
   let path: string | undefined;
+  let size: number | undefined;
   while (i < data.length) {
     const sp = data.indexOf(0x20, i);
     if (sp < 0) break;
-    const len = Number(data.subarray(i, sp).toString("ascii"));
-    if (!Number.isFinite(len) || len <= 0) break;
+    const lenStr = data.subarray(i, sp).toString("ascii");
+    if (!/^\d+$/.test(lenStr)) break;
+    const len = Number(lenStr);
+    if (!Number.isSafeInteger(len) || len <= sp - i + 1 || i + len > data.length) break;
     const rec = data.subarray(sp + 1, i + len - 1).toString("utf8");
     const eq = rec.indexOf("=");
-    if (eq > 0 && rec.slice(0, eq) === "path") path = rec.slice(eq + 1);
+    if (eq > 0) {
+      const k = rec.slice(0, eq);
+      const v = rec.slice(eq + 1);
+      if (k === "path") path = v;
+      else if (k === "size") {
+        if (!/^\d+$/.test(v)) throw new TarLimitError("malformed PAX size");
+        const parsed = Number(v);
+        if (!Number.isSafeInteger(parsed) || parsed < 0) throw new TarLimitError("invalid PAX size");
+        size = parsed;
+      }
+    }
     i += len;
   }
-  return path;
+  return { path, size };
 }
 
 /** Repository-relative path after stripping the top directory, or undefined when unsafe/empty. */
@@ -125,8 +160,8 @@ export const extractTarGzEffect = Effect.fn("tar.extractTarGz")(
       ({ teardown }) => Effect.sync(() => teardown()),
     );
 
-    const root = normalize(dest);
-    const res: TarResult = { files: 0, bytes: 0, skipped: [], special: [] };
+    const root = resolve(dest);
+    const res: TarResult = { files: 0, bytes: 0, skipped: [], special: [], executable: [] };
     let total = 0;
     let entries = 0;
     let buf: Buffer = Buffer.alloc(0);
@@ -136,12 +171,15 @@ export const extractTarGzEffect = Effect.fn("tar.extractTarGz")(
       kind: "header",
     };
     let nextPath: string | undefined; // from a pax 'x' or GNU 'L' entry
+    let nextSize: number | undefined; // from a pax 'x' entry
     let done = false;
 
     const finish = (s: Extract<typeof state, { kind: "data" }>) => {
       const data = s.chunks ? (s.chunks.length === 1 ? s.chunks[0]! : Buffer.concat(s.chunks)) : undefined;
       if (s.type === "x") {
-        nextPath = data ? paxPath(data) : undefined;
+        const meta = data ? paxMeta(data) : {};
+        nextPath = meta.path;
+        nextSize = meta.size;
         return;
       }
       if (s.type === "L") {
@@ -179,16 +217,23 @@ export const extractTarGzEffect = Effect.fn("tar.extractTarGz")(
             break;
           }
           if (++entries > limits.maxEntries) throw new TarLimitError("too many archive entries");
-          const type = String.fromCharCode(h[156]!) || "0";
-          const size = octal(h, 124, 12);
           const magic = cstr(h, 257, 6);
-          const prefix = magic.startsWith("ustar") ? cstr(h, 345, 155) : "";
-          const rawName = nextPath ?? (prefix ? `${prefix}/${cstr(h, 0, 100)}` : cstr(h, 0, 100));
+          const ustar = magic.startsWith("ustar");
+          const type = String.fromCharCode(h[156]!) || "0";
+          const mode = octal(h, 100, 8, ustar);
+          const headerSize = octal(h, 124, 12, ustar);
           const meta = type === "x" || type === "L" || type === "g";
-          if (!meta) nextPath = undefined;
+          const size = !meta && nextSize !== undefined ? nextSize : headerSize;
+          const prefix = ustar ? cstr(h, 345, 155) : "";
+          const rawName = nextPath ?? (prefix ? `${prefix}/${cstr(h, 0, 100)}` : cstr(h, 0, 100));
+          if (!meta) {
+            nextPath = undefined;
+            nextSize = undefined;
+          }
           const regular = type === "0" || type === "\0" || type === "7";
           // Filter only the materialized files. Still parse metadata and charge the entire archive to all limits.
           const relPath = regular ? safeRelative(rawName) : undefined;
+          if (regular && relPath !== undefined && (mode & 0o111) !== 0) res.executable?.push(relPath);
           const path = relPath && selected && !selected.has(relPath) ? undefined : relPath;
           if (!meta && !regular && type !== "5") {
             const rel = safeRelative(rawName);

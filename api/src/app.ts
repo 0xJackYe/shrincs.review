@@ -350,6 +350,9 @@ export function createApp(deps: Deps): App {
     } catch {
       return rpcError(400, -32700, "parse error: body must be JSON");
     }
+    if (Array.isArray(parsed)) {
+      return rpcError(400, -32600, "invalid request: JSON-RPC batch arrays are not supported");
+    }
     // ask_question and report_bug write only with a bearer (agent session); cookies are not accepted here.
     const mcpAuth = authenticate(ctx, c.headers.authorization, undefined);
     const res = yield* handleMcpEffect(ctx, c.request, parsed, {
