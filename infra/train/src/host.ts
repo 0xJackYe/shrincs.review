@@ -150,6 +150,7 @@ export async function main(env: Record<string, string | undefined> = process.env
   const [owner, name] = cfg.CONTENT_REPO.split("/") as [string, string];
   const aws = new Aws(cfg.AWS_REGION, env);
   const gh = new GitHub(new BrokerTokens(aws, cfg.BROKER_FUNCTION_NAME), fetch, env.HTTPS_PROXY);
+  gh.onRateLimit = (e) => log("train.rate-limited", { status: e.status, wait_s: Math.round(e.waitMs / 1000), attempt: e.attempt, message: e.message });
   const state = new DynamoState(aws, cfg.STATE_TABLE);
   const book = new StatusBook();
   // Every PR-state write also lands in the public status (prs.json).
@@ -167,7 +168,7 @@ export async function main(env: Record<string, string | undefined> = process.env
   const train: Train = new Train(
     { mode: cfg.TRAIN_MODE as Mode, owner, name, base: env.DEFAULT_BRANCH ?? "main", mirrorDir: cfg.MIRROR_DIR, workDir: cfg.WORK_DIR,
       maxBatch: positive(env.MAX_BATCH, 100), maxPerHour: positive(env.MAX_PER_HOUR, 1200), minGraphqlRemaining: positive(env.MIN_GRAPHQL_REMAINING, 3000),
-      ignoreHoldInDryRun: env.IGNORE_HOLD_IN_DRY_RUN === "true",
+      ignoreHoldInDryRun: env.IGNORE_HOLD_IN_DRY_RUN === "true", scanPageDelayMs: positive(env.SCAN_PAGE_DELAY_MS, 1000),
       identity: { name: env.GIT_IDENTITY_NAME ?? "shrincs-review-train[bot]", email: env.GIT_IDENTITY_EMAIL ?? "shrincs-review-train[bot]@users.noreply.github.com" } },
     gh,
     async (batch) => {
@@ -224,7 +225,8 @@ export async function main(env: Record<string, string | undefined> = process.env
       }
     } catch (e) {
       log("train.error", { error: (e as Error).message.slice(0, 500) });
-      await new Promise((r) => setTimeout(r, 15_000));
+      // A failed cycle starts its scan over: never retry faster than once a minute.
+      await new Promise((r) => setTimeout(r, 60_000));
     }
   }
 }

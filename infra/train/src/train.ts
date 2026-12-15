@@ -36,6 +36,8 @@ export interface TrainConfig {
    * budget, and starving that Lambda is how the queue froze on 2026-12-13.
    */
   minGraphqlRemaining?: number;
+  /** Pause between scan pages (ms). */
+  scanPageDelayMs?: number;
 }
 
 /** Runs the record-group checks on a materialized batch tree. The checker (no network) in production. */
@@ -171,6 +173,8 @@ export class Train {
       // Out of budget mid-scan: stop without moving the checkpoint, so the next scan covers what this one missed.
       if ((this.gh.lastRate?.remaining ?? Infinity) < (this.cfg.minGraphqlRemaining ?? 0)) return seen;
       after = page.pageInfo.endCursor;
+      // Pace the pages: the App's limits are shared with the merge-queue Lambda's own scan.
+      if (this.cfg.scanPageDelayMs) await new Promise((r) => setTimeout(r, this.cfg.scanPageDelayMs));
     }
     if (newest) this.scanCheckpoint = newest;
     return seen;

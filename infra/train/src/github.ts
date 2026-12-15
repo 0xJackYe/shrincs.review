@@ -34,14 +34,49 @@ export class EnvToken implements TokenSource {
 
 export interface RateLimit { cost: number; remaining: number; resetAt: string }
 
+/** How long to wait after a 403/429: Retry-After seconds, else until X-RateLimit-Reset when nothing remains, else 60 s. */
+export function rateLimitWaitMs(headers: { get(name: string): string | null }, nowMs: number): number {
+  const clamp = (ms: number) => Math.min(10 * 60_000, Math.max(30_000, ms));
+  const after = Number(headers.get("retry-after"));
+  if (Number.isFinite(after) && after > 0) return clamp(after * 1000);
+  const reset = Number(headers.get("x-ratelimit-reset"));
+  if (headers.get("x-ratelimit-remaining") === "0" && Number.isFinite(reset) && reset > 0) return clamp(reset * 1000 - nowMs + 1000);
+  return 60_000;
+}
+
+/** GitHub's own short error message (never the request): first 160 characters of `message`. */
+async function errorMessage(res: Response): Promise<string> {
+  try {
+    const j = (await res.json()) as { message?: unknown };
+    return typeof j.message === "string" ? j.message.slice(0, 160) : "";
+  } catch {
+    return "";
+  }
+}
+
 export class GitHub {
   /** GraphQL points spent since start (the budget the ADR asks to write down). */
   spent = 0;
   lastRate: RateLimit | undefined;
 
-  constructor(private readonly tokens: TokenSource, private readonly fetchImpl: typeof fetch = fetch, private readonly proxy?: string) {}
+  /** Called before each rate-limit wait (the host logs it). */
+  onRateLimit?: (e: { status: number; waitMs: number; attempt: number; message: string }) => void;
 
+  constructor(private readonly tokens: TokenSource, private readonly fetchImpl: typeof fetch = fetch, private readonly proxy?: string,
+    private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))) {}
+
+  /** Rate-limit waits since start (status and logs). */
+  rateLimitWaits = 0;
+
+  /**
+   * One GraphQL call. A 403 or 429 is GitHub's primary or secondary rate limit (the queue App is shared with the
+   * merge-queue Lambda, and two scans at once trip the secondary limit): wait as long as `Retry-After` or
+   * `X-RateLimit-Reset` says (at least 30 s, at most 10 minutes) and send the same request again, up to 8 times, so a
+   * scan keeps its place instead of starting over. Incident 2026-12-15: without this the daemon restarted its whole
+   * scan every 15 s and spent the limit the Lambda needs.
+   */
   async graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+    let limited = 0;
     for (let attempt = 0; ; attempt++) {
       const res = await this.fetchImpl("https://api.github.com/graphql", {
         method: "POST",
@@ -55,11 +90,20 @@ export class GitHub {
         continue;
       }
       if ((res.status === 502 || res.status === 503) && attempt < 3) {
-        await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+        await this.sleep(2000 * (attempt + 1));
         continue;
       }
+      if ((res.status === 403 || res.status === 429) && limited < 8) {
+        limited++;
+        this.rateLimitWaits++;
+        const wait = rateLimitWaitMs(res.headers, Date.now());
+        this.onRateLimit?.({ status: res.status, waitMs: wait, attempt: limited, message: await errorMessage(res) });
+        await this.sleep(wait);
+        continue;
+      }
+      if (!res.ok) throw new Error(`graphql: HTTP ${res.status} ${await errorMessage(res)}`);
       const body = (await res.json()) as { data?: T & { rateLimit?: RateLimit }; errors?: { message: string; type?: string }[] };
-      if (!res.ok || !body.data) throw new Error(`graphql: HTTP ${res.status} ${(body.errors ?? []).map((e) => e.type ?? e.message).join("; ").slice(0, 300)}`);
+      if (!body.data) throw new Error(`graphql: ${(body.errors ?? []).map((e) => e.type ?? e.message).join("; ").slice(0, 300)}`);
       if (body.data.rateLimit) {
         this.lastRate = body.data.rateLimit;
         this.spent += body.data.rateLimit.cost;
