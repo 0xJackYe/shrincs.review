@@ -12,7 +12,7 @@ import {
 import { linkedAccountNotCounted } from "./linked-accounts.ts";
 import { settleLedger } from "./settle.ts";
 import {
-  FOLLOW_UP_SUBJECT_PREFIX, GENERATED_TASK_ID_FLOOR, LEAD_AUTO_ID, autoTaskFollowUps, classifyReviews, deriveFinding, deriveFollowUps, deriveNodeStatus, followUpPolicy, loadGovernance, loadRepo, type DeriveContext, type FindingFrontMatter, type RepoContent, type Severity, type Tier, type CommonFrontMatter, type RecordFile,
+  FOLLOW_UP_SUBJECT_PREFIX, GENERATED_TASK_ID_FLOOR, LEAD_AUTO_ID, autoTaskFollowUps, campaignById, classifyReviews, deriveFinding, deriveFollowUps, deriveNodeStatus, followUpPolicy, loadGovernance, loadRepo, type CampaignConfig, type DeriveContext, type FindingFrontMatter, type RepoContent, type Severity, type Tier, type CommonFrontMatter, type RecordFile,
 } from "@shrincs/checker";
 import { appendAudit, suppressed } from "./audit.ts";
 import { Effect, Schema } from "effect";
@@ -56,6 +56,18 @@ export interface TaskRow {
   imported_at: string;
   /** Active task window (ADR 0041): 1 while an open task waits in the backlog and is not on offer; 0 otherwise. */
   backlog: number;
+  /** Optional parameterized external-repo campaign slug (`campaigns/<slug>/campaign.yaml`). */
+  campaign: string | null;
+  /** Parent task ID when this task was spawned as a bounded follow-up or child task. */
+  parent_task: string | null;
+  /** Follow-up depth in a bounded fan-out tree (0 = seed, 1 = depth-1 follow-up, ...). */
+  follow_up_depth: number;
+  /** Maximum follow-up depth allowed from this task (inclusive); null = unbounded. */
+  max_follow_up_depth: number | null;
+  /** Minimum `follow_ups` required on a deliverable answering this task; null = optional. */
+  follow_up_min: number | null;
+  /** Maximum `follow_ups` allowed on a deliverable answering this task; null = global policy cap. */
+  follow_up_max: number | null;
 }
 
 export const UNSOLICITED = "unsolicited-finding";
@@ -263,6 +275,7 @@ function moveGeneratedTask(ctx: Ctx, t: TaskRow, now: string, actor: string, req
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`UPDATE tasks SET id = ${to} WHERE id = ${t.id}`;
+      yield* sql`UPDATE tasks SET parent_task = ${to} WHERE parent_task = ${t.id}`;
       yield* sql`UPDATE leases SET task = ${to} WHERE task = ${t.id}`;
       yield* sql`UPDATE notes SET task = ${to} WHERE task = ${t.id}`;
       yield* sql`UPDATE implementer_entries SET round_task = ${to} WHERE round_task = ${t.id}`;
@@ -518,6 +531,13 @@ export interface SynthSpec {
   unwindowed?: boolean;
   /** Extra fields for the `task.synthesize` audit entry, for tasks a rebuild restores from it (question sourcing, ADR 0040). */
   audit?: Record<string, unknown>;
+  /** Campaign & bounded follow-up lineage metadata. */
+  campaign?: string | null;
+  parentTask?: string | null;
+  followUpDepth?: number;
+  maxFollowUpDepth?: number | null;
+  followUpMin?: number | null;
+  followUpMax?: number | null;
 }
 
 export function ensureSynthetic(ctx: Ctx, spec: SynthSpec, requestId: string, actor: string): boolean {
@@ -578,11 +598,19 @@ export function ensureSynthetic(ctx: Ctx, spec: SynthSpec, requestId: string, ac
   const deliverable = spec.deliverable ?? (spec.kind === "finding-review" ? "One review file: findings/<FND>/reviews/<REV>.md" : "One review file: reviews/<REV>.md");
   const authorsJson = JSON.stringify(spec.authors);
   const importedAt = iso(now);
+  const campaign = spec.campaign ?? null;
+  const parentTask = spec.parentTask ?? null;
+  const followUpDepth = spec.followUpDepth ?? 0;
+  const maxFollowUpDepth = spec.maxFollowUpDepth ?? null;
+  const followUpMin = spec.followUpMin ?? null;
+  const followUpMax = spec.followUpMax ?? null;
   writeSql(
     ctx.db,
     (sql) => sql`INSERT INTO tasks (id, kind, title, scope, scope_by_maintainer, targets, baseline, pins, skill_track, min_tier, tools, slots, badge_slots, priority,
-      points_basis, deliverable, base_state, synthetic, subject, subject_round, subject_authors, subject_severity, available_at, imported_at, backlog)
-     VALUES (${id}, ${spec.kind}, ${spec.title}, ${scope}, ${trusted}, ${targetsJson}, ${spec.baseline}, ${pinsJson}, ${spec.track}, ${spec.minTier}, '[]', ${spec.slots}, ${spec.badgeSlots}, ${priority}, 'by-outcome', ${deliverable}, 'open', 1, ${spec.subject}, ${spec.round}, ${authorsJson}, ${spec.severity}, ${available}, ${importedAt}, ${backlog})`,
+      points_basis, deliverable, base_state, synthetic, subject, subject_round, subject_authors, subject_severity, available_at, imported_at, backlog,
+      campaign, parent_task, follow_up_depth, max_follow_up_depth, follow_up_min, follow_up_max)
+     VALUES (${id}, ${spec.kind}, ${spec.title}, ${scope}, ${trusted}, ${targetsJson}, ${spec.baseline}, ${pinsJson}, ${spec.track}, ${spec.minTier}, '[]', ${spec.slots}, ${spec.badgeSlots}, ${priority}, 'by-outcome', ${deliverable}, 'open', 1, ${spec.subject}, ${spec.round}, ${authorsJson}, ${spec.severity}, ${available}, ${importedAt}, ${backlog},
+      ${campaign}, ${parentTask}, ${followUpDepth}, ${maxFollowUpDepth}, ${followUpMin}, ${followUpMax})`,
   );
   appendAudit(ctx.db, {
     at: importedAt, actor, op: "task.synthesize", object: id, prior_state: null, new_state: "open", request_id: requestId,
@@ -624,6 +652,7 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
   const isPinCompatibleWithCurrent = (ref: { pin: string; path?: string; blob?: string }): boolean => {
     const oldPin = pinById.get(ref.pin);
     if (!oldPin) return false;
+    if (oldPin.baseline === "EXT") return true;
     const curPin = currentPinByKey.get(oldPin.key);
     if (!curPin || oldPin.repo !== curPin.repo || oldPin.commit !== curPin.commit) return false;
     if (typeof ref.path === "string") {
@@ -666,10 +695,17 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
       if ((base === "open" || base === "stale-baseline") && prev?.base_state === "done") base = "done";
       const bulkCap = typeof ctx.policy.dispatch.bulk_lead_research_priority_cap === "number" ? ctx.policy.dispatch.bulk_lead_research_priority_cap : null;
       const priority = d.kind === "lead-research" && !d.scope_author_maintainer && bulkCap !== null ? Math.min(d.priority ?? 0, bulkCap) : (d.priority ?? 0);
+      const campaign = d.campaign ?? null;
+      const parentTask = d.parent ?? null;
+      const followUpDepth = d.follow_up_depth ?? 0;
+      const maxFollowUpDepth = d.max_follow_up_depth ?? null;
+      const followUpMin = d.follow_up_min ?? null;
+      const followUpMax = d.follow_up_max ?? null;
       const fields = [
         d.kind, d.title, d.scope, d.scope_author_maintainer ? 1 : 0, JSON.stringify(d.targets ?? []), d.baseline ?? repo.baselineCurrent,
         JSON.stringify(cited), d.skill_track, d.min_tier, JSON.stringify(d.tools_needed ?? []), d.slots, priority,
         String(d.points_basis), d.deliverable ?? "", base, f.path, now,
+        campaign, parentTask, followUpDepth, maxFollowUpDepth, followUpMin, followUpMax,
       ] as const;
       if (!prev) {
         // Active task window (ADR 0041): a new task of a windowed kind is active while the active set has room and
@@ -680,10 +716,12 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
         writeSql(
           ctx.db,
           (sql) => sql`INSERT INTO tasks (kind, title, scope, scope_by_maintainer, targets, baseline, pins, skill_track, min_tier, tools, slots, priority, points_basis,
-            deliverable, base_state, path, imported_at, id, available_at, backlog)
-            VALUES (${fields[0]}, ${fields[1]}, ${fields[2]}, ${fields[3]}, ${fields[4]}, ${fields[5]}, ${fields[6]}, ${fields[7]}, ${fields[8]}, ${fields[9]}, ${fields[10]}, ${fields[11]}, ${fields[12]}, ${fields[13]}, ${fields[14]}, ${fields[15]}, ${fields[16]}, ${d.id}, ${now}, ${backlog})`,
+            deliverable, base_state, path, imported_at, id, available_at, backlog,
+            campaign, parent_task, follow_up_depth, max_follow_up_depth, follow_up_min, follow_up_max)
+            VALUES (${fields[0]}, ${fields[1]}, ${fields[2]}, ${fields[3]}, ${fields[4]}, ${fields[5]}, ${fields[6]}, ${fields[7]}, ${fields[8]}, ${fields[9]}, ${fields[10]}, ${fields[11]}, ${fields[12]}, ${fields[13]}, ${fields[14]}, ${fields[15]}, ${fields[16]}, ${d.id}, ${now}, ${backlog},
+            ${fields[17]}, ${fields[18]}, ${fields[19]}, ${fields[20]}, ${fields[21]}, ${fields[22]})`,
         );
-        appendAudit(ctx.db, { at: now, actor, op: "task.import", object: d.id, prior_state: null, new_state: base, request_id: requestId, data: { kind: d.kind, slots: d.slots, path: f.path, ...(backlog ? { backlog: true } : {}) } });
+        appendAudit(ctx.db, { at: now, actor, op: "task.import", object: d.id, prior_state: null, new_state: base, request_id: requestId, data: { kind: d.kind, slots: d.slots, path: f.path, ...(campaign ? { campaign } : {}), ...(backlog ? { backlog: true } : {}) } });
         res.imported++;
       } else {
         const unchanged =
@@ -702,12 +740,19 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
           prev.points_basis === fields[12] &&
           prev.deliverable === fields[13] &&
           prev.base_state === fields[14] &&
-          prev.path === fields[15];
+          prev.path === fields[15] &&
+          prev.campaign === fields[17] &&
+          prev.parent_task === fields[18] &&
+          prev.follow_up_depth === fields[19] &&
+          prev.max_follow_up_depth === fields[20] &&
+          prev.follow_up_min === fields[21] &&
+          prev.follow_up_max === fields[22];
         if (!unchanged) {
           writeSql(
             ctx.db,
             (sql) => sql`UPDATE tasks SET kind=${fields[0]}, title=${fields[1]}, scope=${fields[2]}, scope_by_maintainer=${fields[3]}, targets=${fields[4]}, baseline=${fields[5]}, pins=${fields[6]}, skill_track=${fields[7]}, min_tier=${fields[8]}, tools=${fields[9]}, slots=${fields[10]},
-              priority=${fields[11]}, points_basis=${fields[12]}, deliverable=${fields[13]}, base_state=${fields[14]}, path=${fields[15]}, imported_at=${fields[16]} WHERE id = ${d.id}`,
+              priority=${fields[11]}, points_basis=${fields[12]}, deliverable=${fields[13]}, base_state=${fields[14]}, path=${fields[15]}, imported_at=${fields[16]},
+              campaign=${fields[17]}, parent_task=${fields[18]}, follow_up_depth=${fields[19]}, max_follow_up_depth=${fields[20]}, follow_up_min=${fields[21]}, follow_up_max=${fields[22]} WHERE id = ${d.id}`,
           );
           if (prev.base_state !== base) {
             appendAudit(ctx.db, { at: now, actor, op: "task.state", object: d.id, prior_state: prev.base_state, new_state: base, request_id: requestId, reason: "reimport" });
@@ -1075,32 +1120,196 @@ export const FOLLOW_UP_RESTORED = "follow-up-restored";
 function synthesizeFollowUps(ctx: Ctx, repo: RepoContent, requestId: string, actor: string): number {
   const pol = followUpPolicy(ctx.policy);
   const all_ = deriveFollowUps(repo);
-  const want = autoTaskFollowUps(all_, pol);
-  const keep = new Set(want.map((d) => d.id));
+  const campaigns = campaignById(repo.campaigns);
+
+  // Map every carrying record (finding, graveyard, coverage) to its originating task/lease and pins
+  // so depth-bounded follow-up fan-out and campaign budgets are enforced deterministically.
+  const carrierOrigin = new Map<string, { taskId: string | null; leaseId: string | null; pins: string[] }>();
+  for (const b of repo.findings) {
+    const f = b.finding.data;
+    carrierOrigin.set(f.id, {
+      taskId: typeof f.task === "string" ? f.task : null,
+      leaseId: typeof f.lease === "string" ? f.lease : null,
+      pins: pinIdsOf(f),
+    });
+  }
+  for (const g of repo.graveyard) {
+    const d = g.data;
+    const taskId = typeof d.task === "string"
+      ? d.task
+      : (typeof d.subject === "string" && d.subject.startsWith("TASK-") ? d.subject : null);
+    carrierOrigin.set(d.id, {
+      taskId,
+      leaseId: typeof d.lease === "string" ? d.lease : null,
+      pins: pinIdsOf(d),
+    });
+  }
+  for (const c of repo.coverage) {
+    const d = c.data as { id?: unknown; task?: unknown; lease?: unknown; pins?: unknown };
+    if (typeof d.id !== "string") continue;
+    carrierOrigin.set(d.id, {
+      taskId: typeof d.task === "string" ? d.task : null,
+      leaseId: typeof d.lease === "string" ? d.lease : null,
+      pins: pinIdsOf(d as { pins?: { pin?: unknown }[] }),
+    });
+  }
+
+  // Resolve lease -> task for carriers that cite a lease without an explicit task ID.
+  const leaseIds = new Set<string>();
+  for (const d of all_) {
+    const o = carrierOrigin.get(d.source);
+    if (o && !o.taskId && o.leaseId) leaseIds.add(o.leaseId);
+  }
+  const leaseToTask = new Map<string, string>();
+  if (leaseIds.size > 0) {
+    for (const r of readAll<{ id: string; task: string }>(
+      ctx.db,
+      (sql) => sql`SELECT id, task FROM leases WHERE id IN ${sql.in([...leaseIds])}`,
+    )) {
+      leaseToTask.set(r.id, r.task);
+    }
+  }
+
+  // Load lineage metadata for every referenced parent task in one batched query.
+  const parentTaskIds = new Set<string>();
+  for (const d of all_) {
+    const o = carrierOrigin.get(d.source);
+    const tid = o?.taskId ?? (o?.leaseId ? leaseToTask.get(o.leaseId) ?? null : null);
+    if (tid) parentTaskIds.add(tid);
+  }
+  interface ParentLineage {
+    id: string;
+    campaign: string | null;
+    follow_up_depth: number;
+    max_follow_up_depth: number | null;
+    pins: string;
+    skill_track: string;
+  }
+  const parentById = new Map<string, ParentLineage>();
+  if (parentTaskIds.size > 0) {
+    for (const r of readAll<ParentLineage>(
+      ctx.db,
+      (sql) => sql`SELECT id, campaign, follow_up_depth, max_follow_up_depth, pins, skill_track FROM tasks WHERE id IN ${sql.in([...parentTaskIds])}`,
+    )) {
+      parentById.set(r.id, r);
+    }
+  }
+
+  const campaignCounts = new Map<string, number>();
+  for (const r of readAll<{ campaign: string; n: number }>(
+    ctx.db,
+    (sql) => sql`SELECT campaign, COUNT(*) AS n FROM tasks WHERE campaign IS NOT NULL GROUP BY campaign`,
+  )) {
+    campaignCounts.set(r.campaign, r.n);
+  }
+
+  const existingLeadTasks = new Map<string, { id: string; kind: string; base_state: string }>();
+  const followUpLike = `${FOLLOW_UP_SUBJECT_PREFIX}%`;
+  for (const t of readAll<{ id: string; kind: string; base_state: string; subject: string }>(
+    ctx.db,
+    (sql) => sql`SELECT id, kind, base_state, subject FROM tasks WHERE synthetic = 1 AND kind = 'lead-research' AND subject LIKE ${followUpLike} AND subject_round = 1`,
+  )) {
+    existingLeadTasks.set(t.subject, t);
+  }
+
+  interface ResolvedFollowUpMeta {
+    campaign: CampaignConfig | null;
+    parent: ParentLineage | null;
+    childDepth: number;
+    maxDepth: number | null;
+    pins: string[];
+  }
+  const metaByLeadId = new Map<string, ResolvedFollowUpMeta>();
+  const excludeIds = new Set<string>();
+  const bypassDailyCapIds = new Set<string>();
+
+  for (const d of all_) {
+    const o = carrierOrigin.get(d.source);
+    const tid = o?.taskId ?? (o?.leaseId ? leaseToTask.get(o.leaseId) ?? null : null);
+    const parent = tid ? parentById.get(tid) ?? null : null;
+    const campaign = parent?.campaign ? campaigns.get(parent.campaign) ?? null : null;
+    const parentDepth = parent?.follow_up_depth ?? 0;
+    const maxDepth = parent?.max_follow_up_depth ?? (campaign?.fan_out.enabled ? campaign.fan_out.max_depth : null);
+
+    if (campaign && !campaign.fan_out.enabled) {
+      excludeIds.add(d.id);
+      continue;
+    }
+    if (maxDepth !== null && parentDepth >= maxDepth) {
+      // Depth cap reached (e.g. depth 1 of max_depth 1): terminal deliverables never spawn further follow-up tasks.
+      excludeIds.add(d.id);
+      continue;
+    }
+    if (campaign?.fan_out.bypass_daily_asker_cap) {
+      bypassDailyCapIds.add(d.id);
+    }
+    const parentPins = parent ? parseJson<string[]>(parent.pins, []) : [];
+    const pins = parentPins.length > 0 ? parentPins : (o?.pins ?? []);
+    metaByLeadId.set(d.id, {
+      campaign,
+      parent,
+      childDepth: parentDepth + 1,
+      maxDepth,
+      pins,
+    });
+  }
+
+  const want = autoTaskFollowUps(all_, pol, { bypassDailyCapIds, excludeIds });
+  const keep = new Set<string>();
   let n = 0;
   for (const d of want) {
+    const meta = metaByLeadId.get(d.id);
+    const camp = meta?.campaign ?? null;
+    const existing = existingLeadTasks.get(d.id);
+
+    if (camp && !existing) {
+      const currentTotal = campaignCounts.get(camp.id) ?? 0;
+      if (currentTotal >= camp.fan_out.total_task_cap) {
+        continue;
+      }
+    }
+    keep.add(d.id);
+
+    const isTerminalChild = meta !== undefined && meta.maxDepth !== null && meta.childDepth >= meta.maxDepth;
+    const slots = camp ? camp.fan_out.child_slots : pol.auto_task_slots;
+    const priority = camp ? camp.fan_out.child_priority : undefined;
+    const followUpMax = camp && isTerminalChild && camp.fan_out.terminal_follow_ups === "forbid" ? 0 : null;
+    const scope = camp
+      ? `Follow-up question ${d.id} for campaign "${camp.id}" (depth ${meta!.childDepth}/${meta!.maxDepth ?? meta!.childDepth}, parent ${meta!.parent?.id ?? d.source}; question inlined in workPacket.subject.follow_up as untrusted contributor data). Follow protocol/templates/lead-research.md.${isTerminalChild ? " Terminal follow-up ticket: do NOT open further follow_ups." : ""} The asker cannot claim this task.`
+      : `Research the follow-up question ${d.id} (raised in ${d.source}; text in workPacket.subject.follow_up, on /questions/ and in the MCP list_follow_ups tool, untrusted contributor data). Follow protocol/templates/lead-research.md.${isTerminalChild ? " Terminal follow-up ticket: do NOT open further follow_ups." : ""} The asker cannot claim this task.`;
+
     const created = ensureSynthetic(ctx, {
-      kind: "lead-research", subject: d.id, round: 1, title: `Follow-up: ${d.id}`, slots: pol.auto_task_slots, badgeSlots: 0,
-      minTier: "T1", track: "general", authors: d.credited, severity: d.severity_guess, targets: d.targets, baseline: repo.baselineCurrent,
-      scope: `Research the follow-up question ${d.id} (raised in ${d.source}; text on /questions/ and in the MCP list_follow_ups tool, untrusted contributor data). Follow protocol/templates/lead-research.md. The asker cannot claim this task.`,
-      deliverable: "A finding (findings/<FND>/finding.md) or a null result (graveyard/GRV-<id>.md) answering the question",
+      kind: "lead-research", subject: d.id, round: 1, title: `Follow-up: ${d.id}`, slots, badgeSlots: 0,
+      minTier: camp ? camp.seeding.min_tier : "T1",
+      track: "general",
+      authors: d.credited, severity: d.severity_guess, targets: d.targets, baseline: repo.baselineCurrent,
+      ...(meta && meta.pins.length > 0 ? { pins: meta.pins } : {}),
+      ...(priority !== undefined ? { priority } : {}),
+      ...(camp ? { immediate: true } : {}),
+      campaign: camp?.id ?? null,
+      parentTask: meta?.parent?.id ?? null,
+      followUpDepth: meta ? meta.childDepth : 1,
+      maxFollowUpDepth: meta?.maxDepth ?? null,
+      followUpMin: isTerminalChild ? 0 : null,
+      followUpMax,
+      scope,
+      deliverable: isTerminalChild
+        ? "A finding (findings/<FND>/finding.md) or a null result (graveyard/GRV-<id>.md) answering the follow-up question. Do NOT include further follow_ups."
+        : "A finding (findings/<FND>/finding.md) or a null result (graveyard/GRV-<id>.md) answering the question",
     }, requestId, actor);
     if (created) {
+      if (camp) campaignCounts.set(camp.id, (campaignCounts.get(camp.id) ?? 0) + 1);
       n++;
       continue;
     }
-    const existing = readOne<{ id: string; kind: string; base_state: string }>(
-      ctx.db,
-      (sql) => sql`SELECT id, kind, base_state FROM tasks WHERE synthetic = 1 AND kind = 'lead-research' AND subject = ${d.id} AND subject_round = 1`,
-    );
     if (existing && existing.base_state === "done") {
       const lastReason = readOne<{ reason: string | null }>(
         ctx.db,
         (sql) => sql`SELECT reason FROM audit WHERE object = ${existing.id} AND op = 'task.state' ORDER BY seq DESC LIMIT 1`,
       )?.reason;
       if (lastReason === FOLLOW_UP_REMOVED && answerOf(ctx, existing) === null) {
-        const backlog = placeNewTask(ctx, { kind: "lead-research", synthetic: 1, subject: d.id, slots: pol.auto_task_slots });
-        const restoredSlots = Math.max(pol.auto_task_slots, 1);
+        const backlog = placeNewTask(ctx, { kind: "lead-research", synthetic: 1, subject: d.id, slots });
+        const restoredSlots = Math.max(slots, 1);
         writeSql(ctx.db, (sql) => sql`UPDATE tasks SET base_state = 'open', slots = ${restoredSlots}, backlog = ${backlog} WHERE id = ${existing.id}`);
         appendAudit(ctx.db, {
           at: iso(ctx.now()), actor, op: "task.state", object: existing.id, prior_state: "done", new_state: "open",
@@ -1110,7 +1319,6 @@ function synthesizeFollowUps(ctx: Ctx, repo: RepoContent, requestId: string, act
       }
     }
   }
-  const followUpLike = `${FOLLOW_UP_SUBJECT_PREFIX}%`;
   for (const t of readAll<{ id: string; subject: string }>(
     ctx.db,
     (sql) => sql`SELECT id, subject FROM tasks WHERE synthetic = 1 AND kind = 'lead-research' AND subject LIKE ${followUpLike} AND base_state = 'open'`,

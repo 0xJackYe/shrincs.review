@@ -59,7 +59,7 @@ export function checkNodePinCitations(path: string, baseline: string | undefined
       continue;
     }
     const { data: pin, paths, sameCommitPaths, hasPaths, dirKeys } = entry;
-    if (m && baseline && m[1] !== baseline) {
+    if (m && m[1] !== "EXT" && baseline && m[1] !== baseline) {
       issues.push(err(path, "pin.baseline-mismatch", `${where}: pin belongs to ${m[1]}, but the node's baseline is ${baseline} (02 §7.4)`));
     }
     if (typeof ref.path === "string" && hasPaths) {

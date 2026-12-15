@@ -40,7 +40,7 @@ function parseDir<F>(dir: string, pred: (p: string) => boolean, prefilter?: (tex
 }
 
 const byName = (re: RegExp) => (p: string) => re.test(basename(p));
-const pins = parseDir<PinFrontMatter>("baseline", byName(/^PIN-R\d+-.+\.md$/));
+const pins = parseDir<PinFrontMatter>("baseline", byName(/^PIN-(?:R\d+|EXT)-.+\.md$/));
 const nodes = [
   ...parseDir<CommonFrontMatter>("graph", byName(/^(CON|SPC|COD|IMP|QST)-.+\.md$/)),
   ...parseDir<CommonFrontMatter>("explainer/modules", byName(/^EXP-.+\.md$/)),

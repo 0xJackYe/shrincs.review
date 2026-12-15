@@ -248,6 +248,16 @@ export interface TaskFrontMatter extends CommonFrontMatter {
   paused?: boolean;
   retired?: boolean;
   scope_author_maintainer?: boolean;
+  /** Optional campaign slug (`campaigns/<slug>/campaign.yaml`) this task belongs to. */
+  campaign?: string;
+  /** Depth in a bounded follow-up fan-out tree (0 = seed task, 1 = depth-1 follow-up, ...). */
+  follow_up_depth?: number;
+  /** Maximum follow-up depth allowed from this task (inclusive; tasks at depth >= max spawn no further follow-ups). */
+  max_follow_up_depth?: number;
+  /** Minimum number of `follow_ups` required on a deliverable answering this task. */
+  follow_up_min?: number;
+  /** Maximum number of `follow_ups` allowed on a deliverable answering this task. */
+  follow_up_max?: number;
 }
 
 export interface LeadFrontMatter extends CommonFrontMatter {
@@ -616,6 +626,8 @@ export interface RepoContent {
   coverage: RecordFile<Record<string, unknown>>[];
   people: RecordFile<PersonFile>[];
   governance: GovernanceRoster;
+  /** Parameterized external-repo campaign manifests (`campaigns/<slug>/campaign.yaml`). */
+  campaigns?: import("./campaigns.ts").CampaignFile[];
 }
 
 export interface FindingBundle {

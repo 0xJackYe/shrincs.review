@@ -316,6 +316,16 @@ const MIGRATIONS: string[] = [
   // which runs on every settlement and derivation. Without it the planner walks the UNIQUE autoindex for DISTINCT and
   // fetches every table row to test `violation`. Violations are rare, so the index stays small.
   `CREATE INDEX IF NOT EXISTS review_history_violation ON review_history(reviewer, author) WHERE violation = 1;`,
+  // v23: external-repo campaigns and depth-bounded follow-up fan-out (`campaigns/<slug>/campaign.yaml`).
+  // Tracks campaign membership, parent task lineage, current/maximum follow-up depth, and per-task follow-up count bounds
+  // so depth-0 seed tasks can require N follow-ups while terminal depth-k follow-ups never spawn grandchildren.
+  `ALTER TABLE tasks ADD COLUMN campaign TEXT;
+   ALTER TABLE tasks ADD COLUMN parent_task TEXT;
+   ALTER TABLE tasks ADD COLUMN follow_up_depth INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE tasks ADD COLUMN max_follow_up_depth INTEGER;
+   ALTER TABLE tasks ADD COLUMN follow_up_min INTEGER;
+   ALTER TABLE tasks ADD COLUMN follow_up_max INTEGER;
+   CREATE INDEX IF NOT EXISTS tasks_campaign ON tasks(campaign) WHERE campaign IS NOT NULL;`,
 ];
 
 export function openDb(path = ":memory:"): Db {

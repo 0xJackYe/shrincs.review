@@ -3,6 +3,8 @@
 // has little work recorded on it. This file holds the pure parts: the policy block, how many sourcing tasks are
 // needed, which part is chosen, the plain-language check on a sourced question and the pay for a batch. The Task API
 // (api/src/replenish.ts) does the rest.
+import { excludedCampaignPinKeys } from "./campaigns.ts";
+import { pinKeyOf } from "./ids.ts";
 import { classifyCuratedNode, classifyTargetIdStratum, strataPolicy } from "./knowledge-web.ts";
 import { STRATA, type RepoContent, type Stratum } from "./model.ts";
 import type { Policy } from "./policy.ts";
@@ -179,7 +181,10 @@ export function rankAreas(repo: RepoContent, extra: AreaMention[] = [], opts: Ar
   }
   const sp = strataPolicy(opts.policy);
   const repPol = opts.policy?.dispatch ? replenishPolicy(opts.policy as Policy) : undefined;
-  const excludedPinSet = new Set(opts.excludedPinKeys ?? repPol?.excluded_pin_keys ?? []);
+  const excludedPinSet = new Set([
+    ...(opts.excludedPinKeys ?? repPol?.excluded_pin_keys ?? []),
+    ...excludedCampaignPinKeys(repo.campaigns),
+  ]);
   const excludedPrefixes = (opts.excludedPathPrefixes ?? repPol?.excluded_path_prefixes ?? [])
     .map((p) => p.replace(/^\.?\/+/, "").toLowerCase())
     .filter(Boolean);
@@ -189,7 +194,7 @@ export function rankAreas(repo: RepoContent, extra: AreaMention[] = [], opts: Ar
     if (typeof id !== "string" || !kinds.includes(id.split("-")[0] as string) || n.data.deprecated || parents.has(id)) continue;
     if (excludedPinSet.size > 0) {
       if (id.startsWith("IMP-") && excludedPinSet.has(id.slice(4))) continue;
-      if ((n.data.pins ?? []).some((p) => typeof p?.pin === "string" && excludedPinSet.has(p.pin.replace(/^PIN-R\d+-/, "")))) continue;
+      if ((n.data.pins ?? []).some((p) => typeof p?.pin === "string" && excludedPinSet.has(pinKeyOf(p.pin)))) continue;
       if (id.startsWith("COD-") && [...excludedPinSet].some((k) => id === `COD-${k}` || id.startsWith(`COD-${k}-`))) continue;
     }
     const pin = (n.data.pins ?? [])[0];

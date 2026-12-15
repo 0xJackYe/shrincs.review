@@ -5,7 +5,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+import { parseCampaignYaml, type CampaignFile } from "./campaigns.ts";
 import { parseFrontMatter } from "./frontmatter.ts";
+import { PIN_FILE } from "./ids.ts";
 import { err, type Issue } from "./issues.ts";
 import { governancePaths, isAdapterRecord, isContainedPath, nameMatches, parseGovernance, repoPath, safeWalk } from "./loader.ts";
 import type { RecordCache } from "./record-cache.ts";
@@ -51,8 +53,7 @@ export const checkoutLayer = Layer.succeed(CheckoutFiles, {
     }),
 });
 
-/** Baseline pin records: files under `baseline/` with this name. */
-export const PIN_FILE = /^PIN-R\d+-.+\.md$/;
+export { PIN_FILE };
 
 export interface LoadCheckoutOptions {
   issues?: Issue[];
@@ -163,6 +164,26 @@ export const loadCheckout = Effect.fn("Checker.loadCheckout")(function* (
       return read && Result.getOrThrow(read);
     }, issues));
   }
+  function* campaigns() {
+    const dir = join(root, "campaigns");
+    if (!isSafeDiskPath(dir)) return [] as CampaignFile[];
+    const paths = yield* files.walk(dir, (p) => p.endsWith("/campaign.yaml") || p.endsWith("\\campaign.yaml"), root);
+    const reads = yield* readBatch(paths);
+    const out: CampaignFile[] = [];
+    for (const [index, read] of reads.entries()) {
+      const rel = repoPath(root, paths[index]!);
+      try {
+        if (Result.isFailure(read)) throw read.failure;
+        const parsed = parseCampaignYaml(read.success, rel, issues);
+        if (parsed) out.push(parsed);
+      } catch (cause) {
+        const error = cause as Error;
+        if (!issues) return yield* Effect.fail(error);
+        issues.push(err(rel, "campaign.yaml", error.message));
+      }
+    }
+    return out.sort((a, b) => a.path.localeCompare(b.path));
+  }
   const current = join(root, "baseline", "CURRENT");
   const baselineCurrent = isSafeDiskPath(current) && (yield* files.exists(current)) ? (yield* files.read(current)).trim() : "R0";
   // The importer historically checks strict adapters first. CLI errors follow loadRepo's graph-first order.
@@ -193,6 +214,7 @@ export const loadCheckout = Effect.fn("Checker.loadCheckout")(function* (
     coverage: yield* records<Record<string, unknown>>("findings/coverage", /^COV-.+\.md$/, "coverage"),
     people: yield* records<PersonFile>("people", /^u\d+\.md$/, "person"),
     governance: yield* governance(),
+    campaigns: yield* campaigns(),
   } satisfies RepoContent;
   // Only a complete load says which files are gone: a failed one must not evict the records still in use.
   cache?.endLoad();

@@ -1,6 +1,7 @@
 // Repo-wide validation: schemas, IDs, pins, typed links, cycles, required links, content and quote lints.
 // Used by the CLI (REQ-565) and by the hygiene gate on a PR's merged tree.
 import type { Designation } from "./auto-review.ts";
+import { campaignById, validateCampaigns } from "./campaigns.ts";
 import { recordContentSha256, validateKnowledgeWeb } from "./knowledge-web.ts";
 import { checkPlainWriting, checkPlainWritingAll } from "./plain-writing.ts";
 import { checkImplementerContext, type ImplementerContextIndex } from "./implementer-context.ts";
@@ -224,6 +225,11 @@ export function compactFrontMatter(kind: RecordKind, raw: unknown): Record<strin
       copy("targets");
       copy("pins");
       copy("parent");
+      copy("campaign");
+      copy("follow_up_depth");
+      copy("max_follow_up_depth");
+      copy("follow_up_min");
+      copy("follow_up_max");
       break;
     case "finding":
       copy("authors");
@@ -412,10 +418,20 @@ export function validateContent(repo: RepoContent, policy: Policy, opts: Validat
       issues.push(err(rec.path, "agent.guardrail_encountered.required", "agent.guardrail_encountered (true | false) is required from protocol 0.3.5 / 2026-12-15"));
     }
   }
+  const campaignsById = campaignById(repo.campaigns);
   for (const t of repo.tasks) {
     const n = /^TASK-(\d+)$/.exec(String(t.data.id ?? ""));
     if (n && Number(n[1]) > GENERATED_TASK_ID_FLOOR) {
       issues.push(err(t.path, "task.id-range", `task IDs above TASK-${GENERATED_TASK_ID_FLOOR} are reserved for tasks the Task API generates`));
+    }
+    if (typeof t.data.campaign === "string" && !campaignsById.has(t.data.campaign)) {
+      issues.push(err(t.path, "task.campaign-unknown", `campaign "${t.data.campaign}" has no manifest at campaigns/${t.data.campaign}/campaign.yaml`));
+    }
+    if (typeof t.data.follow_up_min === "number" && typeof t.data.follow_up_max === "number" && t.data.follow_up_min > t.data.follow_up_max) {
+      issues.push(err(t.path, "task.follow-up-bounds", `follow_up_min (${t.data.follow_up_min}) exceeds follow_up_max (${t.data.follow_up_max})`));
+    }
+    if (typeof t.data.follow_up_depth === "number" && typeof t.data.max_follow_up_depth === "number" && t.data.follow_up_depth > t.data.max_follow_up_depth) {
+      issues.push(err(t.path, "task.follow-up-depth", `follow_up_depth (${t.data.follow_up_depth}) exceeds max_follow_up_depth (${t.data.max_follow_up_depth})`));
     }
   }
   // Non-finding reviews/decisions must not sit at the top level for findings (§3 REV-, DEC-).
@@ -464,6 +480,7 @@ export function validateContent(repo: RepoContent, policy: Policy, opts: Validat
     issues.push(...checkPlainWritingAll(repo));
   }
   issues.push(...validateGovernance(repo.governance));
+  issues.push(...validateCampaigns(repo.campaigns, repo.pins));
   issues.push(...validatePointsPolicy(policy));
   issues.push(...validateThroughput(policy, repo.governance));
   issues.push(...checkBaselineCurrent(repo));

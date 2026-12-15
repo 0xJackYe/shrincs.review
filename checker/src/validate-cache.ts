@@ -18,9 +18,11 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadCampaignsSync } from "./campaigns.ts";
 import { parseFrontMatter } from "./frontmatter.ts";
+import { PIN_FILE } from "./ids.ts";
 import { err, type Issue } from "./issues.ts";
-import { isAdapterRecord, isContainedPath, loadGovernance, resolveContainedSymlink } from "./loader.ts";
+import { isAdapterRecord, isContainedPath, loadGovernance, repoPath, resolveContainedSymlink, safeWalk } from "./loader.ts";
 import type {
   CommonFrontMatter,
   DecisionFrontMatter,
@@ -41,8 +43,7 @@ import { nodeKindOf, type RecordKind } from "./schema.ts";
 import { type PrecheckedRecord, streamChecksWhileLoading } from "./validate.ts";
 import { gitCommonDir } from "./validation-slot.ts";
 
-const CACHE_SCHEMA_VERSION = "v2";
-const PIN_FILE = /^PIN-R\d+-.+\.md$/;
+const CACHE_SCHEMA_VERSION = "v3";
 const IO_CONCURRENCY = 64;
 const UNCACHED_CHUNK = 128;
 const RACY_NS = 2_000_000_000n; // 2 s racy-mtime/ctime safety margin
@@ -723,6 +724,15 @@ export async function loadValidatedRepoAsync(
     coverage: sliceLoaded<Record<string, unknown>>(coverageStart, coverageEnd),
     people: sliceLoaded<PersonFile>(peopleStart, peopleEnd),
     governance: loadGovernance(root, issues),
+    campaigns: loadCampaignsSync(
+      root,
+      {
+        walk: (dir, pred) => safeWalk(dir, pred, root),
+        read: (p) => readFileSync(p, "utf8"),
+      },
+      repoPath,
+      issues,
+    ),
   };
 
   return { repo, prechecked: streamed.results, pinIssuesByPath: streamed.pinIssuesByPath, cacheStats };

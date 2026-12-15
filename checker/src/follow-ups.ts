@@ -49,24 +49,35 @@ export const DEFAULT_FOLLOW_UP_POLICY: FollowUpPolicy = {
 /** Synthetic-task subject prefix of a follow-up's auto task (ADR 0033): the subject is the derived lead ID. */
 export const FOLLOW_UP_SUBJECT_PREFIX = "LEAD-auto-";
 
+export interface AutoTaskFollowUpOptions {
+  /** Derived lead IDs that bypass `auto_tasks_per_person_per_day` (e.g. budgeted campaign waves). */
+  bypassDailyCapIds?: ReadonlySet<string>;
+  /** Derived lead IDs excluded from auto-tasking (e.g. tasks at or beyond `max_follow_up_depth`). */
+  excludeIds?: ReadonlySet<string>;
+}
+
 /**
  * ADR 0033: which open follow-ups become tasks on import. Proposed (not promoted) only; dedupe by normalised question
- * (first wins); at most `auto_tasks_per_person_per_day` per first asker per UTC day. Deterministic over the merged tree.
+ * (first wins); at most `auto_tasks_per_person_per_day` per first asker per UTC day unless bypassed by a campaign.
+ * Deterministic over the merged tree.
  */
-export function autoTaskFollowUps(leads: DerivedLead[], p: FollowUpPolicy): DerivedLead[] {
+export function autoTaskFollowUps(leads: DerivedLead[], p: FollowUpPolicy, opts?: AutoTaskFollowUpOptions): DerivedLead[] {
   if (!p.auto_task) return [];
   const seen = new Set<string>();
   const perDay = new Map<string, number>();
   const out: DerivedLead[] = [];
   for (const d of leads) {
     if (d.state !== "proposed") continue;
+    if (opts?.excludeIds?.has(d.id)) continue;
     const key = normaliseText(d.question) || normaliseText(d.title);
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    const day = `${d.credited[0] ?? "none"}|${d.created.slice(0, 10)}`;
-    const n = perDay.get(day) ?? 0;
-    if (n >= p.auto_tasks_per_person_per_day) continue;
-    perDay.set(day, n + 1);
+    if (!opts?.bypassDailyCapIds?.has(d.id)) {
+      const day = `${d.credited[0] ?? "none"}|${d.created.slice(0, 10)}`;
+      const n = perDay.get(day) ?? 0;
+      if (n >= p.auto_tasks_per_person_per_day) continue;
+      perDay.set(day, n + 1);
+    }
     out.push(d);
   }
   return out;
@@ -555,6 +566,8 @@ interface FollowUpMemo {
     leads: readonly RecordFile<unknown>[];
     findings: readonly RecordFile<unknown>[];
     findingDecisions: readonly (readonly RecordFile<unknown>[])[];
+    graveyard: readonly RecordFile<unknown>[];
+    coverage: readonly RecordFile<unknown>[];
     carriers: readonly RecordFile<unknown>[];
     nodeIds: readonly string[];
     issues: readonly Issue[];
@@ -616,6 +629,8 @@ export function validateFollowUps(
       sameRefs(repo.leads, f.leads) &&
       repo.findings.length === f.findings.length &&
       repo.findings.every((b, i) => b.finding === f.findings[i] && sameRefs(b.decisions, f.findingDecisions[i]!)) &&
+      sameRefs(repo.graveyard, f.graveyard) &&
+      sameRefs(repo.coverage, f.coverage) &&
       sameRefs(carrierRecs, f.carriers) &&
       sameNodeIds(index, f.nodeIds)
     ) {
@@ -639,6 +654,44 @@ export function validateFollowUps(
       const text = [e.title, e.question, typeof e.why === "string" ? e.why : ""].join("\n");
       out.push(...lintContent(text, c.rec.path, policy.contentLint).map((x) => ({ ...x, message: `follow_ups[${i}]: ${x.message}` })));
     });
+  }
+
+  // Per-task bounded follow-up counts (`follow_up_min` / `follow_up_max`) for campaign & fan-out tasks.
+  const boundedTasks = new Map<string, { id: string; min?: number; max?: number }>();
+  for (const t of repo.tasks) {
+    const min = typeof t.data.follow_up_min === "number" ? t.data.follow_up_min : undefined;
+    const max = typeof t.data.follow_up_max === "number" ? t.data.follow_up_max : undefined;
+    if (min !== undefined || max !== undefined) boundedTasks.set(t.data.id, { id: t.data.id, min, max });
+  }
+  if (boundedTasks.size > 0) {
+    const checkTaskBounds = (path: string, taskId: unknown, followUps: unknown, exemptMin = false) => {
+      if (typeof taskId !== "string") return;
+      const bounds = boundedTasks.get(taskId);
+      if (!bounds) return;
+      const count = Array.isArray(followUps) ? followUps.length : 0;
+      if (bounds.max !== undefined && count > bounds.max) {
+        out.push(err(path, "follow-up.max", `follow_ups: task ${bounds.id} allows at most ${bounds.max} follow-ups (has ${count})`));
+      }
+      if (!exemptMin && bounds.min !== undefined && bounds.min > 0 && count < bounds.min) {
+        out.push(err(path, "follow-up.min", `follow_ups: task ${bounds.id} requires at least ${bounds.min} follow-ups in front matter (has ${count})`));
+      }
+    };
+    for (const b of repo.findings) {
+      const redacted = b.decisions.some((d) => d.data.kind === "redaction" || d.data.outcome === "redacted");
+      if (redacted || b.withdrawal) continue;
+      checkTaskBounds(b.finding.path, b.finding.data.task, b.finding.data.follow_ups);
+    }
+    for (const g of repo.graveyard) {
+      const taskId = typeof g.data.task === "string"
+        ? g.data.task
+        : (typeof g.data.subject === "string" && g.data.subject.startsWith("TASK-") ? g.data.subject : undefined);
+      const reason = String(g.data.reason_code ?? "");
+      const exemptMin = reason === "duplicate" || reason === "out-of-scope";
+      checkTaskBounds(g.path, taskId, g.data.follow_ups, exemptMin);
+    }
+    for (const c of repo.coverage) {
+      checkTaskBounds(c.path, c.data.task, c.data.follow_ups);
+    }
   }
 
   const derived = deriveFollowUps(repo);
@@ -841,6 +894,8 @@ export function validateFollowUps(
         leads: [...repo.leads],
         findings: repo.findings.map((b) => b.finding),
         findingDecisions: repo.findings.map((b) => [...b.decisions]),
+        graveyard: [...repo.graveyard],
+        coverage: [...repo.coverage],
         carriers: all.map((c) => c.rec),
         nodeIds: [...index.keys()],
         issues: Object.freeze([...out]),

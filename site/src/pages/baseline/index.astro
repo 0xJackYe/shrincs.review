@@ -15,7 +15,9 @@ const pins = activeBaselinePins().sort((a, b) => {
   const fam = (f: string) => (f === "-" ? "Z" : f);
   return fam(String(a.data.family)).localeCompare(fam(String(b.data.family))) || String(a.data.key).localeCompare(String(b.data.key));
 });
-const otherBaselines = [...new Set(repo.pins.map((p) => String(p.data.baseline)))].filter((b) => b !== repo.baselineCurrent).sort();
+const externalPins = repo.pins.filter((p) => String(p.data.baseline) === "EXT").sort((a, b) => String(a.data.key).localeCompare(String(b.data.key)));
+const campaigns = (repo.campaigns ?? []).slice().sort((a, b) => a.data.id.localeCompare(b.data.id));
+const otherBaselines = [...new Set(repo.pins.map((p) => String(p.data.baseline)))].filter((b) => b !== repo.baselineCurrent && b !== "EXT").sort();
 const commitUrl = (repoName: string, commit: string) =>
   /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoName) && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(commit) ? `https://github.com/${repoName}/tree/${commit}` : null;
 // Revision map (01 §11.6, 02 §7.4): which spec commit each artifact targets, from bip_window.
@@ -127,6 +129,43 @@ const current = repo.baselineCurrent;
       </div>
     )}
   </section>
+
+  {externalPins.length > 0 && (
+    <section class="section" aria-labelledby="external-h" data-external-pins>
+      <h2 id="external-h">External campaign pins</h2>
+      <p>Additive external-repository targets in <code>baseline/external/</code>, pinned to exact commits for parameterized swarm campaigns without mutating core baselines. Read-only (protocol F4).</p>
+      {campaigns.length > 0 && (
+        <ul>
+          {campaigns.map((c) => (
+            <li><strong>{c.data.title}</strong> (<code>{c.data.id}</code>, status: <code>{c.data.status}</code>, seed: {c.data.seeding.seed_count}, max depth: {c.data.fan_out.max_depth}, total cap: {c.data.fan_out.total_task_cap})</li>
+          ))}
+        </ul>
+      )}
+      <div class="table-scroll" tabindex="0" role="region" aria-label="External campaign pins">
+        <table class="pi-dense">
+          <thead>
+            <tr><th scope="col">Pin</th><th scope="col">Role</th><th scope="col">Repository and commit</th><th scope="col">Licence</th><th scope="col">Constant-time claim</th><th scope="col">Date pinned</th></tr>
+          </thead>
+          <tbody>
+            {externalPins.map((p) => {
+              const d = p.data;
+              const url = commitUrl(String(d.repo), String(d.commit));
+              return (
+                <tr id={d.id} data-pin={d.id}>
+                  <th scope="row" class="pi-pin"><a href={`/node/${d.id}/`} class="mono pi-keep">{d.id}</a><span class="pi-sub">{d.title}</span></th>
+                  <td>{d.role}</td>
+                  <td>{url ? <a href={url} class="mono">{d.repo}</a> : <span class="mono">{d.repo}</span>}<span class="pi-sub pi-hash"><HashText value={String(d.commit)} /> ({d.object_format})</span></td>
+                  <td>{d.license}</td>
+                  <td>{yesNo(d.constant_time_claim)}</td>
+                  <td><Time iso={String(d.date_pinned)} /></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )}
 
   {otherBaselines.length > 0 && (
     <section class="section" aria-labelledby="older-h" data-older-baselines>

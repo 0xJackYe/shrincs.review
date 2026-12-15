@@ -5,7 +5,7 @@ import {
   anyOf, array, bool, checkControlChars, checkFields, date, int, line, literal, maxLen, object, oneOf, opt, pattern, prob, record, req, str,
   type FieldSpec, type V, type VCtx,
 } from "./fields.ts";
-import { COV_ID, DIG_ID, EXP_ID, HEX_OID, PIN_ID, PIN_KEY_SRC, SLUG_ID, TOP_ID, isUrl, seqId } from "./ids.ts";
+import { CAMPAIGN_SLUG, COV_ID, DIG_ID, EXP_ID, HEX_OID, PIN_ID, PIN_KEY_SRC, SLUG_ID, TOP_ID, isUrl, seqId } from "./ids.ts";
 import { err, flag, type Issue } from "./issues.ts";
 import {
   AUTONOMY, MAX_SUBAGENTS, type DecisionFrontMatter, FINDING_TYPES, GRAVEYARD_KINDS, GRAVEYARD_REASONS, REPRODUCTION, SEVERITIES, SKILL_TRACKS, STRATA, TASK_KINDS, TIERS,
@@ -20,6 +20,7 @@ export type RecordKind =
 
 const SEVERITY = oneOf(SEVERITIES);
 const BASELINE = pattern(/^R\d+$/, "a baseline ID such as R0");
+const PIN_BASELINE = pattern(/^(?:R\d+|EXT)$/, "a baseline ID such as R0 or EXT");
 const URL: V = (v, c, f) => {
   if (typeof v !== "string" || !isUrl(v)) c.out.push(err(c.path, "schema.format", `${f}: must be an http(s) URL`));
 };
@@ -66,7 +67,7 @@ const SAFE_PIN_PATH: V = (v, c, f) => {
 
 export const PIN_REF = object(
   {
-    pin: req(pattern(PIN_ID, "a PIN-R<n>-<key> ID")),
+    pin: req(pattern(PIN_ID, "a PIN-R<n>-<key> or PIN-EXT-<key> ID")),
     path: req(SAFE_PIN_PATH),
     blob: opt(HEX),
     lines: opt(pattern(/^\d+(?:-\d+)?$/, "a line or line range such as 10-20")),
@@ -79,7 +80,7 @@ export const PIN_REF = object(
 /** Pin references on tasks and leads name the pin and optionally a path (they point at work, not at text). */
 const PIN_REF_LOOSE = object(
   {
-    pin: req(pattern(PIN_ID, "a PIN-R<n>-<key> ID")),
+    pin: req(pattern(PIN_ID, "a PIN-R<n>-<key> or PIN-EXT-<key> ID")),
     path: opt(SAFE_PIN_PATH),
     blob: opt(HEX),
     lines: opt(pattern(/^\d+(?:-\d+)?$/, "a line or line range such as 10-20")),
@@ -159,7 +160,7 @@ const FINDING: Record<string, FieldSpec> = {
   lease: req(ids("LSE")),
   links: req(array(LINK, { min: 1 })),
   co_finder_shares: opt(record(/^\d+$/, prob, "a numeric GitHub ID")),
-  upstream_status: opt(pattern(new RegExp(`^(?:unknown|acknowledged|disputed-by-author|fixed-at PIN-R\\d+-${PIN_KEY_SRC})$`), "unknown, acknowledged, disputed-by-author or fixed-at <PIN>")),
+  upstream_status: opt(pattern(new RegExp(`^(?:unknown|acknowledged|disputed-by-author|fixed-at PIN-(?:R\\d+|EXT)-${PIN_KEY_SRC})$`), "unknown, acknowledged, disputed-by-author or fixed-at <PIN>")),
   author_response: opt(str),
   // ADR-1002: the finder's one pre-quorum amendment (a/<FND-id>) bumps this input from 1 to 2.
   review_round: opt(int(1, 2)),
@@ -246,6 +247,11 @@ const TASK: Record<string, FieldSpec> = {
   paused: opt(bool),
   retired: opt(bool),
   scope_author_maintainer: opt(bool),
+  campaign: opt(pattern(CAMPAIGN_SLUG, "a kebab-case campaign slug")),
+  follow_up_depth: opt(int(0)),
+  max_follow_up_depth: opt(int(0)),
+  follow_up_min: opt(int(0)),
+  follow_up_max: opt(int(0)),
 };
 
 const LEAD: Record<string, FieldSpec> = {
@@ -277,12 +283,12 @@ const GRAVEYARD: Record<string, FieldSpec> = {
 };
 
 const PIN: Record<string, FieldSpec> = {
-  id: req(pattern(PIN_ID, "PIN-R<n>-<key>")),
+  id: req(pattern(PIN_ID, "PIN-R<n>-<key> or PIN-EXT-<key>")),
   type: req(literal("baseline-pin")),
   title: req(line),
   summary: req(maxLen(300)),
   key: req(pattern(new RegExp(`^${PIN_KEY_SRC}$`), "a key such as bip or famB-spec")),
-  baseline: req(BASELINE),
+  baseline: req(PIN_BASELINE),
   role: req(str),
   // R1 on (ADR 0021): review lane, the branch the commit was taken from, and an upstream PR the commit sits on.
   lane: opt(oneOf(["spec", "as-deployed"])),
@@ -324,13 +330,13 @@ const PROOF: Record<string, FieldSpec> = {
   statement_ref: req(str),
   kernel_type_hash: opt(pattern(/^[0-9a-f]{64}$/, "a 64-hex hash")),
   model_scope: req(oneOf(["correctness-only", "KOTS-non-adaptive", "ROM", "QROM", "conditional-on-hypotheses", "dual-verified", "stale-spec-commit"])),
-  origin: req(pattern(new RegExp(`^(?:original|upstream:PIN-R\\d+-${PIN_KEY_SRC})$`), "original or upstream:<PIN>")),
+  origin: req(pattern(new RegExp(`^(?:original|upstream:PIN-(?:R\\d+|EXT)-${PIN_KEY_SRC})$`), "original or upstream:<PIN>")),
   assumptions: req(array(str)),
 };
 
 const VECTORS: Record<string, FieldSpec> = {
   ...common("test-vector-set", ids("TVS")),
-  origin: req(pattern(new RegExp(`^(?:project|external-pinned:PIN-R\\d+-${PIN_KEY_SRC})$`), "project or external-pinned:<PIN>")),
+  origin: req(pattern(new RegExp(`^(?:project|external-pinned:PIN-(?:R\\d+|EXT)-${PIN_KEY_SRC})$`), "project or external-pinned:<PIN>")),
   format: req(str),
   generator: req(str),
   count: req(int(0)),
@@ -563,7 +569,8 @@ function semanticChecks(kind: RecordKind, d: Record<string, unknown>, path: stri
     if (m) {
       if (d.baseline !== m[1]) out.push(err(path, "pin.baseline", `baseline must be ${m[1]} to match the ID`));
       if (d.key !== m[2]) out.push(err(path, "pin.key", `key must be ${m[2]} to match the ID`));
-      if (!path.startsWith(`baseline/${m[1]}/`)) out.push(err(path, "pin.location", `pin files live in baseline/${m[1]}/`));
+      const expectedDir = m[1] === "EXT" ? "baseline/external/" : `baseline/${m[1]}/`;
+      if (!path.startsWith(expectedDir)) out.push(err(path, "pin.location", `pin files live in ${expectedDir}`));
     }
     if (d.paths && typeof d.paths === "object") {
       for (const [p, v] of Object.entries(d.paths as Record<string, unknown>)) {

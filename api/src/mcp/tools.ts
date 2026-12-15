@@ -129,12 +129,12 @@ function pinFacts(c: Corpus, pinId: string): { repo: string; commit: string; lan
 }
 
 /** PIN-R1-bip-impl -> bip-impl: the same pinned component across baselines. */
-const pinKey = (id: string): string => id.replace(/^PIN-R\d+-/, "");
+const pinKey = (id: string): string => id.replace(/^PIN-(?:R\d+|EXT)-/, "");
 const samePin = (a: string, b: string): boolean => a === b || (a.startsWith("PIN-") && b.startsWith("PIN-") && pinKey(a) === pinKey(b));
 
 /** Split "PIN-R1-bip-impl:impl/shrincs.py" or "impl/shrincs.py" into a pin (optional) and a path. */
 function parsePathTarget(t: string): { pin: string | null; path: string } | null {
-  const m = /^(PIN-R\d+-[a-z0-9-]+):(.+)$/.exec(t);
+  const m = /^(PIN-(?:R\d+|EXT)-[A-Za-z0-9-]+):(.+)$/.exec(t);
   if (m) return { pin: m[1] as string, path: m[2] as string };
   return t.includes("/") || /\.[a-z0-9]+$/i.test(t) ? { pin: null, path: t } : null;
 }
@@ -687,7 +687,7 @@ export function kindForPath(path: string): RecordKind | null {
   if (/^tasks\/TASK-\d+\.md$/.test(path)) return "task";
   if (/^leads\/LEAD-\d+\.md$/.test(path)) return "lead";
   if (/^graveyard\/GRV-\d+\.md$/.test(path)) return "graveyard";
-  if (/^baseline\/R\d+\/PIN-R\d+-[^/]+\.md$/.test(path)) return "baseline-pin";
+  if (/^baseline\/(?:R\d+\/PIN-R\d+|external\/PIN-EXT)-[^/]+\.md$/.test(path)) return "baseline-pin";
   if (/^(graph|web\/digests|web\/topics|explainer\/modules|proofs\/registry|crosstest\/vectors|crosstest\/adapters)\/.+\.md$/.test(path)) return nodeKindOf(path) ?? null;
   return null;
 }

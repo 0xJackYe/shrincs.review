@@ -342,6 +342,6 @@ export function activeImplementers(g: Pick<GovernanceRoster, "implementers">, no
 
 /** Whether a pin ID (`PIN-R1-net-node`) falls in an implementer scope key (`net-node`). Exact key match. */
 export function pinInScope(pin: string, scope: readonly string[]): boolean {
-  const m = /^PIN-R\d+-(.+)$/.exec(pin);
+  const m = /^PIN-(?:R\d+|EXT)-(.+)$/.exec(pin);
   return !!m && scope.includes(m[1] as string);
 }

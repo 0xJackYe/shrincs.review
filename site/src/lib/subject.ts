@@ -43,9 +43,9 @@ export const SUBJECTS = {
 export type SubjectKey = keyof typeof SUBJECTS;
 export const SUBJECT_KEYS = Object.keys(SUBJECTS) as SubjectKey[];
 
-/** The key of a baseline pin: the part of its identifier after `PIN-R<n>-` ("PIN-R1-net-node" -> "net-node"). */
+/** The key of a baseline pin: the part of its identifier after `PIN-R<n>-` or `PIN-EXT-` ("PIN-R1-net-node" -> "net-node"). */
 export function pinKey(pinId: string): string | null {
-  return /^PIN-R\d+-(.+)$/.exec(pinId)?.[1] ?? null;
+  return /^PIN-(?:R\d+|EXT)-(.+)$/.exec(pinId)?.[1] ?? null;
 }
 
 /** The subject a baseline pin key belongs to, or null for a key this table does not know. */
@@ -55,7 +55,7 @@ export function subjectOfPinKey(key: string): SubjectKey | null {
   if (key === "sa" || key.startsWith("sa-") || key.startsWith("libshrincs")) return "analysis";
   if (key === "csm") return "integration";
   if (key.startsWith("net-")) return "deployed";
-  if (key.startsWith("impl-") || key.startsWith("famB-") || key.startsWith("famC-")) return "third-party";
+  if (key.startsWith("impl-") || key.startsWith("famB-") || key.startsWith("famC-") || key.startsWith("ext-")) return "third-party";
   if (key.startsWith("rel-")) return "related";
   return null;
 }

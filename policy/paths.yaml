@@ -55,3 +55,4 @@ platform:
   - "docs/**"
   - "decisions/**"
   - "findings/*/decisions/**"
+  - "campaigns/**"

@@ -33,3 +33,4 @@ export * from "./ask.ts";
 export * from "./window.ts";
 export * from "./knowledge-web.ts";
 export * from "./finding-scope.ts";
+export * from "./campaigns.ts";

@@ -263,7 +263,8 @@ export function classifyPinKey(
     key.startsWith("impl-") ||
     key.startsWith("famB-") ||
     key.startsWith("famC-") ||
-    key.startsWith("net-")
+    key.startsWith("net-") ||
+    key.startsWith("ext-")
   ) {
     return "auxiliary-apps";
   }
@@ -308,7 +309,7 @@ export function classifySublayer(
     return "node-mempool-policy";
   }
   // auxiliary-apps
-  if (/(net-wallet|net-miniscript|bdk-dev|miniscript)/.test(tokens)) return "aux-wallets-descriptors";
+  if (/(net-wallet|net-miniscript|bdk-dev|bdk-hashcover|hashcover|miniscript)/.test(tokens)) return "aux-wallets-descriptors";
   if (/(impl-gsr|famb-simplicity|-gsr-|simplicity)/.test(tokens)) return "aux-alt-verifiers";
   if (/(net-explorer|impl-bench|cod-bench|rel-golf|rel-camus|rel-ff)/.test(tokens)) return "aux-explorers-kits";
   return "aux-third-party-libs";
@@ -330,7 +331,7 @@ export function classifyCuratedNode(n: RecordFile<CommonFrontMatter>, sp: Strata
       }
       return "core-consensus";
     }
-    if (pins[0]) return classifyPinKey(pins[0].pin.replace(/^PIN-R\d+-/, ""), pins[0].path ?? "", sp, pins[0].symbol ?? "");
+    if (pins[0]) return classifyPinKey(pins[0].pin.replace(/^PIN-(?:R\d+|EXT)-/, ""), pins[0].path ?? "", sp, pins[0].symbol ?? "");
     return "auxiliary-apps";
   }
   if (id.startsWith("IMP-")) {
@@ -338,10 +339,10 @@ export function classifyCuratedNode(n: RecordFile<CommonFrontMatter>, sp: Strata
   }
   if (id.startsWith("SPC-") || id.startsWith("PRF-")) {
     const firstPin = pins[0]?.pin ?? "";
-    if (firstPin) return classifyPinKey(firstPin.replace(/^PIN-R\d+-/, ""), pins[0]?.path ?? "", sp, pins[0]?.symbol ?? "");
+    if (firstPin) return classifyPinKey(firstPin.replace(/^PIN-(?:R\d+|EXT)-/, ""), pins[0]?.path ?? "", sp, pins[0]?.symbol ?? "");
     return "core-protocol";
   }
-  if (pins[0]) return classifyPinKey(pins[0].pin.replace(/^PIN-R\d+-/, ""), pins[0].path ?? "", sp, pins[0].symbol ?? "");
+  if (pins[0]) return classifyPinKey(pins[0].pin.replace(/^PIN-(?:R\d+|EXT)-/, ""), pins[0].path ?? "", sp, pins[0].symbol ?? "");
   if (/^(TVS|ADP|EXP|DIG|TOP)-/.test(id)) {
     const rawTargets = (n.data as unknown as { targets?: unknown }).targets;
     const refs = [
@@ -403,7 +404,7 @@ export function resolveLocusStratum(
 
   const pinStrata: Stratum[] = [];
   for (const p of opts.pins ?? []) {
-    const key = String(p.pin ?? "").replace(/^PIN-R\d+-/, "");
+    const key = String(p.pin ?? "").replace(/^PIN-(?:R\d+|EXT)-/, "");
     if (!key) continue;
     const s = classifyPinKey(key, p.path ?? "", sp, p.symbol ?? "");
     pinStrata.push(s);
@@ -457,7 +458,7 @@ export function classifyTargetIdStratum(targetId: string, sp: StrataPolicy = DEF
   if (!targetId) return "core-protocol";
   if (targetId in sp.overrides.concept_strata) return sp.overrides.concept_strata[targetId]!;
   if (targetId.startsWith("PIN-")) {
-    return classifyPinKey(targetId.replace(/^PIN-R\d+-/, ""), "", sp);
+    return classifyPinKey(targetId.replace(/^PIN-(?:R\d+|EXT)-/, ""), "", sp);
   }
   if (targetId.startsWith("IMP-")) {
     return classifyPinKey(targetId.replace(/^IMP-/, ""), "", sp);
@@ -510,7 +511,7 @@ export function buildLocusIndex(repo?: RepoContent | null, sp: StrataPolicy = DE
     const id = String(n.data.id ?? "");
     if (!id || id.startsWith("DIG-") || id.startsWith("TOP-") || id.startsWith("QST-")) continue;
     const s = classifyCuratedNode(n, sp);
-    const pins = ((n.data.pins ?? []) as PinRef[]).map((p) => String(p.pin ?? "").replace(/^PIN-R\d+-/, "")).filter(Boolean);
+    const pins = ((n.data.pins ?? []) as PinRef[]).map((p) => String(p.pin ?? "").replace(/^PIN-(?:R\d+|EXT)-/, "")).filter(Boolean);
     if (id.startsWith("IMP-") && pins.length === 0) pins.push(id.slice(4));
     const isConcrete = id.startsWith("COD-") || id.startsWith("IMP-") || id.startsWith("ADP-");
     nodeMeta.set(id, { stratum: s, isConcrete, isMultiRoleRepo: id === "IMP-net-node", pinKeys: pins });
@@ -636,12 +637,12 @@ export function isDeprioritizedWalletQtOrGenericCore(
 ): boolean {
   const effectivePinKeys = new Set<string>(pinKeys ?? []);
   for (const p of opts.pins ?? []) {
-    const k = String(p.pin ?? "").replace(/^PIN-R\d+-/, "");
+    const k = String(p.pin ?? "").replace(/^PIN-(?:R\d+|EXT)-/, "");
     if (k) effectivePinKeys.add(k);
   }
   const allRefs = [...(opts.targets ?? []), ...(opts.links ?? []).map((l) => l.target), ...(opts.id ? [opts.id] : [])];
   for (const r of allRefs) {
-    if (r.startsWith("PIN-")) effectivePinKeys.add(r.replace(/^PIN-R\d+-/, ""));
+    if (r.startsWith("PIN-")) effectivePinKeys.add(r.replace(/^PIN-(?:R\d+|EXT)-/, ""));
     else if (r.startsWith("IMP-")) effectivePinKeys.add(r.slice(4));
     else if (r.startsWith("COD-net-wallet-")) effectivePinKeys.add("net-wallet");
     else if (r.startsWith("COD-net-miniscript-")) effectivePinKeys.add("net-miniscript");
@@ -770,7 +771,7 @@ export function classifyRecordMission(
     stratum = opts.explicitStratum;
   } else if ((opts.pins ?? []).length > 0 && opts.findingType !== "ambiguity") {
     const pinStrata = (opts.pins ?? [])
-      .map((p) => classifyPinKey(String(p.pin ?? "").replace(/^PIN-R\d+-/, ""), p.path ?? "", sp, p.symbol ?? ""));
+      .map((p) => classifyPinKey(String(p.pin ?? "").replace(/^PIN-(?:R\d+|EXT)-/, ""), p.path ?? "", sp, p.symbol ?? ""));
     const nonCore = pinStrata.filter((s) => s !== "core-protocol");
     stratum = nonCore.length > 0
       ? [...nonCore].sort((a, b) => CONCRETE_LOCUS_PRIORITY[a] - CONCRETE_LOCUS_PRIORITY[b])[0]!
@@ -789,14 +790,14 @@ export function classifyRecordMission(
   // Collect concrete pin keys referenced by targets, links, pins, or record ID to distinguish core-libraries vs inventory-only inside auxiliary-apps.
   const pinKeys = new Set<string>();
   for (const p of opts.pins ?? []) {
-    const k = String(p.pin ?? "").replace(/^PIN-R\d+-/, "");
+    const k = String(p.pin ?? "").replace(/^PIN-(?:R\d+|EXT)-/, "");
     if (k) pinKeys.add(k);
   }
   const allRefs = [...effectiveTargets, ...(opts.links ?? []).map((l) => l.target), ...(opts.id ? [opts.id] : [])];
   for (const r of allRefs) {
     const meta = index?.nodeMeta.get(r);
     if (meta) for (const k of meta.pinKeys) pinKeys.add(k);
-    if (r.startsWith("PIN-")) pinKeys.add(r.replace(/^PIN-R\d+-/, ""));
+    if (r.startsWith("PIN-")) pinKeys.add(r.replace(/^PIN-(?:R\d+|EXT)-/, ""));
     else if (r.startsWith("IMP-")) pinKeys.add(r.slice(4));
     else if (r.startsWith("COD-net-wallet-")) pinKeys.add("net-wallet");
     else if (r.startsWith("COD-net-miniscript-")) pinKeys.add("net-miniscript");
@@ -1256,7 +1257,7 @@ function isTicketId(id: string): boolean {
 function formatPinHint(pins: readonly PinRef[] | undefined): string | null {
   const first = pins?.[0];
   if (!first) return null;
-  const key = String(first.pin ?? "").replace(/^PIN-R\d+-/, "");
+  const key = String(first.pin ?? "").replace(/^PIN-(?:R\d+|EXT)-/, "");
   const path = first.path && first.path !== "." ? first.path : "";
   const lines = first.lines ? `:${first.lines}` : "";
   if (path) return `${key ? `${key} · ` : ""}${path}${lines}`;
@@ -1341,7 +1342,7 @@ export function buildKnowledgeAtlas(repo: RepoContent, opts: BuildAtlasOptions =
     curatedNodeIds.add(p.data.id);
     records.set(p.data.id, {
       id: p.data.id, kind: "pin", stratum: s, sublayer: sub, sha256: shaOf(p, p.data.id),
-      state: p.data.baseline === repo.baselineCurrent ? "active" : "historical",
+      state: p.data.baseline === repo.baselineCurrent || p.data.baseline === "EXT" ? "active" : "historical",
       severity: null, amnesty_promoted_to: null, reproduction: null, parent_task: null, pin_hint: p.data.repo ?? p.data.key,
       targets: [], title: p.data.title, summary: p.data.summary, authors: [], created: p.data.date_pinned,
     });

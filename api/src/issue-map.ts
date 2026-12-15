@@ -360,7 +360,7 @@ function getStaticOpenTaskIndex(ctx: Ctx): StaticOpenTaskIndex {
     const targets = parseJson<string[]>(row.targets, []);
     const pinIds = parseJson<string[]>(row.pins, []);
     const fullPins = meta.repoTaskPins.get(row.id) ?? pinIds.map((pin) => ({ pin, path: "." }));
-    const pinKeys = [...new Set(pinIds.map((p) => p.replace(/^PIN-R\d+-/, "")).filter(Boolean))];
+    const pinKeys = [...new Set(pinIds.map((p) => p.replace(/^PIN-(?:R\d+|EXT)-/, "")).filter(Boolean))];
     const toolsNeeded = parseJson<string[]>(row.tools, []);
     const toolKeys = [...new Set(toolsNeeded.map(toolKey).filter((k) => k && k !== "none"))];
     const subjectAuthors = parseJson<number[]>(row.subject_authors, []);
