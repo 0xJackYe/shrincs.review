@@ -125,17 +125,40 @@ describe("Train.cycle (ADR 5098)", () => {
     expect(g(remote, "log", "--first-parent", "--format=%s", `${base}..main`).split("\n")).toEqual(["PR 3 (#3)", "PR 2 (#2)", "PR 1 (#1)"]);
   });
 
-  it("a PR the merge-group gate refuses is left out, nothing is pushed that cycle, and it is not retried on the same head and gate", async () => {
-    const base = setup([1, 2]);
-    const verdict: VerdictFn = async (prs) => new Map(prs.map((p) => [p.number, p.number === 2 ? { conclusion: "failure" as const, reasons: ["lease-invalid"] } : { conclusion: "success" as const, reasons: ["ok"] }]));
-    const t = new Train(cfg("live"), fakeGitHub(() => [pull(1), pull(2)]), pass, sink, verdict);
+  it("a PR the merge-group gate refuses is left out and the rest is rebuilt, re-checked and pushed in the same cycle", async () => {
+    const base = setup([1, 2, 3]);
+    const asked: number[][] = [];
+    const verdict: VerdictFn = async (prs) => {
+      asked.push(prs.map((p) => p.number));
+      return new Map(prs.map((p) => [p.number, p.number === 2 ? { conclusion: "failure" as const, reasons: ["lease-invalid"] } : { conclusion: "success" as const, reasons: ["ok"] }]));
+    };
+    let checked = 0;
+    const checks: CheckRunner = async (b) => { checked++; return pass(b); };
+    const parkFile = join(work, "parked.json");
+    const t = new Train({ ...cfg("live"), parkFile }, fakeGitHub(() => [pull(1), pull(2), pull(3)]), checks, sink, verdict);
     await t.ensureMirror();
     const first = await t.cycle();
-    expect(first.pushed).toBeUndefined();
+    expect(first.pushed).toMatchObject({ prs: [1, 3], dryRun: false });
     expect(first.batch?.verdict).toEqual({ failed: [2], unavailable: [] });
+    expect(first.batch?.dropped).toContainEqual({ number: 2, reason: "gate-failed", detail: "merge-group gate: lease-invalid" });
+    expect(checked).toBe(2); // the first tree, then the rebuilt one
+    expect(asked).toEqual([[1, 2, 3]]); // the verdict is not asked again for the PRs that passed
+    // What reached main is the rebuilt tree: PR 2's head is not in it.
+    expect(g(remote, "rev-list", "--first-parent", "--count", `${base}..main`)).toBe("2");
+    expect(() => g(remote, "merge-base", "--is-ancestor", heads.get(2)!, "main")).toThrow();
+    // A restart keeps PR 2 parked (same head and gate): it is not offered again.
+    const again = new Train({ ...cfg("live"), parkFile }, fakeGitHub(() => [pull(2)]), checks, sink, verdict);
+    expect((await again.cycle()).candidates).toBe(0);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("when the gate refuses every PR nothing is pushed", async () => {
+    const base = setup([1]);
+    const verdict: VerdictFn = async (prs) => new Map(prs.map((p) => [p.number, { conclusion: "failure" as const, reasons: ["no-lease"] }]));
+    const t = new Train(cfg("live"), fakeGitHub(() => [pull(1)]), pass, sink, verdict);
+    await t.ensureMirror();
+    expect((await t.cycle()).pushed).toBeUndefined();
     expect(g(remote, "rev-parse", "main")).toBe(base);
-    const second = await t.cycle();
-    expect(second.pushed).toMatchObject({ prs: [1] });
   });
 
   it("a check failure that names a record drops that PR only, and the rest is checked again and pushed", async () => {

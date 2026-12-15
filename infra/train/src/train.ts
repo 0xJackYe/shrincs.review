@@ -3,7 +3,7 @@
 // culprits, bisecting when the output names none), re-read every head, then push main once (live) or record what
 // would have been pushed (dry-run). GitHub's queue keeps platform PRs; while it has entries the train holds, because a
 // push that bypasses the queue restarts every merge group (merge-queue runbook 3.1).
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildBatch, type Batch, type Candidate } from "./batch.ts";
 import { evaluate, GATE_APP, GATE_CHECK, OPEN_PRS_QUERY, pullsByNumberQuery, type GqlPull, type Verdict } from "./candidates.ts";
@@ -38,6 +38,8 @@ export interface TrainConfig {
   minGraphqlRemaining?: number;
   /** Pause between scan pages (ms). */
   scanPageDelayMs?: number;
+  /** File that keeps the parked PRs across restarts (a restart otherwise re-discovers every refused PR). */
+  parkFile?: string;
 }
 
 /** Runs the record-group checks on a materialized batch tree. The checker (no network) in production. */
@@ -99,6 +101,32 @@ export class Train {
     private readonly verdict?: VerdictFn, private readonly now: () => Date = () => new Date()) {
     this.git = gitIn(cfg.mirrorDir);
     if (cfg.mode === "live" && !verdict) throw new Error("live mode needs the hygiene verdict");
+    this.loadParked();
+  }
+
+  /** Lasting parks only (not the two-minute ones, not dry-run would-merge): they hold until the head or gate changes. */
+  private loadParked(): void {
+    if (!this.cfg.parkFile || !existsSync(this.cfg.parkFile)) return;
+    try {
+      const rows = JSON.parse(readFileSync(this.cfg.parkFile, "utf8")) as unknown;
+      if (!Array.isArray(rows)) return;
+      for (const r of rows as { n?: unknown; key?: unknown; why?: unknown }[]) {
+        if (Number.isSafeInteger(r.n) && typeof r.key === "string" && typeof r.why === "string") this.parked.set(r.n as number, { key: r.key, until: Infinity, why: r.why });
+      }
+    } catch {
+      // A damaged file only costs the re-discovery it was saving.
+    }
+  }
+
+  private saveParked(): void {
+    if (!this.cfg.parkFile) return;
+    try {
+      const rows = [...this.parked].filter(([, p]) => p.until === Infinity && p.why !== "would-merge" && p.key !== "*").map(([n, p]) => ({ n, key: p.key, why: p.why }));
+      writeFileSync(`${this.cfg.parkFile}.tmp`, JSON.stringify(rows));
+      renameSync(`${this.cfg.parkFile}.tmp`, this.cfg.parkFile);
+    } catch {
+      // Best effort.
+    }
   }
 
   async ensureMirror(): Promise<void> {
@@ -133,6 +161,7 @@ export class Train {
   /** Leave a PR out: until its head or gate changes, or for two minutes when `transient`. */
   park(n: number, why: string, transient = false): void {
     this.parked.set(n, { key: this.keyOf(n), until: transient ? this.now().getTime() + 2 * 60_000 : Infinity, why });
+    if (!transient) this.saveParked();
   }
 
   private isParked(n: number): boolean {
@@ -373,7 +402,7 @@ export class Train {
     const when = Math.floor(this.now().getTime() / 1000);
     const b: NonNullable<CycleReport["batch"]> = { base, tip: base, prs: [], dropped: [], checks: [], rebuilds: 0 };
     report.batch = b;
-    const batch = await this.buildChecked(base, confirmed, when, b, ms);
+    let batch = await this.buildChecked(base, confirmed, when, b, ms);
     for (const d of b.dropped) {
       this.park(d.number, d.reason, d.reason === "head-missing" || d.reason === "head-moved");
       await this.state.prState(d.number, "dropped", { reason: d.reason, ...(d.detail ? { detail: d.detail } : {}) });
@@ -414,10 +443,24 @@ export class Train {
           await this.state.prState(n, "dropped", { reason: "gate", reasons: v.get(n)?.reasons ?? [] });
         }
         for (const n of unavailable) this.park(n, "verdict-unavailable", true);
-        // Rebuild without them next cycle: the pushed tree must be exactly the tree the checks passed.
-        return finish();
-      }
-      b.verdict = "passed";
+        // The verdict is per PR, so the PRs that passed keep theirs. Rebuild the batch from them alone and run the
+        // checks again on that tree (seconds), then push in this cycle: what is pushed is still exactly a tree the
+        // checks passed. Before 2026-12-15 the whole cycle was thrown away, and most batches hold a refused PR.
+        const out = new Set([...failed, ...unavailable]);
+        const keep = batch.entries.filter((e) => !out.has(e.number)).map((e) => ({ number: e.number, headOid: e.headOid, title: this.eligible.get(e.number)?.title ?? "" }));
+        if (keep.length === 0 || keep.some((c) => !c.title)) return finish();
+        const rebuilt = await this.buildChecked(base, keep, when, b, ms);
+        for (const d of b.dropped) if (!this.parked.has(d.number)) this.park(d.number, d.reason, d.reason === "head-missing" || d.reason === "head-moved");
+        if (!rebuilt) return finish();
+        batch = rebuilt;
+        b.tip = batch.tip;
+        b.prs = batch.entries.map((e) => e.number);
+        b.rebuilds++;
+        t = Date.now();
+        const again = await this.refresh(b.prs);
+        ms.verify += Date.now() - t;
+        if (batch.entries.some((e) => !again.has(e.number) || this.eligible.get(e.number)?.headOid !== e.headOid)) return finish();
+      } else b.verdict = "passed";
     } else b.verdict = "skipped-local";
 
     t = Date.now();
