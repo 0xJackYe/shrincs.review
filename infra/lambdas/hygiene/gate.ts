@@ -4,6 +4,7 @@
 import { checkPr, type CommitInput, type PrFile, type PrForm } from "../../../checker/src/pr.ts";
 import { parseFrontMatter } from "../../../checker/src/frontmatter.ts";
 import { SEQ_ID } from "../../../checker/src/ids.ts";
+import { checkFindingMissionScope } from "../../../checker/src/finding-scope.ts";
 import { checkFollowUpCap, checkFollowUpCreated } from "../../../checker/src/follow-ups.ts";
 import { lintContent } from "../../../checker/src/lint-content.ts";
 import type { Issue } from "../../../checker/src/issues.ts";
@@ -351,7 +352,13 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
     policy,
   );
   // ADR 0016: at most `follow_ups.per_pr` follow-up questions across the PR's changed records.
-  const errors = [...r.issues, ...checkFollowUpCap(input.contents, policy), ...checkFollowUpCreated(input.contents, input.files, input.now ?? new Date().toISOString()), ...input.treeIssues].filter((i) => i.level === "error");
+  const errors = [
+    ...r.issues,
+    ...checkFollowUpCap(input.contents, policy),
+    ...checkFollowUpCreated(input.contents, input.files, input.now ?? new Date().toISOString()),
+    ...checkFindingMissionScope(input.contents, input.files, policy, { branch: r.branch }),
+    ...input.treeIssues,
+  ].filter((i) => i.level === "error");
   for (const e of errors) reasons.add(reasonFor(e.rule));
 
   const kind = r.branch?.kind;

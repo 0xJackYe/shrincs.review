@@ -9,11 +9,11 @@ const c = (id: string, priority: number, area: string, since = "2026-12-01T00:00
 describe("windowPolicy", () => {
   const policy = loadPolicy(ROOT);
 
-  it("reads the shipped block (dispatch-11)", () => {
-    expect(policy.dispatch.version).toBe("dispatch-11");
+  it("reads the shipped block (dispatch-12)", () => {
+    expect(policy.dispatch.version).toBe("dispatch-12");
     expect(windowPolicy(policy)).toEqual({
       enabled: true, size: 500, refill_below: 300, kinds: ["lead-research"], check_interval_seconds: 15,
-      stratum_weights: { "core-protocol": 25, "core-consensus": 25, "core-node": 30, "auxiliary-apps": 20 },
+      stratum_weights: { "core-protocol": 50, "core-consensus": 22, "core-node": 18, "auxiliary-apps": 10 },
     });
   });
 
@@ -77,6 +77,20 @@ describe("pickPromotions", () => {
   it("gives the same answer for the same input in any order", () => {
     const cands = [c("A0", 66, "a"), c("B0", 66, "b"), c("A1", 66, "a"), c("C0", 70, "c"), c("B1", 66, "b")];
     expect(pickPromotions([...cands].reverse(), 4)).toEqual(pickPromotions(cands, 4));
+  });
+
+  it("within auxiliary-apps at one priority, promotes Bitcoin core libraries (net-wallet, net-miniscript) before third-party auxiliary crates", () => {
+    const cands = [
+      c("T-rue-1", 60, "IMP-impl-rue", "2026-12-01T00:00:00.000Z"),
+      c("T-chia-1", 60, "COD-impl-chialisp-vm", "2026-12-01T00:00:00.000Z"),
+      c("T-bdk-1", 60, "COD-net-wallet-psbt", "2026-12-02T00:00:00.000Z"),
+      c("T-mini-1", 60, "IMP-net-miniscript", "2026-12-02T00:00:00.000Z"),
+      c("T-bdk-2", 60, "IMP-net-wallet", "2026-12-03T00:00:00.000Z"),
+    ];
+    expect(pickPromotions(cands, 4, new Map(), {
+      stratumWeights: { "auxiliary-apps": 10 },
+      strataPolicy: loadPolicy(ROOT).strata,
+    })).toEqual(["T-bdk-1", "T-mini-1", "T-bdk-2", "T-chia-1"]);
   });
 
   it("windowArea is the first target", () => {

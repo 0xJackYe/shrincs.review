@@ -37,6 +37,10 @@ export interface ReplenishPolicy {
   recycle_productive_areas: boolean;
   /** Optional mission-aligned target weights across the 4 strata when selecting areas for new sourcing tasks. */
   stratum_weights?: Partial<Record<Stratum, number>>;
+  /** Optional baseline pin keys (e.g. "impl-rue", "net-explorer") excluded from question-sourcing area selection. */
+  excluded_pin_keys?: string[];
+  /** Optional source path prefixes (e.g. "src/qt/", "src/wallet/") excluded from question-sourcing area selection. */
+  excluded_path_prefixes?: string[];
 }
 
 export const DEFAULT_REPLENISH_POLICY: ReplenishPolicy = {
@@ -46,9 +50,15 @@ export const DEFAULT_REPLENISH_POLICY: ReplenishPolicy = {
 };
 
 export function replenishPolicy(policy: Policy): ReplenishPolicy {
-  const raw = (policy.dispatch as Record<string, unknown>).replenish as (Partial<ReplenishPolicy> & { stratum_weights?: unknown }) | undefined;
+  const raw = (policy.dispatch as Record<string, unknown>).replenish as (Partial<ReplenishPolicy> & {
+    stratum_weights?: unknown;
+    excluded_pin_keys?: unknown;
+    excluded_path_prefixes?: unknown;
+  }) | undefined;
   const out: ReplenishPolicy = { ...DEFAULT_REPLENISH_POLICY, ...(raw ?? {}) };
   delete out.stratum_weights;
+  delete out.excluded_pin_keys;
+  delete out.excluded_path_prefixes;
   out.enabled = raw?.enabled === true;
   out.recycle_productive_areas = raw?.recycle_productive_areas === true;
   if (!Array.isArray(out.area_kinds) || !out.area_kinds.every((k) => typeof k === "string")) out.area_kinds = DEFAULT_REPLENISH_POLICY.area_kinds;
@@ -59,6 +69,14 @@ export function replenishPolicy(policy: Policy): ReplenishPolicy {
       if (typeof v === "number" && Number.isFinite(v) && v > 0) clean[s] = v;
     }
     if (Object.keys(clean).length > 0) out.stratum_weights = clean;
+  }
+  if (Array.isArray(raw?.excluded_pin_keys)) {
+    const clean = raw.excluded_pin_keys.filter((k): k is string => typeof k === "string" && k.length > 0);
+    if (clean.length > 0) out.excluded_pin_keys = clean;
+  }
+  if (Array.isArray(raw?.excluded_path_prefixes)) {
+    const clean = raw.excluded_path_prefixes.filter((p): p is string => typeof p === "string" && p.length > 0);
+    if (clean.length > 0) out.excluded_path_prefixes = clean;
   }
   return out;
 }
@@ -80,6 +98,8 @@ export interface AreaOptions {
   kinds?: readonly string[];
   minLines?: number;
   policy?: Partial<Policy>;
+  excludedPinKeys?: readonly string[];
+  excludedPathPrefixes?: readonly string[];
 }
 
 /** Lines a pin's `lines` field covers ("16-25", "3,10-12"), or null when it names none (the whole file). */
@@ -158,11 +178,25 @@ export function rankAreas(repo: RepoContent, extra: AreaMention[] = [], opts: Ar
     }
   }
   const sp = strataPolicy(opts.policy);
+  const repPol = opts.policy?.dispatch ? replenishPolicy(opts.policy as Policy) : undefined;
+  const excludedPinSet = new Set(opts.excludedPinKeys ?? repPol?.excluded_pin_keys ?? []);
+  const excludedPrefixes = (opts.excludedPathPrefixes ?? repPol?.excluded_path_prefixes ?? [])
+    .map((p) => p.replace(/^\.?\/+/, "").toLowerCase())
+    .filter(Boolean);
   const out: Area[] = [];
   for (const n of repo.nodes) {
     const id = n.data.id;
     if (typeof id !== "string" || !kinds.includes(id.split("-")[0] as string) || n.data.deprecated || parents.has(id)) continue;
+    if (excludedPinSet.size > 0) {
+      if (id.startsWith("IMP-") && excludedPinSet.has(id.slice(4))) continue;
+      if ((n.data.pins ?? []).some((p) => typeof p?.pin === "string" && excludedPinSet.has(p.pin.replace(/^PIN-R\d+-/, "")))) continue;
+      if (id.startsWith("COD-") && [...excludedPinSet].some((k) => id === `COD-${k}` || id.startsWith(`COD-${k}-`))) continue;
+    }
     const pin = (n.data.pins ?? [])[0];
+    if (excludedPrefixes.length > 0 && typeof pin?.path === "string") {
+      const firstPath = pin.path.replace(/^\.?\/+/, "").toLowerCase();
+      if (excludedPrefixes.some((pre) => firstPath.startsWith(pre))) continue;
+    }
     const where = pin && typeof pin.path === "string" && /^[A-Za-z0-9 ._/-]{1,200}$/.test(pin.path) ? `${pin.path}${typeof pin.lines === "string" && /^[0-9,-]{1,40}$/.test(pin.lines) ? ` lines ${pin.lines}` : ""}` : null;
     if (where === null) continue; // no pinned text or code to read: not a part one can ask security questions about
     const span = lineCount(pin?.lines);

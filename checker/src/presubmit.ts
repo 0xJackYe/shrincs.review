@@ -5,6 +5,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { checkFindingMissionScope } from "./finding-scope.ts";
 import { checkFollowUpCap, checkFollowUpCreated } from "./follow-ups.ts";
 import { parseFrontMatter } from "./frontmatter.ts";
 import { err, type Issue } from "./issues.ts";
@@ -48,7 +49,12 @@ export function presubmit(input: PresubmitInput, policy: Policy): PresubmitResul
     branch: input.branch, title: input.title, body: input.body, commits: input.commits, files: input.files,
     form: parsePrForm(input.body), taskKind: input.taskKind, taskKindUnverified: input.taskKind === undefined,
   }, policy);
-  errors.push(...r.issues, ...checkFollowUpCap(input.contents, policy), ...checkFollowUpCreated(input.contents, input.files, input.now ?? new Date().toISOString()));
+  errors.push(
+    ...r.issues,
+    ...checkFollowUpCap(input.contents, policy),
+    ...checkFollowUpCreated(input.contents, input.files, input.now ?? new Date().toISOString()),
+    ...checkFindingMissionScope(input.contents, input.files, policy, { branch: r.branch }),
+  );
   const kind = r.branch?.kind;
   if (input.taskKind === undefined && (kind === "deliverable" || kind === "finding" || kind === "review")) {
     notes.push("path rules of the task kind were not applied: the task kind is unknown here. Pass --kind=<task kind> (the kind of your lease's task).");

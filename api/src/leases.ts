@@ -31,7 +31,7 @@ import { lintText } from "./lint.ts";
 import {
   effectiveTier, isBadge, isConflicted, limits, newAccountAllowance, personRow, probation, requirePerson, syncException, throughput, type Capability, type PersonRow,
 } from "./people.ts";
-import { UNBOUNDED, UNSOLICITED, allSlotCounts, answerOf, answerRecordAuthors, answerRecordLease, answeredDuplicateIndex, answeredOrPendingTaskIds, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, taskDisplayTitle, taskDuplicateTexts, taskRow, singleAnswerKinds, withheld, withheldSets, type SlotCounts, type TaskRow, type Withheld } from "./tasks.ts";
+import { LIVE_LEASE_SQL, UNBOUNDED, UNSOLICITED, allSlotCounts, answerOf, answerRecordAuthors, answerRecordLease, answeredDuplicateIndex, answeredOrPendingTaskIds, hasPendingAnswer, liveState, nextId, recordReviewHistory, settleAnswered, taskDisplayTitle, taskDuplicateTexts, taskRow, singleAnswerKinds, withheld, withheldSets, type SlotCounts, type TaskRow, type Withheld } from "./tasks.ts";
 import { ApiError, DAY, HOUR, MIN, SEV_RANK, TIER_RANK, addMs, canonical, iso, isStringArray, parseJson, sha256 } from "./util.ts";
 import { isSchnitzel } from "./throughput.ts";
 import { BACKLOG_REFUSAL, isBacklogged, refillWindow, taskWindow } from "./window.ts";
@@ -556,7 +556,38 @@ export function eligibleFor(ctx: Ctx, p: PersonRow, t: TaskRow, cap: Capability,
   const have = new Set(cap.tools.map(toolKey));
   const tools = parseJson<string[]>(t.tools, []).map(toolKey).filter((x) => x !== "none");
   if (tools.some((x) => !have.has(x))) return { ok: false, reason: "tools" };
-  if (t.kind === UNSOLICITED) return { ok: true };
+  if (t.kind === UNSOLICITED) {
+    const uLim = ctx.policy.dispatch.unsolicited_finding_limits as
+      | { max_concurrent_per_person?: number; max_per_person_per_hour?: number }
+      | undefined;
+    const maxConcurrent = typeof uLim?.max_concurrent_per_person === "number" ? uLim.max_concurrent_per_person : null;
+    const maxHourly = typeof uLim?.max_per_person_per_hour === "number" ? uLim.max_per_person_per_hour : null;
+    if ((maxConcurrent !== null && maxConcurrent >= 0) || (maxHourly !== null && maxHourly >= 0)) {
+      const now = ctx.now();
+      const nowIso = iso(now);
+      const hourCutoff = iso(addMs(now, -60 * MIN));
+      const { activeCount, hourlyCount } = runSqlRead(
+        ctx.db,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const activeRows = maxConcurrent !== null && maxConcurrent >= 0
+            ? yield* sql<{ n: number }>`SELECT COUNT(*) AS n FROM leases l, (SELECT ${nowIso} AS now) clock WHERE l.holder = ${p.id} AND l.task = ${UNSOLICITED} AND ${sql.literal(LIVE_LEASE_SQL)}`
+            : [{ n: 0 }];
+          const hourlyRows = maxHourly !== null && maxHourly >= 0
+            ? yield* sql<{ n: number }>`SELECT COUNT(*) AS n FROM leases WHERE holder = ${p.id} AND task = ${UNSOLICITED} AND issued_at > ${hourCutoff}`
+            : [{ n: 0 }];
+          return { activeCount: activeRows[0]?.n ?? 0, hourlyCount: hourlyRows[0]?.n ?? 0 };
+        }),
+      );
+      if (maxConcurrent !== null && maxConcurrent >= 0 && activeCount >= maxConcurrent) {
+        return { ok: false, reason: "limit:unsolicited-concurrent" };
+      }
+      if (maxHourly !== null && maxHourly >= 0 && hourlyCount >= maxHourly) {
+        return { ok: false, reason: "limit:unsolicited-hourly" };
+      }
+    }
+    return { ok: true };
+  }
   // ADR 0033: a follow-up's auto task is for others; the asker (subject_authors) cannot claim it.
   // The same holds for an implementer's focus task (`<IMN>#focus`, ADR 0025 item 8) and for a question put to the
   // swarm (`<ASK>#question`, ADR 0039).
@@ -1022,13 +1053,22 @@ function dispatchableTasks(ctx: Ctx): TaskRow[] {
 
 const ZERO_COUNTS: SlotCounts = { active: 0, fulfilled: 0 };
 
-/** Free slots on the review tasks `p` is eligible for: the same set next-task ranks (`rankCandidates`). */
+/** Whether a synthetic `finding-review` task carries `deprioritized_review_priority` (Class 6, excluded from review-debt coercion). */
+function isDeprioritizedReviewTask(ctx: Ctx, t: Pick<TaskRow, "kind" | "priority">): boolean {
+  const deprioFloor = typeof ctx.policy.dispatch.deprioritized_review_priority === "number"
+    ? ctx.policy.dispatch.deprioritized_review_priority
+    : -1;
+  if (t.kind !== "finding-review" || deprioFloor < 0) return false;
+  return deprioFloor > 0 ? t.priority > 0 && t.priority <= deprioFloor : t.priority === 0;
+}
+
+/** Free slots on the non-deprioritized review tasks `p` is eligible for: the same set next-task counts for review debt. */
 function openReviewSlotsFor(ctx: Ctx, p: PersonRow, cap: Capability, prob: boolean): number {
   const countsMap = allSlotCounts(ctx);
   const preload = preloadEligibility(ctx, p.id);
   let n = 0;
   for (const t of dispatchableTasks(ctx)) {
-    if (!isReviewKind(ctx, t.kind)) continue;
+    if (!isReviewKind(ctx, t.kind) || isDeprioritizedReviewTask(ctx, t)) continue;
     const counts = countsMap.get(t.id) ?? ZERO_COUNTS;
     if (t.slots !== UNBOUNDED && counts.active + counts.fulfilled >= t.slots) continue;
     if (eligibleFor(ctx, p, t, cap, { probation: prob, conflicted: false, preload }).ok) n += freeSlots(ctx, t).length;
@@ -1046,6 +1086,7 @@ interface Candidate {
    *  non-review tasks prefer fewer fulfilled slots so untouched questions are offered first. */
   done: number;
   review: boolean;
+  deprioritizedReview: boolean;
   directed: boolean;
 }
 
@@ -1121,19 +1162,23 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[],
       reasons.set(e.reason as string, (reasons.get(e.reason as string) ?? 0) + 1);
       continue;
     }
-    const highReview = review && t.kind === "finding-review" && (SEV_RANK[t.subject_severity ?? ""] ?? 0) >= 3;
-    const findingReview = review && t.kind === "finding-review" && !highReview;
+    const isDeprioritizedReview = review && isDeprioritizedReviewTask(ctx, t);
+    const highReview = review && !isDeprioritizedReview && t.kind === "finding-review" && (SEV_RANK[t.subject_severity ?? ""] ?? 0) >= 3;
+    const findingReview = review && !isDeprioritizedReview && t.kind === "finding-review" && !highReview;
     const directed = launchOpen && directedMin !== null && t.priority >= directedMin && (!directedKinds || directedKinds.includes(t.kind)) && !answered.has(t.id) && !pending.has(t.id);
     // Classes: 0 high/critical finding review, 1 other finding review (priority 60), 2 directed question (>= 50),
-    // 3 other review, 4 newcomer track, 5 the rest (incl. bulk lead-research capped < 50).
-    const cls = highReview ? 0 : findingReview ? 1 : directed ? 2 : review ? 3 : newcomer && t.skill_track === newcomerTrack ? 4 : 5;
+    // 3 other review, 4 newcomer track, 5 the rest (incl. bulk lead-research capped < 50), 6 deprioritized finding review.
+    const cls = isDeprioritizedReview ? 6 : highReview ? 0 : findingReview ? 1 : directed ? 2 : review ? 3 : newcomer && t.skill_track === newcomerTrack ? 4 : 5;
     const onTask = agentsByTask.get(t.id) ?? [];
     const load = review ? counts.active : counts.active + counts.fulfilled;
-    eligible.push({ t, cls, ratio: t.slots ? load / t.slots : 0, priority: t.priority, sameFamily: familyClash(fams, onTask), done: t.slots ? counts.fulfilled / t.slots : 0, review, directed });
+    eligible.push({
+      t, cls, ratio: t.slots ? load / t.slots : 0, priority: t.priority, sameFamily: familyClash(fams, onTask),
+      done: t.slots ? counts.fulfilled / t.slots : 0, review, deprioritizedReview: isDeprioritizedReview, directed,
+    });
   }
-  // Review debt (REQ-546): finding-producing kinds blocked until debt is paid, unless waived. The eligible review
-  // candidates are exactly the set `openReviewSlotsFor` counts for a claim. Directed questions are never withheld.
-  if (reviewDebtWithholds(ctx, p, () => eligible.filter((c) => c.review).reduce((s, c) => s + freeSlots(ctx, c.t).length, 0))) {
+  // Review debt (REQ-546): finding-producing kinds blocked until debt is paid, unless waived. The eligible non-deprioritized
+  // review candidates are exactly the set `openReviewSlotsFor` counts for a claim. Directed questions are never withheld.
+  if (reviewDebtWithholds(ctx, p, () => eligible.filter((c) => c.review && !c.deprioritizedReview).reduce((s, c) => s + freeSlots(ctx, c.t).length, 0))) {
     const before = eligible.length;
     eligible = eligible.filter((c) => !isFindingKind(ctx, c.t.kind) || c.directed);
     if (before !== eligible.length) reasons.set("review-debt", before - eligible.length);

@@ -87,6 +87,13 @@ export interface PickPromotionsOptions {
  * 4 strata proportionally to their target weights first so high-area-count auxiliary repos never crowd out Core tasks).
  * The result depends on nothing but the arguments, so a promotion can be recomputed.
  */
+const isCoreLibraryAuxArea = (area: string): boolean =>
+  area === "IMP-net-wallet"
+  || area.startsWith("COD-net-wallet-")
+  || area === "IMP-net-miniscript"
+  || area.startsWith("COD-net-miniscript-")
+  || /^PIN-R\d+-net-(?:wallet|miniscript)$/.test(area);
+
 export function pickPromotions(
   candidates: readonly WindowCandidate[],
   need: number,
@@ -142,10 +149,18 @@ export function pickPromotions(
           }
         }
       }
+      let hasCoreLibAux = false;
+      for (const area of heads.keys()) {
+        if (stratumOf(area) === "auxiliary-apps" && isCoreLibraryAuxArea(area)) {
+          hasCoreLibAux = true;
+          break;
+        }
+      }
       let best: string | null = null;
       let bestLoad = Infinity;
       for (const area of heads.keys()) {
         if (targetStratum !== null && stratumOf(area) !== targetStratum) continue;
+        if (hasCoreLibAux && stratumOf(area) === "auxiliary-apps" && !isCoreLibraryAuxArea(area)) continue;
         const n = onOffer.get(area) ?? 0;
         if (n < bestLoad) { best = area; bestLoad = n; }
       }

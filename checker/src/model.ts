@@ -401,6 +401,7 @@ export const MISSION_TIERS = [
   "core-libraries",
   "auxiliary-apps",
   "inventory-only",
+  "deprioritized",
 ] as const;
 export type MissionTier = (typeof MISSION_TIERS)[number];
 

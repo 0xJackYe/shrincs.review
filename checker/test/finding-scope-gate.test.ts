@@ -1,0 +1,443 @@
+import { describe, expect, it } from "vitest";
+import { stringify } from "yaml";
+import {
+  HAS_SHRINCS_UPGRADE_NEXUS_RE,
+  checkFindingMissionScope,
+  isQtOrGenericNodeOutOfScope,
+  parseBranch,
+  stripOrgNames,
+} from "../src/index.ts";
+import { presubmit } from "../src/presubmit.ts";
+import { evaluateGate, type GateInput } from "../../infra/lambdas/hygiene/gate.ts";
+import { policy } from "./fixtures.ts";
+
+const TICK = "- [x] No writes outside the `shrincsnet` organisation: neither I nor my agent created anything outside it.\n";
+const FND_PATH = "findings/FND-090001/finding.md";
+
+function findingMd(data: Record<string, unknown>, body = "Details.\n"): string {
+  return `---\n${stringify({
+    id: "FND-090001",
+    type: "finding",
+    baseline: "R4",
+    task: "unsolicited-finding",
+    lease: "LSE-000007",
+    finding_type: "sec",
+    claimed_severity: "medium",
+    ...data,
+  })}---\n${body}`;
+}
+
+function runScope(data: Record<string, unknown>, branch = "t/unsolicited-finding/7/FND-090001", body?: string) {
+  const md = findingMd(data, body);
+  return checkFindingMissionScope(
+    { [FND_PATH]: md },
+    [{ path: FND_PATH, status: "added", bytes: md.length }],
+    policy,
+    { branch: parseBranch(branch) },
+  );
+}
+
+function gateBase(md: string, over: Partial<GateInput> = {}): GateInput {
+  return {
+    event: "pull_request",
+    pr: {
+      number: 900,
+      head_sha: "b".repeat(40),
+      branch: "t/unsolicited-finding/7/FND-090001",
+      title: "FND-090001 sec: finding scope check",
+      body: `## Record\n\n\`\`\`\ntask: unsolicited-finding\nlease: 7\nfinding: FND-090001\n\`\`\`\n\n${TICK}`,
+      author_id: 42,
+      author_login: "alice",
+    },
+    commits: [
+      {
+        sha: "c".repeat(40),
+        message: "FND-090001 sec: finding scope check\n\nbody\n\nAgent: test-tool/test-model\nTask: unsolicited-finding\nSigned-off-by: A <a@example.org>\n",
+      },
+    ],
+    files: [{ path: FND_PATH, status: "added", bytes: md.length }],
+    contents: { [FND_PATH]: md },
+    author: { tier: "T1", open_prs: 1, maintainer: false },
+    lease: {
+      status: "active",
+      lease: "LSE-000007",
+      owns_finding_id: true,
+      task_kind: "unsolicited-finding",
+      reserved_ids: ["FND-090001"],
+    },
+    approvals: [],
+    treeIssues: [],
+    ...over,
+  };
+}
+
+describe("stripOrgNames and HAS_SHRINCS_UPGRADE_NEXUS_RE", () => {
+  it("strips shrincsnet/<repo> and shrincs.review so boilerplate org citations never false-match shrincs", () => {
+    const raw = "In shrincsnet/bitcoin-dev and shrincsnet/shrincs.review (https://shrincs.review/findings and shrincsnet.com), CWallet::AbandonTransaction fails.";
+    const stripped = stripOrgNames(raw);
+    expect(stripped).not.toContain("shrincsnet/bitcoin-dev");
+    expect(stripped).not.toContain("shrincs.review");
+    expect(HAS_SHRINCS_UPGRADE_NEXUS_RE.test(stripped)).toBe(false);
+  });
+
+  it.each([
+    "SHRINCS stateless signature",
+    "libshrincs WOTS+C refinement",
+    "P2MR witness program",
+    "leaf version 0xc2 hybrid",
+    "leaf version 0xc4 spend",
+    "P-521 Schnorr challenge",
+    "P521 point decompression",
+    "Tripwire marker UTXO",
+    "BIP 360 Merkle root",
+    "BIP-360 output",
+    "CHECKSIGMUX key type 0x03",
+    "pk_mux and multi_mux descriptors",
+    "WOTS+C grinding counter",
+    "WOTS+TW and WOTS-TW tweakable chains",
+    "FORS tree indices",
+    "FXMSS, BXMSS, UXMSS, XMSS stateful trees",
+    "SLH-DSA and SPHINCS+ hypertree",
+    "H_grind 8-byte padding",
+    "SCRIPT_VERIFY_P2MR flag missing",
+    "witness v2 and witness_v2 output",
+    "PQC leaf",
+    "CheckP2MRSignature and getp2mrtripwireinfo",
+  ])("matches genuine SHRINCS upgrade nexus term: %s", (sample) => {
+    expect(HAS_SHRINCS_UPGRADE_NEXUS_RE.test(sample)).toBe(true);
+  });
+
+  it.each([
+    "enforce forest cursors platform",
+    "roots slots flags 0xc200 0xc400",
+    "Taproot BIP 341 Schnorr secp256k1",
+  ])("does not false-match unrelated prose or hex constants: %s", (sample) => {
+    expect(HAS_SHRINCS_UPGRADE_NEXUS_RE.test(sample)).toBe(false);
+  });
+});
+
+describe("Rule A: finding.out-of-scope-qt", () => {
+  it("rejects findings pinning src/qt/, src/gui/, or .ui files even if P2MR is mentioned", () => {
+    for (const path of ["src/qt/sendcoinsdialog.cpp", "src/gui/walletview.cpp", "src/qt/forms/sendcoinsdialog.ui"]) {
+      const issues = runScope({
+        title: "P2MR fee warning omitted in dialog",
+        summary: "Dialog omits P2MR witness size warning.",
+        claim: "P2MR spend size warning is missing.",
+        targets: ["IMP-net-node"],
+        pins: [{ pin: "PIN-R4-net-node", path }],
+      });
+      expect(issues.map((i) => i.rule), path).toContain("finding.out-of-scope-qt");
+    }
+  });
+
+  it.each([
+    "src/qt/psbtoperationsdialog.cpp",
+    "src/gui/main.cpp",
+    "bitcoin-qt",
+    "QDialog",
+    "QWidget",
+    "QMainWindow",
+    "QMessageBox",
+    "PSBTOperationsDialog",
+    "WalletModel::prepareTransaction",
+    "ClientModel",
+    "OptionsModel",
+    "BitcoinGUI",
+    "GUIUtil::formatBitcoinURI",
+    "SendCoinsDialog",
+    "ReceiveCoinsDialog",
+    "CoinControlDialog",
+    "TransactionTableModel",
+    "AddressTableModel",
+    "RecentRequestsTableModel",
+    "SignVerifyMessageDialog",
+    "OpenURIDialog",
+    "RPCConsole",
+    "FreespaceChecker",
+  ])("rejects Qt / GUI component %s in title, summary, claim, or pin symbol", (token) => {
+    const data = {
+      title: `Crash in ${token} during PSBT inspection`,
+      summary: "Desktop GUI null dereference.",
+      claim: `In shrincsnet/bitcoin-dev, ${token} dereferences null on malformed input.`,
+      targets: ["IMP-net-node"],
+      pins: [{ pin: "PIN-R4-net-node", path: "doc/p2mr-pqc.md" }],
+    };
+    const issues = runScope(data);
+    expect(issues.map((i) => i.rule)).toContain("finding.out-of-scope-qt");
+    expect(isQtOrGenericNodeOutOfScope(data)).toBe(true);
+  });
+
+  it("does not false-reject a valid non-Qt SHRINCS finding that mentions bitcoin-qt only in prior_art or body", () => {
+    const issues = runScope(
+      {
+        title: "EvalChecksigP2MR accepts non-minimal hash-type byte in 0xc2 hybrid signatures",
+        summary: "In src/script/p2mr.cpp, CheckP2MRSignature skips hash-type validation on 0xc2 type 0x03.",
+        claim: "In shrincsnet/bitcoin-dev, src/script/p2mr.cpp accepts invalid sighash byte on 0xc2 SHRINCS hybrid.",
+        prior_art: "Unrelated to withdrawn bitcoin-qt WalletModel GUI reports.",
+        targets: ["COD-net-node-p2mr-checksig"],
+        pins: [{ pin: "PIN-R4-net-node", path: "src/script/p2mr.cpp", symbol: "CheckP2MRSignature" }],
+      },
+      "t/unsolicited-finding/7/FND-090001",
+      "Note: bitcoin-qt does not sign P2MR inputs; reproduced via test_framework/p2mr.py.\n",
+    );
+    expect(issues).toEqual([]);
+  });
+});
+
+describe("Rule B: finding.net-node-pin-required and finding.out-of-scope-generic-node", () => {
+  it("rejects IMP-net-node unsolicited findings with pins: [] even when SHRINCS is mentioned", () => {
+    const issues = runScope({
+      title: "GETBLOCKTXN for depth 1..10 enables synchronous ReadBlock amplification on SHRINCS blocks",
+      summary: "In shrincsnet/bitcoin-dev, GETBLOCKTXN reads 4 MB SHRINCS blocks under g_msgproc_mutex.",
+      claim: "In shrincsnet/bitcoin-dev, PeerManagerImpl::ProcessMessage amplifies 4 MB SHRINCS block reads.",
+      targets: ["IMP-net-node"],
+      pins: [],
+      links: [{ type: "about", target: "IMP-net-node" }, { type: "cites", target: "PIN-R4-net-node" }],
+    });
+    expect(issues.map((i) => i.rule)).toEqual(["finding.net-node-pin-required"]);
+  });
+
+  it("allows pure spec findings with pins: [] that do not target net-node", () => {
+    const issues = runScope({
+      title: "SHRINCS.md hybrid concatenation guidance permits witness-stuffing feerate pinning",
+      summary: "In SHRINCS.md lines 242-264, naive signature concatenation lets an observer swap stateful for stateless SHRINCS signatures.",
+      claim: "SHRINCS.md recommends sig_other || sig_shrincs without binding witness weight.",
+      targets: ["SPC-rationale", "SPC-shrincs-md"],
+      pins: [],
+      links: [{ type: "cites", target: "PIN-R4-bip" }],
+    });
+    expect(issues).toEqual([]);
+  });
+
+  it.each([
+    ["CWallet::AbandonTransaction", "src/wallet/wallet.cpp", "CWallet::AbandonTransaction leaves unconfirmed descendants unabandoned"],
+    ["CoinGrinder", "src/wallet/coinselection.cpp", "CoinGrinder branch-and-bound skips lower-weight input set when max_weight overflows"],
+    ["feebumper", "src/wallet/feebumper.cpp", "feebumper::CreateRateBumpTransaction omits change output deduction on watch-only inputs"],
+    ["CreateTransactionInternal", "src/wallet/spend.cpp", "CreateTransactionInternal underestimates legacy P2SH redeemScript sigops"],
+    ["SelectCoins", "src/wallet/spend.cpp", "SelectCoins ignores preset input ancestry fee deficit"],
+    ["CalculateCacheSizes", "src/init.cpp", "CalculateCacheSizes integer truncation starves blocktree dbcache above 16 GiB"],
+    ["btck_logging_set_options", "src/kernel/bitcoinkernel.cpp", "btck_logging_set_options races concurrent category bitmask writes"],
+    ["ReattemptPrivateBroadcast", "src/net_processing.cpp", "ReattemptPrivateBroadcast leaks Tor circuit correlation across reconnects"],
+    ["BanMan::SweepBanned", "src/banman.cpp", "BanMan::SweepBanned skips dirty flag write when manual ban expires"],
+    ["LookupSubNet", "src/netbase.cpp", "LookupSubNet misparses embedded IPv4 prefix length on non-canonical netmask"],
+    ["LockDirectory", "src/util/fs_helpers.cpp", "LockDirectory caches stale file descriptor across fork"],
+    ["CheckDiskSpace", "src/node/blockstorage.cpp", "CheckDiskSpace underflow when available_bytes is below MIN_DISK_SPACE"],
+    ["TxIndex", "src/index/txindex.cpp", "TxIndex best-block locator lags chainstate flush during unclean shutdown"],
+    ["ExternalSigner::SignTransaction", "src/external_signer.cpp", "ExternalSigner::SignTransaction overwrites psbtx without verifying GetUniqueID"],
+  ])("rejects generic upstream Bitcoin Core / CWallet finding (%s) on net-node", (symbol, path, desc) => {
+    // Both with pins: [] (both rules fire) and with a pinned file path (out-of-scope-generic-node fires).
+    const unpinned = runScope({
+      title: desc,
+      summary: `In shrincsnet/bitcoin-dev (${path}), ${desc}.`,
+      claim: `In shrincsnet/bitcoin-dev at d8b78453361927175ce9c3c4465bd9294659f26a, ${symbol} exhibits ${desc}.`,
+      prior_art: "Searched shrincsnet/shrincs.review; distinct from FND-007217 (SCRIPT_VERIFY_P2MR).",
+      targets: ["IMP-net-node"],
+      pins: [],
+    });
+    expect(unpinned.map((i) => i.rule), `${symbol} unpinned`).toEqual([
+      "finding.net-node-pin-required",
+      "finding.out-of-scope-generic-node",
+    ]);
+
+    const pinned = runScope({
+      title: desc,
+      summary: `In shrincsnet/bitcoin-dev (${path}), ${desc}.`,
+      claim: `In shrincsnet/bitcoin-dev at d8b78453361927175ce9c3c4465bd9294659f26a, ${symbol} exhibits ${desc}.`,
+      prior_art: "Distinct from FND-007217 (SCRIPT_VERIFY_P2MR).",
+      targets: ["IMP-net-node"],
+      pins: [{ pin: "PIN-R4-net-node", path: "src/script/sign.cpp", symbol }],
+    });
+    expect(pinned.map((i) => i.rule), `${symbol} pinned`).toEqual(["finding.out-of-scope-generic-node"]);
+  });
+
+  it("does not trigger net-node rules on IMP-net-wallet / COD-net-wallet-* (bdk-dev) findings citing PIN-R4-net-node", () => {
+    const issues = runScope({
+      title: "FileStateStore counter write lacks fsync before returning signature",
+      summary: "In bdk-dev, FileStateStore writes the updated leaf index without syncing the parent directory.",
+      claim: "Power loss after FileStateStore::increment reuses the previous stateful index on reboot.",
+      targets: ["IMP-net-wallet", "COD-net-wallet-file-state"],
+      pins: [],
+      links: [{ type: "cites", target: "PIN-R4-net-node" }],
+    });
+    expect(issues).toEqual([]);
+  });
+
+  it.each([
+    [
+      "CheckSignetBlockSolution omitting SCRIPT_VERIFY_P2MR",
+      {
+        title: "CheckSignetBlockSolution omits SCRIPT_VERIFY_P2MR when validating signet challenge",
+        summary: "In src/signet.cpp and src/validation.cpp, CheckSignetBlockSolution verifies signet block solutions without SCRIPT_VERIFY_P2MR.",
+        claim: "In shrincsnet/bitcoin-dev, a P2MR signet challenge spends as anyone-can-spend under CheckSignetBlockSolution.",
+        targets: ["IMP-net-node"],
+        pins: [{ pin: "PIN-R4-net-node", path: "src/validation.cpp", symbol: "CheckSignetBlockSolution" }],
+      },
+    ],
+    [
+      "TRUC_CHILD_MAX_VSIZE blocking stateless SHRINCS",
+      {
+        title: "TRUC_CHILD_MAX_VSIZE = 1000 vB blocks single-input stateless SHRINCS v3 child spends",
+        summary: "A 5,778-byte stateless SHRINCS witness (~1,500+ vB) exceeds TRUC_CHILD_MAX_VSIZE = 1000 vB.",
+        claim: "In shrincsnet/bitcoin-dev, v3/TRUC fee-bump children cannot spend through a stateless SHRINCS 0xc2 leaf.",
+        targets: ["IMP-net-node"],
+        pins: [{ pin: "PIN-R4-net-node", path: "src/policy/policy.h", symbol: "TRUC_CHILD_MAX_VSIZE" }],
+      },
+    ],
+    [
+      "MAX_PEER_TX_REQUEST_IN_FLIGHT causing 39MB SHRINCS retry storms",
+      {
+        title: "MAX_PEER_TX_REQUEST_IN_FLIGHT = 100 permits 39 MB stateless SHRINCS tx download retry storms",
+        summary: "In shrincsnet/bitcoin-dev, 100 in-flight multi-input stateless SHRINCS transactions consume 39 MB per peer.",
+        claim: "TxDownloadManager in-flight bounds assume pre-PQC witness sizes and amplify SHRINCS relay bandwidth.",
+        targets: ["IMP-net-node"],
+        pins: [{ pin: "PIN-R4-net-node", path: "src/policy/policy.cpp", symbol: "MAX_PEER_TX_REQUEST_IN_FLIGHT" }],
+      },
+    ],
+    [
+      "P2MR 91 vB change estimation",
+      {
+        title: "DummySignatureCreator underestimates P2MR change spend weight at 91 vB",
+        summary: "In src/script/sign.cpp, dummy witness sizing estimates P2MR spends at 91 vB instead of SHRINCS or P-521 witness weight.",
+        claim: "In shrincsnet/bitcoin-dev, P2MR change output fee estimation undercharges stateless and stateful spends.",
+        targets: ["IMP-net-node"],
+        pins: [{ pin: "PIN-R4-net-node", path: "src/script/sign.cpp", symbol: "DummySignatureCreator" }],
+      },
+    ],
+    [
+      "src/crypto/p521.cpp pinned path",
+      {
+        title: "FeFromBytes accepts unreduced limb carries at boundary",
+        summary: "Field deserialization carry propagation bug.",
+        claim: "In shrincsnet/bitcoin-dev, FeFromBytes mis-normalizes inputs equal to 2^521 - 1.",
+        targets: ["IMP-net-node"],
+        pins: [{ pin: "PIN-R4-net-node", path: "src/crypto/p521.cpp", symbol: "FeFromBytes" }],
+      },
+    ],
+    [
+      "src/script/p2mr.cpp pinned path",
+      {
+        title: "Control block Merkle loop off-by-one at depth 128",
+        summary: "Boundary check in Merkle path hash accumulator.",
+        claim: "In shrincsnet/bitcoin-dev, control block length 1 + 32*128 is rejected prematurely.",
+        targets: ["IMP-net-node"],
+        pins: [{ pin: "PIN-R4-net-node", path: "src/script/p2mr.cpp", symbol: "VerifyControlBlock" }],
+      },
+    ],
+  ])("passes genuine net-node upgrade finding with zero issues: %s", (_label, data) => {
+    expect(runScope(data)).toEqual([]);
+    expect(isQtOrGenericNodeOutOfScope(data)).toBe(false);
+  });
+});
+
+describe("presubmit and shrincs-gate integration &maintainer bypass", () => {
+  const outOfScopeMd = findingMd({
+    title: "CWallet::AbandonTransaction leaves descendants unabandoned in WalletModel",
+    summary: "In shrincsnet/bitcoin-dev (src/qt/walletmodel.cpp), CWallet::AbandonTransaction misses descendants.",
+    claim: "In shrincsnet/bitcoin-dev, WalletModel and CWallet::AbandonTransaction fail to mark descendants.",
+    targets: ["IMP-net-node"],
+    pins: [],
+  });
+
+  const validUpgradeMd = findingMd({
+    title: "CheckSignetBlockSolution omits SCRIPT_VERIFY_P2MR on signet block validation",
+    summary: "In src/validation.cpp, signet solution verification omits SCRIPT_VERIFY_P2MR.",
+    claim: "In shrincsnet/bitcoin-dev, P2MR signet challenges bypass witness v2 script verification.",
+    targets: ["IMP-net-node"],
+    pins: [{ pin: "PIN-R4-net-node", path: "src/validation.cpp", symbol: "CheckSignetBlockSolution" }],
+  });
+
+  it("blocks out-of-scope findings in both presubmit() and evaluateGate(), suppressing intake", () => {
+    const pre = presubmit(
+      {
+        branch: "t/unsolicited-finding/7/FND-090001",
+        title: "FND-090001 sec: finding scope check",
+        body: `## Record\n\n\`\`\`\ntask: unsolicited-finding\nlease: 7\nfinding: FND-090001\n\`\`\`\n\n${TICK}`,
+        commits: [
+          {
+            message: "FND-090001 sec: finding scope check\n\nAgent: test-tool/test-model\nTask: unsolicited-finding\nSigned-off-by: A <a@example.org>\n",
+          },
+        ],
+        files: [{ path: FND_PATH, status: "added", bytes: outOfScopeMd.length }],
+        contents: { [FND_PATH]: outOfScopeMd },
+        taskKind: "unsolicited-finding",
+      },
+      policy,
+    );
+    expect(pre.errors.map((e) => e.rule)).toEqual([
+      "finding.out-of-scope-qt",
+      "finding.net-node-pin-required",
+      "finding.out-of-scope-generic-node",
+    ]);
+
+    const gate = evaluateGate(gateBase(outOfScopeMd), policy);
+    expect(gate.conclusion).toBe("failure");
+    expect(gate.reasons).toContain("schema");
+    expect(gate.intake).toBeNull();
+    expect(gate.issues).toEqual([
+      { path: FND_PATH, rule: "finding.out-of-scope-qt" },
+      { path: FND_PATH, rule: "finding.net-node-pin-required" },
+      { path: FND_PATH, rule: "finding.out-of-scope-generic-node" },
+    ]);
+  });
+
+  it("passes genuine upgrade findings in both presubmit() and evaluateGate() with intake populated", () => {
+    const pre = presubmit(
+      {
+        branch: "t/unsolicited-finding/7/FND-090001",
+        title: "FND-090001 sec: finding scope check",
+        body: `## Record\n\n\`\`\`\ntask: unsolicited-finding\nlease: 7\nfinding: FND-090001\n\`\`\`\n\n${TICK}`,
+        commits: [
+          {
+            message: "FND-090001 sec: finding scope check\n\nAgent: test-tool/test-model\nTask: unsolicited-finding\nSigned-off-by: A <a@example.org>\n",
+          },
+        ],
+        files: [{ path: FND_PATH, status: "added", bytes: validUpgradeMd.length }],
+        contents: { [FND_PATH]: validUpgradeMd },
+        taskKind: "unsolicited-finding",
+      },
+      policy,
+    );
+    expect(pre.errors).toEqual([]);
+
+    const gate = evaluateGate(gateBase(validUpgradeMd), policy);
+    expect(gate.conclusion).toBe("success");
+    expect(gate.issues).toEqual([]);
+    expect(gate.intake?.finding_id).toBe("FND-090001");
+  });
+
+  it("bypasses maintainer branches (m/<slug>) and ignores removed files, malformed YAML, reviews, and withdrawals", () => {
+    expect(
+      checkFindingMissionScope(
+        { [FND_PATH]: outOfScopeMd },
+        [{ path: FND_PATH, status: "modified", bytes: outOfScopeMd.length }],
+        policy,
+        { branch: parseBranch("m/migrate-findings") },
+      ),
+    ).toEqual([]);
+
+    expect(
+      checkFindingMissionScope(
+        { [FND_PATH]: outOfScopeMd },
+        [{ path: FND_PATH, status: "removed" }],
+        policy,
+        { branch: parseBranch("t/unsolicited-finding/7/FND-090001") },
+      ),
+    ).toEqual([]);
+
+    expect(
+      checkFindingMissionScope(
+        {
+          [FND_PATH]: "not front matter at all",
+          "findings/FND-090001/reviews/REV-000001.md": outOfScopeMd,
+          "findings/FND-090001/withdrawal.md": outOfScopeMd,
+        },
+        [
+          { path: FND_PATH, status: "added", bytes: 20 },
+          { path: "findings/FND-090001/reviews/REV-000001.md", status: "added", bytes: outOfScopeMd.length },
+          { path: "findings/FND-090001/withdrawal.md", status: "added", bytes: outOfScopeMd.length },
+        ],
+        policy,
+      ),
+    ).toEqual([]);
+  });
+});

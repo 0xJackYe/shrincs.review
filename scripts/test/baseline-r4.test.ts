@@ -84,9 +84,13 @@ describe("baseline R4 (ADR 0046 — libshrincs primary cross-review target)", ()
     for (const c of sv.chain) for (const id of c.used_by) expect(ids.has(id), id).toBe(true);
   });
 
-  it("maps 21 COD-libshrincs-* graph nodes and 20 R4 cross-review tasks (TASK-032001..TASK-032020) with zero F4/F5 backlinks", () => {
+  it("maps 37 COD-libshrincs-* graph nodes and 20 R4 cross-review tasks (TASK-032001..TASK-032020) with zero F4/F5 backlinks", () => {
     const codFiles = readdirSync(join(root, "graph", "code")).filter((f) => f.startsWith("COD-libshrincs-") && f.endsWith(".md"));
-    expect(codFiles).toHaveLength(21);
+    expect(codFiles).toHaveLength(37);
+    for (const f of codFiles) {
+      const raw = readFileSync(join(root, "graph", "code", f), "utf8");
+      expect(raw, f).not.toMatch(/(?<![\w/.-])[A-Za-z0-9][\w.-]*\/[\w.-]+#\d+(?!\w)/);
+    }
     const taskFiles = readdirSync(join(root, "tasks")).filter((f) => /^TASK-0320(?:0[1-9]|1\d|20)\.md$/.test(f)).sort();
     expect(taskFiles).toHaveLength(20);
     for (const f of taskFiles) {

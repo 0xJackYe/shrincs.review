@@ -84,10 +84,12 @@ describe("mission-aligned points overhaul & cash-prize hardening (points-9, stra
       "node-reference-wallet",
       "node-mempool-policy",
       "node-tests-vectors",
+      "node-gui-qt",
     ]);
     expect(classifySublayer("core-node", { pins: [{ pin: "PIN-R1-net-node", path: "src/net_processing.cpp", blob: BLOB }] })).toBe("node-resource-monitoring");
     expect(classifySublayer("core-node", { pins: [{ pin: "PIN-R1-net-node", path: "src/script/sigcache.cpp", blob: BLOB }] })).toBe("node-resource-monitoring");
     expect(classifySublayer("core-node", { pins: [{ pin: "PIN-R1-net-node", path: "src/wallet/spend.cpp", blob: BLOB }] })).toBe("node-reference-wallet");
+    expect(classifySublayer("core-node", { pins: [{ pin: "PIN-R1-net-node", path: "src/qt/psbtoperationsdialog.cpp", blob: BLOB }] })).toBe("node-gui-qt");
 
     expect(classifyRecordMission({ targets: ["COD-net-wallet-state"] }, undefined, policy.strata, pp).missionTier).toBe("core-libraries");
     expect(classifyRecordMission({ targets: ["COD-net-miniscript-mr-tree"] }, undefined, policy.strata, pp).missionTier).toBe("core-libraries");
@@ -310,7 +312,15 @@ describe("mission-aligned points overhaul & cash-prize hardening (points-9, stra
     const mkLow = (n: number, sev: "low" | "medium" = "low") => {
       const id = `FND-00040${n}`;
       return bundle(
-        findingData(id, { claimed_severity: sev, finding_type: "impl-bug", targets: [], links: [], pins: pin, created: `2026-12-1${n}` }),
+        findingData(id, {
+          claimed_severity: sev,
+          finding_type: "impl-bug",
+          claim: "P2MR 91 vB change fee calculation in spend.cpp underestimates stateless SHRINCS witness fee.",
+          targets: [],
+          links: [],
+          pins: pin,
+          created: `2026-12-1${n}`,
+        }),
         [reviewRec(id, 20 + n * 2, "valid", sev), reviewRec(id, 21 + n * 2, "valid", sev)],
       );
     };

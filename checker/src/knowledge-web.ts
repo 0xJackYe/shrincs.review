@@ -162,6 +162,14 @@ export const SUBLAYERS_BY_STRATUM: Record<Stratum, readonly SublayerDef[]> = {
       short_title: "Node Tests & Harnesses",
       summary: "bitcoin-dev C++ boost tests, regtest functional Python suites, fuzz harnesses, and node-level script/hybrid vector checks.",
     },
+    {
+      id: "node-gui-qt",
+      stratum: "core-node",
+      order: 5,
+      title: "Bitcoin Core Desktop Qt / GUI (Deprioritized)",
+      short_title: "Desktop Qt / GUI",
+      summary: "Bitcoin Core src/qt, src/gui, and bitcoin-qt desktop dialogs, models, and widgets outside the headless node upgrade critical path.",
+    },
   ],
   "auxiliary-apps": [
     {
@@ -248,7 +256,7 @@ export function classifyPinKey(
   for (const s of STRATA) {
     if (sp.strata[s].pin_keys.includes(key)) return s;
   }
-  if (key.startsWith("sa-") || key.startsWith("bip") || key === "libshrincs") return "core-protocol";
+  if (key.startsWith("sa-") || key.startsWith("bip") || key.startsWith("libshrincs")) return "core-protocol";
   if (key === "csm") return "core-consensus";
   if (
     key.startsWith("rel-") ||
@@ -287,6 +295,13 @@ export function classifySublayer(
     return "consensus-validation";
   }
   if (stratum === "core-node") {
+    if (
+      /(src\/qt|src\/gui|bitcoin-qt|qdialog|qwidget|qmainwindow|qmessagebox|walletmodel|psbtoperationsdialog|bitcoingui|guiutil|sendcoinsdialog|receivecoinsdialog|coincontroldialog|transactiontablemodel|addresstablemodel|recentrequeststablemodel|signverifymessagedialog|openuridialog|freespacechecker|rpcconsole|optionsmodel|clientmodel|bantablemodel|peertablemodel|-qt-|-gui-)/.test(
+        tokens,
+      )
+    ) {
+      return "node-gui-qt";
+    }
     if (/(\/test\/|src\/test|-tests|-vectors|qa\/|bench\/|fuzz\/)/.test(tokens)) return "node-tests-vectors";
     if (/(sigcache|-sigcache|-resource|resource-usage|bandwidth|-dos-|net_processing|src\/net|src\/p2p|blockencodings|-p2p-|-propagation|-relay|-compact|orphan)/.test(tokens)) return "node-resource-monitoring";
     if (/(src\/wallet|script\/sign|script\/descriptor|addresstype|-wallet|-psbt|-descriptor)/.test(tokens)) return "node-reference-wallet";
@@ -525,6 +540,172 @@ export interface MissionClassification {
   anchorTargets: string[];
 }
 
+export interface DeprioritizationCheckOpts {
+  id?: string;
+  targets?: readonly string[];
+  pins?: readonly PinRef[];
+  links?: readonly Link[];
+  title?: string;
+  summary?: string;
+  claim?: string;
+}
+
+const STRIP_REPO_AND_SITE_RE =
+  /https?:\/\/(?:www\.)?shrincs\.review(?:\/[^\s"'<>)]*)?|\bshrincsnet\/[A-Za-z0-9._-]+|\bshrincs\.review\b|\bshrincsnet\b|\b(?:non|pre)[-_ ](?:pqc|shrincs|p2mr)\b/gi;
+
+/** Matches genuine SHRINCS / BIP-360 / P2MR / P-521 / Tripwire / CHECKSIGMUX upgrade terms after stripping repo/site URLs. */
+const SHRINCS_UPGRADE_NEXUS_RE =
+  /(?:libshrincs|shrincs(?!net)|p2mr|tripwire|checksigmux|secp521r1|p521|signetblocktime)|(?:^|[^a-z0-9])(0xc2|0xc4|p-?521|bip[-_ ]?360|pk_mux|multi_mux|pk_mr|wots(?:\+c|\+tw|-tw|_tw|_c)?|fors|f?xmss|bxmss|uxmss|slh[-_ ]?dsa|sphincs\+?|h_?grind|script_verify_p2mr|witness[-_ ]v2|pqc)(?:$|[^a-z0-9])/i;
+
+const SHRINCS_UPGRADE_PATH_RE =
+  /(?:^|\/)(?:src\/crypto\/shrincs|src\/crypto\/p521|src\/script\/p2mr|doc\/p2mr-pqc)/i;
+
+const CORE_SHRINCS_PIN_PATH_RE =
+  /^(?:src\/crypto\/shrincs|src\/crypto\/p521|src\/script\/p2mr|src\/script\/interpreter|doc\/p2mr-pqc\.md)/i;
+
+const CORE_SHRINCS_CONSENSUS_CODE_PIN_RE =
+  /^(?:src\/crypto\/shrincs|src\/crypto\/p521|src\/script\/p2mr|src\/script\/interpreter)/i;
+
+const CORE_SHRINCS_COD_TARGET_RE =
+  /^(?:COD|SPC)-net-node-(?:p2mr|shrincs|tripwire|p521)-/i;
+
+/** Matches Bitcoin Core desktop Qt / GUI paths, binaries, models, widgets, and dialogs. */
+const QT_GUI_RE =
+  /(?:^|[\s"'`(/:-])(?:src\/qt\/|src\/gui\/|qt\/[a-z0-9_/-]+\.(?:cpp|h|mm|ui)\b)|(?:^|[^a-z0-9])bitcoin-qt(?:$|[^a-z0-9])|(?:^|[\s"'`(/_:-])Intro::|\b(?:QDialog|QWidget|QMainWindow|QMessageBox|PSBTOperationsDialog|WalletModel|ClientModel|OptionsModel|BitcoinGUI|GUIUtil|SendCoinsDialog|ReceiveCoinsDialog|CoinControlDialog|TransactionTableModel|AddressTableModel|RecentRequestsTableModel|SignVerifyMessageDialog|OpenURIDialog|RPCConsole|FreespaceChecker|PlatformStyle|Notificator|BanTableModel|PeerTableModel|WalletView|WalletFrame|WalletController|OverviewPage|ReceiveRequestDialog|AskPassphraseDialog|EditAddressDialog|CreateWalletDialog)\b/i;
+
+/** Matches legacy/generic Bitcoin Core C++ wallet (`src/wallet/`, `CWallet`, coin selection, fee bumping, descriptors) on `net-node`. */
+const NET_NODE_GENERIC_WALLET_RE =
+  /(?:^|[\s"'`(/:-])src\/wallet\/|\b(?:CWallet|CWalletTx|WalletBatch|WalletDatabase|CoinGrinder|BnB|Knapsack(?:Solver)?|SRD|CreateTransaction(?:Internal)?|FundTransaction|SelectCoins[A-Za-z0-9_]*|AvailableCoins[A-Za-z0-9_]*|AbandonTransaction|feebumper|CreateRateBumpTransaction|psbtbumpfee|WalletDescriptor|LegacyScriptPubKeyMan|DescriptorScriptPubKeyMan|LoadWallet|BackupWallet|importdescriptors|ProcessDescriptorImport)\b/i;
+
+/** Whether a record's targets, pins, title, summary, or claim demonstrate an explicit SHRINCS / BIP-360 upgrade nexus. */
+export function hasShrincsUpgradeNexus(opts: DeprioritizationCheckOpts): boolean {
+  for (const p of opts.pins ?? []) {
+    if (p.path && SHRINCS_UPGRADE_PATH_RE.test(p.path)) return true;
+    if (p.path && SHRINCS_UPGRADE_NEXUS_RE.test(p.path.replace(STRIP_REPO_AND_SITE_RE, " "))) return true;
+    if (p.symbol && SHRINCS_UPGRADE_NEXUS_RE.test(p.symbol.replace(STRIP_REPO_AND_SITE_RE, " "))) return true;
+  }
+  for (const t of opts.targets ?? []) {
+    if (SHRINCS_UPGRADE_NEXUS_RE.test(t.replace(STRIP_REPO_AND_SITE_RE, " "))) return true;
+  }
+  for (const text of [opts.title, opts.summary, opts.claim]) {
+    if (text && SHRINCS_UPGRADE_NEXUS_RE.test(text.replace(STRIP_REPO_AND_SITE_RE, " "))) return true;
+  }
+  return false;
+}
+
+function matchesQtGuiRecord(opts: DeprioritizationCheckOpts): boolean {
+  for (const p of opts.pins ?? []) {
+    const cleanPath = (p.path ?? "").replace(/^\/+/, "");
+    if (cleanPath && (QT_GUI_RE.test(cleanPath) || (/^src\/qt\//i.test(cleanPath) && cleanPath.toLowerCase().endsWith(".ui")))) {
+      return true;
+    }
+    if (p.symbol && QT_GUI_RE.test(p.symbol)) return true;
+  }
+  for (const t of opts.targets ?? []) {
+    if (QT_GUI_RE.test(t) || /^COD-net-node-(?:qt|gui)(?:-|$)/i.test(t)) return true;
+  }
+  for (const text of [opts.title, opts.summary, opts.claim]) {
+    if (text && QT_GUI_RE.test(text)) return true;
+  }
+  return false;
+}
+
+function matchesGenericCoreWalletRecord(opts: DeprioritizationCheckOpts): boolean {
+  for (const p of opts.pins ?? []) {
+    const cleanPath = (p.path ?? "").replace(/^\/+/, "");
+    if (cleanPath && NET_NODE_GENERIC_WALLET_RE.test(cleanPath)) return true;
+    if (p.symbol && NET_NODE_GENERIC_WALLET_RE.test(p.symbol)) return true;
+  }
+  for (const t of opts.targets ?? []) {
+    if (NET_NODE_GENERIC_WALLET_RE.test(t)) return true;
+  }
+  for (const text of [opts.title, opts.summary, opts.claim]) {
+    if (text && NET_NODE_GENERIC_WALLET_RE.test(text)) return true;
+  }
+  return false;
+}
+
+/**
+ * Pure, fast detector for Bitcoin Core desktop Qt/GUI bugs, legacy/generic C++ `src/wallet/` bugs without SHRINCS nexus,
+ * and unpinned generic upstream `IMP-net-node` bugs (`pins: []` loophole) without SHRINCS/P2MR nexus.
+ * Never deprioritizes `bdk-dev` (`net-wallet`) or `rust-miniscript-dev` (`net-miniscript`).
+ */
+export function isDeprioritizedWalletQtOrGenericCore(
+  opts: DeprioritizationCheckOpts,
+  pinKeys?: ReadonlySet<string>,
+): boolean {
+  const effectivePinKeys = new Set<string>(pinKeys ?? []);
+  for (const p of opts.pins ?? []) {
+    const k = String(p.pin ?? "").replace(/^PIN-R\d+-/, "");
+    if (k) effectivePinKeys.add(k);
+  }
+  const allRefs = [...(opts.targets ?? []), ...(opts.links ?? []).map((l) => l.target), ...(opts.id ? [opts.id] : [])];
+  for (const r of allRefs) {
+    if (r.startsWith("PIN-")) effectivePinKeys.add(r.replace(/^PIN-R\d+-/, ""));
+    else if (r.startsWith("IMP-")) effectivePinKeys.add(r.slice(4));
+    else if (r.startsWith("COD-net-wallet-")) effectivePinKeys.add("net-wallet");
+    else if (r.startsWith("COD-net-miniscript-")) effectivePinKeys.add("net-miniscript");
+    else if (r.startsWith("COD-net-node-") || r.startsWith("SPC-net-node-")) effectivePinKeys.add("net-node");
+  }
+
+  // Safeguard: Core Ecosystem Libraries (bdk-dev net-wallet, rust-miniscript-dev net-miniscript) are NEVER deprioritized.
+  const directTargetAndPinRefs = [
+    ...(opts.targets ?? []),
+    ...(opts.pins ?? []).map((p) => String(p.pin ?? "")),
+    ...(opts.id ? [opts.id] : []),
+  ];
+  const directlyTargetsNetNode = directTargetAndPinRefs.some(
+    (r) => r === "IMP-net-node" || /^PIN-R\d+-net-node$/.test(r) || /^(?:COD|SPC)-net-node-/.test(r),
+  );
+  const directlyTargetsCoreLib = directTargetAndPinRefs.some(
+    (r) => /(?:^|-)(?:net-wallet|net-miniscript)(?:-|$)/i.test(r),
+  );
+  if (directlyTargetsCoreLib || (!directlyTargetsNetNode && (effectivePinKeys.has("net-wallet") || effectivePinKeys.has("net-miniscript")))) {
+    return false;
+  }
+
+  const hasQtPin = (opts.pins ?? []).some((p) => /^(?:src\/qt\/|src\/gui\/)/i.test((p.path ?? "").replace(/^\/+/, "")));
+  const hasCoreConsensusCodePin = (opts.pins ?? []).some((p) =>
+    CORE_SHRINCS_CONSENSUS_CODE_PIN_RE.test((p.path ?? "").replace(/^\/+/, "")),
+  );
+  const hasCoreShrincsTarget = allRefs.some((r) => CORE_SHRINCS_COD_TARGET_RE.test(r));
+
+  // Rule 1: ANY Qt / desktop GUI finding or record (src/qt/, bitcoin-qt, QDialog, WalletModel, PSBTOperationsDialog, etc.)
+  if (matchesQtGuiRecord(opts)) {
+    if (!hasQtPin && (hasCoreShrincsTarget || hasCoreConsensusCodePin) && hasShrincsUpgradeNexus(opts)) {
+      return false;
+    }
+    return true;
+  }
+
+  const hasUpgradeNexus = hasShrincsUpgradeNexus(opts);
+  if (hasUpgradeNexus) return false;
+
+  const isNetNodeRecord =
+    effectivePinKeys.has("net-node") ||
+    allRefs.some((r) => r === "IMP-net-node" || /^PIN-R\d+-net-node$/.test(r) || /^(?:COD|SPC)-net-node-/.test(r));
+
+  // Rule 2: Legacy/generic Bitcoin Core C++ wallet on net-node without SHRINCS/P2MR nexus
+  if (isNetNodeRecord && matchesGenericCoreWalletRecord(opts)) {
+    return true;
+  }
+
+  // Rule 3: Unpinned/generic upstream IMP-net-node / PIN-*-net-node findings without SHRINCS/P2MR core paths, COD targets, or nexus
+  const isFindingRecord = Boolean(opts.id?.startsWith("FND-") || (typeof opts.claim === "string" && opts.claim.trim().length > 0));
+  if (isFindingRecord) {
+    const primaryRefs = opts.targets && opts.targets.length > 0 ? opts.targets : allRefs;
+    const targetsNetNodeRepo = primaryRefs.some((r) => r === "IMP-net-node" || /^PIN-R\d+-net-node$/.test(r));
+    const hasCoreShrincsPin = (opts.pins ?? []).some((p) =>
+      CORE_SHRINCS_PIN_PATH_RE.test((p.path ?? "").replace(/^\/+/, "")),
+    );
+    if (targetsNetNodeRepo && !hasCoreShrincsTarget && !hasCoreShrincsPin) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /**
  * Resolve `(stratum, sublayer, missionTier, anchorTarget)` for any finding, curated node, deliverable, or graveyard record.
  * Works both with a loaded `LocusIndex` and standalone (falling back to target/pin prefix rules).
@@ -539,6 +720,7 @@ export function classifyRecordMission(
     subject?: string;
     title?: string;
     summary?: string;
+    claim?: string;
     explicitStratum?: Stratum;
   },
   index?: LocusIndex,
@@ -602,7 +784,7 @@ export function classifyRecordMission(
       : "core-protocol";
   }
 
-  const sublayer = classifySublayer(stratum, { id: opts.id, targets: effectiveTargets, pins: opts.pins });
+  let sublayer = classifySublayer(stratum, { id: opts.id, targets: effectiveTargets, pins: opts.pins });
 
   // Collect concrete pin keys referenced by targets, links, pins, or record ID to distinguish core-libraries vs inventory-only inside auxiliary-apps.
   const pinKeys = new Set<string>();
@@ -619,6 +801,7 @@ export function classifyRecordMission(
     else if (r.startsWith("COD-net-wallet-")) pinKeys.add("net-wallet");
     else if (r.startsWith("COD-net-miniscript-")) pinKeys.add("net-miniscript");
     else if (r.startsWith("COD-net-explorer-") || r.startsWith("SPC-net-explorer")) pinKeys.add("net-explorer");
+    else if (r.startsWith("COD-net-node-") || r.startsWith("SPC-net-node-")) pinKeys.add("net-node");
   }
 
   let missionTier: MissionTier = stratum;
@@ -629,6 +812,29 @@ export function classifyRecordMission(
     if (hasCoreLib) missionTier = "core-libraries";
     else if (hasInvOnly && !hasOtherAux) missionTier = "inventory-only";
     else missionTier = "auxiliary-apps";
+  }
+
+  const deprioritizeInput: DeprioritizationCheckOpts = {
+    id: opts.id,
+    targets: effectiveTargets,
+    pins: opts.pins,
+    links: opts.links,
+    title: opts.title,
+    summary: opts.summary,
+    claim: opts.claim,
+  };
+  if (missionTier !== "core-libraries" && isDeprioritizedWalletQtOrGenericCore(deprioritizeInput, pinKeys)) {
+    missionTier = "deprioritized";
+    if (!opts.explicitStratum && stratum === "core-consensus" && pinKeys.has("net-node")) {
+      stratum = "core-node";
+    }
+    if (matchesQtGuiRecord(deprioritizeInput)) {
+      sublayer = "node-gui-qt";
+    } else if (matchesGenericCoreWalletRecord(deprioritizeInput) && stratum === "core-node") {
+      sublayer = "node-reference-wallet";
+    } else if (stratum === "core-node") {
+      sublayer = classifySublayer(stratum, { id: opts.id, targets: effectiveTargets, pins: opts.pins });
+    }
   }
 
   const anchorCandidates = [

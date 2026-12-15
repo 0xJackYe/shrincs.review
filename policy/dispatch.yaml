@@ -1,5 +1,5 @@
 # Next-task ordering (REQ-543). Applied in order; ties broken at random among the top candidates (REQ-592).
-version: dispatch-11
+version: dispatch-12
 order:
   - high-critical-review-slots
   - finding-review-slots
@@ -20,6 +20,10 @@ newcomer_first_track: general
 # finding reviews. Explicit directed questions (implementer focus 95, POST /api/v1/questions 92, replenish 96) remain
 # above directed_priority_min (50) and run right after finding-review slots.
 review_priority: 60
+deprioritized_review_priority: 10
+unsolicited_finding_limits:
+  max_concurrent_per_person: 3
+  max_per_person_per_hour: 6
 bulk_lead_research_priority_cap: 45
 directed_priority_min: 50
 directed_kinds: [lead-research]
@@ -89,13 +93,29 @@ replenish:
   close_after_declined: 2
   check_interval_seconds: 60
   recycle_productive_areas: true
-  # Mission-aligned supply quotas across the 4 strata (50% Spec & Consensus, 30% Core Node P2P/Propagation/Resource/Wallet,
-  # 20% Core Libraries & Ecosystem) so high-pin-count auxiliary crates never starve Core Bitcoin upgrade work.
+  excluded_pin_keys:
+    - impl-rue
+    - impl-chialisp
+    - net-explorer
+    - rel-golf
+    - rel-camus
+    - rel-ff
+    - famC-quip
+    - famC-hashsig
+    - famB-lock
+    - famB-ledger
+    - impl-bench
+  excluded_path_prefixes:
+    - "src/qt/"
+    - "src/gui/"
+    - "src/wallet/"
+  # Mission-aligned supply quotas across the 4 strata (65% Spec & Consensus, 25% Core Node P2P/Propagation/Resource,
+  # 10% Core Libraries & Ecosystem) so high-pin-count auxiliary crates never starve Core Bitcoin upgrade work.
   stratum_weights:
-    core-protocol: 25
-    core-consensus: 25
-    core-node: 30
-    auxiliary-apps: 20
+    core-protocol: 50
+    core-consensus: 22
+    core-node: 18
+    auxiliary-apps: 10
 # The active task window (ADR 0041, owner direction 2026-12-13, dispatch-7). Only a bounded number of question tasks is
 # on offer at a time; the rest wait in a backlog that issuing work never reads, so the cost of a next-task call no
 # longer grows with the number of waiting tasks. An open task of a kinds kind is either active (issued as before) or in
@@ -118,7 +138,7 @@ active_window:
   kinds: [lead-research]
   check_interval_seconds: 15
   stratum_weights:
-    core-protocol: 25
-    core-consensus: 25
-    core-node: 30
-    auxiliary-apps: 20
+    core-protocol: 50
+    core-consensus: 22
+    core-node: 18
+    auxiliary-apps: 10

@@ -3,7 +3,7 @@ import { designationLookup, enqueueFromImport } from "./autoreview.ts";
 import { enrollGraveyardMission, isMisalignmentTask, settleMisalignmentRepoDeliverables } from "./graveyard-mission.ts";
 import { settleLedger } from "./settle.ts";
 import {
-  FOLLOW_UP_SUBJECT_PREFIX, GENERATED_TASK_ID_FLOOR, LEAD_AUTO_ID, autoTaskFollowUps, classifyReviews, deriveFinding, deriveFollowUps, deriveNodeStatus, followUpPolicy, loadGovernance, loadRepo, type DeriveContext, type RepoContent, type Severity, type Tier, type CommonFrontMatter, type RecordFile,
+  FOLLOW_UP_SUBJECT_PREFIX, GENERATED_TASK_ID_FLOOR, LEAD_AUTO_ID, autoTaskFollowUps, classifyReviews, deriveFinding, deriveFollowUps, deriveNodeStatus, followUpPolicy, loadGovernance, loadRepo, type DeriveContext, type FindingFrontMatter, type RepoContent, type Severity, type Tier, type CommonFrontMatter, type RecordFile,
 } from "@shrincs/checker";
 import { appendAudit, suppressed } from "./audit.ts";
 import { Effect, Schema } from "effect";
@@ -704,6 +704,115 @@ function badgeSlotAt(q: Ctx["policy"]["quorum"], sev: string): boolean {
   return list.includes(sev);
 }
 
+const SHRINCS_NEXUS_RE =
+  /\b(shrincs|libshrincs|p2mr|0xc2|0xc4|p-?521|tripwire|bip[- ]?360|checksigmux|pk_mux|multi_mux|wots(?:\+c|\+tw|-tw)?|fors|f?xmss|bxmss|uxmss|slh[-_ ]?dsa|sphincs|h_grind|script_verify_p2mr|witness[-_ ]v2|pqc)\b/i;
+const SHRINCS_IDENT_RE = /(?:^|[^a-z0-9])(shrincs|libshrincs|p2mr|checksigmux|f?xmss|bxmss|uxmss)(?:$|[^a-z0-9])/i;
+const SHRINCS_NEXUS_PATH_PREFIXES = ["src/crypto/shrincs", "src/crypto/p521", "src/script/p2mr", "doc/p2mr-pqc"];
+const CORE_CONSENSUS_PIN_PREFIXES = [
+  "src/crypto/shrincs",
+  "src/crypto/p521",
+  "src/script/p2mr",
+  "src/script/interpreter",
+  "doc/p2mr-pqc.md",
+];
+const QT_GUI_RE =
+  /(?:^|[^A-Za-z0-9_-])src\/(?:qt|gui)\/|\bbitcoin-qt\b|\bIntro::|\b(?:QDialog|QWidget|QMainWindow|QMessageBox|PSBTOperationsDialog|WalletModel|ClientModel|OptionsModel|BitcoinGUI|GUIUtil|SendCoinsDialog|ReceiveCoinsDialog|CoinControlDialog|TransactionTableModel|AddressTableModel|SignVerifyMessageDialog|OpenURIDialog|RPCConsole|FreespaceChecker|PlatformStyle|Notificator)\b/i;
+const CORE_WALLET_RE =
+  /(?:^|[^A-Za-z0-9_-])src\/wallet\/|\b(?:CWallet|CoinGrinder|WalletBatch|CreateTransactionInternal|SelectCoins[A-Za-z0-9_]*|AbandonTransaction|feebumper|psbtbumpfee|importdescriptors|ProcessDescriptorImport)\b/i;
+
+function stripRepoMentions(s: unknown): string {
+  return typeof s === "string"
+    ? s.replace(/shrincsnet\/[A-Za-z0-9_.-]+/gi, " ").replace(/shrincs\.review/gi, " ")
+    : "";
+}
+
+function normFindingPinPath(p: unknown): string {
+  return typeof p === "string" ? p.replace(/^\.?\/+/, "").toLowerCase() : "";
+}
+
+/**
+ * Pure dispatch filter (dispatch-12): returns true when a finding's synthetic `finding-review` slots should be
+ * deprioritized behind normal research/review work (`deprioritized_review_priority`, Class 6) because the finding
+ * targets Qt/GUI surfaces or generic non-SHRINCS upstream Bitcoin Core (`net-node`) wallet/unpinned code.
+ */
+export function isDeprioritizedFindingForReview(f: FindingFrontMatter): boolean {
+  const pins = Array.isArray(f.pins) ? f.pins : [];
+  const targets = Array.isArray(f.targets) ? f.targets.filter((t): t is string => typeof t === "string") : [];
+  const links = Array.isArray(f.links) ? f.links : [];
+
+  const qtHaystack = [
+    f.title,
+    f.summary,
+    f.claim,
+    ...targets,
+    ...pins.map((p) => `${p?.path ?? ""} ${p?.symbol ?? ""}`),
+  ]
+    .filter((x): x is string => typeof x === "string")
+    .join("\n");
+  if (
+    pins.some((p) => {
+      const path = normFindingPinPath(p?.path);
+      return path.startsWith("src/qt/") || path.startsWith("src/gui/");
+    })
+    || QT_GUI_RE.test(qtHaystack)
+  ) {
+    return true;
+  }
+
+  const strippedNexusText = [
+    stripRepoMentions(f.title),
+    stripRepoMentions(f.summary),
+    stripRepoMentions(f.claim),
+    stripRepoMentions(f.evidence),
+    ...targets.map(stripRepoMentions),
+    ...pins.map((p) => `${stripRepoMentions(p?.path)} ${stripRepoMentions(p?.symbol)}`),
+  ].join("\n");
+  const hasShrincsNexus =
+    SHRINCS_NEXUS_RE.test(strippedNexusText)
+    || SHRINCS_IDENT_RE.test(strippedNexusText)
+    || pins.some((p) => {
+      const path = normFindingPinPath(p?.path);
+      return SHRINCS_NEXUS_PATH_PREFIXES.some((pre) => path.startsWith(pre));
+    });
+
+  const refs = [
+    ...targets,
+    ...links.map((l) => (typeof l?.target === "string" ? l.target : "")),
+    ...pins.map((p) => (typeof p?.pin === "string" ? p.pin : "")),
+  ].filter(Boolean);
+  const refsNetNode = refs.some(
+    (r) => r === "IMP-net-node" || /^PIN-[A-Za-z0-9]+-net-node$/.test(r) || r.startsWith("COD-net-node-"),
+  );
+  const refsNetWallet =
+    refs.some(
+      (r) => r === "IMP-net-wallet" || /^PIN-[A-Za-z0-9]+-net-wallet$/.test(r) || r.startsWith("COD-net-wallet-"),
+    )
+    || /\bbdk-dev\b/i.test(`${f.title ?? ""} ${f.summary ?? ""} ${f.claim ?? ""} ${f.evidence ?? ""}`);
+
+  if (refsNetNode && !refsNetWallet && !hasShrincsNexus) {
+    const walletHaystack = [
+      f.title,
+      f.summary,
+      f.claim,
+      f.evidence,
+      ...targets,
+      ...pins.map((p) => `${p?.path ?? ""} ${p?.symbol ?? ""}`),
+    ]
+      .filter((x): x is string => typeof x === "string")
+      .join("\n");
+    const touchesCoreWallet =
+      pins.some((p) => normFindingPinPath(p?.path).startsWith("src/wallet/"))
+      || CORE_WALLET_RE.test(walletHaystack);
+    const hasCoreShrincsPin = pins.some((p) => {
+      const path = normFindingPinPath(p?.path);
+      return path.length > 0 && CORE_CONSENSUS_PIN_PREFIXES.some((pre) => path.startsWith(pre));
+    });
+    if (touchesCoreWallet || !hasCoreShrincsPin) return true;
+  }
+
+  return false;
+}
+
 function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: string): number {
   let n = 0;
   const dctx = deriveCtx(ctx);
@@ -729,18 +838,23 @@ function synthesize(ctx: Ctx, repo: RepoContent, requestId: string, actor: strin
     // is sent to a round whose reviews no longer count (issue 1563).
     if (out.review_round > 1) retireSupersededFindingRounds(ctx, f.id, out.review_round, openRounds, requestId, actor);
     const reviewPriority = typeof ctx.policy.dispatch.review_priority === "number" ? ctx.policy.dispatch.review_priority : 60;
+    const deprioritizedReviewPriority = typeof ctx.policy.dispatch.deprioritized_review_priority === "number"
+      ? ctx.policy.dispatch.deprioritized_review_priority
+      : 10;
+    const isDeprio = isDeprioritizedFindingForReview(f);
+    const effectiveReviewPrio = isDeprio ? deprioritizedReviewPriority : reviewPriority;
     if (out.state === "in-review" || out.state === "reopened") {
       n += ensureSynthetic(ctx, {
         kind: "finding-review", subject: f.id, round: out.review_round, title: `Review ${f.id} (round ${out.review_round})`,
         slots: (q.quorum[sev] ?? 2) + q.spare_review_slots, badgeSlots: badgeSlotAt(q, sev) ? 1 : 0,
         minTier: sev === "informational" || sev === "low" ? "T1" : "T2", track: "general", authors: f.authors ?? [], severity: sev,
-        targets: [f.id], baseline: f.baseline ?? repo.baselineCurrent, pins: pinIdsOf(f), priority: reviewPriority,
+        targets: [f.id], baseline: f.baseline ?? repo.baselineCurrent, pins: pinIdsOf(f), priority: effectiveReviewPrio,
       }, requestId, actor) ? 1 : 0;
     } else if (out.state === "escalated-review" || out.state === "contested") {
       n += ensureSynthetic(ctx, {
         kind: "finding-review", subject: `${f.id}${ESCALATION_SUFFIX}`, round: out.review_round, title: `Escalation review ${f.id} (round ${out.review_round})`,
         slots: q.escalation.extra_slots, badgeSlots: 0, minTier: q.escalation.slot_min_tier as Tier, track: "general",
-        authors: f.authors ?? [], severity: sev, targets: [f.id], baseline: f.baseline ?? repo.baselineCurrent, pins: pinIdsOf(f), priority: reviewPriority,
+        authors: f.authors ?? [], severity: sev, targets: [f.id], baseline: f.baseline ?? repo.baselineCurrent, pins: pinIdsOf(f), priority: effectiveReviewPrio,
       }, requestId, actor) ? 1 : 0;
     } else {
       // Decided: close open synthetic finding-review & escalation tasks only (never #second-look).

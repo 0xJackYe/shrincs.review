@@ -9,7 +9,7 @@ strata:
     title: "SHRINCS Specification, Reference & Formal Proofs"
     short_title: "Spec & Formal Proofs"
     summary: "The normative SHRINCS BIP specification (bip-XXXX.md, BIP PR 2407; SHRINCS.md), Python reference implementation (impl/shrincs.py), official vector generator, Security Analysis papers, and Rocq/Lean formalizations."
-    pin_keys: ["bip", "bip-src", "bip-pr", "bip-impl", "bip-vectors", "bip-snapshot", "libshrincs", "sa", "sa-lean-1", "sa-lean-2"]
+    pin_keys: ["bip", "bip-src", "bip-pr", "bip-impl", "bip-vectors", "bip-snapshot", "libshrincs", "libshrincs-full", "libshrincs-hgrind", "libshrincs-tutorial", "sa", "sa-lean-1", "sa-lean-2"]
   core-consensus:
     order: 2
     perimeter: "core"
@@ -82,7 +82,16 @@ overrides:
     - "-eviction"
     - "-tests"
     - "-vectors"
+    - "-qt-"
+    - "-gui-"
   net_node_non_consensus_path_prefixes:
+    - "src/qt/"
+    - "src/gui/"
+    - "src/interfaces/"
+    - "src/ipc/"
+    - "src/util/"
+    - "src/logging"
+    - "src/common/"
     - "src/net_processing"
     - "src/net"
     - "src/p2p"

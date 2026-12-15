@@ -4,19 +4,25 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_REPLENISH_POLICY, areaLabel, batchPay, pickArea, plainQuestionIssue, rankAreas, replenishPolicy, sourcingTasksNeeded, type ReplenishPolicy,
 } from "../src/replenish.ts";
+import type { CommonFrontMatter } from "../src/model.ts";
 import type { Policy } from "../src/policy.ts";
-import { bundle, conRec, emptyRepo, findingData, policy, spcRec } from "./fixtures.ts";
+import { BLOB, bundle, common, conRec, emptyRepo, findingData, policy, rec, spcRec } from "./fixtures.ts";
 
 const on: ReplenishPolicy = { ...DEFAULT_REPLENISH_POLICY, enabled: true };
 
 describe("replenish policy", () => {
   it("the repository policy turns the rule on at 500 / 2000 with batches of 25, productive-area recycling and mission stratum weights, and a full batch pays question_batch_full", () => {
-    expect(policy.dispatch.version).toBe("dispatch-11");
+    expect(policy.dispatch.version).toBe("dispatch-12");
     expect(replenishPolicy(policy)).toEqual({
       enabled: true, low_water: 500, target: 2000, questions_per_task: 25, max_open_sourcing_tasks: 20, per_person_concurrent: 1,
       per_person_tasks_per_day: 10, priority: 96, area_pool: 12, area_kinds: ["SPC", "COD", "IMP", "CON"], min_area_lines: 5,
       close_after_declined: 2, check_interval_seconds: 60, recycle_productive_areas: true,
-      stratum_weights: { "core-protocol": 25, "core-consensus": 25, "core-node": 30, "auxiliary-apps": 20 },
+      excluded_pin_keys: [
+        "impl-rue", "impl-chialisp", "net-explorer", "rel-golf", "rel-camus", "rel-ff",
+        "famC-quip", "famC-hashsig", "famB-lock", "famB-ledger", "impl-bench",
+      ],
+      excluded_path_prefixes: ["src/qt/", "src/gui/", "src/wallet/"],
+      stratum_weights: { "core-protocol": 50, "core-consensus": 22, "core-node": 18, "auxiliary-apps": 10 },
     });
     // The knob this block replaces is gone; no code ever read it.
     expect(policy.dispatch).not.toHaveProperty("seed_autospawn_when_general_slots_below");
@@ -96,6 +102,33 @@ describe("rankAreas and pickArea", () => {
     expect(rankAreas(r, [], { minLines: 20 }).map((a) => a.id)).toEqual(["SPC-file", "SPC-signing", "SPC-split"]);
     expect(rankAreas(r).map((a) => a.id)).toEqual(["SPC-copyright", "SPC-file", "SPC-signing", "SPC-split"]);
     expect(rankAreas(r, [], { kinds: ["CON"] }).map((a) => a.id)).toEqual(["CON-pinned-concept"]);
+  });
+  it("excludes configured non-Bitcoin pin keys and Qt/GUI/wallet path prefixes while keeping SHRINCS Core and BDK wallet areas", () => {
+    const mkNode = (id: string, type: string, pinKey: string, path: string) =>
+      rec(`graph/${type}/${id}.md`, common(id, type, {
+        pins: [{ pin: `PIN-R3-${pinKey}`, path, blob: BLOB, lines: "1-50" }],
+      }) as unknown as CommonFrontMatter);
+    const r = emptyRepo({
+      nodes: [
+        mkNode("COD-libshrincs-wotsc", "code-location", "libshrincs", "src/wotsc.c"),
+        mkNode("COD-net-node-p2mr", "code-location", "net-node", "src/script/p2mr.cpp"),
+        mkNode("COD-net-node-p2p-relay", "code-location", "net-node", "src/net_processing.cpp"),
+        mkNode("COD-net-wallet-signer", "code-location", "net-wallet", "crates/shrincs/src/signer.rs"),
+        mkNode("IMP-impl-rue", "implementation", "impl-rue", "src/lib.rs"),
+        mkNode("COD-impl-chialisp-vm", "code-location", "impl-chialisp", "clvm/shrincs.clsp"),
+        mkNode("IMP-net-explorer", "implementation", "net-explorer", "backend/src/index.ts"),
+        mkNode("COD-net-node-qt-psbt", "code-location", "net-node", "src/qt/psbtoperationsdialog.cpp"),
+        mkNode("COD-net-node-gui-dlg", "code-location", "net-node", "src/GUI/dialog.cpp"),
+        mkNode("COD-net-node-cwallet", "code-location", "net-node", "src/wallet/wallet.cpp"),
+      ],
+    });
+    const ranked = rankAreas(r, [], { kinds: ["SPC", "COD", "IMP", "CON"], minLines: 5, policy });
+    expect(ranked.map((a) => a.id)).toEqual([
+      "COD-libshrincs-wotsc",
+      "COD-net-node-p2mr",
+      "COD-net-node-p2p-relay",
+      "COD-net-wallet-signer",
+    ]);
   });
 });
 

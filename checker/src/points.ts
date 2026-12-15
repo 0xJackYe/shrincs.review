@@ -4,6 +4,7 @@ import { classifyReviews, deriveFinding, deriveNodeStatus, isAmnestyPromotedGrav
 import {
   buildLocusIndex,
   classifyRecordMission,
+  hasShrincsUpgradeNexus,
   strataPolicy,
   type LocusIndex,
   type MissionClassification,
@@ -113,11 +114,13 @@ const UPGRADE_STATE_ANCHOR_RE = /^(CON-bitcoin-state-reuse|CON-state-counter|CON
  * 4. Stateful FXMSS counter/backup/recovery or PSBT state-reuse security hazards.
  */
 export function isUpgradeHazardFinding(
-  f: Pick<FindingFrontMatter, "finding_type" | "targets"> & Partial<Pick<FindingFrontMatter, "links" | "pins">>,
+  f: Pick<FindingFrontMatter, "finding_type" | "targets"> &
+    Partial<Pick<FindingFrontMatter, "links" | "pins" | "title" | "summary" | "claim">>,
   verifiedSeverity: Severity,
   cls: Pick<MissionClassification, "stratum" | "sublayer" | "missionTier">,
   pp: Partial<PointsPolicy>,
 ): boolean {
+  if (cls.missionTier === "deprioritized") return false;
   const cfg = pp.upgrade_hazard_bonus;
   if (!cfg || typeof cfg.multiplier !== "number" || cfg.multiplier <= 1) return false;
   const minSev = cfg.min_severity ?? "medium";
@@ -125,11 +128,20 @@ export function isUpgradeHazardFinding(
 
   const isCorePerimeter = cls.stratum === "core-protocol" || cls.stratum === "core-consensus" || cls.stratum === "core-node";
   if (isCorePerimeter && (f.finding_type === "discrepancy" || f.finding_type === "ambiguity")) return true;
-  if (
-    cls.stratum === "core-node" &&
-    (cls.sublayer === "node-resource-monitoring" || cls.sublayer === "node-reference-wallet")
-  ) {
-    return true;
+  if (cls.stratum === "core-node") {
+    if (cls.sublayer === "node-resource-monitoring") return true;
+    if (
+      cls.sublayer === "node-reference-wallet" &&
+      hasShrincsUpgradeNexus({
+        title: f.title,
+        summary: f.summary,
+        claim: f.claim,
+        targets: f.targets,
+        pins: f.pins,
+      })
+    ) {
+      return true;
+    }
   }
   if (cls.stratum === "core-consensus" && (cls.sublayer === "consensus-validation" || cls.sublayer === "consensus-csm")) {
     return true;
@@ -204,6 +216,7 @@ export function findingPoints(bundle: FindingBundle, outcome: FindingOutcome, pp
       subject: f.task && f.task.startsWith("TASK-") ? f.task : undefined,
       title: f.title,
       summary: f.summary,
+      claim: f.claim,
     },
     locus,
     sp,
@@ -689,6 +702,7 @@ export function breadthBonusPoints(
   objectStrata: ReadonlyMap<string, Stratum>,
   findingOutcomes?: readonly FindingOutcome[],
   acceptedProofSubjects?: ReadonlySet<string>,
+  objectClass?: ReadonlyMap<string, MissionClassification>,
 ): LedgerDraft[] {
   const cfg = pp.breadth_bonus;
   if (!cfg) return [];
@@ -703,10 +717,37 @@ export function breadthBonusPoints(
     counts[stratum] += 1;
   };
 
+  let fallbackRecordById: Map<string, RecordFile<CommonFrontMatter>> | undefined;
   for (const a of accepted) {
     if (a.event === "null-result-accepted" || a.event === "failed-refutation-accepted") continue;
     if (a.event === "graph-accepted" && cfg.include_graph_nodes === false) continue;
-    const st = objectStrata.get(a.subject) ?? "core-protocol";
+    let objCls = objectClass?.get(a.subject);
+    if (!objCls) {
+      if (!fallbackRecordById) {
+        fallbackRecordById = new Map();
+        for (const n of repo.nodes) if (typeof n.data.id === "string") fallbackRecordById.set(n.data.id, n);
+      }
+      const rec = fallbackRecordById.get(a.subject);
+      const d = (rec?.data ?? {}) as Record<string, unknown>;
+      objCls = classifyRecordMission(
+        {
+          id: a.subject,
+          targets: Array.isArray(d.targets) ? (d.targets as string[]) : undefined,
+          pins: Array.isArray(d.pins) ? (d.pins as PinRef[]) : undefined,
+          links: Array.isArray(d.links) ? (d.links as Link[]) : undefined,
+          subject: typeof d.subject === "string" ? d.subject : undefined,
+          title: typeof d.title === "string" ? d.title : undefined,
+          summary: typeof d.summary === "string" ? d.summary : undefined,
+          claim: typeof d.claim === "string" ? d.claim : undefined,
+          explicitStratum: typeof d.stratum === "string" && (STRATA as readonly string[]).includes(d.stratum) ? (d.stratum as Stratum) : undefined,
+        },
+        locusIndex,
+        sp,
+        pp,
+      );
+    }
+    if (objCls.missionTier === "deprioritized") continue;
+    const st = objectStrata.get(a.subject) ?? objCls.stratum;
     for (const author of a.authors) addOutput(author, st);
   }
 
@@ -752,6 +793,7 @@ export function breadthBonusPoints(
       sp,
       pp,
     );
+    if (cls.missionTier === "deprioritized") continue;
     for (const author of cleanAuthors(n.data.authors)) addOutput(author, cls.stratum);
   }
 
@@ -773,11 +815,13 @@ export function breadthBonusPoints(
         subject: f.task && f.task.startsWith("TASK-") ? f.task : undefined,
         title: f.title,
         summary: f.summary,
+        claim: f.claim,
       },
       locusIndex,
       sp,
       pp,
     );
+    if (cls.missionTier === "deprioritized") continue;
     const shares = finderShares(b);
     const positiveAuthors = new Set(shares.filter((sh) => sh.weight > 0).map((sh) => sh.person));
     for (const author of cleanAuthors(f.authors)) {
@@ -829,6 +873,7 @@ export function objectPoints(repo: RepoContent, ctx: DeriveContext, pp: PointsPo
         subject: typeof d.subject === "string" ? d.subject : undefined,
         title: typeof d.title === "string" ? d.title : undefined,
         summary: typeof d.summary === "string" ? d.summary : undefined,
+        claim: typeof d.claim === "string" ? d.claim : undefined,
         explicitStratum: typeof d.stratum === "string" && (STRATA as readonly string[]).includes(d.stratum) ? (d.stratum as Stratum) : undefined,
       },
       locusIndex,
@@ -1073,7 +1118,7 @@ export function objectPoints(repo: RepoContent, ctx: DeriveContext, pp: PointsPo
     }
   }
 
-  out.push(...breadthBonusPoints(repo, ctx, pp, accepted, locusIndex, objectStrata, facts.findingOutcomes, facts.acceptedProofSubjects));
+  out.push(...breadthBonusPoints(repo, ctx, pp, accepted, locusIndex, objectStrata, facts.findingOutcomes, facts.acceptedProofSubjects, objectClass));
   return out;
 }
 

@@ -762,13 +762,19 @@ export function missionBoardOfSubject(subject: string): MissionBoardKey | null {
           : undefined,
       title: n?.title,
       summary: n?.summary,
+      claim: typeof d.claim === "string" ? d.claim : undefined,
       explicitStratum: typeof d.stratum === "string" && (STRATA as readonly string[]).includes(d.stratum) ? (d.stratum as Stratum) : undefined,
     },
     locusIndex,
     policy.strata,
     policy.points as Partial<PointsPolicy>,
   );
-  const board: MissionBoardKey = cls.missionTier === "inventory-only" ? "auxiliary-apps" : cls.missionTier;
+  const board: MissionBoardKey | null =
+    cls.missionTier === "deprioritized"
+      ? null
+      : cls.missionTier === "inventory-only"
+        ? "auxiliary-apps"
+        : cls.missionTier;
   subjectMissionCache.set(subject, board);
   return board;
 }

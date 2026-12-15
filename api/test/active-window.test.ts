@@ -102,14 +102,14 @@ async function take(env: TestEnv, n: number, firstPerson: number): Promise<strin
 describe("the repository policy (dispatch-7)", () => {
   it("ships the window on: 500 on offer, refill below 300, lead-research only", () => {
     expect(POLICY.dispatch).toMatchObject({
-      version: "dispatch-11",
+      version: "dispatch-12",
       active_window: {
         enabled: true,
         size: 500,
         refill_below: 300,
         kinds: ["lead-research"],
         check_interval_seconds: 15,
-        stratum_weights: { "core-protocol": 25, "core-consensus": 25, "core-node": 30, "auxiliary-apps": 20 },
+        stratum_weights: { "core-protocol": 50, "core-consensus": 22, "core-node": 18, "auxiliary-apps": 10 },
       },
     });
   });

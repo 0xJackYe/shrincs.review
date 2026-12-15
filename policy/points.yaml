@@ -46,6 +46,7 @@ low_finding_target_decay:
 #   1.10x — Core Ecosystem Libraries (bdk-dev net-wallet, rust-miniscript-dev net-miniscript)
 #   0.75x — Broader External Ecosystem (auxiliary-apps 3rd-party crates, alt verifiers, research kits)
 #   0.35x — Inventory-only / non-review pins (net-explorer)
+#   0.05x — Deprioritized desktop Qt/GUI, generic Bitcoin Core C++ wallet & unpinned non-SHRINCS upstream Core bugs
 mission_multipliers:
   core-protocol: 1.5
   core-consensus: 1.5
@@ -53,6 +54,7 @@ mission_multipliers:
   core-libraries: 1.1
   auxiliary-apps: 0.75
   inventory-only: 0.35
+  deprioritized: 0.05
 core_library_pins: [net-wallet, net-miniscript]
 inventory_only_pins: [net-explorer]
 
