@@ -1,0 +1,17 @@
+STATEFUL_SIGNATURE_SIZE_MAX: bdk_shrincs=4619B vs BIP-363=4615B (delta=+4B)
+Agreeing leaf depths (1..32): 32 depths
+Disagreeing leaf depths (33..255): 223 depths (1..4 byte index width mismatch)
+Balanced depths accepted by bdk Structure::balanced but rejected by BIP-363: 33..64 (32 depths)
+
+Sample depth splits (indicator = 255 - depth):
+  depth= 33 indicator=222: bdk_idx=5B (1064B) vs bip363_idx=4B (1063B) [delta=+1B -> mutual rejection]
+  depth= 40 indicator=215: bdk_idx=5B (1176B) vs bip363_idx=4B (1175B) [delta=+1B -> mutual rejection]
+  depth= 41 indicator=214: bdk_idx=6B (1193B) vs bip363_idx=4B (1191B) [delta=+2B -> mutual rejection]
+  depth= 48 indicator=207: bdk_idx=6B (1305B) vs bip363_idx=4B (1303B) [delta=+2B -> mutual rejection]
+  depth= 49 indicator=206: bdk_idx=7B (1322B) vs bip363_idx=4B (1319B) [delta=+3B -> mutual rejection]
+  depth= 56 indicator=199: bdk_idx=7B (1434B) vs bip363_idx=4B (1431B) [delta=+3B -> mutual rejection]
+  depth= 57 indicator=198: bdk_idx=8B (1451B) vs bip363_idx=4B (1447B) [delta=+4B -> mutual rejection]
+  depth= 64 indicator=191: bdk_idx=8B (1563B) vs bip363_idx=4B (1559B) [delta=+4B -> mutual rejection]
+  depth=128 indicator=127: bdk_idx=8B (2587B) vs bip363_idx=4B (2583B) [delta=+4B -> mutual rejection]
+  depth=254 indicator=  1: bdk_idx=8B (4603B) vs bip363_idx=4B (4599B) [delta=+4B -> mutual rejection]
+  depth=255 indicator=  0: bdk_idx=8B (4619B) vs bip363_idx=4B (4615B) [delta=+4B -> mutual rejection]
