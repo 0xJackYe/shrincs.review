@@ -580,4 +580,64 @@ describe("reporter attribution (bug credits)", () => {
     expect(body).toContain("`https://github.com/bitcoin/bips/pull/2407`");
     expectRedactedCookie(filer.comments[0]?.body);
   });
+
+  it("labels trusted-reporter issues and waives per-person daily report and +1 limits while keeping per-issue dedupe", async () => {
+    const { env, filer } = await setup();
+    const today = env.ctx.now().toISOString().slice(0, 10);
+    const tomorrow = new Date(env.ctx.now().getTime() + 86_400_000).toISOString().slice(0, 10);
+    env.ctx.governance = {
+      ...env.ctx.governance,
+      trusted_reporters: [
+        { id: 289396684, login: "MrHodlX", reason: "trusted", granted_by: "Rob1Ham", granted_at: today, expires: tomorrow },
+      ],
+    };
+    const trustedTok = await env.signIn(289396684, "MrHodlX");
+
+    // Bug and feature reports carry the `trusted-reporter` label.
+    const bugRes = await env.req("POST", "/api/v1/reports/bug", { token: trustedTok, body: BUG });
+    expect(bugRes.status).toBe(200);
+    expect(filer.issues[0]?.labels).toEqual(["bug", "reported-via-api", "component:leases", "trusted-reporter"]);
+
+    const featRes = await env.req("POST", "/api/v1/reports/bug", { token: trustedTok, body: FEATURE });
+    expect(featRes.status).toBe(200);
+    expect(filer.issues[1]?.labels).toEqual(["kind:platform", "enhancement", "component:api", "trusted-reporter"]);
+
+    // Exceeding BUG_LIMITS.perPersonPerDay (25) still succeeds for an active trusted reporter.
+    for (let i = 0; i < BUG_LIMITS.perPersonPerDay; i++) {
+      const r = await env.req("POST", "/api/v1/reports/bug", {
+        token: trustedTok,
+        body: { ...BUG, title: `Incident case${i} topic${i} failure${i} detail${i}` },
+      });
+      expect(r.status, `report ${i}`).toBe(200);
+      expect(await r.json()).toMatchObject({ filed: true });
+    }
+    expect(filer.issues.length).toBe(BUG_LIMITS.perPersonPerDay + 2);
+
+    // Per-person +1 limit is waived across distinct open issues, while duplicate +1 on the same issue today is still skipped.
+    env.clock.advance(61_000);
+    const otherTok = await env.signIn(511, "reporter11");
+    for (let i = 0; i < BUG_LIMITS.plusOnePerPersonPerDay + 1; i++) {
+      if (i > 0 && i % 20 === 0) env.clock.advance(61_000);
+      const t = `Shared outage beta${i} route${i} timeout${i} shard${i}`;
+      filer.issues.push({ number: 1000 + i, url: `https://github.com/shrincsnet/shrincs.review/issues/${1000 + i}`, title: `bug: api: ${t}`, body: "", labels: ["bug", "reported-via-api", "component:api"] });
+      const dup = await env.req("POST", "/api/v1/reports/bug", { token: trustedTok, body: { ...BUG, component: "api", title: t } });
+      expect(dup.status).toBe(200);
+      expect(await dup.json()).toMatchObject({ filed: false, comment_skipped: null });
+    }
+    // Second +1 on the exact same issue on the same day is still skipped with the trusted-reporter message.
+    const sameAgain = await env.req("POST", "/api/v1/reports/bug", {
+      token: trustedTok,
+      body: { ...BUG, component: "api", title: "Shared outage beta0 route0 timeout0 shard0" },
+    });
+    expect(sameAgain.status).toBe(200);
+    expect(await sameAgain.json()).toMatchObject({ filed: false, comment_url: null, comment_skipped: "rate-limited: one +1 per issue per day" });
+
+    // Non-trusted reporter does not get the trusted-reporter label.
+    const normalRes = await env.req("POST", "/api/v1/reports/bug", {
+      token: otherTok,
+      body: { ...BUG, title: "Regular reporter issue without trusted label" },
+    });
+    expect(normalRes.status).toBe(200);
+    expect(filer.issues.at(-1)?.labels).toEqual(["bug", "reported-via-api", "component:leases"]);
+  });
 });

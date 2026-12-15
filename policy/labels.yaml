@@ -13,3 +13,4 @@ plain:
   bug: { setters: [app] }
   enhancement: { setters: [app] }
   reported-via-api: { setters: [app] }
+  trusted-reporter: { setters: [app] }

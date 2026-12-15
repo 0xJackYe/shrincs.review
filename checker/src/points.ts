@@ -1,7 +1,7 @@
 // Points (01 §9.1–9.3, REQ-901–909, policy/points.yaml). Pure: outcomes in, ledger entry drafts out.
 // All amounts are integer centipoints. The API assigns seq/time and appends; nothing is edited (REQ-903).
 import { acceptanceInstant, classifyReviews, deriveFinding, deriveNodeStatus, isAmnestyPromotedGraveyard, nodeAcceptedAt, nodeDecisionOutcome, supersessions, type CountedReview, type DeriveContext, type FindingOutcome } from "./derive.ts";
-import { bugCreditSubject } from "./governance.ts";
+import { activeTrustedReporter, bugCreditSubject } from "./governance.ts";
 import {
   buildLocusIndex,
   classifyRecordMission,
@@ -28,6 +28,7 @@ import {
   type ReviewFrontMatter,
   type Severity,
   type Stratum,
+  type TrustedReporter,
 } from "./model.ts";
 
 export type { PointsPolicy } from "./model.ts";
@@ -1172,7 +1173,7 @@ export function objectPoints(repo: RepoContent, ctx: DeriveContext, pp: PointsPo
 
   out.push(...mismatchedDrafts, ...rejectedDrafts);
 
-  out.push(...bugCreditPoints(repo.governance?.bug_credits ?? [], pp));
+  out.push(...bugCreditPoints(repo.governance?.bug_credits ?? [], pp, repo.governance?.trusted_reporters));
 
   out.push(...breadthBonusPoints(repo, ctx, pp, accepted, locusIndex, objectStrata, facts.findingOutcomes, facts.acceptedProofSubjects, objectClass, sup));
   return out;
@@ -1191,7 +1192,11 @@ export const BUG_REPORT_CAP_WINDOW_DAYS = 7;
  * (granted_at, issue, reporter) order and each pays min(rate, cap - paid in its trailing window). Security credits are
  * uncapped and do not count toward the cap. Malformed entries (rejected by `validateBugCredits`) pay nothing.
  */
-export function bugCreditPoints(credits: readonly BugCreditEntry[], pp: PointsPolicy): LedgerDraft[] {
+export function bugCreditPoints(
+  credits: readonly BugCreditEntry[],
+  pp: PointsPolicy,
+  trustedReporters?: readonly TrustedReporter[],
+): LedgerDraft[] {
   const bugRates = pp.bug_report_accepted;
   const securityRates = pp.security_report_accepted;
   const cap = typeof pp.bug_report_cap_7d === "number" && Number.isInteger(pp.bug_report_cap_7d) && pp.bug_report_cap_7d >= 0
@@ -1223,13 +1228,17 @@ export function bugCreditPoints(credits: readonly BugCreditEntry[], pp: PointsPo
     const rate = bugRates[c.severity] ?? 0;
     if (typeof rate !== "number" || rate <= 0) continue;
     // Entries come in granted_at order, so everything already paid is at or before `at`.
+    // Active trusted reporters (governance/trusted-reporters.yaml) are exempt from the 7-day bug/feature credit cap.
+    const trusted = Boolean(activeTrustedReporter({ trusted_reporters: trustedReporters as TrustedReporter[] | undefined }, c.reporter, c.granted_at));
     const at = dayMs(c);
     const history = paidByReporter.get(c.reporter) ?? [];
     const used = history.reduce((sum, h) => (h.at >= at - (BUG_REPORT_CAP_WINDOW_DAYS - 1) * DAY_MS ? sum + h.cp : sum), 0);
-    const pay = cap === undefined ? rate : Math.max(0, Math.min(rate, cap - used));
+    const pay = cap === undefined || trusted ? rate : Math.max(0, Math.min(rate, cap - used));
     if (pay <= 0) continue;
-    history.push({ at, cp: pay });
-    paidByReporter.set(c.reporter, history);
+    if (!trusted) {
+      history.push({ at, cp: pay });
+      paidByReporter.set(c.reporter, history);
+    }
     out.push({ person: c.reporter, centipoints: pay, event: BUG_REPORT_ACCEPTED_EVENT, subject: bugCreditSubject(c), policy_version: pp.version });
   }
   return out;

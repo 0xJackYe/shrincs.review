@@ -587,8 +587,19 @@ export interface GovernanceRoster {
   org_admins?: { id: number; login: string; role: "owner" | "admin"; source: string; date: string }[];
   /** Platform bug and workflow feature report credits (governance/bug-credits.yaml). Optional: absent = none. */
   bug_credits?: BugCreditEntry[];
+  /** Trusted platform bug/feature reporters (governance/trusted-reporters.yaml). Optional: absent = none. */
+  trusted_reporters?: TrustedReporter[];
   /** Project team accounts omitted from competitive leaderboard rankings while retaining named credit and tier permissions (governance/unranked.yaml). Optional: absent = none. */
   unranked?: UnrankedAccount[];
+}
+
+export interface TrustedReporter {
+  id: number;
+  login: string;
+  reason: string;
+  granted_by: string;
+  granted_at: string;
+  expires: string;
 }
 
 export interface UnrankedAccount {

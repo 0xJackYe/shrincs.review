@@ -1,0 +1,18 @@
+# Trusted platform reporters (owner decision 2026-12-15, GOVERNANCE.md "Platform bug and feature credits").
+# Changed only by a maintainer-approved platform PR (CODEOWNERS /governance/**, policy/paths.yaml platform).
+# Each entry: id (GitHub numeric id), login (GitHub login), reason, granted_by (maintainer login in
+# governance/maintainers.yaml), granted_at (YYYY-MM-DD), expires (YYYY-MM-DD, at most 366 days after granted_at).
+# Active from granted_at up to, not including, expires (UTC):
+#   - API-filed bug and feature issues carry the `trusted-reporter` label for maintainer triage priority.
+#   - Per-person daily bug-report and +1 limits (BUG_LIMITS.perPersonPerDay, plusOnePerPersonPerDay) are waived
+#     (the global daily cap and one +1 per issue per day still apply).
+#   - Rolling 7-day bug/feature credit cap (policy/points.yaml `bug_report_cap_7d`) is waived for credits granted
+#     while the entry is active.
+# One entry per id.
+trusted_reporters:
+  - id: 289396684
+    login: "MrHodlX"
+    reason: "Owner decision: trusted platform bug and feature reporter."
+    granted_by: "Rob1Ham"
+    granted_at: "2026-12-15"
+    expires: "2027-03-15"

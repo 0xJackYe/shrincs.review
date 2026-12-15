@@ -5,7 +5,7 @@ import { array, bool, checkControlChars, date, int, object, oneOf, opt, req, str
 import { err, type Issue } from "./issues.ts";
 import {
   BUG_CREDIT_GRADES, BUG_CREDIT_KINDS, BUG_CREDIT_LEGACY_CUTOFF, BUG_CREDIT_LEGACY_SEVERITIES, GHSA_ID_RE, TIERS,
-  type BugCreditEntry, type BugCreditKind, type GovernanceRoster, type Implementer, type TierException, type UnrankedAccount,
+  type BugCreditEntry, type BugCreditKind, type GovernanceRoster, type Implementer, type TierException, type TrustedReporter, type UnrankedAccount,
 } from "./model.ts";
 
 const LOGIN = str;
@@ -38,6 +38,10 @@ const SPECS = {
     { id: req(int(1)), login: req(LOGIN), role: req(oneOf(["owner", "admin"])), source: req(str), date: req(date) },
     { closed: true },
   ),
+  trusted_reporters: object(
+    { id: req(int(1)), login: req(LOGIN), reason: req(str), granted_by: req(str), granted_at: req(date), expires: req(date) },
+    { closed: true },
+  ),
   unranked: object(
     { id: req(int(1)), login: req(LOGIN), reason: req(str), granted_by: req(str), date: req(date) },
     { closed: true },
@@ -49,7 +53,7 @@ export function validateGovernance(g: GovernanceRoster): Issue[] {
   for (const [key, v] of Object.entries(SPECS) as [keyof GovernanceRoster, (typeof SPECS)[keyof typeof SPECS]][]) {
     const c: VCtx = { path: `governance/${key.replace("_", "-")}.yaml`, out };
     const list = g[key] as unknown;
-    if ((key === "implementers" || key === "org_admins" || key === "unranked") && list === undefined) continue; // optional (ADR 0025; F10 list; unranked team list)
+    if ((key === "implementers" || key === "org_admins" || key === "trusted_reporters" || key === "unranked") && list === undefined) continue; // optional (ADR 0025; F10 list; trusted reporters; unranked team list)
     checkControlChars(list, c, key);
     array(v)(list, c, key);
     if (key === "exceptions" && Array.isArray(list)) out.push(...exceptionIssues(list as TierException[], c.path));
@@ -67,6 +71,9 @@ export function validateGovernance(g: GovernanceRoster): Issue[] {
           out.push(err(c.path, "governance.conflict-party", `conflicts[${i}]: needs an id, login or name`));
         }
       });
+    }
+    if (key === "trusted_reporters" && Array.isArray(list)) {
+      out.push(...trustedReporterIssues(list as TrustedReporter[], g, c.path));
     }
     if (key === "unranked" && Array.isArray(list)) {
       const seen = new Set<number>();
@@ -344,4 +351,53 @@ export function activeImplementers(g: Pick<GovernanceRoster, "implementers">, no
 export function pinInScope(pin: string, scope: readonly string[]): boolean {
   const m = /^PIN-(?:R\d+|EXT)-(.+)$/.exec(pin);
   return !!m && scope.includes(m[1] as string);
+}
+
+/** Trusted platform reporters (governance/trusted-reporters.yaml): unique id/login, roster maintainer, expiry after grant <= 366d. */
+function trustedReporterIssues(list: TrustedReporter[], g: GovernanceRoster, path: string): Issue[] {
+  const out: Issue[] = [];
+  const seen = new Map<number, number>();
+  const logins = new Map<string, { i: number; id: unknown }>();
+  const maintainers = new Set((g.maintainers ?? []).map((m) => m.login));
+  const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+  list.forEach((e, i) => {
+    if (!e || typeof e !== "object") return;
+    for (const f of ["granted_at", "expires"] as const) {
+      if (typeof e[f] === "string" && !DAY_RE.test(e[f])) {
+        out.push(err(path, "governance.trusted-reporter-date", `trusted_reporters[${i}]: ${f} must be a UTC date YYYY-MM-DD`));
+      }
+    }
+    if (typeof e.expires === "string" && typeof e.granted_at === "string" && DAY_RE.test(e.expires) && DAY_RE.test(e.granted_at)) {
+      if (e.expires <= e.granted_at) {
+        out.push(err(path, "governance.trusted-reporter-expiry", `trusted_reporters[${i}]: expires must be after granted_at`));
+      } else if (Date.parse(e.expires) - Date.parse(e.granted_at) > MAX_EXCEPTION_DAYS * 86_400_000) {
+        out.push(err(path, "governance.trusted-reporter-term", `trusted_reporters[${i}]: a trusted-reporter grant lasts at most ${MAX_EXCEPTION_DAYS} days; renew it with a new PR`));
+      }
+    }
+    if (typeof e.id === "number") {
+      const prior = seen.get(e.id);
+      if (prior !== undefined) out.push(err(path, "governance.trusted-reporter-duplicate", `trusted_reporters[${i}]: id ${e.id} already has an entry (trusted_reporters[${prior}])`));
+      else seen.set(e.id, i);
+    }
+    if (typeof e.login === "string") {
+      const k = e.login.toLowerCase();
+      const prior = logins.get(k);
+      if (prior === undefined) logins.set(k, { i, id: e.id });
+      else if (prior.id !== e.id) out.push(err(path, "governance.trusted-reporter-duplicate", `trusted_reporters[${i}]: login ${e.login} already has an entry under another id (trusted_reporters[${prior.i}])`));
+    }
+    if (typeof e.granted_by === "string" && e.granted_by.trim() !== "" && !maintainers.has(e.granted_by)) {
+      out.push(err(path, "governance.trusted-reporter-maintainer", `trusted_reporters[${i}].granted_by: "${e.granted_by}" is not a maintainer in governance/maintainers.yaml`));
+    }
+  });
+  return out;
+}
+
+/** Active trusted-reporter entry for `id` on `at` (UTC `YYYY-MM-DD` or `Date`): `granted_at <= day < expires`. */
+export function activeTrustedReporter(
+  g: Pick<GovernanceRoster, "trusted_reporters"> | undefined,
+  id: number,
+  at: Date | string,
+): TrustedReporter | undefined {
+  const day = typeof at === "string" ? at.slice(0, 10) : at.toISOString().slice(0, 10);
+  return (g?.trusted_reporters ?? []).find((e) => e.id === id && e.granted_at <= day && day < e.expires);
 }

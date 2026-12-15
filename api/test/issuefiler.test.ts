@@ -184,9 +184,9 @@ describe("session 20: the filing path is bounded, proxied and says why it did no
 });
 
 describe("bug-report labels are in policy/labels.yaml", () => {
-  it("bug, reported-via-api and every component:<c>", () => {
+  it("bug, reported-via-api, trusted-reporter and every component:<c>", () => {
     const p = parse(readFileSync(join(__dirname, "..", "..", "policy", "labels.yaml"), "utf8")) as { namespaces: Record<string, { labels: string[] }>; plain: Record<string, unknown> };
-    expect(Object.keys(p.plain)).toEqual(expect.arrayContaining(["bug", "reported-via-api"]));
+    expect(Object.keys(p.plain)).toEqual(expect.arrayContaining(["bug", "reported-via-api", "trusted-reporter"]));
     expect(p.namespaces.component!.labels.sort()).toEqual([...BUG_COMPONENTS].sort());
   });
 });

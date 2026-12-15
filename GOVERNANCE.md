@@ -188,6 +188,13 @@ most 10 pts (1,000 cp, `bug_report_cap_7d`) per reporter in any rolling 7 days, 
 paid in order of `granted_at`, then issue number; one that would cross the cap pays only what is left, and later ones
 in the window pay nothing. Security credits do not count toward the cap.
 
+**Trusted reporters.** Maintainers may list high-signal platform reporters in
+[governance/trusted-reporters.yaml](governance/trusted-reporters.yaml) (each entry carries an expiry of at most 366
+days, renewed by platform PR). While an entry is active (`granted_at <= today < expires` UTC), issues filed by that
+reporter through `POST /api/v1/reports/bug` or MCP `report_bug` receive the `trusted-reporter` label for triage
+priority, their per-person daily bug-report and `+1` limits are waived (the global daily cap and one `+1` per issue per
+day still apply), and their bug/feature credits granted during the active window are exempt from `bug_report_cap_7d`.
+
 **Platform security reports.** A security flaw in the platform goes to GitHub Private Vulnerability
 Reporting, never a public issue. An accepted report earns `security_report_accepted` points, 0.25 to 5 pts by grade
 (`info` 25, `low` 100, `medium` 200, `high` 300, `critical` 500 cp) and uncapped (rubric in

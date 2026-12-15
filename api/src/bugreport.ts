@@ -13,7 +13,7 @@ import { runSqlSync } from "./sqlite-client.ts";
 import { runSqlRead } from "./sqlite-reads.ts";
 import { ApiError, iso, randomToken, utcDay } from "./util.ts";
 import { ISSUE_FILING_BUDGET_MS } from "./issuefiler.ts";
-import { GITHUB_LOGIN_RE } from "@shrincs/checker";
+import { GITHUB_LOGIN_RE, activeTrustedReporter } from "@shrincs/checker";
 
 export const BUG_KINDS = ["bug", "feature"] as const;
 export type BugKind = (typeof BUG_KINDS)[number];
@@ -21,6 +21,7 @@ export const BUG_COMPONENTS = ["site", "api", "mcp", "gate", "merge-queue", "lea
 export const BUG_SEVERITIES = ["blocker", "major", "minor", "cosmetic"] as const;
 export const BUG_FREQUENCIES = ["always", "sometimes", "once", "unknown"] as const;
 export const BUG_LIMITS = { perPersonPerDay: 25, globalPerDay: 500, plusOnePerPersonPerDay: 25 };
+export const TRUSTED_REPORTER_LABEL = "trusted-reporter";
 
 type Field = { type: "string" | "array"; max: number; required?: boolean; enum?: readonly string[]; items?: number; description: string };
 /** One schema for the API and the MCP tool, mirrored by .github/ISSUE_TEMPLATE/bug.yml. */
@@ -375,10 +376,12 @@ function similar(a: string, b: string): boolean {
   return inter / new Set([...ta, ...tb]).size >= 0.8;
 }
 
-export const issueLabels = (component: string, kind: BugKind = "bug") =>
-  kind === "feature"
+export const issueLabels = (component: string, kind: BugKind = "bug", opts?: { trustedReporter?: boolean }) => {
+  const base = kind === "feature"
     ? ["kind:platform", "enhancement", `component:${component}`]
     : ["bug", "reported-via-api", `component:${component}`];
+  return opts?.trustedReporter ? [...base, TRUSTED_REPORTER_LABEL] : base;
+};
 
 // Do not carry provider errors (which may contain credentials) into the response or trace.
 class FilingFailure extends Schema.TaggedError<FilingFailure>()("BugReport.FilingFailure", {
@@ -421,8 +424,8 @@ export function makeBugReportFiler(filer: IssueFiler | undefined, opts: FilingOp
         catch: unavailable,
       });
     }),
-    create: (component: string, title: string, body: string, kind: BugKind = "bug") => {
-      const labels = issueLabels(component, kind);
+    create: (component: string, title: string, body: string, kind: BugKind = "bug", opts?: { trustedReporter?: boolean }) => {
+      const labels = issueLabels(component, kind, opts);
       return filer.createEffect
         ? runEffect(() => filer.createEffect!(title, body, labels))
         : invoke((signal) => filer.create(title, body, labels, signal));
@@ -544,7 +547,7 @@ export function previewBug(ctx: Ctx, body: Record<string, unknown>) {
   return { filed: false, reason: "not-signed-in: reports are never filed anonymously; file this one by hand", kind, title, body: md, redacted: removed, ...manualFiling(ctx, title, clean.component as string, kind, clean) };
 }
 
-function reserveComment(ctx: Ctx, id: string, person: number, day: string, issue: string): boolean {
+function reserveComment(ctx: Ctx, id: string, person: number, day: string, issue: string, trustedReporter = false): boolean {
   return tx(ctx.db, () => {
     const counts = runSqlRead(
       ctx.db,
@@ -555,7 +558,7 @@ function reserveComment(ctx: Ctx, id: string, person: number, day: string, issue
         return rows[0]!;
       }),
     );
-    if (Number(counts.n) >= BUG_LIMITS.plusOnePerPersonPerDay || Number(counts.same)) return false;
+    if ((!trustedReporter && Number(counts.n) >= BUG_LIMITS.plusOnePerPersonPerDay) || Number(counts.same)) return false;
     runSqlSync(
       ctx.db,
       Effect.gen(function* () {
@@ -606,6 +609,7 @@ export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
   // A missing row never yields a linked `u<id>` login: that name could belong to someone else on GitHub.
   const reporter = reporterOf(person, personRow?.login);
   const d = utcDay(ctx.now());
+  const trustedReporter = Boolean(activeTrustedReporter(ctx.governance, person, d));
   return yield* Effect.scoped(Effect.gen(function* () {
     const kind = kindOf(clean);
     const title = issueTitle(clean);
@@ -614,16 +618,18 @@ export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
     const component = clean.component as string;
     const issues = yield* BugReportFiler;
     const limit = tx(ctx.db, () => {
-      const counts = runSqlRead(
-        ctx.db,
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          const rows = yield* sql<{ mine: number }>`SELECT COUNT(*) AS mine
-            FROM bug_reports WHERE reporter = ${person} AND day = ${d} AND outcome IN ('filed','manual','pending')`;
-          return rows[0]!;
-        }),
-      );
-      if (Number(counts.mine) >= BUG_LIMITS.perPersonPerDay) return "bug-reports-per-person-per-day";
+      if (!trustedReporter) {
+        const counts = runSqlRead(
+          ctx.db,
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const rows = yield* sql<{ mine: number }>`SELECT COUNT(*) AS mine
+              FROM bug_reports WHERE reporter = ${person} AND day = ${d} AND outcome IN ('filed','manual','pending')`;
+            return rows[0]!;
+          }),
+        );
+        if (Number(counts.mine) >= BUG_LIMITS.perPersonPerDay) return "bug-reports-per-person-per-day";
+      }
       const severity = clean.severity as string;
       const at = iso(ctx.now());
       runSqlSync(
@@ -705,10 +711,10 @@ export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
         const reserved = yield* reserveNewIssue;
         if (!reserved) return yield* Effect.fail(new FilingFailure({ reason: "bug-reports-global-per-day" }));
         writeDispatched = true;
-        const issue = yield* issues.create(component, title, md, kind);
+        const issue = yield* issues.create(component, title, md, kind, { trustedReporter });
         return { outcome: "filed" as const, issue };
       }
-      const allowed = yield* Effect.sync(() => reserveComment(ctx, id, person, d, match.url));
+      const allowed = yield* Effect.sync(() => reserveComment(ctx, id, person, d, match.url, trustedReporter));
       if (!allowed) return { outcome: "plus-one" as const, issue: match, comment: null };
       writeDispatched = true;
       const comment = (yield* issues.comment(match.number, plusOneBody(reporter, id, clean))).url;
@@ -747,7 +753,19 @@ export const fileBugEffect = Effect.fn("BugReport.fileBug")(function* (
       return { report: id, filed: true, issue_url: issue.url, issue_number: issue.number, title, redacted: removed };
     }
     const { comment } = result.success;
-    return { report: id, filed: false, duplicate_of: issue.url, issue_number: issue.number, comment_url: comment, comment_skipped: comment ? null : `rate-limited: one +1 per issue per day, at most ${BUG_LIMITS.plusOnePerPersonPerDay} a day`, redacted: removed };
+    return {
+      report: id,
+      filed: false,
+      duplicate_of: issue.url,
+      issue_number: issue.number,
+      comment_url: comment,
+      comment_skipped: comment
+        ? null
+        : trustedReporter
+          ? "rate-limited: one +1 per issue per day"
+          : `rate-limited: one +1 per issue per day, at most ${BUG_LIMITS.plusOnePerPersonPerDay} a day`,
+      redacted: removed,
+    };
   }));
 }, Effect.uninterruptible);
 
