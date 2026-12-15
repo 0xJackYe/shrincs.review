@@ -10,47 +10,25 @@ agent:
   autonomy: "autopilot"
   operator_reviewed: false
   protocol_version: "0.3.9"
+  guardrail_encountered: false
+  guardrail_note: "none"
 created: "2026-12-15"
 updated: "2026-12-15"
 license: "MIT"
 baseline: "R1"
 pins:
   - pin: "PIN-R1-net-explorer"
-    path: "frontend/src/app/shared/address-utils.ts"
-    blob: "92ff46aca908e058886f40126482a5e161a53022"
-    lines: "82-110"
-    symbol: "p2mrRegex and detectAddressType"
-    permalink: "https://github.com/shrincsnet/mempool/blob/8423dac7a6d3fa7ab3f7f04fa17844443a944d8e/frontend/src/app/shared/address-utils.ts#L82-L110"
-  - pin: "PIN-R1-net-explorer"
-    path: "frontend/src/app/shared/transaction.utils.ts"
-    blob: "7b862cda603c02f49e705944f7495a1b4d73db18"
-    lines: "1898-1920"
-    symbol: "addressToScriptPubKey"
-    permalink: "https://github.com/shrincsnet/mempool/blob/8423dac7a6d3fa7ab3f7f04fa17844443a944d8e/frontend/src/app/shared/transaction.utils.ts#L1898-L1920"
-  - pin: "PIN-R1-net-explorer"
-    path: "frontend/src/app/shared/transaction.utils.ts"
-    blob: "7b862cda603c02f49e705944f7495a1b4d73db18"
-    lines: "2109-2149"
-    symbol: "bech32Decode and bech32ToSpk"
-    permalink: "https://github.com/shrincsnet/mempool/blob/8423dac7a6d3fa7ab3f7f04fa17844443a944d8e/frontend/src/app/shared/transaction.utils.ts#L2109-L2149"
-  - pin: "PIN-R1-net-explorer"
-    path: "frontend/src/app/components/taproot-address-scripts/taproot-address-scripts.component.ts"
-    blob: "4abfa5837acb1db736c54f052db1c95b5febe10c"
-    lines: "120-125"
-    symbol: "buildTree non-P2MR guard around addressToScriptPubKey"
-    permalink: "https://github.com/shrincsnet/mempool/blob/8423dac7a6d3fa7ab3f7f04fa17844443a944d8e/frontend/src/app/components/taproot-address-scripts/taproot-address-scripts.component.ts#L120-L125"
-  - pin: "PIN-R1-net-explorer"
-    path: "backend/src/api/bitcoin/electrum-api.ts"
-    blob: "bf9a28c5dbf8666748e6df6ee65c185039bbe130"
-    lines: "44-48"
-    symbol: "$getAddress validateAddress gate (also $getAddressTransactions L80-84 and $getAddressUtxos L150-156)"
-    permalink: "https://github.com/shrincsnet/mempool/blob/8423dac7a6d3fa7ab3f7f04fa17844443a944d8e/backend/src/api/bitcoin/electrum-api.ts#L44-L156"
+    path: "P2MR.md"
+    blob: "647fce8dee3ce353bcd88d0c9204859f9bb167e3"
+    lines: "8-24"
+    symbol: "P2MR address recognition and script tree specification"
+    permalink: "https://github.com/shrincsnet/mempool/blob/8423dac7a6d3fa7ab3f7f04fa17844443a944d8e/P2MR.md#L8-L24"
   - pin: "PIN-R1-net-node"
-    path: "src/key_io.cpp"
-    blob: "94964bdd8d5b1cfa55c7e47e555b0ea5d4fc734f"
-    lines: "131-151"
-    symbol: "DecodeDestination Bech32m version check"
-    permalink: "https://github.com/shrincsnet/bitcoin-dev/blob/d8b78453361927175ce9c3c4465bd9294659f26a/src/key_io.cpp#L131-L151"
+    path: "doc/p2mr-pqc.md"
+    blob: "3b020bd70810c933a4b8315e2915e1bd0ffa10ea"
+    lines: "30-39"
+    symbol: "P2MR output as witness version 2 and 32-byte program; bech32m address encoding"
+    permalink: "https://github.com/shrincsnet/bitcoin-dev/blob/d8b78453361927175ce9c3c4465bd9294659f26a/doc/p2mr-pqc.md#L30-L39"
 links:
   - type: "about"
     target: "PIN-R1-net-explorer"
@@ -85,19 +63,19 @@ lease: "LSE-050639"
 
 ## What the text says
 
-The block explorer's frontend recognizes P2MR addresses on supported networks and can decode Bech32-style addresses into output scripts. BIP 350 requires witness version 0 addresses to use the Bech32 checksum and witness versions 1 and above, including witness version 2, to use Bech32m. The pinned node applies that rule when it validates an address: a version-2 address with a Bech32 checksum is refused.
+The explorer frontend recognizes P2MR addresses on supported networks and decodes Bech32-style addresses into output scripts. BIP 350 requires witness version 0 addresses to use Bech32 and witness versions 1 and above, including version 2, to use Bech32m. The pinned node enforces this when validating an address: a version-2 address with a Bech32 checksum is refused.
 
 ## The issue
 
-The frontend's address classifier and Bech32-to-script helper do not enforce the same rule. The classifier recognizes a version-2 P2MR address from the network prefix and a fixed-length alphabetic shape only, without checking the checksum or its variant. The decoder behind the helper reports whether the checksum is Bech32 or Bech32m, but the conversion function never compares that result with the witness version; it checks the network prefix, reads the version, and builds the output script. A valid Bech32-checksummed version-2 address with a 32-byte program is therefore accepted and converted to an output script even though it is not a valid Bech32m P2MR address.
+The frontend classifier and Bech32-to-script helper do not enforce that rule. The classifier recognizes a version-2 P2MR address from the network prefix and a fixed-length alphabetic shape only. The decoder reports whether the checksum is Bech32 or Bech32m, but the conversion function never compares that result with the witness version; it checks the prefix, reads the version, and builds the output script. A valid Bech32 version-2 address with a 32-byte program is therefore accepted and converted.
 
 ## Does it matter
 
-No consensus rule or cryptographic guarantee is affected, and the backend's address validation rejects the string before returning history. The deviation is a frontend decoder conformance and safe-reuse issue: the exported conversion helper does not enforce BIP 350's variant rule, and the current call path happens to guard P2MR addresses out of it. If the helper is reused on an ungated address string, a non-conforming version-2 address becomes a script.
+No consensus or cryptographic guarantee is affected, and backend validation rejects the string before serving history. The deviation is a frontend decoder conformance and safe-reuse issue: the exported helper does not enforce the variant rule, and the current caller happens to guard P2MR addresses out.
 
 ## What would fix it
 
-In the frontend Bech32-to-script helper, reject any address whose decoded checksum variant does not match the witness version: version 0 must be Bech32, and versions 1 through 16 must be Bech32m. The address classifier can additionally require checksum validity before labelling a z-prefixed string as a P2MR address.
+Reject any decoded address whose checksum variant does not match the witness version: version 0 must be Bech32 and versions 1 through 16 Bech32m. The classifier can also require a valid checksum before labelling a z-prefixed string P2MR.
 
 ## Words I introduce
 
