@@ -13,7 +13,7 @@ const REQ_701 = [
   "/proofs/**/lakefile*", "/proofs/**/lake-manifest.json", "/proofs/**/lean-toolchain", "/proofs/**/flake.*",
   "/proofs/**/_CoqProject", "/proofs/**/dune*", "/proofs/**/Makefile*", "/proofs/**/*.opam",
   "/protocol/**", "/policy/**", "/governance/**", "/baseline/**", "/ops/**",
-  "/config/**", "/notices/**", "/docs/**", "/decisions/**", "/findings/*/decisions/**",
+  "/config/**", "/notices/**", "/docs/**", "/decisions/**", "/findings/*/decisions/**", "/campaigns/**",
 ];
 
 /** Logins of the maintainer roster (governance/maintainers.yaml), in file order. */

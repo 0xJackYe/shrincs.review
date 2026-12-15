@@ -1,7 +1,9 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { loadCampaignsSync } from "./campaigns.ts";
 import { parseFrontMatter } from "./frontmatter.ts";
+import { PIN_FILE } from "./ids.ts";
 import { err, type Issue } from "./issues.ts";
 import type { RecordCache } from "./record-cache.ts";
 import { nodeKindOf, type RecordKind } from "./schema.ts";
@@ -169,8 +171,6 @@ export function readRecord<F>(root: string, abs: string, cache?: RecordCache, fi
 }
 
 export type OnRecordHook = (rec: RecordFile<unknown>, kind: RecordKind | undefined) => void;
-
-const PIN_FILE = /^PIN-R\d+-.+\.md$/;
 
 /** Read only the front matter of baseline pin files, skipping malformed ones (reported by loadRepo). */
 export function loadPinDataSync(root: string): PinFrontMatter[] {
@@ -348,5 +348,6 @@ function loadRepoWith(root: string, files: RecordCheckout, issues?: Issue[], cac
     coverage: records<Record<string, unknown>>("findings/coverage", /^COV-.+\.md$/, "coverage"),
     people: records<PersonFile>("people", /^u\d+\.md$/, "person"),
     governance: loadGovernance(root, issues, files),
+    campaigns: loadCampaignsSync(root, files, repoPath, issues),
   };
 }

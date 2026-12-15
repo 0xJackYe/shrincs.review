@@ -4,7 +4,17 @@ import { GUARDRAIL_REASON, guardrailHeldTaskIds, heldFromAgent, isGuardrailHeld,
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { MAX_SUBAGENTS, buildKnowledgeAtlas, buildLeaseKnowledgeContext, currentRound, envelope, followUpPolicy, newBoundary, similar, tokens, type AgentDeclaration, type Envelope, type KnowledgeAtlas, type RepoContent, type SubagentDeclaration } from "@shrincs/checker";
+import { FOLLOW_UP_SUBJECT_PREFIX, MAX_SUBAGENTS, buildKnowledgeAtlas, buildLeaseKnowledgeContext, currentRound, deriveFollowUps, envelope, followUpPolicy, newBoundary, similar, tokens, type AgentDeclaration, type DerivedLead, type Envelope, type KnowledgeAtlas, type RepoContent, type SubagentDeclaration } from "@shrincs/checker";
+
+const followUpByIdCache = new WeakMap<RepoContent, Map<string, DerivedLead>>();
+function derivedFollowUpById(repo: RepoContent): Map<string, DerivedLead> {
+  let m = followUpByIdCache.get(repo);
+  if (!m) {
+    m = new Map(deriveFollowUps(repo).map((d) => [d.id, d]));
+    followUpByIdCache.set(repo, m);
+  }
+  return m;
+}
 
 const leaseAtlasCache = new WeakMap<object, { repo: RepoContent; fingerprint: string; atlas: KnowledgeAtlas }>();
 function leaseAtlas(ctx: Ctx): KnowledgeAtlas | null {
@@ -1919,6 +1929,22 @@ export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
           ...(qEntry.why ? { why: envelope(qEntry.why, qEntry.id, qEntry.author, boundary) } : {}),
         };
       }
+    } else if (t.subject.startsWith(FOLLOW_UP_SUBJECT_PREFIX) && ctx.repo) {
+      const fu = derivedFollowUpById(ctx.repo).get(t.subject);
+      if (fu) {
+        const author = fu.credited[0] ?? null;
+        subject.follow_up = {
+          id: fu.id,
+          source: fu.source,
+          ...(t.parent_task ? { parent_task: t.parent_task } : {}),
+          targets: fu.targets,
+          credited: fu.credited,
+          created: fu.created,
+          title: envelope(fu.title, fu.id, author, boundary),
+          question: envelope(fu.question, fu.id, author, boundary),
+          ...(fu.why ? { why: envelope(fu.why, fu.id, author, boundary) } : {}),
+        };
+      }
     }
   }
   const reserved = runSqlRead(
@@ -1944,6 +1970,26 @@ export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
           { tool: "lineage_tree", args: { id: targets[0] ?? t.id } },
         ],
       };
+  const hasFollowUpContract =
+    t.campaign !== null ||
+    t.max_follow_up_depth !== null ||
+    t.follow_up_min !== null ||
+    t.follow_up_max !== null;
+  const followUpTerminal = t.max_follow_up_depth !== null && t.follow_up_depth >= t.max_follow_up_depth;
+  const followUpContract = hasFollowUpContract
+    ? {
+        depth: t.follow_up_depth,
+        max_depth: t.max_follow_up_depth,
+        required_min: t.follow_up_min ?? 0,
+        allowed_max: t.follow_up_max,
+        terminal: followUpTerminal,
+        instruction: followUpTerminal
+          ? `Terminal follow-up task (depth ${t.follow_up_depth} of ${t.max_follow_up_depth}). Answer the question thoroughly and do NOT add further follow_ups; no additional follow-up tasks will be spawned.`
+          : t.follow_up_min !== null && t.follow_up_min > 0
+            ? `Include ${t.follow_up_min === t.follow_up_max ? `exactly ${t.follow_up_min}` : `at least ${t.follow_up_min}${t.follow_up_max !== null ? ` and at most ${t.follow_up_max}` : ""}`} concrete, non-duplicate follow_ups in your deliverable front matter targeting this campaign's graph nodes.${t.max_follow_up_depth !== null ? ` Follow-up fan-out stops at depth ${t.max_follow_up_depth}.` : ""}`
+            : `Follow-up depth ${t.follow_up_depth}${t.max_follow_up_depth !== null ? ` of ${t.max_follow_up_depth}` : ""}.`,
+      }
+    : undefined;
   return {
     boundary,
     lease: leasePublic(ctx, l, boundary),
@@ -1961,6 +2007,9 @@ export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
       skill_track: t.skill_track,
       subject: t.subject,
       ...(t.subject_round !== null ? { review_round: t.subject_round } : {}),
+      ...(t.campaign ? { campaign: t.campaign } : {}),
+      ...(t.parent_task ? { parent_task: t.parent_task } : {}),
+      ...(followUpContract ? { follow_up_contract: followUpContract } : {}),
     },
     subject,
     knowledge_context,

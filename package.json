@@ -23,7 +23,9 @@
     "package": "bun scripts/package/cli.ts",
     "smoke": "bun scripts/smoke/cli.ts",
     "sign-protocol": "bun scripts/sign-protocol/cli.ts",
-    "drift": "bun scripts/ops/upstream-drift.ts"
+    "drift": "bun scripts/ops/upstream-drift.ts",
+    "campaign:init": "bun scripts/campaigns/init.ts",
+    "campaign:seed": "bun scripts/campaigns/seed.ts"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
