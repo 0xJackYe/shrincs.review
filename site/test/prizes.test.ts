@@ -7,6 +7,7 @@ import {
   SATS_PER_BTC,
   TOP_FIVE_PRIZES_SATS,
   WEEKLY_PRIZE_POOL_SATS,
+  fetchBuildTimeBtcUsd,
   formatBtc,
   formatSats,
   formatUsdFromSats,
@@ -108,5 +109,16 @@ describe("weekly 0.10 BTC (10M sats) prize schedule & rolling Tuesday 9:00 AM ET
     expect(formatUsdFromSats(WEEKLY_PRIZE_POOL_SATS, Number.NaN)).toBeNull();
     expect(formatUsdFromSats(WEEKLY_PRIZE_POOL_SATS, Number.POSITIVE_INFINITY)).toBeNull();
     expect(formatUsdFromSats(-1, 50_000)).toBeNull();
+  });
+
+  it("skips external spot fetches during deterministic fixture E2E builds", async () => {
+    const prev = process.env.SITE_OUT_DIR;
+    process.env.SITE_OUT_DIR = "dist-e2e";
+    try {
+      expect(await fetchBuildTimeBtcUsd()).toBeNull();
+    } finally {
+      if (prev === undefined) delete process.env.SITE_OUT_DIR;
+      else process.env.SITE_OUT_DIR = prev;
+    }
   });
 });

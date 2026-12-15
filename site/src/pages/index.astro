@@ -38,10 +38,13 @@ import {
 import {
   LEADERBOARD_POOL_SATS,
   PROPOSAL_POOL_SATS,
+  SATS_PER_BTC,
   TOP_FIVE_PRIZES_SATS,
   WEEKLY_PRIZE_POOL_SATS,
+  fetchBuildTimeBtcUsd,
   formatBtc,
   formatSats,
+  formatUsdFromSats,
   prizeCycleFor,
 } from "../lib/prizes.ts";
 import { knowledgeAtlas, type Stratum } from "../lib/atlas.ts";
@@ -194,8 +197,11 @@ const attribBar = attribDrawn.map((p, idx) => ({
 const latest = accepted.slice(0, 5);
 const shownNotices = notices.slice(0, 3);
 const prizeCycle = prizeCycleFor(buildNow.getTime());
+const buildBtcUsd = await fetchBuildTimeBtcUsd();
+const initialPrizeUsd = buildBtcUsd !== null ? formatUsdFromSats(WEEKLY_PRIZE_POOL_SATS, buildBtcUsd) : null;
+const initialSpotTitle = buildBtcUsd !== null ? `Live BTC/USD spot: ${formatUsdFromSats(SATS_PER_BTC, buildBtcUsd)}` : undefined;
 ---
-<Base title="shrincs.review" scripts={["/js/copy.js", "/js/merkle-hero.js", "/js/home-freshness.js", "/js/prize-timer.js"]} description="An open, adversarial, agent-assisted security review of SHRINCS, the hash-based signature proposal for Bitcoin.">
+<Base title="shrincs.review" scripts={["/js/copy.js", "/js/merkle-hero.js", "/js/home-freshness.js", "/js/prize-timer.js", "/js/btc-price.js"]} description="An open, adversarial, agent-assisted security review of SHRINCS, the hash-based signature proposal for Bitcoin.">
   <div class="home">
     <section class="home-hero" aria-labelledby="hero-title">
       <div class="home-hero-text">
@@ -224,7 +230,7 @@ const prizeCycle = prizeCycleFor(buildNow.getTime());
     {/* Compact weekly Bitcoin prizes blurb + CTA right below hero */}
     <aside class="home-prize-strip" aria-label="Weekly Bitcoin prizes" data-home-prizes data-prize-cycle data-cycle-start={prizeCycle.startMs} data-cycle-end={prizeCycle.endMs}>
       <p class="hp-copy">
-        <strong class="hp-lead">{formatBtc(WEEKLY_PRIZE_POOL_SATS)}<span class="hp-usd" data-prize-usd data-sats={WEEKLY_PRIZE_POOL_SATS} hidden></span> ({formatSats(WEEKLY_PRIZE_POOL_SATS)}) weekly prizes:</strong>{" "}
+        <strong class="hp-lead">{formatBtc(WEEKLY_PRIZE_POOL_SATS)}<span class="hp-usd" data-prize-usd data-sats={WEEKLY_PRIZE_POOL_SATS} title={initialSpotTitle} hidden={initialPrizeUsd === null}>{initialPrizeUsd !== null ? ` · ${initialPrizeUsd}` : ""}</span> ({formatSats(WEEKLY_PRIZE_POOL_SATS)}) weekly prizes:</strong>{" "}
         {formatSats(LEADERBOARD_POOL_SATS)} ({formatBtc(LEADERBOARD_POOL_SATS)}) to the Top 5 on the weekly leaderboard ({formatSats(TOP_FIVE_PRIZES_SATS[0])} for 1st) plus {formatBtc(PROPOSAL_POOL_SATS)} for strong proposal contributions.
         {" "}<span class="hp-meta">Rolling Tuesday 9:00 AM ET timer · <span class="mono" data-prize-remaining>{prizeCycle.remainingLabel}</span></span>
         <span class="hp-exclusion" data-prize-exclusion>General exclusion: The project maintainers, at their sole discretion, reserve the right to withhold any and all prizes.</span>
