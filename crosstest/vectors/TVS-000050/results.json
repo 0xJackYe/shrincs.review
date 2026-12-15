@@ -1,0 +1,82 @@
+{
+  "grind_exhaustion_and_65535_loop_bound": {
+    "bip_impl_aba7b302": {
+      "exhaust": {
+        "calls": 65536,
+        "last_counter": 65535,
+        "order_ok": true,
+        "preimage_bytes": 116,
+        "result": "Err(WotsCGrindExhausted)"
+      },
+      "hit65535": {
+        "order_ok": true,
+        "pk_match": true,
+        "preimage_bytes": 116,
+        "result": "OK",
+        "sig_counter": 65535,
+        "sign_calls": 65536,
+        "total_calls_with_verify": 65537
+      }
+    },
+    "libshrincs_hgrind_db679c57": {
+      "exhaust": {
+        "calls": 65536,
+        "expected_rc": -2,
+        "last_counter": 65535,
+        "order_ok": true,
+        "preimage_bytes": 116,
+        "rc": -2
+      },
+      "hit65535": {
+        "calls": 65536,
+        "expected_rc": 0,
+        "order_ok": true,
+        "pk_match": true,
+        "preimage_bytes": 116,
+        "rc": 0,
+        "recover_rc": 0,
+        "sig_counter": 65535
+      }
+    },
+    "libshrincs_main_e33b4a62": {
+      "exhaust": {
+        "calls": 65536,
+        "expected_rc": -2,
+        "last_counter": 65535,
+        "order_ok": true,
+        "preimage_bytes": 112,
+        "rc": -2
+      },
+      "hit65535": {
+        "calls": 65536,
+        "expected_rc": 0,
+        "order_ok": true,
+        "pk_match": true,
+        "preimage_bytes": 112,
+        "rc": 0,
+        "recover_rc": 0,
+        "sig_counter": 65535
+      }
+    },
+    "net_node_d8b78453": "n/a (verifier-only; no grinding loop)"
+  },
+  "summary": {
+    "libshrincs_main_4byte_model_mismatches": 0,
+    "libshrincs_main_pubkey_gen_mismatches": 0,
+    "libshrincs_main_recover_divergences_vs_8byte": 23,
+    "libshrincs_main_sign_divergences_vs_8byte": 16,
+    "shrincs_verify_stateful_count": 6,
+    "total_vectors": 36,
+    "triad_8byte_mismatches": 0,
+    "wots_c_pubkey_from_sig_count": 14,
+    "wots_c_roundtrip_count": 16
+  },
+  "task_id": "TASK-038028",
+  "tvs_id": "TVS-000050",
+  "verified_blobs": {
+    "PIN-R4-bip-impl:impl/shrincs.py": "414ed01cf03ab909cc4c3e1e248b890a33d9b04b",
+    "PIN-R4-libshrincs-hgrind:src/wots.c": "8d81ad3ea14c124067a5d65f4013bf82bd4da92f",
+    "PIN-R4-libshrincs:src/wots.c": "d0db3c28eadc26b2223f9b7ed020b97979503176",
+    "PIN-R4-net-node:src/crypto/shrincs.cpp": "74d6838f409dd5d9856c448f94de7663683cc78b"
+  }
+}
