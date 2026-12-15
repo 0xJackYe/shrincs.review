@@ -12,7 +12,7 @@ import {
 import { linkedAccountNotCounted } from "./linked-accounts.ts";
 import { settleLedger } from "./settle.ts";
 import {
-  FOLLOW_UP_SUBJECT_PREFIX, GENERATED_TASK_ID_FLOOR, LEAD_AUTO_ID, autoTaskFollowUps, campaignById, classifyReviews, deriveFinding, deriveFollowUps, deriveNodeStatus, followUpPolicy, loadGovernance, loadRepo, type CampaignConfig, type DeriveContext, type FindingFrontMatter, type RepoContent, type Severity, type Tier, type CommonFrontMatter, type RecordFile,
+  FOLLOW_UP_SUBJECT_PREFIX, GENERATED_TASK_ID_FLOOR, LEAD_AUTO_ID, autoTaskFollowUps, bypassWindowCampaignIds, campaignById, classifyReviews, deriveFinding, deriveFollowUps, deriveNodeStatus, followUpPolicy, loadGovernance, loadRepo, type CampaignConfig, type DeriveContext, type FindingFrontMatter, type RepoContent, type Severity, type Tier, type CommonFrontMatter, type RecordFile,
 } from "@shrincs/checker";
 import { appendAudit, suppressed } from "./audit.ts";
 import { Effect, Schema } from "effect";
@@ -671,6 +671,7 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
   withPlacement(ctx, () => tx(ctx.db, () => {
     seedCounters(ctx, repo);
     const existingTasks = new Map(readAll<TaskRow>(ctx.db, (sql) => sql`SELECT * FROM tasks`).map((t) => [t.id, t]));
+    const bypassWindowCampaigns = bypassWindowCampaignIds(repo.campaigns);
     const seen = new Set<string>();
     for (const f of repo.tasks) {
       const d = f.data;
@@ -707,11 +708,12 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
         String(d.points_basis), d.deliverable ?? "", base, f.path, now,
         campaign, parentTask, followUpDepth, maxFollowUpDepth, followUpMin, followUpMax,
       ] as const;
+      const bypassWindow = campaign !== null && bypassWindowCampaigns.has(campaign);
       if (!prev) {
         // Active task window (ADR 0041): a new task of a windowed kind is active while the active set has room and
-        // enters the backlog otherwise. A task that is not open takes no room: it waits in the backlog if it opens
-        // later. Tasks already here are not moved.
-        const fresh = { kind: d.kind, synthetic: 0, slots: d.slots };
+        // enters the backlog otherwise, unless its campaign explicitly enables `bypass_active_window`. A task that is
+        // not open takes no room: it waits in the backlog if it opens later. Tasks already here are not moved.
+        const fresh = { kind: d.kind, synthetic: 0, slots: d.slots, unwindowed: bypassWindow };
         const backlog = base === "open" ? placeNewTask(ctx, fresh) : windowed(taskWindow(ctx), fresh) && !suppressed.has(ctx.db) ? 1 : 0;
         writeSql(
           ctx.db,
@@ -747,12 +749,14 @@ export function importRepo(ctx: Ctx, requestId: string, actor = "system:import",
           prev.max_follow_up_depth === fields[20] &&
           prev.follow_up_min === fields[21] &&
           prev.follow_up_max === fields[22];
-        if (!unchanged) {
+        const promoteBypass = bypassWindow && base === "open" && prev.backlog === 1;
+        if (!unchanged || promoteBypass) {
+          const nextBacklog = promoteBypass ? 0 : prev.backlog;
           writeSql(
             ctx.db,
             (sql) => sql`UPDATE tasks SET kind=${fields[0]}, title=${fields[1]}, scope=${fields[2]}, scope_by_maintainer=${fields[3]}, targets=${fields[4]}, baseline=${fields[5]}, pins=${fields[6]}, skill_track=${fields[7]}, min_tier=${fields[8]}, tools=${fields[9]}, slots=${fields[10]},
               priority=${fields[11]}, points_basis=${fields[12]}, deliverable=${fields[13]}, base_state=${fields[14]}, path=${fields[15]}, imported_at=${fields[16]},
-              campaign=${fields[17]}, parent_task=${fields[18]}, follow_up_depth=${fields[19]}, max_follow_up_depth=${fields[20]}, follow_up_min=${fields[21]}, follow_up_max=${fields[22]} WHERE id = ${d.id}`,
+              campaign=${fields[17]}, parent_task=${fields[18]}, follow_up_depth=${fields[19]}, max_follow_up_depth=${fields[20]}, follow_up_min=${fields[21]}, follow_up_max=${fields[22]}, backlog=${nextBacklog} WHERE id = ${d.id}`,
           );
           if (prev.base_state !== base) {
             appendAudit(ctx.db, { at: now, actor, op: "task.state", object: d.id, prior_state: prev.base_state, new_state: base, request_id: requestId, reason: "reimport" });
@@ -1286,6 +1290,7 @@ function synthesizeFollowUps(ctx: Ctx, repo: RepoContent, requestId: string, act
       ...(meta && meta.pins.length > 0 ? { pins: meta.pins } : {}),
       ...(priority !== undefined ? { priority } : {}),
       ...(camp ? { immediate: true } : {}),
+      ...(camp?.dispatch.bypass_active_window ? { unwindowed: true } : {}),
       campaign: camp?.id ?? null,
       parentTask: meta?.parent?.id ?? null,
       followUpDepth: meta ? meta.childDepth : 1,
@@ -1308,7 +1313,7 @@ function synthesizeFollowUps(ctx: Ctx, repo: RepoContent, requestId: string, act
         (sql) => sql`SELECT reason FROM audit WHERE object = ${existing.id} AND op = 'task.state' ORDER BY seq DESC LIMIT 1`,
       )?.reason;
       if (lastReason === FOLLOW_UP_REMOVED && answerOf(ctx, existing) === null) {
-        const backlog = placeNewTask(ctx, { kind: "lead-research", synthetic: 1, subject: d.id, slots });
+        const backlog = placeNewTask(ctx, { kind: "lead-research", synthetic: 1, subject: d.id, slots, unwindowed: camp?.dispatch.bypass_active_window === true });
         const restoredSlots = Math.max(slots, 1);
         writeSql(ctx.db, (sql) => sql`UPDATE tasks SET base_state = 'open', slots = ${restoredSlots}, backlog = ${backlog} WHERE id = ${existing.id}`);
         appendAudit(ctx.db, {

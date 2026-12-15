@@ -102,13 +102,13 @@ async function take(env: TestEnv, n: number, firstPerson: number): Promise<strin
 }
 
 describe("the repository policy (dispatch-7)", () => {
-  it("ships the window on: 500 on offer, refill below 300, lead-research only", () => {
+  it("ships the window on: 5000 on offer, refill below 500, lead-research only", () => {
     expect(POLICY.dispatch).toMatchObject({
-      version: "dispatch-13",
+      version: "dispatch-14",
       active_window: {
         enabled: true,
-        size: 500,
-        refill_below: 300,
+        size: 5000,
+        refill_below: 500,
         kinds: ["lead-research"],
         check_interval_seconds: 15,
         stratum_weights: { "core-protocol": 50, "core-consensus": 22, "core-node": 18, "auxiliary-apps": 10 },
@@ -554,10 +554,10 @@ describe("scale: 12,000 open questions", () => {
   };
 
   it("bounds the task rows one next-task call reads by the window, not by the queue", async () => {
-    const on = makeEnv(); // the shipped policy: 500 on offer, refill below 300
+    const on = makeEnv(); // the shipped policy: 5,000 on offer, refill below 500
     fill(on, 12_000);
-    expect(check(on)).toMatchObject({ on_offer: 12_000, demoted: 11_500 });
-    expect(statusObject(on.ctx).task_window).toMatchObject({ on_offer: 500, active: 500, backlog: 11_500 });
+    expect(check(on)).toMatchObject({ on_offer: 12_000, demoted: 7_000 });
+    expect(statusObject(on.ctx).task_window).toMatchObject({ on_offer: 5_000, active: 5_000, backlog: 7_000 });
     const withWindow = await nextTaskRows(on, 9_700_200);
 
     const offPolicy = structuredClone(POLICY) as Policy;
@@ -569,9 +569,9 @@ describe("scale: 12,000 open questions", () => {
     // Without the window the dispatcher is handed every open task on every call.
     expect(without.dispatch).toBe(12_000);
     expect(without.rows).toBeGreaterThanOrEqual(12_000);
-    // With it: the 500 active rows for the dispatcher, and at most as many again for the window's own check.
-    expect(withWindow.dispatch).toBe(500);
-    expect(withWindow.rows).toBeLessThanOrEqual(2 * 500 + 10);
+    // With it: the 5,000 active rows for the dispatcher, and at most as many again for the window's own check.
+    expect(withWindow.dispatch).toBe(5_000);
+    expect(withWindow.rows).toBeLessThanOrEqual(2 * 5_000 + 10);
     // The number of statements does not depend on the queue either.
     expect(withWindow.statements).toBeLessThanOrEqual(without.statements + 5);
     console.info(`next-task at 12,000 open questions: task rows read ${without.rows} without the window, ${withWindow.rows} with it; dispatcher rows ${without.dispatch} -> ${withWindow.dispatch}; statements ${without.statements} -> ${withWindow.statements}`);
@@ -582,7 +582,7 @@ describe("scale: 12,000 open questions", () => {
     check(larger);
     const twice = await nextTaskRows(larger, 9_700_202);
     expect(twice.rows).toBe(withWindow.rows);
-    expect(twice.dispatch).toBe(500);
+    expect(twice.dispatch).toBe(5_000);
   });
 
   it("the snapshot at 12,000 open questions lists the active ones", () => {
@@ -590,8 +590,8 @@ describe("scale: 12,000 open questions", () => {
     fill(env, 12_000);
     check(env);
     const snap = buildSnapshot(env.ctx);
-    expect(snap.tasks.filter((t) => t.state === "open" && t.id.startsWith("TASK-")).length).toBe(500);
-    expect(snap.tasks.length).toBeLessThan(600);
-    expect(snap.status.task_window).toMatchObject({ backlog: 11_500 });
+    expect(snap.tasks.filter((t) => t.state === "open" && t.id.startsWith("TASK-")).length).toBe(5_000);
+    expect(snap.tasks.length).toBeLessThan(5_100);
+    expect(snap.status.task_window).toMatchObject({ backlog: 7_000 });
   });
 });

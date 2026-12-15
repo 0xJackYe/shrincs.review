@@ -1,5 +1,5 @@
 # Next-task ordering (REQ-543). Applied in order; ties broken at random among the top candidates (REQ-592).
-version: dispatch-13
+version: dispatch-14
 order:
   - high-critical-review-slots
   - finding-review-slots
@@ -137,8 +137,8 @@ replenish:
 # issuing work reads every open task, as before dispatch-7.
 active_window:
   enabled: true
-  size: 500
-  refill_below: 300
+  size: 5000
+  refill_below: 500
   kinds: [lead-research]
   check_interval_seconds: 15
   stratum_weights:
@@ -148,7 +148,7 @@ active_window:
     auxiliary-apps: 10
 # Power-user open-task map selection (owner decision 2026-12-15, dispatch-13):
 # - `allow_backlog_claim`: claiming or confirming a specific open `backlog = 1` task by ID atomically promotes that one
-#   row (`window.promote`, reason `claim-by-id`) inside `BEGIN IMMEDIATE`, keeping `/leases/next` O(500) fast while
+#   row (`window.promote`, reason `claim-by-id`) inside `BEGIN IMMEDIATE`, keeping `/leases/next` O(window) fast while
 #   opening the entire open-task map to power-user search and selection.
 # - `question_pick_delay_minutes`: direct user-asked `POST /api/v1/questions` (`ASK-*#question`) tasks enter `backlog = 0`
 #   immediately near the top of `/leases/next` (`priority: 92`) and cannot be self-picked or reserved by ID for 2 hours

@@ -11,7 +11,7 @@
 // and `window.release` records the flags cleared when the window is switched off or a kind leaves it.
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
-import { pickPromotions, windowArea, windowPolicy, type WindowCandidate, type WindowPolicy } from "@shrincs/checker";
+import { bypassWindowCampaignIds, pickPromotions, windowArea, windowPolicy, type WindowCandidate, type WindowPolicy } from "@shrincs/checker";
 import { appendAudit, suppressed, type AuditEntry } from "./audit.ts";
 import type { Ctx } from "./context.ts";
 import { tx, type Db } from "./db.ts";
@@ -320,9 +320,21 @@ export function refillWindow(ctx: Ctx, requestId: string, opts: { force?: boolea
           return rows.map((r) => r.id);
         }),
       );
-      out.demoted = demoteAllBut(db, pol.kinds, prProtected.length ? [...kept, ...prProtected] : kept);
+      const bypassCampaigns = [...bypassWindowCampaignIds(ctx.repo?.campaigns)];
+      const campaignProtected = bypassCampaigns.length > 0
+        ? runSqlRead(
+            db,
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              const rows = yield* sql<{ id: string }>`SELECT id FROM tasks WHERE base_state = 'open' AND backlog = 0 AND campaign IN ${sql.in(bypassCampaigns)} ORDER BY id`;
+              return rows.map((r) => r.id);
+            }),
+          )
+        : [];
+      const protectedIds = [...new Set([...prProtected, ...campaignProtected])];
+      out.demoted = demoteAllBut(db, pol.kinds, protectedIds.length ? [...kept, ...protectedIds] : kept);
       appendAudit(db, { at, actor: "system:window", op: WINDOW_TRIM, object: WINDOW_OBJECT, new_state: String(kept.length), request_id: requestId, reason: "far-more-on-offer-than-size",
-        data: { kinds: pol.kinds, size: pol.size, on_offer_before: areas.length, kept, ...(prProtected.length ? { protected: prProtected } : {}), demoted: out.demoted } });
+        data: { kinds: pol.kinds, size: pol.size, on_offer_before: areas.length, kept, ...(protectedIds.length ? { protected: protectedIds } : {}), demoted: out.demoted } });
       return;
     }
     if (areas.length >= pol.refill_below) return;

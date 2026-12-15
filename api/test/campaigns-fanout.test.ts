@@ -375,4 +375,57 @@ describe("external-repo campaigns and depth-bounded follow-up fan-out", () => {
     const areas = rankAreas(repoWithCamp, [], { policy: POLICY });
     expect(areas.some((a) => a.id === "COD-ext-demo-core")).toBe(false);
   });
+
+  it("places depth-0 seed tasks and depth-1 follow-ups straight into backlog=0 when bypass_active_window is true even on a full window", () => {
+    const pol = autoTaskPolicy(10);
+    (pol.dispatch as Record<string, unknown>).active_window = {
+      enabled: true,
+      size: 1,
+      refill_below: 1,
+      kinds: ["lead-research"],
+      check_interval_seconds: 15,
+    };
+    const env = makeEnv({ root: CONTENT, policy: pol });
+    const base = loadRepo(CONTENT);
+    // First import fills the tiny 1-slot active window with existing fixture lead-research tasks.
+    importRepo(env.ctx, "r0", "system:import", base);
+
+    const camp = sampleCampaign();
+    camp.data.dispatch.bypass_active_window = true;
+    const seed = seedTaskRecord("TASK-045902");
+    const extPin = { path: "baseline/external/PIN-EXT-ext-demo.md", data: sampleExtPin(), body: "" };
+    const repoWithBypass: RepoContent = {
+      ...base,
+      pins: [...base.pins, extPin],
+      campaigns: [camp],
+      tasks: [...base.tasks, seed],
+      findings: base.findings.map((b) =>
+        b.finding.data.id === "FND-000004"
+          ? {
+              ...b,
+              finding: {
+                ...b.finding,
+                data: {
+                  ...b.finding.data,
+                  task: "TASK-045902",
+                  follow_ups: [
+                    { title: "Bypass FU 1", question: "Does bypass keep depth-1 follow-up 1 unwindowed?", why: "Immediate dispatch.", targets: ["SPC-shrincs-md"] },
+                    { title: "Bypass FU 2", question: "Does bypass keep depth-1 follow-up 2 unwindowed?", why: "Immediate dispatch.", targets: ["SPC-shrincs-md"] },
+                  ],
+                },
+              },
+            }
+          : b,
+      ),
+    };
+
+    importRepo(env.ctx, "r1", "system:import", repoWithBypass);
+    expect(taskRow(env.ctx, "TASK-045902")?.backlog).toBe(0);
+    const children = all<{ id: string; backlog: number }>(
+      env.ctx.db,
+      "SELECT id, backlog FROM tasks WHERE synthetic = 1 AND subject LIKE 'LEAD-auto-FND-000004-%' ORDER BY subject",
+    );
+    expect(children).toHaveLength(2);
+    expect(children.every((c) => c.backlog === 0)).toBe(true);
+  });
 });

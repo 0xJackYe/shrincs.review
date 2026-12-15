@@ -59,6 +59,8 @@ export interface CampaignFanOut {
 export interface CampaignDispatch {
   max_window_share_pct?: number;
   replenish_auto_source: boolean;
+  /** When true, campaign seed and depth-bounded follow-up tasks enter the active window immediately (backlog = 0) and are protected from window trim. */
+  bypass_active_window?: boolean;
 }
 
 export interface CampaignSafety {
@@ -156,6 +158,17 @@ export function excludedCampaignPinKeys(campaigns: readonly CampaignFile[] | und
       for (const t of c.data.targets ?? []) {
         if (typeof t?.pin_key === "string") out.add(t.pin_key);
       }
+    }
+  }
+  return out;
+}
+
+/** Campaign IDs configured to bypass the active task window (`dispatch.bypass_active_window: true`). */
+export function bypassWindowCampaignIds(campaigns: readonly CampaignFile[] | undefined): Set<string> {
+  const out = new Set<string>();
+  for (const c of campaigns ?? []) {
+    if (typeof c.data?.id === "string" && c.data.dispatch?.bypass_active_window === true) {
+      out.add(c.data.id);
     }
   }
   return out;
@@ -336,6 +349,9 @@ export function validateCampaigns(
       }
       if (typeof disp.replenish_auto_source !== "boolean") {
         issues.push(err(p, "campaign.dispatch", "dispatch.replenish_auto_source must be a boolean"));
+      }
+      if (disp.bypass_active_window !== undefined && typeof disp.bypass_active_window !== "boolean") {
+        issues.push(err(p, "campaign.dispatch", "dispatch.bypass_active_window must be a boolean"));
       }
     }
 
