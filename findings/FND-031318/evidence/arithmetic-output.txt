@@ -1,0 +1,42 @@
+compressions per element size:
+  504 B -> 9
+  520 B -> 9
+  5944 B -> 94
+  6000 B -> 94
+  6001 B -> 94
+
+P2MR 0xc2 leaf (PQC), one 1-input tx:
+  element 5944 B -> 94 compressions/hash
+  cycles a=570536, singles b=4, script S=3993767 B, tx weight W=4000000
+  OP_RIPEMD160 executions: 1,711,612
+  compressions per 4,000,000 WU block: 160,891,528
+  compressions per WU: 40.222882 (marginal 40.285714)
+  element bytes copied by dup opcodes: 10,173,833,616
+
+tapscript 0xc0 leaf (P2TR script path), one 1-input tx:
+  element 504 B -> 9 compressions/hash
+  cycles a=571314, singles b=2, script S=3999207 B, tx weight W=4000000
+  OP_RIPEMD160 executions: 1,713,944
+  compressions per 4,000,000 WU block: 15,425,496
+  compressions per WU: 3.856374 (marginal 3.857143)
+  element bytes copied by dup opcodes: 863,828,784
+
+legacy bare scriptPubKey (201-op cap, 84 hashes per input):
+  inputs N=24389, weight W=3999876
+  OP_RIPEMD160 executions: 2,048,676
+  compressions per 4,000,000 WU block: 18,438,084
+  compressions per WU: 4.609521
+
+ratios: 0xc2/0xc0 = 10.4302, 0xc2/legacy = 8.7260
+FND-000187 3-byte-step ceiling (4e6 * 94/3): 125,333,333
+exact 0xc2 count is +28.371% vs that ceiling
+
+P2MR 0xc2 leaf, one standard-weight tx (400,000 WU cap):
+  element 5944 B -> 94 compressions/hash
+  cycles a=56252, singles b=0, script S=393767 B, tx weight W=400000
+  OP_RIPEMD160 executions: 168,756
+  compressions per 400,000 WU block: 15,863,064
+  compressions per WU: 39.657660 (marginal 40.285714)
+  element bytes copied by dup opcodes: 1,003,097,552
+
+max stack bytes: 6,000,000 B = 5.72 MiB
