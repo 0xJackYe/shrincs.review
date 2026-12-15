@@ -79,6 +79,11 @@ export interface Deps {
   pullReader?: PullReader;
   /** Console for HTTP diagnostics (tests capture them); defaults to the Effect default, globalThis.console. */
   console?: Console.Console;
+  /**
+   * Build GET /api/v1/snapshot in a worker thread over a second read-only connection (snapshot-offload.ts). `true` needs a
+   * file-backed `db`; an object supplies the builder (tests). Absent = build on the request path.
+   */
+  snapshotOffload?: boolean | { build: (nowMs: number) => Promise<{ gzip: Uint8Array; rawBytes: number; generatedAt: string }> };
   /** Defer HttpRouter.toWebHandler() compilation until first HTTP request or ready() (tests). */
   lazyRouter?: boolean;
 }

@@ -33,6 +33,7 @@ import { handleMcpEffect } from "./mcp/server.ts";
 import { parseScope, watchItems, watchRss } from "./implementers.ts";
 import { RateLimiter } from "./ratelimit.ts";
 import { INTAKE_CSP, readSnapshot, renderIntake } from "./snapshot.ts";
+import { SNAPSHOT_TTL_MS, SnapshotService, acceptsGzip, createWorkerBuilder, gunzipAsync, type SnapshotBuilder } from "./snapshot-offload.ts";
 import { importRepo } from "./tasks.ts";
 import { isSchnitzel } from "./throughput.ts";
 import { ApiError, hmacHex, iso, notFound } from "./util.ts";
@@ -277,6 +278,8 @@ export function createApp(deps: Deps): App {
     const path = requestPath(pathname);
     if (path === "/api/v1/leases" && query.get("include_grace") === "1") return yield* next;
     publicRead(c);
+    // The offloaded snapshot is already cached (and compressed) by its service, with its own freshness headers.
+    if (snapshotService && path === "/api/v1/snapshot") return yield* next;
     const key = cacheKey(path, query);
     const hit = cache.get(key, nowMs());
     if (hit) return HttpServerResponse.setHeader(hit.response, "Cache-Control", `public, max-age=${Math.floor(hit.remaining / 1000)}`);
@@ -297,6 +300,19 @@ export function createApp(deps: Deps): App {
       )),
     );
   })).layer;
+
+  // GET /api/v1/snapshot built off the main thread (snapshot-offload.ts). Only when a file-backed database is available
+  // to a worker; otherwise (":memory:" tests) the route below builds in-process exactly as before.
+  const snapshotOffload = deps.snapshotOffload;
+  const snapshotDbPath = snapshotOffload ? ((deps.db as { location?: () => string | null }).location?.() ?? null) : null;
+  const snapshotWorker = snapshotOffload && typeof snapshotOffload !== "object" && snapshotDbPath ? createWorkerBuilder(ctx, snapshotDbPath) : null;
+  const snapshotBuilder: SnapshotBuilder | null = snapshotOffload && typeof snapshotOffload === "object" ? snapshotOffload.build : snapshotWorker?.build ?? null;
+  const snapshotService = snapshotBuilder
+    ? new SnapshotService({
+      build: snapshotBuilder, nowMs,
+      onError: (error) => { try { (deps.console ?? console).error(`snapshot-offload build failed: ${error instanceof Error ? error.message : "failure"}`); } catch { /* console must not matter */ } },
+    })
+    : null;
 
   const shutdown = new AbortController();
   interface WebHandler {
@@ -332,6 +348,21 @@ export function createApp(deps: Deps): App {
       misalignmentPublicReads(ctx),
       HttpRouter.use((router) => Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+        if (snapshotService) {
+          return yield* router.add("GET", "/api/v1/snapshot", Effect.gen(function*() {
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            const blob = yield* Effect.tryPromise(() => snapshotService.get()).pipe(Effect.option);
+            if (blob._tag === "None") return HttpServerResponse.jsonUnsafe({ error: "snapshot-unavailable" }, { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "5" } });
+            const { gzip, builtAtMs } = blob.value;
+            const remaining = Math.max(0, Math.floor((SNAPSHOT_TTL_MS - (nowMs() - builtAtMs)) / 1000));
+            const headers = { "Cache-Control": `public, max-age=${remaining}`, Vary: "Accept-Encoding", Age: String(Math.floor(Math.max(0, nowMs() - builtAtMs) / 1000)) };
+            if (acceptsGzip(request.headers["accept-encoding"])) {
+              return HttpServerResponse.raw(gzip, { status: 200, contentType: "application/json", headers: { ...headers, "Content-Encoding": "gzip" } });
+            }
+            const plain = yield* Effect.tryPromise(() => gunzipAsync(gzip)).pipe(Effect.orDie);
+            return HttpServerResponse.raw(plain, { status: 200, contentType: "application/json", headers });
+          }));
+        }
         return yield* router.add("GET", "/api/v1/snapshot", readSnapshot(ctx).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
           Effect.orDie,
@@ -546,11 +577,14 @@ export function createApp(deps: Deps): App {
       const url = typeof input === "string" && input.startsWith("/") ? `http://localhost${input}` : new URL(input, "http://localhost");
       return handler(new Request(url, init));
     },
-    ready() {
-      return ensureWebHandler().ready();
+    async ready() {
+      await ensureWebHandler().ready();
+      // Warm the first build in the background so the first caller does not wait for a cold one.
+      void snapshotService?.refresh().catch(() => undefined);
     },
     abortRequests: () => shutdown.abort(),
     async dispose() {
+      await snapshotWorker?.dispose();
       if (webHandler) await webHandler.dispose();
     },
   };

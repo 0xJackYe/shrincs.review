@@ -98,6 +98,8 @@ export const serveApi = Effect.gen(function* () {
         : undefined,
       issueFilerAbsence: settings.broker.issueFilerAbsence,
       bootSha: sync?.boot.sha ?? null,
+      // Build GET /api/v1/snapshot in a worker thread; SNAPSHOT_WORKER=0 restores the in-process build.
+      snapshotOffload: process.env.SNAPSHOT_WORKER !== "0",
       contentSync: sync ? { trigger: (sha) => contentSync ? contentSync.trigger(sha) : { scheduled: true, sha: sha ?? null } } : undefined,
     })),
     ({ app }) => retained ? Effect.void : Effect.tryPromise(() => app.dispose()).pipe(
