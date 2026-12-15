@@ -84,7 +84,7 @@ route-not-found. The operator runs the same actions on the API host over AWS SSM
 `sudo shrincs-admin control <action> --reason "<why>" [key=value ...]` and reads the listing with
 `sudo shrincs-admin controls` (`infra/host/shrincs-admin.sh`, which runs `app/hostctl.js control|controls`; operator_audit
 actor `operator:ssm`). Actions
-(`pause|resume|mode|cap|suspend|flag-cluster|redact|reimport|throughput|implementer-reserve|verify-fixed|question-review`, each with `reason`;
+(`pause|resume|mode|cap|suspend|flag-cluster|redact|reimport|throughput|clear-lease-penalty|implementer-reserve|verify-fixed|question-review`, each with `reason`;
 `verify-fixed` and `question-review` on the operator path also take `maintainer=<person id>`;
 `question-review` (ADR 0041) takes `decisions=[{"id":"ASK-...","decision":"approve"},{"id":"ASK-...","decision":"reject","reason":"spam"}]`
 and is also served to a maintainer's fresh browser session at `POST /admin/questions/review`;

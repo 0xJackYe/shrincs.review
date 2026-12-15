@@ -389,7 +389,7 @@ export function approveRunner(ctx: Ctx, person: number, pr: number, body: Record
   });
 }
 
-const CONTROL_ACTIONS = ["pause", "resume", "mode", "cap", "uncap", "redact", "flag-cluster", "unflag-cluster", "suspend", "unsuspend", "reimport", "throughput", "implementer-reserve", "verify-fixed", "question-review"] as const;
+const CONTROL_ACTIONS = ["pause", "resume", "mode", "cap", "uncap", "redact", "flag-cluster", "unflag-cluster", "suspend", "unsuspend", "reimport", "throughput", "clear-lease-penalty", "implementer-reserve", "verify-fixed", "question-review"] as const;
 
 /** Operator actor names for the host CLI path (ADR 0030), e.g. `operator:ssm`. */
 export const OPERATOR_ACTOR_RE = /^operator:[a-z0-9][a-z0-9-]{0,31}$/;
@@ -489,6 +489,34 @@ export function control(ctx: Ctx, actor: number | string, body: Record<string, u
         setControl(ctx, `throughput:${target}`, { profile, expires, reason, by }, reason, by);
         audit(`u${target}`, priorLabel, `${profile} until ${expires}`, { profile, expires, days });
         return { action, person: target, profile, expires };
+      }
+      case "clear-lease-penalty": {
+        // Early lift of hoarding `lease_penalty` (and any active review cooldown) without altering historical leases.
+        const target = body.person;
+        if (typeof target !== "number" || !Number.isInteger(target) || target <= 0) throw new ApiError("invalid-input", "person");
+        const prior = getControl<{ since?: string }>(ctx, `penalty-reset:${target}`)?.value;
+        const priorLabel = prior?.since ? `reset:${prior.since}` : "none";
+        const cooldownRow = runSqlRead(
+          ctx.db,
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const rows = yield* sql<{ cooldown_until: string | null }>`SELECT cooldown_until FROM people WHERE id = ${target}`;
+            return rows[0];
+          }),
+        );
+        const clearedCooldown = Boolean(cooldownRow?.cooldown_until);
+        setControl(ctx, `penalty-reset:${target}`, { since: now }, reason, by);
+        if (clearedCooldown) {
+          runSqlSync(
+            ctx.db,
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              yield* sql`UPDATE people SET cooldown_until = NULL WHERE id = ${target}`;
+            }),
+          );
+        }
+        audit(`u${target}`, priorLabel, `reset:${now}`, { person: target, since: now, cleared_cooldown: clearedCooldown });
+        return { action, person: target, since: now, cleared_cooldown: clearedCooldown };
       }
       case "suspend": {
         const target = body.person;

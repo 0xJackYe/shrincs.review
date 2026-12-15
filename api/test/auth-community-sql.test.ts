@@ -17,7 +17,8 @@ import {
 } from "../src/auth.ts";
 import { BUG_LIMITS, fileBug, previewBug, type IssueFiler } from "../src/bugreport.ts";
 import { setControl } from "../src/controls.ts";
-import { all, get, run, tx, type Db } from "../src/db.ts";
+import { all, get, openDb, run, tx, type Db } from "../src/db.ts";
+import { control } from "../src/ops.ts";
 import {
   isImplementerId,
   limits,
@@ -29,6 +30,7 @@ import {
   requirePerson,
   upsertFromViewer,
 } from "../src/people.ts";
+import { rebuildFromAudit } from "../src/snapshot.ts";
 import {
   askQuestion,
   duplicateOf,
@@ -307,6 +309,79 @@ describe("people.ts effect/sql migration", () => {
     const body = (await refused.json()) as { error: string; reason: string };
     expect(body.error).toBe("limit-reached");
     expect(body.reason).toBe("picked-leases: self-picking is unavailable under your current 1-lease allowance; use POST /api/v1/leases/next");
+  });
+
+  it("clears hoarding lease_penalty via clear-lease-penalty control, preserves future detection, and survives audit rebuild (#38501)", () => {
+    const env = makeEnv();
+    const taskId = get<{ id: string }>(env.ctx.db, "SELECT id FROM tasks WHERE base_state = 'open' LIMIT 1")!.id;
+    const h = env.ctx.policy.leases.hoarding;
+    const endedAt = iso(env.ctx.now());
+    seedPerson(env.ctx.db, 606, "heidi", {
+      tier: "T4",
+      tierInputs: {
+        accepted_outputs: 40,
+        matched_reviews: 70,
+        match_rate: 0.9,
+        findings_accepted: 5,
+        findings_refuted: 0,
+        reversal_last_30d: false,
+      },
+    });
+    const cooldownUntil = iso(new Date(env.ctx.now().getTime() + 3_600_000));
+    run(env.ctx.db, "UPDATE people SET cooldown_until = ? WHERE id = 606", cooldownUntil);
+
+    for (let i = 0; i <= h.non_submitted_releases_per_7d; i++) {
+      seedLeaseRow(env.ctx.db, `LSE-clr-rel-${i}`, taskId, 606, "released", "other", endedAt);
+    }
+    for (let i = 0; i <= h.expiries_per_7d; i++) {
+      seedLeaseRow(env.ctx.db, `LSE-clr-exp-${i}`, taskId, 606, "expired", null, endedAt);
+    }
+
+    const before = limits(env.ctx, requirePerson(env.ctx, 606));
+    expect(before.lease_penalty).toBe(true);
+    expect(before.leases).toBe(49);
+    expect(before.throughput.profile).toBeNull();
+
+    // Clearing the penalty resets the lookback cutoff to now, lifts lease_penalty, restores earned throughput, and clears cooldown.
+    const cleared = control(
+      env.ctx,
+      "operator:ssm",
+      { action: "clear-lease-penalty", person: 606, reason: "trusted contributor launcher misconfig fixed (#38501)" },
+      "req_clr_1",
+    );
+    expect(cleared).toEqual({
+      action: "clear-lease-penalty",
+      person: 606,
+      since: endedAt,
+      cleared_cooldown: true,
+    });
+    expect(requirePerson(env.ctx, 606).cooldown_until).toBeNull();
+
+    const after = limits(env.ctx, requirePerson(env.ctx, 606));
+    expect(after.lease_penalty).toBe(false);
+    expect(after.leases).toBeGreaterThanOrEqual(50);
+    expect(after.max_picked_leases).toBeGreaterThanOrEqual(25);
+    expect(after.throughput.profile?.source).toBe("earned");
+
+    // Rebuilding state from the public audit log preserves the penalty reset control.
+    const auditEntries = allAudit(env.ctx.db);
+    const freshDb = openDb(":memory:");
+    const freshCtx = { ...env.ctx, db: freshDb };
+    expect(rebuildFromAudit(freshCtx, auditEntries).ok).toBe(true);
+    seedPerson(freshDb, 606, "heidi", { tier: "T4" });
+    for (let i = 0; i <= h.non_submitted_releases_per_7d; i++) {
+      seedLeaseRow(freshDb, `LSE-clr-rel-${i}`, taskId, 606, "released", "other", endedAt);
+    }
+    expect(limits(freshCtx, requirePerson(freshCtx, 606)).lease_penalty).toBe(false);
+    freshDb.close();
+
+    // Future releases strictly after the reset still trigger hoarding penalty normally.
+    env.clock.advance(60_000);
+    const later = iso(env.ctx.now());
+    for (let i = 0; i <= h.non_submitted_releases_per_7d; i++) {
+      seedLeaseRow(env.ctx.db, `LSE-clr-after-${i}`, taskId, 606, "released", "other", later);
+    }
+    expect(limits(env.ctx, requirePerson(env.ctx, 606)).lease_penalty).toBe(true);
   });
 });
 

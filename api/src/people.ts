@@ -571,7 +571,11 @@ export function limits(ctx: Ctx, p: PersonRow): Limits {
   const key = limitsKey(ctx, p);
   const base = ctx.policy.tiers.tiers[key] ?? { leases: 0, open_prs: 0, submissions_per_day: 0 };
   const h = ctx.policy.leases.hoarding;
-  const since = iso(new Date(ctx.now().getTime() - h.slot_penalty_days * DAY));
+  const windowSince = iso(new Date(ctx.now().getTime() - h.slot_penalty_days * DAY));
+  // Operator control `clear-lease-penalty` (issue #38501) records a reset cutoff so earlier misconfiguration releases
+  // or expiries stop counting toward `lease_penalty` without mutating historical leases or exempting future hoarding.
+  const penaltyReset = getControl<{ since?: string }>(ctx, `penalty-reset:${p.id}`)?.value;
+  const resetSince = typeof penaltyReset?.since === "string" && penaltyReset.since > windowSince ? penaltyReset.since : null;
   // Releases the sweep made (`system_release_reasons`: no-progress) are not the holder's choice and do not count (issue 356).
   // Nor do guardrail releases (ADR 0043) or `already-reported` releases (Protocol §5.7).
   const system = ctx.policy.leases.system_release_reasons ?? [];
@@ -580,8 +584,12 @@ export function limits(ctx: Ctx, p: PersonRow): Limits {
     ctx.db,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const expRows = yield* sql<{ n: number }>`SELECT COUNT(*) AS n FROM leases WHERE holder = ${p.id} AND state = 'expired' AND ended_at >= ${since}`;
-      const relRows = yield* sql<{ n: number }>`SELECT COUNT(*) AS n FROM leases WHERE holder = ${p.id} AND state = 'released' AND release_reason NOT IN ${sql.in(excludedReasons)} AND ended_at >= ${since}`;
+      const expRows = resetSince
+        ? yield* sql<{ n: number }>`SELECT COUNT(*) AS n FROM leases WHERE holder = ${p.id} AND state = 'expired' AND ended_at > ${resetSince}`
+        : yield* sql<{ n: number }>`SELECT COUNT(*) AS n FROM leases WHERE holder = ${p.id} AND state = 'expired' AND ended_at >= ${windowSince}`;
+      const relRows = resetSince
+        ? yield* sql<{ n: number }>`SELECT COUNT(*) AS n FROM leases WHERE holder = ${p.id} AND state = 'released' AND release_reason NOT IN ${sql.in(excludedReasons)} AND ended_at > ${resetSince}`
+        : yield* sql<{ n: number }>`SELECT COUNT(*) AS n FROM leases WHERE holder = ${p.id} AND state = 'released' AND release_reason NOT IN ${sql.in(excludedReasons)} AND ended_at >= ${windowSince}`;
       return { expiries: expRows[0]?.n ?? 0, releases: relRows[0]?.n ?? 0 };
     }),
   );

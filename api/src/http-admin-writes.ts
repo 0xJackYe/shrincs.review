@@ -18,7 +18,7 @@ const revoked = Schema.Struct({
 const approved = Schema.Struct({ pr: Schema.Number, head_sha: Schema.String, approved: Schema.Literal(true) });
 const action = Schema.Literals([
   "pause", "resume", "mode", "cap", "uncap", "redact", "flag-cluster", "unflag-cluster", "suspend", "unsuspend",
-  "reimport", "throughput", "implementer-reserve", "verify-fixed", "question-review",
+  "reimport", "throughput", "clear-lease-penalty", "implementer-reserve", "verify-fixed", "question-review",
 ]);
 const controlInput = Schema.StructWithRest(Schema.Struct({ action, ...reason.fields }), [Schema.Record(Schema.String, Schema.Json)]);
 const changed = Schema.StructWithRest(Schema.Struct({ action }), [Schema.Record(Schema.String, Schema.Json)]);

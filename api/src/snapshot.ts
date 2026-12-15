@@ -490,6 +490,18 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
             case "person.cooldown":
               yield* sql`UPDATE people SET cooldown_until = ${s("cooldown_until")} WHERE id = ${Number(e.object.slice(1))}`;
               break;
+            case "control.clear-lease-penalty": {
+              const id = Number(e.object.slice(1));
+              const since = s("since") ?? e.at;
+              if (Number.isInteger(id) && id > 0) {
+                const scope = `penalty-reset:${id}`;
+                const value = JSON.stringify({ since });
+                yield* sql`INSERT INTO controls (scope, value, reason, by, at) VALUES (${scope}, ${value}, ${e.reason ?? ""}, ${e.actor}, ${e.at})
+                  ON CONFLICT(scope) DO UPDATE SET value = excluded.value, reason = excluded.reason, by = excluded.by, at = excluded.at`;
+                yield* sql`UPDATE people SET cooldown_until = NULL WHERE id = ${id}`;
+              }
+              break;
+            }
             case "task.flag":
               yield* sql`UPDATE tasks SET flagged = 1 WHERE id = ${e.object}`;
               break;

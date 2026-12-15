@@ -69,9 +69,18 @@ describe("operator path", () => {
     env.ctx.db.close();
     const hostEnv = { CONTENT_ROOT: REAL_ROOT, DB_PATH: dbPath };
     expect(runControl(hostEnv, ["mode", "--reason", "incident 7", "mode=degraded-no-leases"])).toEqual({ action: "mode", mode: "degraded-no-leases" });
-    const listing = runControls(hostEnv) as { controls: { scope: string; by: string }[]; operator_audit: { actor: string }[] };
+    expect(runControl(hostEnv, ["clear-lease-penalty", "--reason", "issue 38501", "person=261454507"])).toEqual(
+      expect.objectContaining({ action: "clear-lease-penalty", person: 261454507, cleared_cooldown: false }),
+    );
+    expect(() => runControl(hostEnv, ["clear-lease-penalty", "--reason", "bad id", "person=0"])).toThrow(/person/);
+    const listing = runControls(hostEnv) as { controls: { scope: string; by: string }[]; operator_audit: { actor: string; op: string }[] };
     expect(listing.controls).toContainEqual(expect.objectContaining({ scope: "mode", by: "operator:ssm" }));
-    expect(listing.operator_audit.map((r) => r.actor)).toEqual(["operator:ssm"]);
+    expect(listing.controls).toContainEqual(expect.objectContaining({ scope: "penalty-reset:261454507", by: "operator:ssm" }));
+    expect(listing.operator_audit.map((r) => [r.actor, r.op])).toEqual([
+      ["operator:ssm", "operator.control.mode"],
+      ["operator:ssm", "operator.control.clear-lease-penalty"],
+      ["operator:ssm", "operator.control.clear-lease-penalty"],
+    ]);
   });
   it("the operator context carries the API's review gate when the host runs automatic review", () => {
     const dbPath = join(tmp, "gate.sqlite");

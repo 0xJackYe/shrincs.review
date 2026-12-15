@@ -186,6 +186,7 @@ sudo shrincs-admin control pause  --reason "<why>" scope=global          # emerg
 sudo shrincs-admin control resume --reason "<why>" scope=global
 sudo shrincs-admin control mode   --reason "<why>" mode=degraded-no-leases
 sudo shrincs-admin control cap    --reason "<why>" scope=tier:T1 leases=1
+sudo shrincs-admin control clear-lease-penalty --reason "<why>" person=<id>
 sudo shrincs-admin control reimport --reason "<why>"
 ```
 
