@@ -1,0 +1,24 @@
+=== 1. BIP-39 Seed Phrase vs Unindexed SHRINCS.Restore(seed) & Unlinked KeyGen() ===
+  BIP-39 raw entropy lengths (bytes): {12: 16, 15: 20, 18: 24, 21: 28, 24: 32} (all < 3n = 48 B)
+  BIP-39 64B PBKDF2 seed            : 5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc19a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4
+  Restore(seed64[0:48]) single PK   : PK.seed=9a5ac40b389cd370d086206dec8aa6c4, PK.root=881baa251063716c36910d5331045f28
+  Restore state                     : {'q': 0, 'valid': False} (0 child-index args -> max 1 recoverable key)
+
+=== 2. Shared PK.seed Multi-Target ADRS Collision & Exact Margin Degradation ===
+  UXMSS q=1 chain=0 PRF ADRS        : 0000000000000000000000000000000000000005000000010000000000000000
+  Top-XMSS l=0 chain=0 PRF ADRS     : 0000000100000000000000000000000000000010000000000000000000000000
+  PORS+FP tree=0 leaf=0 PRF ADRS    : 0000000000000000000000000000000000000009000000000000000000000000
+  Identical SHA-256 prefix across M shared-PK.seed keys: 96 / 112 bytes (full 64B block 0 + 32B ADRS)
+  M = 2^0  (         1 keys): classical = 128.0 bits | quantum generic =  64.0 bits | Grover = 2^63.65 queries
+  M = 2^1  (         2 keys): classical = 127.0 bits | quantum generic =  63.5 bits | Grover = 2^63.15 queries
+  M = 2^10 (     1,024 keys): classical = 118.0 bits | quantum generic =  59.0 bits | Grover = 2^58.65 queries
+  M = 2^16 (    65,536 keys): classical = 112.0 bits | quantum generic =  56.0 bits | Grover = 2^55.65 queries
+  M = 2^20 ( 1,048,576 keys): classical = 108.0 bits | quantum generic =  54.0 bits | Grover = 2^53.65 queries
+  M = 2^24 (16,777,216 keys): classical = 104.0 bits | quantum generic =  52.0 bits | Grover = 2^51.65 queries
+  Empirical 15-bit PRF query hit rate (100,000 queries): 1 key = 6 hits (E=3.05), M=64 shared-PK.seed keys = 183 hits (speedup vs E[1-key] = 60.0x vs theoretical 64.0x)
+
+=== 3. Ad-Hoc Unframed Child-Derivation Collision + Per-Address q=0 State -> q=1 Forgery ===
+  SHRINCS-B / B32: median q=1 reuse forgery = 2^28.59 H_grind, 1/E[p] = 2^25.63
+  SHRINCS-L      : median q=1 reuse forgery = 2^66.55 H_grind, 1/E[p] = 2^63.07
+  Colliding paths ('1','01') vs ('10','1') signed q=1 twice; zero-key forgery trials: 55,298
+  VerifyStateful(m_forged, sig_forged, PK) == True
