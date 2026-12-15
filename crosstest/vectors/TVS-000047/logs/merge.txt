@@ -1,0 +1,3 @@
+80 vectors x 4 lanes
+verdict mismatches: 0
+odd-y lifts (even expected): [('TVS-000047/c8-small-y-5', 'wallet_rust_bdk_p521'), ('TVS-000047/c8-small-y-5-zero-sig', 'wallet_rust_bdk_p521'), ('TVS-000047/c8-small-y-7', 'wallet_rust_bdk_p521'), ('TVS-000047/c8-small-y-7-zero-sig', 'wallet_rust_bdk_p521'), ('TVS-000047/c8-small-y-10', 'wallet_rust_bdk_p521'), ('TVS-000047/c8-small-y-10-zero-sig', 'wallet_rust_bdk_p521')]

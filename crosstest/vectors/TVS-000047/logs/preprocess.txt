@@ -1,0 +1,3 @@
+g++ 14.2.0 aarch64
+class uint128_t count, -U__SIZEOF_INT128__: 1
+class uint128_t count, default:            0
