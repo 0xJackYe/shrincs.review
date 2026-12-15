@@ -99,7 +99,7 @@ describe("baseline R3 (ADR 0045)", () => {
   });
 
   it("seeds 20 high-priority maintainer-directed R3 source-diff critical questions (TASK-031001..031020)", () => {
-    const r3Tasks = loadRecords<TaskFrontMatter>(join(root, "tasks"), /^TASK-0310\d\d\.md$/);
+    const r3Tasks = loadRecords<TaskFrontMatter>(join(root, "tasks"), /^TASK-0310(?:0[1-9]|1[0-9]|20)\.md$/);
     expect(r3Tasks).toHaveLength(20);
     for (const t of r3Tasks) {
       expect(t.data.baseline, t.path).toBe("R3");
