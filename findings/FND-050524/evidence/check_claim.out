@@ -1,0 +1,65 @@
+1. Git blob ids, computed here from the bytes
+  [ok] generator: a91f8b6f7d60aff34ea68d4fe578d287e63f5ef5
+  [ok] spec_full: 720ac3c13c19e078a6d648536f3113fff2d744ad
+  [ok] readme_full: 5d1a68eb9ef53a285e3a8ac7b8d90493cbdf53bc
+  [ok] proof_readme_full: f41c533359aefb4d3be8c263e4f74f9303c15daf
+  [ok] spec_main: 448f38ad3e399b423066553b7f4d096eaab8f8c9
+  [ok] ref_old: 7906be5a26c890f4843cd371a2bb737f69fa522d
+  [ok] ref_new: 4e7269af3d0e53b0670c1703bc4cb6a063580fb8
+  [ok] generator on the main checkout is the same blob as on the full checkout
+2. The texts that name a commit (line numbers, 1-based)
+  [ok] gen_vectors.py 16-17: 'must be at PINNED_COMMIT' ... 'transcribes exactly that file'
+  [ok] gen_vectors.py 26: PINNED_COMMIT is the 40-character id 86cfca6...
+  [ok] gen_vectors.py 27: REFERENCE is impl/shrincs.py
+  [ok] gen_vectors.py 40-45: load_reference compares HEAD with PINNED_COMMIT and asks git status about REFERENCE
+  [ok] proof/spec.v 9-10 (full): 'transcription of impl/shrincs.py from shrincs-bip, commit' + 40-character id 4fe68e3...
+  [ok] README.md 16 (full): names proof/spec.v and 'at commit `4fe68e3`' (7 characters, no file name of the reference)
+  [ok] proof/README.md 5 (full): 'impl/shrincs.py` at commit `4fe68e3`' (7 characters)
+  [ok] proof/spec.v 9 (main): names 86cfca6... and 'Only what WOTS+C uses is transcribed'
+3. Every line in the full checkout that has '86cfca6', '4fe68e3' or 'transcribes exactly'
+  files read: 723
+  '86cfca6': 2 lines: test/spec/gen_vectors.py:26, test/spec/vectors/wots_c.kat:3
+  '4fe68e3': 6 lines: README.md:16, proof/README.md:5, proof/spec.v:10, test/spec/gen_fxmss_vectors.py:20, test/spec/vectors/fxmss.kat:2, test/spec/vectors/shrincs.kat:2
+  'transcribes exactly': 1 lines: test/spec/gen_vectors.py:17
+  [ok] 86cfca6 only at test/spec/gen_vectors.py:26 and test/spec/vectors/wots_c.kat:3
+  [ok] 'transcribes exactly' only at test/spec/gen_vectors.py:17
+  [ok] 4fe68e3 at README.md:16, proof/README.md:5 and proof/spec.v:10
+4. The two reference files, compared as syntax trees (ast.parse, nothing imported)
+  top-level names: 114 at 86cfca6, 115 at 4fe68e3
+  different syntax tree: ['fors_pubkey_from_sig', 'fors_sign', 'hypertree_sign', 'hypertree_verify']
+  only at 4fe68e3: ['shrincs_extract_pubkey']; only at 86cfca6: []
+  [ok] changed: hypertree_sign, hypertree_verify, fors_sign, fors_pubkey_from_sig; added: shrincs_extract_pubkey; removed: none
+  [ok] top-level statements that bind no name are equal (4 and 4)
+  [ok] the four changed functions differ in their bodies only (decorators, arguments and return annotation are equal)
+  [ok] shrincs_extract_pubkey at 4fe68e3 is a plain function definition
+  86cfca6: xmss_sign calls in hypertree_sign 2, xmss_pubkey_from_sig calls in hypertree_verify 2, fors_sign locals ['leaf_index'], fors_pubkey_from_sig locals ['leaf_index', 'tree_offset']
+  4fe68e3: xmss_sign calls in hypertree_sign 1, xmss_pubkey_from_sig calls in hypertree_verify 1, fors_sign locals ['tree_index'], fors_pubkey_from_sig locals ['signature_offset', 'tree_index']
+  [ok] 86cfca6 has two calls per hypertree function and the locals leaf_index, tree_offset
+  [ok] 4fe68e3 has one call per hypertree function and the locals tree_index, signature_offset
+  line ranges at 86cfca6: fors_pubkey_from_sig 1360-1409, fors_sign 1324-1358, hypertree_sign 1016-1047, hypertree_verify 1049-1081
+  line ranges at 4fe68e3: fors_pubkey_from_sig 1357-1406, fors_sign 1321-1355, hypertree_sign 1017-1046, hypertree_verify 1048-1078, shrincs_extract_pubkey 1576-1580
+5. proof/spec.v on the full checkout at the five places (text only)
+  [ok] hypertree_sign is at lines 482-495
+  [ok] hypertree_verify is at lines 497-505
+  [ok] fors_sign is at lines 625-643
+  [ok] fors_pubkey_from_sig is at lines 645-664
+  [ok] shrincs_extract_pubkey is at lines 756-757
+  [ok] hypertree_sign: one 'xmss_sign ' call, one fold over 'iota 0 SPHX_LAYER_COUNT'
+  [ok] hypertree_verify: one 'xmss_pubkey_from_sig ' call, one fold over 'iota 0 SPHX_LAYER_COUNT'
+  [ok] fors_sign: has tree_index, has no leaf_index
+  [ok] fors_pubkey_from_sig: has signature_offset and tree_index, has no tree_offset and no leaf_index
+  [ok] spec.v 12-13 says the hypertree and FORS keep the reference names and loop structure
+6. Reference definitions the generator can reach
+  names taken from the reference module in generate(s): 17: F, H_grind, PRF, T_sf, WOTS_C_CHAINS_SIZE, WotsCGrind, WotsCHash, WotsCPk, WotsCPrf, base_2b, ceildiv, wots_c_chain_iter, wots_c_grind_to_constant_sum, wots_c_map_digest, wots_c_pubkey_from_sig, wots_c_pubkey_gen, wots_c_sign
+  [ok] 17 names, all defined at both commits
+  [ok] the module object 's' is used only as 's.<name>'
+  rule (by name: every top-level name a reached definition mentions): 45 at 86cfca6, 45 at 4fe68e3
+  [ok] same set at both commits, every member has an equal syntax tree
+  [ok] none of the five changed or added definitions is reached
+  rule (wider: also every class that defines a member some reached definition accesses by dot): 53 at 86cfca6, 53 at 4fe68e3
+  [ok] same set at both commits, every member has an equal syntax tree
+  [ok] none of the five changed or added definitions is reached
+  line 161 at 86cfca6 (the one diff hunk that only adds comments) is inside top-level definition 'Array'
+  [ok] Array is reached under both rules and has an equal syntax tree at both commits
+  [ok] neither reference file contains globals(, getattr(, eval(, exec(, vars(, locals(, __dict__, sys.modules, importlib
+ALL CHECKS PASS: True (43 of 43)
