@@ -112,14 +112,25 @@ export const api = HttpApi.make("InternalApi").add(HttpApiGroup.make("internal")
 ));
 
 /**
- * How long one answer of GET /internal/people serves every caller. It was the API's most requested route (several calls
- * a second) and projected every contributor each time. The PR gate, its caller, keeps the list for 60 seconds itself.
+ * How long one answer of GET /internal/people and GET /internal/designations serves every caller. Both list everything,
+ * and a batch of PR gate runs asks for each hundreds of times a minute (2026-12-16: the API's only thread stayed busy
+ * for minutes after each batch). The gate keeps both lists for 60 seconds itself.
  */
-const PEOPLE_CACHE_MS = 5_000;
+const LIST_CACHE_MS = 5_000;
 
 function makeInternal(ctx: Ctx) {
-  let peopleReply: ReturnType<typeof jsonReply> | undefined;
-  let peopleAt = 0;
+  /** `build`'s reply, reused for LIST_CACHE_MS. Callers are authenticated before this, on every request. */
+  const shared = (build: () => unknown) => {
+    let reply: ReturnType<typeof jsonReply> | undefined;
+    let at = 0;
+    return () => {
+      const now = ctx.now().getTime();
+      if (reply && now >= at && now - at < LIST_CACHE_MS) return reply;
+      reply = jsonReply(build());
+      at = now;
+      return reply;
+    };
+  };
   const verify = (c: TaskRequest, raw: string) =>
     verifyHmac(
       ctx,
@@ -157,6 +168,17 @@ function makeInternal(ctx: Ctx) {
   const checkHeldIds = checkedOutput(heldIdsSchema);
   const checkPage = checkedOutput(page);
   const checkCredential = checkedOutput(credential);
+  const peopleReply = shared(() => {
+    const rows = runSqlRead(
+      ctx.db,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql<PersonRow>`SELECT * FROM people ORDER BY id`;
+      }),
+    );
+    return checkPeople({ people: rows.map((p) => publicPerson(ctx, p)) });
+  });
+  const designationsReply = shared(() => checkDesignations({ designations: effectiveDesignations(ctx) }));
   return {
     events: Effect.gen(function* () {
       const { delivery, body } = yield* signedBody(INTERNAL_BODY_LIMIT);
@@ -204,25 +226,11 @@ function makeInternal(ctx: Ctx) {
     }),
     people: Effect.gen(function* () {
       yield* signedQuery;
-      return yield* attemptSync(() => {
-        const now = ctx.now().getTime();
-        const age = now - peopleAt;
-        if (peopleReply && age >= 0 && age < PEOPLE_CACHE_MS) return peopleReply;
-        const rows = runSqlRead(
-          ctx.db,
-          Effect.gen(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            return yield* sql<PersonRow>`SELECT * FROM people ORDER BY id`;
-          }),
-        );
-        peopleReply = jsonReply(checkPeople({ people: rows.map((p) => publicPerson(ctx, p)) }));
-        peopleAt = now;
-        return peopleReply;
-      });
+      return yield* attemptSync(peopleReply);
     }),
     designations: Effect.gen(function* () {
       yield* signedQuery;
-      return yield* attemptSync(() => checkDesignations({ designations: effectiveDesignations(ctx) }));
+      return yield* attemptSync(designationsReply);
     }),
     reassignable: Effect.gen(function* () {
       const q = yield* signedQuery;
@@ -276,7 +284,7 @@ export const layer = (ctx: Ctx) => HttpApiBuilder.layer(api).pipe(
       .handleRaw("verify", () => finishRequest(Effect.map(service.verify, jsonReply)))
       .handleRaw("heldIds", () => finishRequest(Effect.map(service.heldIds, jsonReply)))
       .handleRaw("people", () => finishRequest(service.people))
-      .handleRaw("designations", () => finishRequest(Effect.map(service.designations, jsonReply)))
+      .handleRaw("designations", () => finishRequest(service.designations))
       .handleRaw("reassignable", () => finishRequest(Effect.map(service.reassignable, jsonReply)))
       .handleRaw("credential", () => finishRequest(Effect.map(service.credential, jsonReply)));
   }))),

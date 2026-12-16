@@ -279,6 +279,7 @@ describe("GET /internal/designations (issue #38534)", () => {
     insertMis.run("MIS-000102", "GRV-000102", "GML-2", "TASK-902", "promoted", now, now, "2026-12-12T01:00:00.000Z");
     insertMis.run("MIS-000103", "GRV-000103", "GML-3", "TASK-903", "open", now, null, null);
 
+    env.clock.advance(5_001); // past the reuse of one answer
     const res = await env.internal("/internal/designations", undefined, { method: "GET" });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { designations: Designation[] };
@@ -326,6 +327,7 @@ describe("GET /internal/designations (issue #38534)", () => {
 
     // 5. Stale finding_hash is filtered out (honors finding_hash freshness).
     env.ctx.db.prepare("UPDATE designations SET finding_hash = 'stale-hash' WHERE object = ?").run(fndId);
+    env.clock.advance(5_001); // past the reuse of one answer
     const staleRes = await env.internal("/internal/designations", undefined, { method: "GET" });
     expect(staleRes.status).toBe(200);
     const staleBody = (await staleRes.json()) as { designations: Designation[] };

@@ -136,6 +136,24 @@ describe("sweepIfStale (next, claim)", () => {
     expect(body.people.map((p) => p.login)).toEqual(["alice", "bob"]);
   });
 
+  it("GET /internal/designations serves one answer for 5 seconds, and checks the signature every time", async () => {
+    const env = makeEnv();
+    const add = (object: string) => env.ctx.db.prepare(`INSERT INTO designations (object, kind, job, content_hash, verdict, confidence, citations, reasoning, model, cost_micros, effect, at)
+      VALUES (?, 'object', 'ARJ-1', 'h', 'valid', 0.9, '[]', 'r', 'm', 0, 'decides', '2026-12-01T00:00:00.000Z')`).run(object);
+    const objects = async () => {
+      const res = await env.internal("/internal/designations", undefined, { method: "GET" });
+      return ((await res.json()) as { designations: { object: string }[] }).designations.map((d) => d.object);
+    };
+    add("CON-a");
+    expect(await objects()).toEqual(["CON-a"]);
+    add("CON-b");
+    env.clock.advance(4_000);
+    expect(await objects()).toEqual(["CON-a"]);
+    expect((await env.internal("/internal/designations", undefined, { method: "GET", key: "f".repeat(64) })).status).toBe(401);
+    env.clock.advance(1_001);
+    expect(await objects()).toEqual(["CON-a", "CON-b"]);
+  });
+
   it("GET /internal/people serves one answer for 5 seconds, and checks the signature every time", async () => {
     const env = makeEnv();
     await contributor(env, 862, "carol");

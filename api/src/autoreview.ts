@@ -188,8 +188,24 @@ export function designationRow(ctx: Ctx, object: string): DesignationRow | undef
   );
 }
 
+const findingIndexes = new WeakMap<RepoContent, { size: number; byId: Map<string, FindingBundle> }>();
+
+/** First finding with this ID. Listing every designation looked each one up by scanning all findings. */
+function findingOf(repo: RepoContent, id: string): FindingBundle | undefined {
+  let index = findingIndexes.get(repo);
+  if (!index || index.size !== repo.findings.length) {
+    index = { size: repo.findings.length, byId: new Map() };
+    for (const b of repo.findings) {
+      const key = String(b.finding.data.id);
+      if (!index.byId.has(key)) index.byId.set(key, b);
+    }
+    findingIndexes.set(repo, index);
+  }
+  return index.byId.get(id);
+}
+
 export function claimedSeverityOf(repo: RepoContent | null | undefined, object: string): Severity | null {
-  return repo?.findings.find((b) => String(b.finding.data.id) === object)?.finding.data.claimed_severity ?? null;
+  return (repo && findingOf(repo, object)?.finding.data.claimed_severity) ?? null;
 }
 
 function rowNeedsConfirmation(r: DesignationRow, claimedSeverity?: Severity | null): boolean {

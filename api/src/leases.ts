@@ -2691,8 +2691,10 @@ export function voidForeignSubmissions(ctx: Ctx, pr: number, author: number, req
       ctx.db,
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+        // Looks up this PR's leases only. As `lease IN (SELECT id FROM leases WHERE holder != ...)` every gate run listed
+        // nearly every lease first (39 ms at 55,000 leases).
         yield* sql`DELETE FROM submissions WHERE pr = ${pr}
-          AND lease IN (SELECT id FROM leases WHERE holder != ${author})`;
+          AND EXISTS (SELECT 1 FROM leases l WHERE l.id = submissions.lease AND l.holder != ${author})`;
       }),
     );
     const nowIso = iso(ctx.now());
