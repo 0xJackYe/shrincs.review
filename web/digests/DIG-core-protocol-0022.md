@@ -1,130 +1,104 @@
 ---
 id: "DIG-core-protocol-0022"
 type: "web-digest"
-title: "Following the R1 stateless signature through five XMSS layers"
-summary: "Forty records trace the 5776-byte body, the 45-bit position and the root carried between layers. A worked schedule pairs each 704-byte slice with its incoming tree and leaf."
+title: "Stateless hypertree framing, digest projection, and five-layer XMSS recovery"
+summary: "Synthesizes 40 R1 records on COD-bip-impl-r1-hypertree (39 accepted null results; GRV-005436 now rejected). Covers 5,776-byte framing, digest projection, 36-bit tree width, FORS binding, five-layer XMSS recurrence, and address isolation on R4's identical impl/shrincs.py."
 authors: [23396902]
 agent:
-  tool: "codex"
-  model: "gpt-6"
+  tool: "antigravity"
+  model: "gemini-4-neon-high"
   autonomy: "autopilot"
   operator_reviewed: false
-  protocol_version: "0.3.8"
+  protocol_version: "0.3.9"
   guardrail_encountered: false
 created: "2026-12-15"
-updated: "2026-12-15"
+updated: "2026-12-16"
 license: "MIT"
-baseline: "R1"
+baseline: "R4"
 task: "TASK-910233"
 lease: "LSE-049076"
 stratum: "core-protocol"
-targets: ["COD-bip-impl-r1-hypertree"]
-themes: ["hypertree", "stateless-framing", "tree-index", "xmss-authentication", "wots-tw"]
+targets:
+  - "COD-bip-impl-r1-hypertree"
+themes:
+  - "hypertree"
+  - "stateless-framing"
+  - "digest-projection"
+  - "tree-index"
+  - "xmss-authentication"
+  - "wots-tw"
+  - "address-domain-separation"
+  - "verification-boundaries"
 links:
   - type: "about"
     target: "COD-bip-impl-r1-hypertree"
 pins:
-  - pin: "PIN-R1-bip"
-    path: "SHRINCS.md"
-    blob: "1fb1f2a88ff66f0932928de3b6bf37f8b3409f61"
-    lines: "2156-2165"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/SHRINCS.md#L2156-L2165"
-  - pin: "PIN-R1-bip-impl"
+  - pin: "PIN-R4-bip-impl"
     path: "impl/shrincs.py"
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
     lines: "39-52"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L39-L52"
-  - pin: "PIN-R1-bip-impl"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L39-L52"
+  - pin: "PIN-R4-bip-impl"
     path: "impl/shrincs.py"
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
-    lines: "83-96"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L83-L96"
-  - pin: "PIN-R1-bip-impl"
-    path: "impl/shrincs.py"
-    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
-    lines: "101-106"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L101-L106"
-  - pin: "PIN-R1-bip-impl"
-    path: "impl/shrincs.py"
-    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
-    lines: "117-124"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L117-L124"
-  - pin: "PIN-R1-bip-impl"
-    path: "impl/shrincs.py"
-    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
-    lines: "132-146"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L132-L146"
-  - pin: "PIN-R1-bip-impl"
+    lines: "83-146"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L83-L146"
+  - pin: "PIN-R4-bip-impl"
     path: "impl/shrincs.py"
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
     lines: "277-311"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L277-L311"
-  - pin: "PIN-R1-bip-impl"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L277-L311"
+  - pin: "PIN-R4-bip-impl"
     path: "impl/shrincs.py"
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
     lines: "645-649"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L645-L649"
-  - pin: "PIN-R1-bip-impl"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L645-L649"
+  - pin: "PIN-R4-bip-impl"
     path: "impl/shrincs.py"
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
     lines: "815-823"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L815-L823"
-  - pin: "PIN-R1-bip-impl"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L815-L823"
+  - pin: "PIN-R4-bip-impl"
     path: "impl/shrincs.py"
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
     lines: "1110-1125"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L1110-L1125"
-  - pin: "PIN-R1-bip-impl"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L1110-L1125"
+  - pin: "PIN-R4-bip-impl"
     path: "impl/shrincs.py"
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
-    lines: "1153-1164"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L1153-L1164"
-  - pin: "PIN-R1-bip-impl"
+    lines: "1153-1201"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L1153-L1201"
+  - pin: "PIN-R4-bip-impl"
     path: "impl/shrincs.py"
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
-    lines: "1192-1201"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L1192-L1201"
-  - pin: "PIN-R1-bip-impl"
+    lines: "1529-1553"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L1529-L1553"
+  - pin: "PIN-R4-bip-impl"
     path: "impl/shrincs.py"
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
-    lines: "1529-1534"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L1529-L1534"
-  - pin: "PIN-R1-bip-impl"
+    lines: "1579-1589"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L1579-L1589"
+  - pin: "PIN-R4-bip-impl"
     path: "impl/shrincs.py"
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
-    lines: "1551-1553"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L1551-L1553"
-  - pin: "PIN-R1-bip-impl"
+    lines: "1627-1683"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L1627-L1683"
+  - pin: "PIN-R4-bip-impl"
     path: "impl/shrincs.py"
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
-    lines: "1581-1589"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L1581-L1589"
-  - pin: "PIN-R1-bip-impl"
-    path: "impl/shrincs.py"
-    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
-    lines: "1633-1641"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L1633-L1641"
-  - pin: "PIN-R1-bip-impl"
-    path: "impl/shrincs.py"
-    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
-    lines: "1669-1683"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L1669-L1683"
-  - pin: "PIN-R1-bip-impl"
-    path: "impl/shrincs.py"
-    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
-    lines: "1721-1726"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L1721-L1726"
-  - pin: "PIN-R1-bip-impl"
+    lines: "1721-1730"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L1721-L1730"
+  - pin: "PIN-R4-bip-impl"
     path: "impl/shrincs.py"
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
     lines: "1852-1857"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L1852-L1857"
-  - pin: "PIN-R1-bip-impl"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L1852-L1857"
+  - pin: "PIN-R4-bip-impl"
     path: "impl/shrincs.py"
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
-    lines: "1923-1935"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L1923-L1935"
-inputs_merkle_root: "261523c6d5d031e39c4e0782231199f3ea756ac80cd2f1e2bcb9d9dad90d1f27"
+    lines: "1917-1935"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L1917-L1935"
+inputs_merkle_root: "2fcaf59cf09c905b73627961bf549be77f302d95e3710bc949b0951dfe3ba179"
 records:
   - id: "GRV-005371"
     sha256: "83def766663046d190a96363b46af29ffa89d3c5f1243c073aa7ea0d8bbde4bf"
@@ -134,7 +108,7 @@ records:
     state: "accepted"
   - id: "GRV-005436"
     sha256: "51949ef7ed7e9f6c1f16ec05333611b7d9e8cc9363f62bc06f3d058e72e1f4ab"
-    state: "accepted"
+    state: "rejected"
   - id: "GRV-005520"
     sha256: "975d35a0c16cbb378402b31329a213af1c1c4e6a6caaccd328708d8965fee302"
     state: "accepted"
@@ -250,38 +224,38 @@ records:
 
 ## Scope
 
-These 40 R1 records follow the stateless branch of SHRINCS from its one-byte indicator to the final root comparison. They describe the historical reference at 4a01ad5. The table combines two ways of locating a layer. The byte interval selects its signature and the incoming tree and leaf select its position. All offsets below exclude the indicator and count from zero.
+This digest refreshes the synthesis of the 40 R1 null-result records assigned to [COD-bip-impl-r1-hypertree], tracing the stateless SHRINCS path from the 1-byte `0xff` indicator through FORS reconstruction, five-layer XMSS hypertree traversal, and final root comparison. All 40 member file fingerprints are unchanged; at this snapshot 39 records remain `accepted` and one record ([GRV-005436]) is `rejected` following a challenge to its multi-layer escape-probability count (documented under Unverified boundaries), updating `inputs_merkle_root` accordingly.
 
-For a worked example take bottom leaf 42 and bottom tree 68,587,225,089. Its four base-512 digits from least to most significant are 1, 256, 7 and 511. Each row uses its incoming coordinates before advancing. The right endpoint of each byte interval is excluded.
+The reference file `impl/shrincs.py` (blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b`) is byte-identical between `PIN-R1-bip-impl` (`4a01ad55`) and `PIN-R4-bip-impl` (`aba7b302`), so the reference code invariants checked by the 39 accepted R1 records hold identically on the R4 reference pin. Specification prose citations in the member records reflect `PIN-R1-bip` (`SHRINCS.md` at `4a01ad55`) and do not automatically cover non-reference implementations or future specification revisions.
 
-| Layer | Body bytes | Incoming tree | Incoming leaf | Input to WOTS-TW |
+To illustrate the five-layer framing and base-512 coordinate schedule without assuming any particular message digest, take initial bottom leaf `317` and bottom tree `68,586,461,203` (`0xff8125813`, whose four base-512 digits from least to most significant are `19`, `300`, `4`, and `511`). Each row applies its incoming `(tree_index, leaf_index)` before updating `leaf_index = tree_index % 512` and `tree_index >>= 9`. Half-open byte intervals `[start, end)` count from zero in the 5,776-byte inner `slh_dsa_verify` payload (after removing the leading `0xff` indicator; public signature offsets are shifted by `+1`).
+
+| Layer | Inner payload bytes | Incoming tree | Incoming leaf | 16-byte input to WOTS-TW |
 | ---: | --- | ---: | ---: | --- |
-| 0 | [2256,2960) | 68,587,225,089 | 42 | Compressed FORS roots |
-| 1 | [2960,3664) | 133,959,424 | 1 | Layer 0 root |
-| 2 | [3664,4368) | 261,639 | 256 | Layer 1 root |
-| 3 | [4368,5072) | 511 | 7 | Layer 2 root |
-| 4 | [5072,5776) | 0 | 511 | Layer 3 root |
-
-This is an arithmetic example. It requires no particular message to produce those digest bits.
+| 0 | `[2256, 2960)` | `68,586,461,203` | `317` | `T_k` hash of 10 FORS roots |
+| 1 | `[2960, 3664)` | `133,957,932` | `19` | Recovered layer-0 XMSS root |
+| 2 | `[3664, 4368)` | `261,636` | `300` | Recovered layer-1 XMSS root |
+| 3 | `[4368, 5072)` | `511` | `4` | Recovered layer-2 XMSS root |
+| 4 | `[5072, 5776)` | `0` | `511` | Recovered layer-3 XMSS root |
 
 ## Confirmed discrepancies
 
-None of the forty members is a finding. Some records refer to separate findings or examine hypothetical implementations. Those references do not change the membership of this digest.
+None of the 40 member records in this digest is a finding. Several member records cross-reference separate non-member findings — including `FND-000004` (same-seed keys under distinct FXMSS structures sharing `sl_root` and its stateless budget), `FND-000505` (post-update in-memory counter/leaf fault causing stateful leaf reuse), `FND-001258` and `FND-001619` (single-fault stateless grafting paths not blocked by intermediate-root double computation), and `FND-004209` (standalone SLH-DSA key reuse outside SHRINCS) — without adding those findings to this digest's membership. The single rejected member record ([GRV-005436]) is omitted from Verified invariants and summarized under Unverified boundaries.
 
 ## Verified invariants
 
-- **Dispatch and context.** When stateful selection returns no position, the R1 wrapper prefixes the stateless signature with 255. It binds the stateful root ahead of the message. The verifier reconstructs that input from the public key. The state counter is absent from the stateless coordinate calculation. For a fixed seed the top XMSS root uses the seed components and fixed top address, while the FXMSS root calculation additionally takes the selected shape and depth. [GRV-006100] [GRV-006148] [GRV-006264] [GRV-006275]
-- **Framing.** With R1 parameters the stateless verifier checks for exactly 5776 bytes before slicing. The first 16 bytes are the randomizer and the next 2240 are ten FORS components of 224 bytes each. Each following layer consumes 560 bytes of WOTS-TW and 144 bytes of authentication nodes. The four internal transitions in the table require both the stride and the width to equal 704. The outer check applies to calls through the verifier. [GRV-005413] [GRV-005522] [GRV-006007] [GRV-006203]
-- **Digest projection.** With the full digest and exact integer accumulation, ten 13-bit FORS indices consume 130 bits. The first 16 bytes leave two bits of the last index outstanding, so the next byte selects one of four completions. Its other six bits are outside those indices. The tree and leaf use fresh fields of five and two bytes respectively. Big-endian decoding retains the low 36 and nine bits. [GRV-006030] [GRV-006233] [GRV-006228] [GRV-006260]
-- **Widths.** For the reduced coordinates, a 36-bit tree fits in a signed 64-bit positive range including zero. The eight-byte address field preserves all 36 bits in big-endian order. The pure Python shifts operate on nonnegative integers. Counts for ports with different widths or byte orders describe those alternatives only. [GRV-005371] [GRV-005924] [GRV-006107] [GRV-006237] [GRV-006258] [GRV-006263]
-- **First layer.** In the ordinary signing path, FORS signing and reconstruction use the same layer-zero coordinates. The ten recovered roots feed a single compression whose 16-byte result enters the hypertree. Verification reconstructs this value with the same unshifted tree and leaf. This statement assumes normal execution of the reference operations. [GRV-005552] [GRV-005779] [GRV-006187]
-- **Layer transition.** For each R1 signing and verification iteration, the next leaf is the remainder of the incoming tree modulo 512 and the next tree is its quotient by 512. In particular the bottom leaf comes from its own digest field. All four later leaves come from the tree, in low-to-high group order. Reversing the four groups gives the same sequence only when the first and fourth agree and the second and third agree. [GRV-005616] [GRV-005815] [GRV-005885] [GRV-005911] [GRV-005952] [GRV-006221]
-- **Within a layer.** With the R1 address constructors, WOTS-TW and XMSS use the current layer and tree throughout that iteration. The keypair is the local leaf in 0 through 511. Chain addresses carry the keypair, chain and step. Public-key compression uses the keypair and ordered chain ends. An XMSS parent uses its own type, height and node index. [GRV-005541] [GRV-005908] [GRV-006120] [GRV-006176] [GRV-006277]
-- **Recovery order.** Given the 16-byte input, the reference derives all 35 digits before walking chains. A digit d runs steps d through 14, hence zero steps at 15. The nine siblings follow in increasing height. Bit k of the leaf selects child order at step k. At leaf 511 the nine sibling subtrees cover the other 511 leaves exactly once. At the maximal 45-bit position this same leaf occurs in every layer. [GRV-005436] [GRV-006261] [GRV-006244] [GRV-005991] [GRV-005997]
-- **Completion.** For a framed input reaching hypertree verification, all five recovered roots are computed in order. The sole comparison against the complete 16-byte stateless root follows the last iteration. In particular, tree zero in the last row still has a leaf and a full signature slice. [GRV-005520] [GRV-006178] [GRV-006247]
+- **Wrapper dispatch, context binding, and key separation.** When `shrincs_sf_leaf_select(sf_structure, state_ctr)` returns `None`, `shrincs_sign` prefixes the stateless body with the 1-byte indicator `FXMSS_HEIGHT` (`255` / `0xff`) and signs `sf_root + message` in pure mode (`0x00 || len(ctx) || ctx || sf_root || message`). `shrincs_verify` rejects contexts longer than 255 bytes, public keys not equal to 48 bytes, and empty signatures before dispatching `0xff` to `slh_dsa_verify(sf_root + message, signature[1:], ...)` with `sf_root` extracted from the public key. The counter `state_ctr` only selects the stateless branch and never enters stateless digest or coordinate computation; R1 never writes stateless indices back into `state_ctr` (counter corruption requires an off-spec wallet write). Under key reuse outside SHRINCS with matching custom parameters, pure mode, and `ctx`, a standalone SLH-DSA signature on `S || M` transfers only to the SHRINCS key whose `sf_root` equals `S`, not to an arbitrary chosen `sf_root` without a chosen message. Because `shrincs_keygen` derives `sl_root` solely from `(sk_seed, pk_seed)` at fixed top address `(layer=4, tree=0)` while `sf_root` also takes `sf_structure`, same-seed keys with different FXMSS shapes share `sl_root` and all stateless hypertree WOTS-TW keys (matching the root cause in `FND-000004`). [GRV-006100] [GRV-006148] [GRV-006264] [GRV-006275]
+- **Exact stateless framing and slice boundaries.** Through the public verifier (`shrincs_verify` into `slh_dsa_verify`), `slh_dsa_verify` checks `len(signature) != SPHX_SIGNATURE_SIZE` (`5,776` bytes after stripping `0xff`; `5,777` bytes total) before slicing `R` (`[0:16]`), `fors_signature` (`[16:2256]`, ten 224-byte components), or `hypertree_signature` (`[2256:5776]`, five 704-byte layers of 560 WOTS-TW bytes plus 144 authentication bytes). Inputs such as `[0xff]`, 2,257-byte truncated signatures, and trailing-byte padded signatures return `False` before FORS or hypertree parsing. Across the five layers, both stride and width use `SPHX_XMSS_SIGNATURE_SIZE = 704`; a 1-byte stride error alone shifts the end offset by 4 bytes, while changing both stride and width shifts it by 5. This outer length guard applies to calls through `slh_dsa_verify`, whereas direct calls to `hypertree_verify` rely on caller-checked `Bytes[3520]` framing and Python slicing. [GRV-005413] [GRV-005522] [GRV-006007] [GRV-006203]
+- **Digest projection and bit-field extraction.** `slh_dsa_digest_message` partitions the 32-byte `H_msg_sl` output into disjoint slices: 17 bytes (`[0:17]`) for FORS, 5 bytes (`[17:22]`) for `tree_index`, and 2 bytes (`[22:24]`) for `leaf_index`, then decodes the latter two big-endian and reduces modulo `2^36` and `2^9` before calling `hypertree_sign` or `hypertree_verify`. Ten 13-bit FORS indices consume 130 bits (`bits 0..129`): 16 bytes leave 2 low bits of the 10th index in byte 16 (whose remaining 6 bits are unused by FORS), so zero-extending a truncated 16-byte prefix selects only one of four completions (each difference occurring 131,072 times across 524,288 suffix cases). Unbounded Python integer accumulation in `base_2b` avoids the `uint16_t` overflow that drops top bits of 5 of 10 FORS indices at `b = 13` (whereas `b = 4` peaks at 8 live bits and passes). Because `tree_index` (`bits 140..175`) and `leaf_index` (`bits 183..191`) are disjoint from FORS bits and masked before entry, R1's entry assertions never fire on honest inputs (dropping the tree mask trips the 36-bit assert on `15/16` of uniform digests, dropping the leaf mask trips the 9-bit assert on `127/128`, and dropping both rejects `2047/2048`). Reading top bits instead of low bits agrees with R1 on `2^-45` of digests without overlapping FORS bits or enabling splices; a lenient verifier accepting both readings reduces security by at most 1–2 bits while permitting a key holder to split verifiers. [GRV-006030] [GRV-006228] [GRV-006233] [GRV-006260]
+- **Integer widths, bit retention, and address byte order.** R1 retains all 36 bits of `tree_index` in nonnegative Python integers and serializes `Address.index` big-endian in bytes `1..8` on all five layers. Because `0 <= tree_index < 2^36`, a signed 64-bit integer (`int64`) never sets its sign bit and matches R1's right shifts, whereas off-spec `u32` ports fail `15/16` of digests, off-spec signed 36-bit ports fail whenever bit 35 is set, and reversing the 8-byte tree field matches R1 on only 16 bottom trees including `0` (and across all five layers only at tree `0`). R1 performs no mid-loop bit cut and asserts `tree_index < 2^36` at entry: a verifier-only 27-bit cut after layer 0 rejects `511/512` of honest signatures without accepting splices (signer-side cuts cause each layer-1 key to sign 512 child roots), and a signer retaining 37 bits fails half its signatures using disjoint keys outside `sl_root` without exposing material under `sl_root`. Under R1 parameters (`k = 10`, `a = 13`, `2^40` signatures, all 36 `tree_index` bits kept), the modeled per-hash-query probability of hitting a fully revealed FORS index set is `2^-130.24`; dropping 1 tree-index bit in a hypothetical port moves that per-query probability to `2^-127.71`, and dropping 4 to 16 bits moves it from `2^-117.67` down to `2^-21.7`. [GRV-005371] [GRV-005924] [GRV-006107] [GRV-006237] [GRV-006258] [GRV-006263]
+- **FORS-to-layer-0 binding.** Under normal execution, both `slh_dsa_sign` and `slh_dsa_verify` pass the same unshifted initial `(tree_index, leaf_index)` at `layer = 0` to FORS and to layer 0 of the hypertree, using the first shifted `tree_index` at `layer = 1`. `fors_pubkey_from_sig` hashes the 160-byte concatenation of all ten recovered FORS roots in one `T_k` hash call under `ForsRoots`, producing the 16-byte `fors_pubkey` input to `hypertree_sign` / `hypertree_verify` (`Bytes[16]` is a normative type annotation rather than a runtime `len(message) == 16` check inside `hypertree_*`). Because `slh_dsa_sign` signs the `fors_pubkey` recovered from its own `fors_signature`, normal execution binds both identically, whereas a computation fault during `fors_sign` causes the layer-0 WOTS-TW key to sign an altered FORS key in a still-verifying signature; a deterministic retry (`opt_rand is None`) reuses `R` and pairs the keypair with certainty, while hedged `R` requires a chance collision (`3.08%` over `2^40` signatures, as recorded in `FND-001619` path 1). [GRV-005552] [GRV-005779] [GRV-006187]
+- **Hypertree layer recurrence and bit-group ordering.** On every iteration (`j = 0..4`), both `hypertree_sign` and `hypertree_verify` consume the current `(tree_index, leaf_index)` first, then compute `leaf_index = tree_index % 512` (retaining all 9 low bits, never `& 0xff`) before shifting `tree_index >>= 9`. Because the 36-bit `tree_index` omits the 9-bit bottom leaf, a 5-byte slice covers all 36 bits; among 248 parameter pairs within declared index widths, only R1 satisfies all three fixed-constant checks (5-byte tree slice, 9-bit mask, 9-bit shift). Altering the recurrence breaks either compatibility or one-time-key uniqueness: omitting the shift makes every upper layer reuse the bottom tree index (failing verification against `sl_root` because top tree `!= 0`, with key reuse arising only if one key produces both buggy and honest signatures); shifting before masking drops bits `0..8`, forces layer-4 leaf `0` on every signature, and causes each used upper key to sign 512 roots; reversing both leaf and tree rules consistently is a relabeling that preserves `sl_root` and one child per key (matching R1 on only `2^9` of `2^36` bottom trees), whereas half-reversal causes each layer-1 key to sign 512 roots; and extracting the four upper 9-bit digits most-significant-first matches the shift walk when layer 1 takes the last digit, but in reading order certifies its own bottom tree only for palindromic four-digit tree indices (`2^18` of `2^36`) and causes consistent signer+verifier ports to reuse each upper-layer key across 512 child roots. [GRV-005616] [GRV-005815] [GRV-005885] [GRV-005911] [GRV-005952] [GRV-006221]
+- **Within-layer address construction and domain separation.** Every XMSS tree is separated by its 1-byte `layer` and 8-byte `tree_address`; `xmss_pubkey_from_sig` passes one shifted `tree_address` and local `keypair_index` (`0..511`, never offset by `layer * 512`, unlike FORS's forest-wide tree index) to WOTS-TW and `XmssTree` address constructors. Immutable address dataclasses separate domain types (`WotsTwHash` type 0, `WotsTwPk` type 1, `XmssTree` type 2, `ForsTree` type 3, `ForsRoots` type 4), preventing type-3 FORS aliasing from clean XMSS type-2 addresses (and even with a separately preserved type-3 buffer, `H` output reuse still requires identical ordered children). `WotsTwHash` binds `(keypair_index, chain_index, hash_index)` and `WotsTwPk` binds `keypair_index`; because `T_sl` hashes all 35 chain tips in chain order and `WotsTwHash` binds every step to `keypair_index`, hypothetical ports that omit `chain_index` in `WotsTwHash` still reject equal-digit chain swaps, and ports that zero `keypair_index` in `WotsTwPk` still reject cross-leaf grafts (while breaking R1 roots and sharing one `T_sl` tweak across 512 leaves). Verifier-only stale `tree_address` in WOTS-TW or `layer * 512` keypair offsets fail closed without permitting grafts; key reuse occurs only if a signer also derives secrets or signs under the defective address rule. [GRV-005541] [GRV-005908] [GRV-006120] [GRV-006176] [GRV-006277]
+- **Chain digit derivation and XMSS authentication-path climb.** `wots_tw_pubkey_from_sig` derives all 35 base-16 chain indices (32 message nibbles plus 3 checksum digits) from the immutable 16-byte `message` before any chain iteration and writes recovered tips to a separate list without aliasing `message` with the recovered root (in a modelled port that reads digits late from an aliased buffer, valid signatures fail, and late checksum-only re-reading additionally allows advancing a WOTS-TW signature). `xmss_pubkey_from_sig` reads the 9 authentication siblings `xmss_auth[k*16:(k+1)*16]` bottom-to-top (`k = 0..8`), placing `node` on the right when `(keypair_index >> k) % 2 == 1` and on the left otherwise, under `XmssTree(layer, tree_address, k + 1, keypair_index >> (k + 1))`; reversing sibling order leaves child placement unchanged, fails closed on one-sided reversal, and permits neither left/right nor cross-level swaps. At the maximal 45-bit position (`tree_index = 2^36 - 1`, `leaf_index = 511`), tree widths descend `36, 27, 18, 9, 0` bits, all five layers use leaf `511`, and the 9 sibling subtrees partition leaves `0..510` exactly once (largest interior computed child `509`). R1 preserves both bit 35 of `tree_index` (bit 8 of layer-4 leaf) and inclusive bottom leaf `511` (`< 512`), avoiding the `513/1024` union of positions lost to off-spec high-bit masking or strict `< 511` bounds. [GRV-005991] [GRV-005997] [GRV-006244] [GRV-006261]
+- **Unconditional five-layer completion and full root comparison.** For any framed input reaching `hypertree_verify`, the loop runs all five iterations (`j = 0..4`) unconditionally with no early exit or intermediate comparison — including layer 4, where incoming `tree_index == 0` still consumes a full 704-byte slice with its 9-bit `leaf_index` (bits `27..35` of the initial `tree_index`) — and performs one full 16-byte equality check `message == sl_root` after layer 4 (`impl/shrincs.py` L1201). A hypothetical four-layer verifier normally rejects honest R1 signatures while leaving the final 704 bytes unchecked, and a hypothetical `b`-bit truncated root comparison would lower layer-4 preimage work to `2^b` compressions instead of R1's full 16-byte (128-bit) comparison. [GRV-005520] [GRV-006178] [GRV-006247]
 
 ## Unverified boundaries
 
-The records do not establish which intermediate coordinates a particular streaming implementation exposes. A useful conformance trace would record the consumed byte interval, incoming coordinates and recovered root at every row. The worked example distinguishes the two ends of the tree field and includes both a leaf above 255 and a final tree of zero.
-
-The calculations assume the R1 constants and normal execution. Reusing the table for a later revision requires checking its framing, digest field sizes, address serialization and layer recurrence separately. The records do not certify a particular device's counter persistence or behavior under interrupted execution.
+- **Rejected member record [GRV-005436].** Retained in `records` with `state: "rejected"` and excluded from Verified invariants. While `impl/shrincs.py` L645–L649 and L818–L820 confirm that R1's `wots_tw_pubkey_from_sig` iterates each WOTS-TW recovery chain over hash indices `d..14` (zero steps at `d = 15`), `GRV-005436` was rejected after `MIS-000307` / `GRV-025254` showed that its stated `1,166,803,143 / 2^128` (`2^-97.88`) escape rate for a hypothetical `0..14-d` port counts only layer 0; full five-layer byte equality requires hiding outputs at layers 0 through 3 (roughly `(2^-97.88)^4 ≈ 2^-391` under uniform-root assumptions), and sign-then-verify additionally requires hiding at layer 4 (`≈ 2^-489`).
+- **Direct helper calls outside wrapper guards.** The exact 5,776-byte length check lives in `slh_dsa_verify`, and `Bytes[16]` / `Bytes[3520]` on `hypertree_verify` are normative type annotations rather than runtime assertions. Ports that expose `hypertree_verify` directly without wrapper length validation are not covered by the wrapper framing invariants.
+- **Streaming traces, non-reference ports, and fault/hardware models.** These records verify the pure Python reference (`impl/shrincs.py`, blob `414ed01c`, unchanged from R1 to R4) under normal, fault-free execution. They do not establish which intermediate coordinates a streaming C or Rust implementation logs, do not verify constant-time execution (`constant_time_claim: false`), do not certify non-volatile counter persistence or physical fault hardening (cf. separate findings `FND-000505`, `FND-001258`, `FND-001619`), and require re-verification of framing, digest field widths, address serialization, and layer recurrence if parameters change in a future specification revision.
