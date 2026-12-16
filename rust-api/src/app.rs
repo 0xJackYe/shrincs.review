@@ -109,7 +109,7 @@ impl App {
         let (path, query) = (http::request_path(&raw.path), js::search_params(&raw.query));
         // The first draw of every request.
         let request_id = format!("req_{}", crate::util::base64url(&self.host.random_bytes(9)));
-        let mut c = TaskRequest { raw, path, query, request_id, params: vec![], charged: false };
+        let mut c = TaskRequest { raw, path, query, request_id, params: vec![], charged: false, again: false, claim: None };
         let route = (|| {
             // Apply the internal rate limit before any body read, even on a route miss.
             if c.path == "/internal" || c.path.starts_with("/internal/") {
@@ -122,7 +122,7 @@ impl App {
             }
             Ok(m.route)
         })();
-        match route { Ok(route) => Ok(Call { c, route, signed_in: false }), Err(e) => Err(finish(&c, Err(e))) }
+        match route { Ok(route) => Ok(Call { c, route, signed_in: false, identity: None }), Err(e) => Err(finish(&c, Err(e))) }
     }
 
     /// Answers one request. `db` must match its lane.
@@ -133,6 +133,7 @@ impl App {
     /// A request with its body, as far as `front` and `check` let it. The server takes the same steps one by one.
     pub fn enter(self: &Arc<App>, matched: Option<Matched>, raw: RawRequest, db: Db) -> Result<(Call, Db), Reply> {
         let mut call = self.begin(matched, raw)?;
+        match from_cache(self, &mut call) { Ok(None) => {} Ok(Some(reply)) => return Err(reply), Err(e) => return Err(refusal(&call.c, e)) }
         let ctx = self.ctx(db);
         if let Err(e) = front_headers(self, &call).and_then(|()| front(&ctx, &mut call)).and_then(|()| check_signed(self, &call)).and_then(|()| check(&ctx, &mut call)) {
             return Err(refusal(&call.c, e));
@@ -168,6 +169,8 @@ pub struct Call {
     pub route: &'static Route,
     /// An MCP call with the token of a session. Known after `front`.
     signed_in: bool,
+    /// Whose idempotency keys a command uses. Known after `front`.
+    pub identity: Option<String>,
 }
 
 fn read(ctx: &Ctx, mut call: Call) -> Result<Reply, Stopped> {
@@ -178,7 +181,7 @@ fn read(ctx: &Ctx, mut call: Call) -> Result<Reply, Stopped> {
     let wait = ctx.waits_for.as_ref().and_then(|w| w.borrow_mut().take());
     if wait.is_some() || (call.route.lane != Lane::Read && ctx.db.write_wanted()) {
         // It starts over, and its limits are charged.
-        call.c.charged = true;
+        (call.c.charged, call.c.again) = (true, true);
         return Err(match wait { Some(latch) => Stopped::Wait(call, latch), None => Stopped::Write(call) });
     }
     Ok(finish(&call.c, out))
@@ -199,12 +202,13 @@ pub enum Stopped {
 
 /// Routes that answer 401 without a session, before anything else.
 fn needs_session(route: &Route) -> bool {
-    matches!(route.kind, Kind::Mutation(..)) || route.path.starts_with("/api/v1/missions/graveyard/") || route.path == "/api/v1/admin/controls"
+    matches!(route.kind, Kind::Mutation(..)) || route.path.starts_with(GRAVEYARD) || route.path == "/api/v1/admin/controls"
 }
 fn is_mcp(route: &Route) -> bool {
     route.path == MCP_PATH && route.method == "POST"
 }
 const MCP_PATH: &str = "/api/v1/mcp";
+const GRAVEYARD: &str = "/api/v1/missions/graveyard/";
 
 /// Before the body, from the headers alone.
 pub fn front_headers(app: &App, call: &Call) -> Res {
@@ -213,6 +217,21 @@ pub fn front_headers(app: &App, call: &Call) -> Res {
         return Err(ApiError::bare(Category::Unauthenticated).into());
     }
     http_internal::check_headers(&app.secrets.read(), app.host.now(), &call.c, call.route.path)
+}
+
+/// A cached read of somebody unknown, without a connection: its limit, and the answer when the cache has it.
+pub fn from_cache(app: &App, call: &mut Call) -> Res<Option<Reply>> {
+    let c = &mut call.c;
+    if !matches!(call.route.kind, Kind::Cached(_)) || c.raw.has("authorization") || (c.path == "/api/v1/leases" && c.query("include_grace") == Some("1")) {
+        return Ok(None);
+    }
+    take_public(app, &app.content.read().policy, &app.secrets.read(), app.host.now(), c)?;
+    c.charged = true;
+    // These two do not use this cache.
+    if http::is_lease_detail_path(&c.path) || (c.path == SNAPSHOT_PATH && app.snapshots.get().is_some()) {
+        return Ok(None);
+    }
+    Ok(cached_reply(app, &cache_key(c), c).map(|r| finish(c, Ok(r))))
 }
 
 /// After the body, without a connection: the signature of a command to `/internal`.
@@ -230,8 +249,17 @@ pub fn front(ctx: &Ctx, call: &mut Call) -> Res {
     let _current = http::Current::new(&call.c, call.route.method, call.route.path);
     let c = &mut call.c;
     let authorization = c.header("authorization");
-    if needs_session(call.route) && http::attempt(auth::authenticate(ctx, authorization.as_deref(), c.header("cookie").as_deref()))?.is_none() {
-        return Err(ApiError::bare(Category::Unauthenticated).into());
+    if needs_session(call.route) {
+        let a = http::attempt(auth::authenticate(ctx, authorization.as_deref(), c.header("cookie").as_deref()))?.ok_or(ApiError::bare(Category::Unauthenticated))?;
+        if call.route.path.starts_with(GRAVEYARD) {
+            if a.via_cookie && c.raw.method == "POST" {
+                http::attempt(auth::check_origin_and_csrf(ctx, &a, c.header("origin").as_deref(), c.header("x-csrf-token").as_deref()))?;
+            }
+            if !http::attempt(is_schnitzel(ctx, a.person))? {
+                return Err(ApiError::new(Category::NotEligible, "schnitzel-only").into());
+            }
+        }
+        call.identity = Some(mutation_boundary::identity(&a));
     }
     if is_mcp(call.route) {
         http::attempt(http_mcp::limits(ctx, c))?;
@@ -384,8 +412,11 @@ pub fn public_read(ctx: &Ctx, c: &TaskRequest) -> Res {
     if is_schnitzel_bearer(ctx, c.header("authorization").as_deref())? {
         return Ok(());
     }
-    let (burst, per_min) = (ctx.policy.rate("public_burst", 30.0), ctx.policy.rate("public_reads_per_minute", 120.0));
-    ctx.app.ip_limiter.lock().take(&format!("read:{}", addr_key(ctx, c)), burst, per_min / 60_000.0, ctx.now(), "public-reads")
+    take_public(&ctx.app, &ctx.policy, &ctx.secrets, ctx.now(), c)
+}
+fn take_public(app: &App, policy: &Policy, secrets: &ApiSecrets, now: i64, c: &TaskRequest) -> Res {
+    let (burst, per_min) = (policy.rate("public_burst", 30.0), policy.rate("public_reads_per_minute", 120.0));
+    app.ip_limiter.lock().take(&format!("read:{}", addr_key_of(secrets, c.header("x-forwarded-for").as_deref())), burst, per_min / 60_000.0, now, "public-reads")
 }
 
 /// Unauthenticated routes outside `public_read` (OAuth start, HMAC-gated internal calls): per-address bucket.
@@ -539,6 +570,24 @@ pub fn share_large_body(r: Reply) -> Reply {
     if n < SHARED_BODY_MIN_BYTES { r } else { r.header("content-length", n.to_string()) }
 }
 
+/// `serveCachedResponse`
+fn shared_reply(c: &TaskRequest, r: CachedReply, age: i64) -> Reply {
+    let vary = r.gzip.is_some();
+    let gzip = r.gzip.filter(|_| snapshot_service::accepts_gzip(&c.header("accept-encoding").unwrap_or_default()));
+    let mut headers = vec![("content-type".into(), "application/json".into()), ("cache-control".into(), format!("public, max-age={age}"))];
+    if vary {
+        headers.push(("vary".into(), "Accept-Encoding".into()));
+    }
+    if gzip.is_some() {
+        headers.push(("content-encoding".into(), "gzip".into()));
+    }
+    share_large_body(Reply { status: r.status, headers, body: gzip.unwrap_or(r.body), encoded: false })
+}
+fn cached_reply(app: &App, key: &str, c: &TaskRequest) -> Option<Reply> {
+    let (r, remaining) = app.cache.lock().get(key, app.host.now())?;
+    Some(shared_reply(c, r, remaining.div_euclid(1000)))
+}
+
 /// Public reads are served from a 15 s cache: bounded LRU, stale entries dropped on access.
 fn snapshot_cache(ctx: &Ctx, c: &TaskRequest, handler: Handler) -> Res<Reply> {
     if c.path == "/api/v1/leases" && c.query("include_grace") == Some("1") {
@@ -551,7 +600,7 @@ fn snapshot_cache(ctx: &Ctx, c: &TaskRequest, handler: Handler) -> Res<Reply> {
     }
     if c.path == SNAPSHOT_PATH && ctx.app.snapshots.get().is_some() {
         let body = |s: &BuiltSnapshot| Ok(snapshot_service::reply(s, c.header("accept-encoding").as_deref(), ctx.now()));
-        let mut waited = c.charged;
+        let mut waited = c.again;
         loop {
             match SnapshotService::look(&ctx.app, waited) {
                 Look::Body(s) => return body(&s),
@@ -565,21 +614,7 @@ fn snapshot_cache(ctx: &Ctx, c: &TaskRequest, handler: Handler) -> Res<Reply> {
         }
     }
     let key = cache_key(c);
-    let zipped = snapshot_service::accepts_gzip(&c.header("accept-encoding").unwrap_or_default());
-    // `serveCachedResponse`
-    let reply = |r: CachedReply, age: i64| {
-        let vary = r.gzip.is_some();
-        let gzip = r.gzip.filter(|_| zipped);
-        let mut headers = vec![("content-type".into(), "application/json".into()), ("cache-control".into(), format!("public, max-age={age}"))];
-        if vary {
-            headers.push(("vary".into(), "Accept-Encoding".into()));
-        }
-        if gzip.is_some() {
-            headers.push(("content-encoding".into(), "gzip".into()));
-        }
-        share_large_body(Reply { status: r.status, headers, body: gzip.unwrap_or(r.body), encoded: false })
-    };
-    let hit = || ctx.app.cache.lock().get(&key, ctx.now()).map(|(r, remaining)| reply(r, remaining.div_euclid(1000)));
+    let hit = || cached_reply(&ctx.app, &key, c);
     if let Some(r) = hit() {
         return Ok(r);
     }
@@ -611,7 +646,7 @@ fn snapshot_cache(ctx: &Ctx, c: &TaskRequest, handler: Handler) -> Res<Reply> {
     let gzip = if r.body.len() < GZIP_CACHE_MIN_BYTES { None } else { Some(snapshot_service::gzip(&r.body)?) };
     let r = CachedReply { status: r.status, body: r.body, gzip };
     ctx.app.cache.lock().set(&key, r.clone(), ctx.now());
-    Ok(reply(r, CACHE_MS / 1000))
+    Ok(shared_reply(c, r, CACHE_MS / 1000))
 }
 
 /// `/healthz` probes one address may make: a health checker asks a few times a minute.
@@ -686,7 +721,7 @@ mod tests {
                 let (app, reader) = (&app, &readers[n % 2]);
                 s.spawn(move || {
                     let raw = RawRequest { method: "GET".into(), path: "/api/v1/status".into(), query: String::new(), headers: vec![("x-forwarded-for".into(), format!("10.0.{round}.{n}"))], body: vec![] };
-                    let c = TaskRequest { path: raw.path.clone(), raw, query: vec![], request_id: String::new(), params: vec![], charged: false };
+                    let c = TaskRequest { path: raw.path.clone(), raw, query: vec![], request_id: String::new(), params: vec![], charged: false, again: false, claim: None };
                     let r = snapshot_cache(&app.ctx(Db::hold_reader(reader)), &c, slow).unwrap();
                     assert_eq!(*r.body, *format!("{{\"made\":{round}}}").as_bytes());
                 });

@@ -2,7 +2,7 @@
 mod common;
 use common::{Env, Nobody, Temp, fixture};
 use shrincs_api::{
-    checker::{loader, model::{GovernanceRoster, RepoContent}, policy::Policy}, context::{App, Content, Loader}, db::{Db, open_db, open_reader}, snapshot::export_data, tasks::import_repo, util::Res, window::refill_window,
+    checker::{loader, model::{GovernanceRoster, RepoContent}, policy::Policy}, context::{App, Content, Loader}, db::{Db, open_db, open_reader}, ops::handle_event, snapshot::{export_data, protocol_info}, tasks::import_repo, util::Res, window::refill_window,
 };
 use std::{sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}}, time::Duration};
 
@@ -75,13 +75,57 @@ fn readers_during_a_reimport() {
         for n in 0..60 {
             if done.load(Ordering::SeqCst) { break }
             let ctx = app.ctx(Db::hold(&writer));
-            ctx.replacing(|ctx| import_repo(ctx, &format!("r{n}"), "u1", None, true)).unwrap();
+            // The command of a maintainer, and the event of a push without a content sync.
+            if n % 4 < 2 { ctx.replacing(|ctx| import_repo(ctx, &format!("r{n}"), "u1", None, true)).map(drop).unwrap() } else {
+                handle_event(&ctx, serde_json::json!({ "type": "push", "ref": "refs/heads/main" }).as_object().unwrap(), "r").unwrap();
+            }
             drop(ctx);
             std::thread::sleep(Duration::from_millis(2));
         }
         done.store(true, Ordering::SeqCst);
         for r in readers { assert_eq!(r.join().unwrap().0, 2, "both contents were seen") }
     });
+}
+
+/// A panic while new content is put in force: the old content stays, also for readers that see the rows of the commit.
+#[test]
+fn a_panic_announces_nothing() {
+    let env = Env::new();
+    let tmp = Temp::new();
+    let file = tmp.join("a.sqlite");
+    let writer = open_db(Some(&file)).unwrap();
+    let old = env.app.content.read().clone();
+    import_repo(&env.app.ctx(Db::hold(&writer)), "startup", "system:import", old.repo.clone(), true).unwrap();
+    let reader = open_reader(&file).unwrap();
+    let mut new = old.clone();
+    new.repo_root = "/new".into();
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let db = Db::hold(&writer);
+        let seq = db.count("SELECT MAX(seq) FROM audit", []).unwrap();
+        env.app.publish(&db, || { db.after_commit(|| panic!("in the commit")); Ok(((), new, seq)) })
+    }));
+    assert!(panicked.is_err());
+    assert_eq!(env.app.ctx(Db::hold_reader(&reader)).repo_root, old.repo_root);
+}
+
+/// A link out of the checkout is no protocol text and no template.
+#[cfg(unix)]
+#[test]
+fn links_out_of_the_checkout() {
+    let env = Env::new();
+    let tmp = Temp::new();
+    let root = tmp.join("content");
+    common::content_tree(&root, None);
+    let versions = root.join("protocol/versions");
+    std::fs::create_dir_all(&versions).unwrap();
+    let outside = tmp.join("outside.txt");
+    std::fs::write(&outside, "a file of the host").unwrap();
+    std::fs::write(versions.join("protocol-v9.9.8.txt"), "our text").unwrap();
+    std::os::unix::fs::symlink(&outside, versions.join("protocol-v9.9.9.txt")).unwrap();
+    env.app.content.write().repo_root = root.to_str().unwrap().into();
+    let ctx = env.app.ctx(Db::hold(&env.db));
+    assert_eq!(protocol_info(&ctx, "9.9.8").unwrap().unwrap().text, "our text");
+    assert!(protocol_info(&ctx, "9.9.9").unwrap().is_none_or(|p| !p.text.contains("host")));
 }
 
 /// The export reads at one moment and lets go of it before it writes files: the write-ahead log can be emptied meanwhile.

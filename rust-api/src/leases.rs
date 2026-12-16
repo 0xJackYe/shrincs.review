@@ -1755,7 +1755,7 @@ pub fn claim_task(ctx: &Ctx, person: i64, body: &Object, request_id: &str) -> Re
 /// Evidence files above this are named, not sent.
 const EVIDENCE_PACKET_CAP: u64 = 64 * 1024;
 
-/// The file `rel` of a checkout: no link, and not outside the root.
+/// The file `rel` of a checkout: no link, and not outside the root, also not through a link to a directory.
 fn checkout_file(root: &str, rel: &str) -> Option<(PathBuf, u64)> {
     let root = std::fs::canonicalize(root).ok()?;
     let mut path = root.clone();
@@ -1769,6 +1769,7 @@ fn checkout_file(root: &str, rel: &str) -> Option<(PathBuf, u64)> {
     }
     let inside = path != root && path.starts_with(&root);
     let meta = std::fs::symlink_metadata(&path).ok().filter(|m| inside && m.is_file())?;
+    let path = path.canonicalize().ok().filter(|real| real.starts_with(&root))?;
     Some((path, meta.len()))
 }
 
@@ -2860,4 +2861,27 @@ pub fn reserve_ids(ctx: &Ctx, person: i64, body: &Object, request_id: &str) -> R
         let ids = (0..count).map(|_| next_id(ctx, prefix)).collect::<Res<Vec<_>>>()?;
         record_reserved_ids(ctx, person, prefix, &ids, lease.as_deref(), request_id)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Neither a link nor a linked directory leads out of the checkout.
+    #[cfg(unix)]
+    #[test]
+    fn files_of_the_checkout() {
+        let dir = std::env::temp_dir().join(format!("shrincs-checkout-{}", std::process::id()));
+        let root = dir.join("content");
+        std::fs::create_dir_all(root.join("protocol")).unwrap();
+        std::fs::create_dir_all(dir.join("outside")).unwrap();
+        std::fs::write(dir.join("outside/lead-research.md"), "of the host").unwrap();
+        std::fs::write(root.join("protocol/own.md"), "ours").unwrap();
+        std::os::unix::fs::symlink(dir.join("outside"), root.join("protocol/templates")).unwrap();
+        std::os::unix::fs::symlink(dir.join("outside/lead-research.md"), root.join("protocol/link.md")).unwrap();
+        let file = |rel: &str| checkout_file(root.to_str().unwrap(), rel).map(|f| f.1);
+        let seen = ["protocol/own.md", "protocol/templates/lead-research.md", "protocol/link.md", "../outside/lead-research.md"].map(file);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(seen, [Some(4), None, None, None]);
+    }
 }

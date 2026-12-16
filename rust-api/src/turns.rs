@@ -124,8 +124,8 @@ impl Turns {
         }
     }
 
-    #[cfg(test)]
-    fn waiting(&self) -> usize {
+    /// Who waits for a turn. For tests.
+    pub fn waiting(&self) -> usize {
         self.state.lock().waiting.iter().map(VecDeque::len).sum()
     }
 }

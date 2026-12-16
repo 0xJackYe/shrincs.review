@@ -815,6 +815,7 @@ async fn probes_with_two_addresses() {
 #[tokio::test(flavor = "multi_thread")]
 async fn refusals_before_the_body() {
     let mut api = Start::new(0).go().await;
+    let token = api.sign_in().await;
     let first_line = |mut s: TcpStream| async move {
         let mut b = vec![];
         while !b.ends_with(b"}") { assert!(tokio::time::timeout(Duration::from_secs(3), s.read_buf(&mut b)).await.expect("an answer without the body").unwrap() > 0) }
@@ -826,6 +827,7 @@ async fn refusals_before_the_body() {
         ("/internal/events", format!("x-shrincs-timestamp: {now}\r\nx-shrincs-delivery: a_b\r\nx-shrincs-signature-256: x\r\nx-shrincs-signature-v2-256: x\r\n"), "401", "malformed-signature-headers"),
         ("/api/v1/leases/LSE-000001/heartbeat", String::new(), "401", "unauthenticated"), ("/api/v1/leases/LSE-000001/heartbeat", "authorization: Bearer shr_at_wrong\r\n".into(), "401", "unauthenticated"),
         ("/api/v1/missions/graveyard/claim", "cookie: __Host-shrincs_session=wrong\r\n".into(), "401", "unauthenticated"), ("/api/v1/nothing", String::new(), "404", "not-found: route"),
+        ("/internal/approvals/involvement", String::new(), "401", "missing-signature-headers"), ("/api/v1/missions/graveyard/claim", format!("authorization: Bearer {token}\r\n"), "403", "schnitzel-only"),
     ] {
         let text = first_line(raw(&api, &format!("POST {path} HTTP/1.1\r\nhost: x\r\n{more}content-length: 5000\r\n\r\n{{")).await).await;
         assert!(text.starts_with(&format!("HTTP/1.1 {status}")) && text.contains(reason), "{path}: {text}");
@@ -906,6 +908,78 @@ async fn commands_need_no_reader() {
     assert_eq!(tokio::time::timeout(within, api.post(&beat, Some("shr_at_wrong"), json!({}))).await.expect("a refusal").0, 401);
     drop(busy);
     for r in reads { assert_eq!(r.await.unwrap(), 200) }
+    drop(server);
+    Arc::into_inner(api).unwrap().stop().await;
+}
+
+/// What the limits and the cache answer needs neither a reader nor the writer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn limits_and_the_cache_need_no_database() {
+    let mut api = Start::new(0).go().await;
+    let first = api.get("/api/v1/tasks").await;
+    assert_eq!(first.status(), 200);
+    let first = first.bytes().await.unwrap();
+    let server = api.server.upgrade().unwrap();
+    let busy: Vec<_> = server.readers.iter().map(Db::hold).collect();
+    let writer = Db::hold(&server.writer);
+    let get = async |path: &str, from: &str| {
+        let r = api.http.get(format!("http://{}{path}", api.addr)).header("x-forwarded-for", from).send();
+        let r = tokio::time::timeout(Duration::from_secs(2), r).await.unwrap_or_else(|_| panic!("{path} waits")).unwrap();
+        (r.status().as_u16(), r.bytes().await.unwrap())
+    };
+    let mut refused = false;
+    for _ in 0..40 {
+        let (status, body) = get("/api/v1/tasks", "10.4.0.1").await;
+        refused |= status == 429;
+        assert!(if refused { status == 429 } else { status == 200 && body == first }, "{status}");
+    }
+    assert!(refused);
+    assert_eq!(get("/api/v1/status", "10.4.0.1").await.0, 429); // Not in the cache.
+    // A sign-in above its limit: the first ones wait for the writer, the refused ones do not.
+    let start = || api.http.post(format!("http://{}/api/v1/auth/device/start", api.addr)).header("x-forwarded-for", "10.4.0.2").header("content-type", "application/json").body("{}").send();
+    let waiting: Vec<_> = (0..30).map(|_| tokio::spawn(start())).collect();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(waiting.iter().all(|w| !w.is_finished()));
+    assert_eq!(tokio::time::timeout(Duration::from_secs(2), start()).await.expect("a refusal").unwrap().status(), 429);
+    drop((busy, writer));
+    for w in waiting { assert_eq!(w.await.unwrap().unwrap().status(), 200) }
+    drop(server);
+    api.stop().await;
+}
+
+/// Repeats of a command wait for it without places at the writer, and all get its answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn repeats_hold_no_place_at_the_writer() {
+    let api = Arc::new(Start::new(1).go().await);
+    let token = api.sign_in().await;
+    let lease = claim(&api, &token, 0).await;
+    let server = api.server.upgrade().unwrap();
+    let path = format!("/api/v1/leases/{lease}/notes");
+    let send = |text: &str| {
+        let r = api.http.post(format!("http://{}{path}", api.addr)).header("x-forwarded-for", "10.5.0.1").bearer_auth(&token).header("idempotency-key", "the-same-key").header("content-type", "application/json");
+        let r = r.body(json!({ "type": "progress", "content": text }).to_string()).send();
+        tokio::spawn(async move { answer(r.await.unwrap()).await })
+    };
+    let busy = Db::hold(&server.writer);
+    let mut sent = vec![];
+    for _ in 0..9 { sent.push(send("Read the restore path.")) }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    // One has the turn and waits for the connection. Nobody is behind it.
+    assert!(sent.iter().all(|s| !s.is_finished()));
+    assert_eq!(server.turns.waiting(), 0);
+    let (status, body) = tokio::time::timeout(Duration::from_secs(2), send("Read the restore path.")).await.expect("a refusal").unwrap();
+    assert_eq!((status, body["reason"].as_str()), (503, Some("writes-overloaded")));
+    let other = send("Another note under the same key.");
+    drop(busy);
+    let mut bodies = HashSet::new();
+    for s in sent {
+        let (status, body) = s.await.unwrap();
+        assert_eq!(status, 200, "{body}");
+        bodies.insert(body.to_string());
+    }
+    assert_eq!((bodies.len(), other.await.unwrap().0, api.rows("SELECT 1 FROM notes").len()), (1, 409, 1));
+    // The key is stored now: a late repeat gets the same.
+    assert_eq!(send("Read the restore path.").await.unwrap().1.to_string(), *bodies.iter().next().unwrap());
     drop(server);
     Arc::into_inner(api).unwrap().stop().await;
 }

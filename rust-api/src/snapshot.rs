@@ -3,7 +3,7 @@
 use crate::mirror_feedback::mirror_snapshot_data;
 use crate::{
     audit::{AuditRow, all_audit, audit_tail, verify_chain}, autoreview::{all_designations, replay_auto_review},
-    checker::{follow_ups::{DerivedLead, derive_follow_ups, follow_up_views}, minisign::{MinisignKey, effective_keyring, minisign_verify_keyring, protocol_date}, model::RepoContent},
+    checker::{loader::read_content, follow_ups::{DerivedLead, derive_follow_ups, follow_up_views}, minisign::{MinisignKey, effective_keyring, minisign_verify_keyring, protocol_date}, model::RepoContent},
     context::Ctx, controls::{mode, pauses}, db::{Args, FromRow, bind, number}, graveyard_mission::{MISALIGNMENT_SUFFIX, replay_graveyard_mission_audit, restore_misalignment_task},
     guardrail::guardrail_stats, implementers::{FOCUS_SUFFIX, QUESTION_OP, QUESTION_SUFFIX, SECOND_LOOK_SUFFIX, restore_ask_task, restore_second_look, snapshot_section}, js::{self, Utf8}, leases::{LeaseRow, lease_fields},
     ledger_reads::read_ledger_entries, people::{PersonRow, public_person}, questions::{QUEUE_OP, REVIEW_OP, question_views},
@@ -58,11 +58,7 @@ pub fn protocol_info(ctx: &Ctx, version: &str) -> Res<Option<ProtocolInfo>> {
     let own = [format!("protocol/versions/protocol-v{version}.txt"), format!("protocol/versions/{version}/protocol.txt")];
     let root = Path::new(&*ctx.repo_root);
     for rel in own.iter().filter(|_| !latest).map(String::as_str).chain([CURRENT]) {
-        let path = root.join(rel);
-        if !path.exists() {
-            continue;
-        }
-        let bytes = read(&path)?;
+        let Some(bytes) = read(root, rel)? else { continue };
         let text = js::from_utf8(&bytes).into_owned();
         let named = protocol_text_version(&text);
         let v = if latest { named.clone().unwrap_or_else(|| ctx.config.protocol_version.clone()) } else { version.to_owned() };
@@ -71,9 +67,9 @@ pub fn protocol_info(ctx: &Ctx, version: &str) -> Res<Option<ProtocolInfo>> {
             continue;
         }
         let mut signed = None;
-        for file in [root.join(format!("{rel}.minisig")), root.join(format!("protocol/versions/protocol-v{v}.txt.minisig"))] {
-            if signed.is_none() && file.exists() {
-                let signature = String::from_utf8_lossy(&read(&file)?).into_owned();
+        for file in [format!("{rel}.minisig"), format!("protocol/versions/protocol-v{v}.txt.minisig")] {
+            if signed.is_none() && let Some(signature) = read(root, &file)? {
+                let signature = String::from_utf8_lossy(&signature).into_owned();
                 signed = verifies(ctx, &bytes, &signature).map(|key| (signature, key));
             }
         }
@@ -84,8 +80,13 @@ pub fn protocol_info(ctx: &Ctx, version: &str) -> Res<Option<ProtocolInfo>> {
     Ok(None)
 }
 
-fn read(path: &Path) -> Res<Vec<u8>> {
-    fs::read(path).map_err(|e| crate::util::Error::Internal(format!("{}: {e}", path.display())))
+/// A file of the checkout. None when there is none, or when a link leads out of the checkout.
+fn read(root: &Path, rel: &str) -> Res<Option<Vec<u8>>> {
+    match read_content(root, rel) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(crate::util::Error::Internal(format!("{rel}: {e}"))),
+    }
 }
 
 /// What the last scan read, and what it found.
@@ -121,13 +122,13 @@ pub fn last_signed_protocol_version(ctx: &Ctx) -> Res<Option<String>> {
 
 fn scan_signed_protocol_version(ctx: &Ctx) -> Res<Option<String>> {
     static SIGNATURE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(protocol-v([0-9]+)\.([0-9]+)\.([0-9]+)\.txt)\.minisig$").unwrap());
-    let dir = Path::new(&*ctx.repo_root).join("protocol/versions");
+    let (root, versions) = (Path::new(&*ctx.repo_root), "protocol/versions");
     let mut signed: Vec<[f64; 3]> = vec![];
-    for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+    for entry in fs::read_dir(root.join(versions)).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some(m) = SIGNATURE.captures(&name) else { continue };
-        let file = dir.join(&m[1]);
-        if file.exists() && verifies(ctx, &read(&file)?, &String::from_utf8_lossy(&read(&entry.path())?)).is_some() {
+        let (text, signature) = (read(root, &format!("{versions}/{}", &m[1]))?, read(root, &format!("{versions}/{name}"))?);
+        if let (Some(text), Some(signature)) = (text, signature) && verifies(ctx, &text, &String::from_utf8_lossy(&signature)).is_some() {
             signed.push([2, 3, 4].map(|i| js::to_number(&m[i])));
         }
     }

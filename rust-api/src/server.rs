@@ -14,6 +14,7 @@
 //! | Reads that wait for an answer another request makes | no reader and no thread, 20 s | the last good snapshot, or 503 with `Retry-After` |
 //! | Writes, from their admission to the answer | by class, in all 3 of 4 connections (turns.rs) | 503 with `Retry-After` |
 //! | Writes of the class that can call GitHub, with a thread | `WRITES` (128) | wait in that queue |
+//! | Repeats of one `Idempotency-Key` while its command waits or runs | 8, without a place at the writer, 20 s | 503 with `Retry-After` |
 //! | Request body | 512 KiB on `/internal`, the mission and MCP, else 64 KiB; each handler has its own | 413 |
 //! | Headers | 16 KiB, 30 s | 431, or the connection closes |
 //! | A connection on which nothing moves | 30 s | it closes, and a request that still waits is dropped |
@@ -25,7 +26,7 @@ use crate::{
     api_config::Settings, api_workers::{Fault, Hooks, Job, Jobs, Listener, Syncing, Work, start_api_workers}, app::{self, Call, Lane, Stopped, refusal}, autoreview, aws::{Lambda, system_now}, checker::loader,
     contentsync::{ContentSync, ContentSyncOptions, GitHubContentFetcher, LoadRepo, Log}, context::{App, CallError, Content, Ctx, DiskLoader, Flags, Host, Outbound}, db::{Db, Shared, open_db, open_reader},
     github::{GITHUB_TIMEOUT, HttpGitHubClient}, http_boundary::{self as http, INTERNAL_BODY_LIMIT, PUBLIC_BODY_LIMIT, RawRequest, Reply}, http_client::{Http, Stop},
-    issuefiler::{Broker, BrokerIssueFiler, ISSUE_FILER_TIMEOUT, ReadCredential}, js, leases::{apply_worker_outage_grace, sweep}, links, people::record_throughput_changes, pr_reconcile::{self, CheckedAt, GitHubPullReader, reconcile_prs},
+    issuefiler::{Broker, BrokerIssueFiler, ISSUE_FILER_TIMEOUT, ReadCredential}, js, mutation_boundary::{Door, at_the_door}, leases::{apply_worker_outage_grace, sweep}, links, people::record_throughput_changes, pr_reconcile::{self, CheckedAt, GitHubPullReader, reconcile_prs},
     snapshot::export_data, snapshot_service::SnapshotService, tasks::import_repo, prepared, turns::{self, Class, Turns, class_of}, util::{ApiError, Category, Error, Res},
 };
 use bytes::Bytes;
@@ -403,6 +404,7 @@ impl Server {
         if let Err(e) = app::front_headers(&self.app, &call) {
             return sent(refusal(&call.c, e));
         }
+        match app::from_cache(&self.app, &mut call) { Ok(None) => {} Ok(Some(reply)) => return sent(reply), Err(e) => return sent(refusal(&call.c, e)) }
         if app::has_front(call.route) {
             (call, active) = match self.at_the_door(call, active, app::front).await { Ok(next) => next, Err(reply) => return sent(reply) };
         }
@@ -430,6 +432,16 @@ impl Server {
         }
         if app::has_check(call.route) {
             (call, active) = match self.at_the_door(call, active, app::check).await { Ok(next) => next, Err(reply) => return sent(reply) };
+        }
+        // A request that repeats another waits for that one here, without a place at the writer.
+        let until = tokio::time::Instant::now() + turns::PATIENCE;
+        while let (None, Some(who)) = (&call.c.claim, &call.identity) {
+            let repeat = match at_the_door(&self.app, &call.c, who) { Door::Open(claim) => { call.c.claim = claim; break } Door::Wait(repeat) => repeat, Door::Full => return sent(self.busy(&call)) };
+            call.c.claim = tokio::select! {
+                biased;
+                () = self.stop.wait() => return sent(self.aborted(&call, "request-aborted")),
+                w = timeout_at(until, repeat.wait()) => match w { Ok(claim) => claim, Err(_) => return sent(self.busy(&call)) },
+            };
         }
         sent(if app::lane(&self.app, &call) == Lane::Write {
             self.write(class_of(call.route.method, call.route.path), call, active).await

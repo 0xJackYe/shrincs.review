@@ -387,6 +387,8 @@ pub struct ContentSync {
     state: Mutex<State>,
     /// Called when new content has come into force and the writer is free again.
     pub imported: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    /// For tests: called between the end of a run and the start of the one that waits.
+    pub handing_over: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 /// Resident set in MiB, logged at each step of an import to show which step adds memory.
@@ -411,7 +413,7 @@ const CANCELLED: &str = "content sync cancelled";
 impl ContentSync {
     pub fn new(app: Arc<App>, writer: Shared, opts: ContentSyncOptions) -> Arc<ContentSync> {
         let state = State { sha: opts.sha.clone(), date: opts.date.clone(), ..State::default() };
-        Arc::new(ContentSync { app, writer, opts, stop: Stop::default(), state: Mutex::new(state), imported: OnceLock::new() })
+        Arc::new(ContentSync { app, writer, opts, stop: Stop::default(), state: Mutex::new(state), imported: OnceLock::new(), handing_over: OnceLock::new() })
     }
     pub fn current_sha(&self) -> Option<String> {
         self.state.lock().sha.clone()
@@ -507,6 +509,7 @@ impl ContentSync {
             s.running = None;
             s.last_end = Some(Instant::now());
             if let Some(next) = s.queued.take() {
+                if let Some(hook) = this.handing_over.get() { hook() }
                 this.schedule(&mut s, next);
             }
             drop(s);

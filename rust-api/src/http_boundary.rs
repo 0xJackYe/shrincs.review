@@ -1,5 +1,5 @@
 //! Requests and replies, without a server: the replay and axum both use these. Mirrors api/src/http-boundary.ts.
-use crate::{js, util::{ApiError, Category, Error, Object, Res, invalid}};
+use crate::{js, mutation_boundary::Claim, util::{ApiError, Category, Error, Object, Res, invalid}};
 use serde_json::{Value, json};
 use std::{cell::RefCell, sync::LazyLock};
 
@@ -29,6 +29,10 @@ pub struct TaskRequest {
     pub params: Vec<(&'static str, String)>,
     /// The limits of its route are charged: before its body was read, or before it started over elsewhere.
     pub charged: bool,
+    /// It waited for something or tried a reader before, and starts over.
+    pub again: bool,
+    /// The place of its `Idempotency-Key`, taken before it waits for the writer.
+    pub claim: Option<Claim>,
 }
 
 impl RawRequest {
@@ -160,7 +164,9 @@ fn failure_line(source: &str, text: &str, request: Option<&str>) -> Option<Strin
     if text == WAITS || (TRYING.get() && text.contains("attempt to write a readonly database")) {
         return None;
     }
-    let (kind, code) = identity(text);
+    // The number of a damaged entry is no stored text, and without it nobody finds the entry.
+    let seq = text.strip_prefix("audit entry ").and_then(|t| t.split_once(':')?.0.parse::<i64>().ok());
+    let (kind, code) = if seq.is_some() { ("AuditEntryError", None) } else { identity(text) };
     let mut line = Object::new();
     let (id, method, route) = CURRENT.with_borrow(|c| c.as_ref().map_or((None, None, None), |c| (Some(c.0.clone()), Some(c.1), Some(c.2))));
     for (k, v) in [("requestId", id.as_deref().or(request)), ("source", Some(source)), ("method", method), ("route", route)] {
@@ -171,6 +177,9 @@ fn failure_line(source: &str, text: &str, request: Option<&str>) -> Option<Strin
     line.insert("error".into(), kind.into());
     if let Some(code) = code {
         line.insert("code".into(), code.into());
+    }
+    if let Some(seq) = seq {
+        line.insert("seq".into(), seq.into());
     }
     Some(format!("http.unexpected_failure {}", js::stringify(&line.into())))
 }
@@ -316,11 +325,11 @@ mod tests {
     /// api/test/http-diagnostics.test.ts: the kind and code of a failure with the request, never its text.
     #[test]
     fn failures_in_the_log() {
-        let c = TaskRequest { raw: RawRequest { method: "POST".into(), path: "/x/private".into(), query: "private".into(), headers: vec![], body: b"private".into() }, path: "/x/private".into(), query: vec![], request_id: "req_1".into(), params: vec![], charged: false };
+        let c = TaskRequest { raw: RawRequest { method: "POST".into(), path: "/x/private".into(), query: "private".into(), headers: vec![], body: b"private".into() }, path: "/x/private".into(), query: vec![], request_id: "req_1".into(), params: vec![], charged: false, again: false, claim: None };
         for (text, want) in [
             ("sqlite: database is locked private", r#""error":"SqliteError","code":"SQLITE_BUSY""#), ("sqlite: UNIQUE constraint failed: private", r#""error":"SqliteError","code":"SQLITE_CONSTRAINT""#),
             ("sqlite: Invalid column type Text at index: 0, name: private", r#""error":"SqliteError""#), ("outbound answer: invalid type: string \"private\"", r#""error":"DecodeError""#),
-            ("private: RangeError", r#""error":"InternalError""#),
+            ("private: RangeError", r#""error":"InternalError""#), ("audit entry 17: data is not JSON", r#""error":"AuditEntryError","seq":17"#), ("audit entry private: x", r#""error":"InternalError""#),
         ] {
             let current = Current::new(&c, "POST", "/x/:id");
             assert_eq!(failure_line("sync", text, None).unwrap(), format!(r#"http.unexpected_failure {{"requestId":"req_1","source":"sync","method":"POST","route":"/x/:id",{want}}}"#));

@@ -1,12 +1,12 @@
 //! Authenticated commands: role and CSRF checks, rate limits, idempotency. Mirrors api/src/mutation-boundary.ts.
 use crate::{
-    app, auth::{self, Auth}, checker::schema::is_lead_auto_id, context::Ctx, http_boundary::{self as http, PUBLIC_BODY_LIMIT, Reply, TaskRequest},
-    js, tasks, throughput::is_schnitzel, util::{ApiError, Category, Error, HOUR, Object, Res, fail, invalid, sha256},
+    app, auth::{self, Auth}, checker::schema::is_lead_auto_id, context::{App, Ctx}, http_boundary::{self as http, PUBLIC_BODY_LIMIT, Reply, TaskRequest},
+    js, latch::Latch, tasks, throughput::is_schnitzel, util::{ApiError, Category, Error, HOUR, Object, Res, fail, invalid, sha256},
 };
-use parking_lot::{Condvar, Mutex};
+use parking_lot::Mutex;
 use rusqlite::params;
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::{Arc, atomic::{AtomicUsize, Ordering}}};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Access {
@@ -65,31 +65,108 @@ crate::row! {
 
 type Outcome = Result<(u16, String, Option<f64>), Error>;
 
-/// A command that is running, for requests that repeat it meanwhile.
-struct InFlight {
+/// A command that waits for its turn or runs, for requests that repeat it meanwhile.
+pub struct InFlight {
     input_hash: String,
+    /// None after the end: it never ran, or what it did was rolled back.
     done: Mutex<Option<Outcome>>,
-    ready: Condvar,
+    ended: Latch,
+    repeats: AtomicUsize,
 }
-type Claims = Mutex<HashMap<(String, String), Arc<InFlight>>>;
+#[derive(Default)]
+struct Claims(Mutex<HashMap<(String, String), Arc<InFlight>>>);
 
-/// Releases the claim however the command ends.
-struct Owner<'a> {
-    claims: &'a Claims,
-    claim: (String, String),
+/// The claim of a key by the request that runs its command. Released however the request ends.
+pub struct Owner {
+    claims: Arc<Claims>,
+    key: (String, String),
     flight: Arc<InFlight>,
 }
-impl Owner<'_> {
-    fn finish(self, out: Outcome) -> Outcome {
+impl Owner {
+    fn finish(&self, out: Outcome) -> Outcome {
         *self.flight.done.lock() = Some(out.clone());
         out
     }
 }
-impl Drop for Owner<'_> {
+impl Drop for Owner {
     fn drop(&mut self) {
-        self.claims.lock().remove(&self.claim);
-        self.flight.done.lock().get_or_insert_with(|| Err(Error::Internal("command panicked".into())));
-        self.flight.ready.notify_all();
+        self.claims.0.lock().remove(&self.key);
+        self.flight.ended.open();
+    }
+}
+
+/// What a request has of its `Idempotency-Key` when it comes to its command.
+pub enum Claim {
+    Own(Owner),
+    /// It repeats a command that has ended by now.
+    Repeats(Arc<InFlight>),
+}
+
+/// Requests that may wait for one command. A client that repeats a request more often has others of its own waiting.
+const REPEATS: usize = 8;
+
+/// A request that waits for the command it repeats, without a place at the writer.
+pub struct Repeat(Arc<InFlight>);
+impl Repeat {
+    /// None when the command ended without an outcome: then the key is free again.
+    pub async fn wait(self) -> Option<Claim> {
+        self.0.ended.wait().await;
+        let ran = self.0.done.lock().is_some();
+        ran.then(|| Claim::Repeats(self.0.clone()))
+    }
+}
+impl Drop for Repeat {
+    fn drop(&mut self) {
+        self.0.repeats.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// The claim of a key before the request waits for the writer.
+pub enum Door {
+    /// Nothing to wait for. Without a claim the command sees to everything itself, such as a conflict.
+    Open(Option<Claim>),
+    Wait(Repeat),
+    /// Too many wait already.
+    Full,
+}
+
+fn usable_key(c: &TaskRequest) -> Option<String> {
+    c.header("idempotency-key").filter(|k| (8..=200).contains(&js::len(k)))
+}
+/// Whose keys they are.
+pub fn identity(a: &Auth) -> String {
+    if a.session.role == "orchestrator" { format!("run:{}", a.session.id) } else { format!("u{}", a.person) }
+}
+fn input_hash(c: &TaskRequest, raw: &str) -> String {
+    sha256(format!("{} {}\n{raw}", c.raw.method, c.path))
+}
+
+/// `identity`: who asks, as `front` found it.
+pub fn at_the_door(app: &App, c: &TaskRequest, identity: &str) -> Door {
+    let (Some(key), Ok(raw)) = (usable_key(c), http::read_body(c, PUBLIC_BODY_LIMIT)) else { return Door::Open(None) };
+    let (key, input_hash) = ((identity.to_owned(), key), input_hash(c, &raw));
+    let claims = app.state.get(Claims::default);
+    let mut all = claims.0.lock();
+    match all.get(&key) {
+        None => {
+            let flight = InFlight::new(input_hash);
+            all.insert(key.clone(), flight.clone());
+            drop(all);
+            Door::Open(Some(Claim::Own(Owner { claims, key, flight })))
+        }
+        Some(running) if running.input_hash != input_hash => Door::Open(None),
+        Some(running) => {
+            if running.repeats.fetch_add(1, Ordering::AcqRel) >= REPEATS {
+                running.repeats.fetch_sub(1, Ordering::AcqRel);
+                return Door::Full;
+            }
+            Door::Wait(Repeat(running.clone()))
+        }
+    }
+}
+impl InFlight {
+    fn new(input_hash: String) -> Arc<InFlight> {
+        Arc::new(InFlight { input_hash, done: Mutex::default(), ended: Latch::default(), repeats: AtomicUsize::new(0) })
     }
 }
 
@@ -104,25 +181,27 @@ pub fn mutate(ctx: &Ctx, c: &TaskRequest, access: Access, command: Command, call
     let raw = http::read_body(c, PUBLIC_BODY_LIMIT)?;
     let body = http::parse_json_object(&raw)?;
     http::attempt(check_role_and_csrf(ctx, c, &a, access))?;
-    let Some(key) = c.header("idempotency-key").filter(|k| (8..=200).contains(&js::len(k))) else {
+    let Some(key) = usable_key(c) else {
         http::attempt(authorize(ctx, c, &a, access))?;
         return invalid("Idempotency-Key header required (8-200 chars)");
     };
-    let identity = if a.session.role == "orchestrator" { format!("run:{}", a.session.id) } else { format!("u{}", a.person) };
-    let input_hash = sha256(format!("{} {}\n{raw}", c.raw.method, c.path));
+    let (identity, input_hash) = (identity(&a), input_hash(c, &raw));
     let claim = (identity.clone(), key.clone());
     let claims = ctx.app.state.get(Claims::default);
-    let running = claims.lock().get(&claim).cloned();
+    let running = match &c.claim {
+        Some(Claim::Own(_)) => None,
+        Some(Claim::Repeats(flight)) => Some(flight.clone()),
+        None => claims.0.lock().get(&claim).cloned(),
+    };
     if let Some(running) = running {
         if running.input_hash != input_hash {
             return Err(ApiError::bare(Category::IdempotencyConflict).into());
         }
         // Share the owner's actual exit, even if it releases its reservation for a later retry.
-        let out = ctx.db.released(|| {
-            let mut done = running.done.lock();
-            running.ready.wait_while(&mut done, |d| d.is_none());
-            done.clone().unwrap()
-        })?;
+        if c.claim.is_none() {
+            ctx.db.released(|| { running.ended.block(); Ok(()) })?;
+        }
+        let out = running.done.lock().clone().unwrap_or_else(|| Err(Error::Internal("command panicked".into())))?;
         let text = safe_replayed_lease_packet(ctx, &c.path, out.1)?;
         return Ok(reply((out.0, text, out.2)).header("idempotent-replayed", "true"));
     }
@@ -162,15 +241,31 @@ pub fn mutate(ctx: &Ctx, c: &TaskRequest, access: Access, command: Command, call
         if let Some(r) = previous {
             return replay(r);
         }
-        let flight = Arc::new(InFlight { input_hash: input_hash.clone(), done: Mutex::default(), ready: Condvar::new() });
-        claims.lock().insert(claim.clone(), flight.clone());
-        let owner = Owner { claims: &claims, claim, flight };
+        let own;
+        let owner = match &c.claim {
+            Some(Claim::Own(owner)) => owner,
+            _ => {
+                let flight = InFlight::new(input_hash.clone());
+                claims.0.lock().insert(claim.clone(), flight.clone());
+                own = Owner { claims: claims.clone(), key: claim, flight };
+                &own
+            }
+        };
         let out = owner.finish(run(ctx, c, &a, &body, command, (&identity, &key, &pending)));
         out.map(reply)
     };
     // Such a command calls nobody outside, so nobody has to be fenced off before a call: the reservation, the work and the answer are
     // written together. An end of the process in between leaves nothing, and the request can be sent again.
-    if calls_nobody { ctx.db.at_once(reserve_and_run)? } else { reserve_and_run() }
+    if !calls_nobody {
+        return reserve_and_run();
+    }
+    ctx.db.at_once(reserve_and_run).unwrap_or_else(|e| {
+        // Not committed: nobody may take what the command answered for its outcome.
+        if let Some(Claim::Own(owner)) = &c.claim {
+            *owner.flight.done.lock() = None;
+        }
+        Err(e)
+    })
 }
 
 fn run(ctx: &Ctx, c: &TaskRequest, a: &Auth, body: &Object, command: Command, (identity, key, pending): (&str, &str, &str)) -> Outcome {
