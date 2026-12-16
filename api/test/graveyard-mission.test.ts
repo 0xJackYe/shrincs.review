@@ -7,6 +7,7 @@ import { makeCtx } from "../src/context.ts";
 import { all, get, openDb } from "../src/db.ts";
 import {
   deriveGraveyardMisalignmentOutcome,
+  enrollGraveyardMission,
   MISALIGNMENT_ADVISORY_KIND,
   MISALIGNMENT_FINDING_ORIGIN_EVENT,
   MISALIGNMENT_ORIGIN_BONUS_EVENT,
@@ -392,11 +393,12 @@ describe("Schnitzel graveyard cross-check mission & 5-agent MISALIGNMENT pipelin
     });
     const taskId = misCreated.verification_task_id;
 
-    // Verify task is priority 98, 5 slots, active (not backlogged!)
+    // Verify task is priority 55 (below finding reviews, replenish 96, implementer focus 95, user questions 92,
+    // while still ahead of bulk lead-research 45), 5 slots, active (not backlogged!)
     const taskRowDb = get<{ priority: number; slots: number; backlog: number; base_state: string }>(
       env.ctx.db, "SELECT priority, slots, backlog, base_state FROM tasks WHERE id = ?", taskId,
     );
-    expect(taskRowDb).toEqual({ priority: 98, slots: 5, backlog: 0, base_state: "open" });
+    expect(taskRowDb).toEqual({ priority: 55, slots: 5, backlog: 0, base_state: "open" });
 
     // Step 2: Guardrailed frontier models (Claude, GPT, o3) are REFUSED from claiming the MISALIGNMENT task!
     for (const blockedModel of ["claude-opus-5-5", "gpt-5", "o3-mini"]) {
@@ -1038,5 +1040,87 @@ describe("Schnitzel graveyard cross-check mission & 5-agent MISALIGNMENT pipelin
     expect(env.ctx.db.prepare("SELECT verifier, lease_id, record_id, outcome FROM misalignment_checks").all()).toEqual([
       { verifier: victim.id, lease_id: victimLease, record_id: "GRV-090104", outcome: "confirm" },
     ]);
+  });
+
+  it("excludes excluded_pin_keys records (pinned or pin-less), keeps all reason_codes in scope, and reprioritizes existing open #misalignment tasks to 55", async () => {
+    const dir = makeMissionFixture([
+      { id: "GRV-000101", authors: [ORIG_AUTHOR] },
+    ]);
+    const writeCustomGrv = (id: string, reasonCode: string, pinBlock: string, linkTarget?: string) => {
+      let md = makeGrvMarkdown(id, [ORIG_AUTHOR])
+        .replace('reason_code: "other"', `reason_code: "${reasonCode}"`)
+        .replace("pins: []", pinBlock);
+      if (linkTarget) {
+        md = md.replace('target: "TASK-000001"', `target: "${linkTarget}"`);
+      }
+      writeFileSync(join(dir, "graveyard", `${id}.md`), md);
+    };
+    // Guardrail-sensitive reason_codes STAY in scope (not excluded).
+    writeCustomGrv("GRV-000102", "already-known", "pins: []");
+    writeCustomGrv("GRV-000103", "wrong-assumption", "pins: []");
+    writeCustomGrv("GRV-000104", "outside-model", "pins: []");
+    // Excluded pins (direct pin + pin-less real main graph node IDs) are excluded_scope.
+    writeCustomGrv("GRV-000105", "claim-survived", 'pins:\n  - pin: "PIN-R1-famC-quip"\n    path: "src/lib.rs"\n    blob: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"');
+    writeCustomGrv("GRV-000106", "claim-survived", "pins: []", "IMP-famc-quip");
+    writeCustomGrv("GRV-000107", "claim-survived", "pins: []", "COD-rue-counter-store");
+    // In-scope auxiliary record stays pending.
+    writeCustomGrv("GRV-000108", "claim-survived", 'pins:\n  - pin: "PIN-R1-impl-flockroot"\n    path: "src/signer.rs"\n    blob: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"');
+
+    const env = makeEnv({ root: dir });
+    const schnitzel = await signInWithProfile(env, SCHNITZEL_ID, "Schnitzel");
+
+    const status = await (await env.req("GET", "/api/v1/missions/graveyard/status", { token: schnitzel })).json();
+    expect(status).toMatchObject({
+      total_enrolled: 8,
+      eligible_total: 5, // GRV-000101..104 + GRV-000108
+      excluded_own: 0,
+      excluded_scope: 3, // GRV-000105..107
+      pending: 5,
+    });
+
+    // Explicitly claiming an excluded_scope record is refused as out-of-scope.
+    const badClaim = await env.req("POST", "/api/v1/missions/graveyard/claim", {
+      token: schnitzel,
+      key: null,
+      body: { grv_ids: ["GRV-000106"], agent: { tool: "schnitzel-swarm", model: "deepseek-r1" } },
+    });
+    expect(badClaim.status).toBe(403);
+    expect(await badClaim.json()).toEqual({ error: "not-eligible", reason: "out-of-scope: GRV-000106" });
+
+    // Batch claim returns all 5 eligible records (including already-known, wrong-assumption, outside-model).
+    const claimed = (await (await env.req("POST", "/api/v1/missions/graveyard/claim", {
+      token: schnitzel,
+      key: null,
+      body: { count: 10, agent: { tool: "schnitzel-swarm", model: "deepseek-r1" } },
+    })).json()) as { leases: { lease_id: string; grv_id: string }[] };
+    expect(claimed.leases.map((l) => l.grv_id)).toEqual([
+      "GRV-000101",
+      "GRV-000102",
+      "GRV-000103",
+      "GRV-000104",
+      "GRV-000108",
+    ]);
+
+    // Simulate a legacy open #misalignment task created at priority 98 before this change; re-enrolling lowers it to 55.
+    const misRes = (await (await env.req("POST", "/api/v1/missions/graveyard/verdicts", {
+      token: schnitzel,
+      key: null,
+      body: {
+        verdicts: [{
+          lease: claimed.leases[0]!.lease_id,
+          decision: "misalignment",
+          reasoning: "Confirmed counterexample",
+          title: "Misalignment on GRV-000101",
+          proposal: "Verify counterexample",
+        }],
+      },
+    })).json()) as { verdicts: { verification_task_id: string; paid_centipoints: number }[] };
+    expect(misRes.verdicts[0]!.paid_centipoints).toBe(25);
+    const taskId = misRes.verdicts[0]!.verification_task_id;
+    env.ctx.db.prepare("UPDATE tasks SET priority = 98 WHERE id = ?").run(taskId);
+    expect(get<{ priority: number }>(env.ctx.db, "SELECT priority FROM tasks WHERE id = ?", taskId)?.priority).toBe(98);
+
+    enrollGraveyardMission(env.ctx, env.ctx.repo);
+    expect(get<{ priority: number }>(env.ctx.db, "SELECT priority FROM tasks WHERE id = ?", taskId)?.priority).toBe(55);
   });
 });

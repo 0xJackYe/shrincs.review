@@ -163,6 +163,44 @@ describe("graveyard-mission effect/sql migration regressions", () => {
     expect(grv2.original_model).toBe("model-b-updated");
   });
 
+  it("excludes a pin-less record by its subject, not by one citation, and re-evaluates excluded_scope on each import", async () => {
+    const dir = makeMissionFixture([]);
+    const write = (id: string, subject: string, linkTargets: string[]) => {
+      const links = linkTargets.map((t) => `  - type: "cites"\n    target: "${t}"`).join("\n");
+      const md = makeGrvMarkdown(id, [ORIG_AUTHOR_A])
+        .replace(/^subject: .*$/m, `subject: "${subject}"`)
+        .replace(/^links:.*\n(?: .*\n)*/m, `links:\n${links}\n`);
+      expect(md).toContain(`subject: "${subject}"`);
+      for (const t of linkTargets) expect(md).toContain(`target: "${t}"`);
+      writeFileSync(join(dir, "graveyard", `${id}.md`), md);
+    };
+    // An in-scope subject stays in scope although it cites an excluded pin (as GRV-001872 does on main).
+    write("GRV-000201", "CON-p2mr", ["PIN-R1-famB-lock"]);
+    // An excluded subject is out of scope although it cites the spec.
+    write("GRV-000202", "COD-chialisp-wots", ["SPC-wots-c"]);
+    // The subject names no graph node: links decide, and every graph reference must be excluded.
+    write("GRV-000203", "TASK-000001", ["TASK-000001", "IMP-famc-quip"]);
+    write("GRV-000204", "TASK-000001", ["IMP-famc-quip", "SPC-wots-c"]);
+    write("GRV-000205", "TASK-000001", ["TASK-000001"]);
+
+    const env = makeEnv({ root: dir });
+    const stateOf = (id: string) =>
+      get<MissionItemRow>(env.ctx.db, "SELECT * FROM graveyard_mission_items WHERE grv_id = ?", id)!.state;
+    enrollGraveyardMission(env.ctx, loadRepo(dir));
+    expect(["GRV-000201", "GRV-000202", "GRV-000203", "GRV-000204", "GRV-000205"].map(stateOf)).toEqual([
+      "pending", "excluded_scope", "excluded_scope", "pending", "pending",
+    ]);
+
+    // A corrected record comes back into scope on the next import, and can leave it again.
+    write("GRV-000202", "SPC-wots-c", ["COD-chialisp-wots"]);
+    enrollGraveyardMission(env.ctx, loadRepo(dir));
+    expect(stateOf("GRV-000202")).toBe("pending");
+    expect(stateOf("GRV-000203")).toBe("excluded_scope");
+    write("GRV-000202", "COD-chialisp-wots", ["SPC-wots-c"]);
+    enrollGraveyardMission(env.ctx, loadRepo(dir));
+    expect(stateOf("GRV-000202")).toBe("excluded_scope");
+  });
+
   it("handles dynamic IN (...) lists, ordering, deduplication, and atomic rollback in claimMissionBatch", async () => {
     const dir = makeMissionFixture([
       { id: "GRV-000020", authors: [ORIG_AUTHOR_A] },

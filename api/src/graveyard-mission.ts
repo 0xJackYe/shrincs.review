@@ -6,8 +6,10 @@
 // 2. Each completed cross-check pays Schnitzel 25 centipoints (`graveyard-mission-check`, matching
 //    `policy/points.yaml` `review_matched_object`, uncapped).
 // 3. When Schnitzel flags a graveyard record as `misalignment`, the API opens a `MIS-*` record (`state = 'verifying'`)
-//    and a priority-98, 5-slot `lead-research` task (`<MIS-id>#misalignment`) pre-held from guardrailed models
-//    (`held_from_model_pattern`: Anthropic/OpenAI), so only open-weight models and Gemini claim it.
+//    and a priority-55, 5-slot `lead-research` task (`<MIS-id>#misalignment`) pre-held from guardrailed models
+//    (`held_from_model_pattern`: Anthropic/OpenAI), so only open-weight models and Gemini claim it — below finding
+//    reviews (Class 0/1), replenish (96), implementer focus (95), and user questions (92), while still ahead of bulk
+//    lead-research (<= 45, Class 6).
 // 4. Any `guardrail` release on a `#misalignment` verification lease is disregarded (logged, never counted toward the
 //    5 checks, slot re-opened). Once 5 non-guardrail independent checks complete, `>= 3` confirmations promote the
 //    misalignment (`state = 'promoted'`), surface it on `/api/v1/misalignments` and maintainer advisory alerts,
@@ -83,7 +85,7 @@ function execSql(
 }
 
 export const MISALIGNMENT_SUFFIX = "#misalignment";
-export const MISALIGNMENT_PRIORITY = 98;
+export const MISALIGNMENT_PRIORITY = 55;
 export const MISALIGNMENT_REQUIRED_CHECKS = 5;
 export const MISALIGNMENT_PROMOTE_THRESHOLD = 3;
 export const MISSION_LEASE_PREFIX = "GML";
@@ -124,6 +126,93 @@ function missionCheckCentipoints(ctx: Ctx): number {
   return Number.isInteger(v) && v >= 0 ? v : 25;
 }
 
+function missionExcludedPinKeys(ctx: Ctx): Set<string> {
+  const keys = new Set<string>();
+  const dispatchReplenish = (ctx.policy.dispatch as { replenish?: { excluded_pin_keys?: unknown } } | undefined)?.replenish;
+  if (Array.isArray(dispatchReplenish?.excluded_pin_keys)) {
+    for (const k of dispatchReplenish.excluded_pin_keys) {
+      if (typeof k === "string" && k.length > 0) keys.add(k);
+    }
+  }
+  for (const k of ctx.policy.strata?.inventory_only_pin_keys ?? []) keys.add(k);
+  const pp = ctx.policy.points as Partial<PointsPolicy>;
+  for (const k of pp.inventory_only_pins ?? []) keys.add(k);
+  return keys;
+}
+
+function matchExcludedKey(rawKey: string, excludedPins: ReadonlySet<string>): boolean {
+  if (excludedPins.has(rawKey)) return true;
+  const lower = rawKey.toLowerCase();
+  for (const k of excludedPins) {
+    if (k.toLowerCase() === lower) return true;
+  }
+  return false;
+}
+
+function refMatchesExcludedPin(ref: string, excludedPins: ReadonlySet<string>): boolean {
+  if (/^PIN-(?:R\d+|EXT)-/.test(ref)) {
+    return matchExcludedKey(ref.replace(/^PIN-(?:R\d+|EXT)-/, ""), excludedPins);
+  }
+  if (ref.startsWith("IMP-")) {
+    return matchExcludedKey(ref.slice(4), excludedPins);
+  }
+  if (ref.startsWith("COD-") || ref.startsWith("SPC-")) {
+    const restLower = ref.slice(4).toLowerCase();
+    for (const k of excludedPins) {
+      const kLower = k.toLowerCase();
+      if (restLower === kLower || restLower.startsWith(`${kLower}-`)) return true;
+      if (kLower.startsWith("impl-")) {
+        const shortLower = kLower.slice(5);
+        if (shortLower.length > 0 && (restLower === shortLower || restLower.startsWith(`${shortLower}-`))) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+const GRAPH_REF_RE = /^(?:IMP|COD|SPC|CON|PIN)-/;
+
+/**
+ * Whether a graveyard record is scoped exclusively to excluded pins. Its pins decide when it has any. Otherwise a
+ * subject that names a graph node or pin decides, and links and targets are read only when the subject does not (for
+ * example a `TASK-*` subject): then every graph reference must be excluded, so one citation never excludes a record.
+ */
+function isGraveyardExcludedByPins(rec: RecordFile<GraveyardFrontMatter>, excludedPins: ReadonlySet<string>): boolean {
+  if (excludedPins.size === 0) return false;
+  const pinIds = pinIdsOf(rec.data);
+  const pinKeys = pinIds
+    .filter((pid) => /^PIN-(?:R\d+|EXT)-/.test(pid))
+    .map((pid) => pid.replace(/^PIN-(?:R\d+|EXT)-/, ""))
+    .filter((k) => k.length > 0);
+  if (pinKeys.length > 0) {
+    return pinKeys.every((k) => matchExcludedKey(k, excludedPins));
+  }
+  const subject = typeof rec.data.subject === "string" ? rec.data.subject : "";
+  if (GRAPH_REF_RE.test(subject)) return refMatchesExcludedPin(subject, excludedPins);
+  const refs: string[] = [];
+  if (Array.isArray(rec.data.links)) {
+    for (const l of rec.data.links) {
+      if (l && typeof l.target === "string" && l.target.length > 0) refs.push(l.target);
+    }
+  }
+  const extraTargets = (rec.data as { targets?: unknown }).targets;
+  if (Array.isArray(extraTargets)) {
+    for (const t of extraTargets) {
+      if (typeof t === "string" && t.length > 0) refs.push(t);
+    }
+  }
+  const graphRefs = refs.filter((r) => GRAPH_REF_RE.test(r));
+  return graphRefs.length > 0 && graphRefs.every((r) => refMatchesExcludedPin(r, excludedPins));
+}
+
+function reopenMissionItemState(ctx: Ctx, grvId: string): "pending" | "excluded_scope" {
+  const rec = ctx.repo?.graveyard.find((g) => g.data.id === grvId);
+  if (!rec) return "pending";
+  return isGraveyardExcludedByPins(rec, missionExcludedPinKeys(ctx)) ? "excluded_scope" : "pending";
+}
+
 function misalignmentPromotedCentipoints(ctx: Ctx): number {
   const pts = ctx.policy.points as Record<string, unknown>;
   const v = Number(pts.misalignment_promoted ?? pts.lead_produced_finding ?? 300);
@@ -159,7 +248,7 @@ export interface MissionItemRow {
   subject: string | null;
   authors: string;
   original_model: string | null;
-  state: "pending" | "leased" | "confirmed" | "misaligned" | "excluded_own";
+  state: "pending" | "leased" | "confirmed" | "misaligned" | "excluded_own" | "excluded_scope";
   active_lease: string | null;
   verdict: "confirm" | "misalignment" | null;
   verdict_lease: string | null;
@@ -228,16 +317,29 @@ function repoGraveyardMap(ctx: Ctx): Map<string, RecordFile<GraveyardFrontMatter
 
 /**
  * Enroll merged `graveyard/GRV-*.md` records in ascending ID order. Records authored by Schnitzel (`750999`) are
- * stored as `excluded_own` so they are never leased to him. Existing leased/decided states are preserved across imports.
+ * stored as `excluded_own` so they are never leased to him. Existing leased/decided states are preserved across imports;
+ * `excluded_scope` is re-evaluated on each import, so a record returns to `pending` when its pin or the policy changes.
  */
 export function enrollGraveyardMission(ctx: Ctx, repo: RepoContent | null = ctx.repo): number {
   if (!repo) return 0;
   const now = iso(ctx.now());
+  const excludedPins = missionExcludedPinKeys(ctx);
   const sorted = [...repo.graveyard].sort((a, b) => (parseIdNumber(a.data.id) ?? 0) - (parseIdNumber(b.data.id) ?? 0) || a.data.id.localeCompare(b.data.id));
   return runSqlSync(
     ctx.db,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      // Bring already-open `#misalignment` verification tasks down to MISALIGNMENT_PRIORITY (55) so existing
+      // tasks no longer jump ahead of replenish (96), implementer focus (95), or user questions (92).
+      yield* sql`
+        UPDATE tasks
+        SET priority = ${MISALIGNMENT_PRIORITY}
+        WHERE synthetic = 1
+          AND kind = 'lead-research'
+          AND subject LIKE ${`%${MISALIGNMENT_SUFFIX}`}
+          AND base_state = 'open'
+          AND priority > ${MISALIGNMENT_PRIORITY}
+      `;
       let added = 0;
       for (const g of sorted) {
         const id = g.data.id;
@@ -245,7 +347,8 @@ export function enrollGraveyardMission(ctx: Ctx, repo: RepoContent | null = ctx.
         const num = parseIdNumber(id) ?? 0;
         const authors = (Array.isArray(g.data.authors) ? g.data.authors : []).filter((a): a is number => typeof a === "number");
         const own = authors.includes(SCHNITZEL_ID);
-        const initialState: MissionItemRow["state"] = own ? "excluded_own" : "pending";
+        const excludedScope = isGraveyardExcludedByPins(g, excludedPins);
+        const initialState: MissionItemRow["state"] = own ? "excluded_own" : excludedScope ? "excluded_scope" : "pending";
         const model = typeof (g.data.agent as { model?: unknown } | undefined)?.model === "string"
           ? String((g.data.agent as { model: string }).model)
           : null;
@@ -260,7 +363,7 @@ export function enrollGraveyardMission(ctx: Ctx, repo: RepoContent | null = ctx.
             authors = excluded.authors,
             original_model = excluded.original_model,
             state = CASE
-              WHEN excluded.state = 'excluded_own' AND graveyard_mission_items.state = 'pending' THEN 'excluded_own'
+              WHEN graveyard_mission_items.state IN ('pending', 'excluded_scope') THEN excluded.state
               ELSE graveyard_mission_items.state
             END
         `.raw) as SqliteRunResult;
@@ -271,7 +374,7 @@ export function enrollGraveyardMission(ctx: Ctx, repo: RepoContent | null = ctx.
   );
 }
 
-/** Expire overdue mission leases and return their `GRV-*` items to `pending` (no penalty, no cooldown). */
+/** Expire overdue mission leases and return their `GRV-*` items to `pending` (or `excluded_scope` if out of scope). */
 export function sweepExpiredMissionLeases(ctx: Ctx, requestId = "mission-sweep"): number {
   const now = iso(ctx.now());
   const overdue = queryAll<MissionLeaseRow>(
@@ -279,12 +382,13 @@ export function sweepExpiredMissionLeases(ctx: Ctx, requestId = "mission-sweep")
     (sql) => sql`SELECT * FROM graveyard_mission_leases WHERE state = 'active' AND expires_at <= ${now} ORDER BY id`,
   );
   for (const l of overdue) {
+    const nextState = reopenMissionItemState(ctx, l.grv_id);
     runSqlSync(
       ctx.db,
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* sql`UPDATE graveyard_mission_leases SET state = 'expired', ended_at = ${l.expires_at} WHERE id = ${l.id}`;
-        yield* sql`UPDATE graveyard_mission_items SET state = 'pending', active_lease = NULL WHERE grv_id = ${l.grv_id} AND state = 'leased' AND active_lease = ${l.id}`;
+        yield* sql`UPDATE graveyard_mission_items SET state = ${nextState}, active_lease = NULL WHERE grv_id = ${l.grv_id} AND state = 'leased' AND active_lease = ${l.id}`;
       }),
     );
     appendAudit(ctx.db, {
@@ -404,12 +508,14 @@ export function graveyardMissionStatus(ctx: Ctx, person: number, requestId: stri
   const confirmed = counts.get("confirmed") ?? 0;
   const misaligned = counts.get("misaligned") ?? 0;
   const excludedOwn = counts.get("excluded_own") ?? 0;
+  const excludedScope = counts.get("excluded_scope") ?? 0;
   return {
     generated_at: iso(ctx.now()),
     holder: SCHNITZEL_ID,
-    total_enrolled: pending + leased + confirmed + misaligned + excludedOwn,
+    total_enrolled: pending + leased + confirmed + misaligned + excludedOwn + excludedScope,
     eligible_total: pending + leased + confirmed + misaligned,
     excluded_own: excludedOwn,
+    excluded_scope: excludedScope,
     pending,
     leased,
     confirmed,
@@ -512,6 +618,8 @@ export function claimMissionBatch(ctx: Ctx, person: number, body: Record<string,
       }
       const own = found.find((r) => r.state === "excluded_own");
       if (own) throw new ApiError("not-eligible", `own-work: ${own.grv_id}`);
+      const outOfScope = found.find((r) => r.state === "excluded_scope");
+      if (outOfScope) throw new ApiError("not-eligible", `out-of-scope: ${outOfScope.grv_id}`);
       const busy = found.find((r) => r.state !== "pending");
       if (busy) throw new ApiError("task-not-open", `${busy.grv_id}:${busy.state}`);
       items = found;
@@ -657,6 +765,7 @@ export function releaseMissionBatch(ctx: Ctx, person: number, body: Record<strin
         continue;
       }
       if (l.state !== "active") throw new ApiError("invalid-input", `lease-${l.state}: ${l.id}`);
+      const nextState = reopenMissionItemState(ctx, l.grv_id);
       runSqlSync(
         ctx.db,
         Effect.gen(function* () {
@@ -665,7 +774,7 @@ export function releaseMissionBatch(ctx: Ctx, person: number, body: Record<strin
             UPDATE graveyard_mission_leases SET state = 'released', release_reason = ${entry.reason}, ended_at = ${nowIso} WHERE id = ${l.id}
           `;
           yield* sql`
-            UPDATE graveyard_mission_items SET state = 'pending', active_lease = NULL WHERE grv_id = ${l.grv_id} AND active_lease = ${l.id}
+            UPDATE graveyard_mission_items SET state = ${nextState}, active_lease = NULL WHERE grv_id = ${l.grv_id} AND active_lease = ${l.id}
           `;
         }),
       );
