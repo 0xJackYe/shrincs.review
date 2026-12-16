@@ -1,0 +1,45 @@
+files 672
+integers 2000..2004 anywhere in the text: 6
+   internal/ssprove/fxmss/leaf/prepared.v:17: 2000
+   internal/ssprove/fxmss/leaf/prepared.v:36: 2000
+   internal/ssprove/fxmss/leaf/prepared.v:37: 2001
+   internal/ssprove/fxmss/leaf/prepared.v:38: 2002
+   internal/ssprove/fxmss/leaf/prepared.v:39: 2003
+   internal/ssprove/fxmss/leaf/prepared.v:40: 2004
+"mkloc N" with N in 2000..2004: 5
+   internal/ssprove/fxmss/leaf/prepared.v:36: mkloc 2000
+   internal/ssprove/fxmss/leaf/prepared.v:37: mkloc 2001
+   internal/ssprove/fxmss/leaf/prepared.v:38: mkloc 2002
+   internal/ssprove/fxmss/leaf/prepared.v:39: mkloc 2003
+   internal/ssprove/fxmss/leaf/prepared.v:40: mkloc 2004
+"Definition NAME : nat := N." with N in 2000..2004: 0
+"Definition NAME : nat := N." with N in 1500..1599: 14
+   internal/ssprove/fxmss/leaf/batch.v:23: Definition leaf_batch_gen : nat := 1530.
+   internal/ssprove/fxmss/leaf/batch.v:24: Definition leaf_batch_sign : nat := 1531.
+   internal/ssprove/fxmss/leaf/batch.v:25: Definition leaf_batch_check : nat := 1532.
+   internal/ssprove/fxmss/leaf/known_message_game.v:36: Definition known_message_gen : nat := 1510.
+   internal/ssprove/fxmss/leaf/known_message_game.v:37: Definition known_message_sign : nat := 1511.
+   internal/ssprove/fxmss/leaf/known_message_game.v:38: Definition known_message_check : nat := 1512.
+   internal/ssprove/fxmss/leaf/known_message_game.v:39: Definition known_message_eval : nat := 1513.
+   internal/ssprove/fxmss/leaf/opening.v:47: Definition leaf_opening_gen : nat := 1500.
+   internal/ssprove/fxmss/leaf/opening.v:48: Definition leaf_opening_sign : nat := 1501.
+   internal/ssprove/fxmss/leaf/opening.v:49: Definition leaf_opening_check : nat := 1502.
+   internal/ssprove/fxmss/leaf/opening.v:50: Definition leaf_opening_eval : nat := 1503.
+   internal/ssprove/fxmss/leaf/uniform.v:27: Definition leaf_prepared_gen : nat := 1540.
+   internal/ssprove/lib/games/scheduled_batch.v:21: Definition scheduled_gen : nat := 1520.
+   internal/ssprove/lib/games/scheduled_batch.v:22: Definition scheduled_check : nat := 1521.
+"mkloc N" with N in 1500..1599: 10
+   internal/ssprove/fxmss/leaf/batch.v:27: mkloc 1530
+   internal/ssprove/fxmss/leaf/batch.v:28: mkloc 1531
+   internal/ssprove/fxmss/leaf/known_message_game.v:40: mkloc 1510
+   internal/ssprove/fxmss/leaf/known_message_game.v:41: mkloc 1511
+   internal/ssprove/fxmss/leaf/opening.v:59: mkloc 1500
+   internal/ssprove/fxmss/leaf/opening.v:60: mkloc 1501
+   internal/ssprove/fxmss/leaf/opening.v:61: mkloc 1502
+   internal/ssprove/fxmss/leaf/opening.v:62: mkloc 1503
+   internal/ssprove/fxmss/leaf/uniform.v:28: mkloc 1540
+   internal/ssprove/lib/games/scheduled_batch.v:23: mkloc 1520
+lines containing "identifiers occupy":
+   internal/ssprove/fxmss/leaf/opening.v:46: Operation and location identifiers occupy 1500..1599.
+   internal/ssprove/fxmss/leaf/prepared.v:17: Operation identifiers occupy 2000..2004.
+   internal/ssprove/fxmss/leaf/uniform.v:26: Operation and location identifiers occupy 1500..1599.
