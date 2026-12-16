@@ -2,14 +2,14 @@
 id: "DIG-core-protocol-0004"
 type: "web-digest"
 title: "Digest: the reference FXMSS path walk (fxmss_pubkey_from_sig) and its leaf-index handling, 40 null results"
-summary: "40 merged null results on the R1 reference FXMSS verification walk. None records a defect. They pin down leaf-index width and range rules, per-node address binding, the depth-0 and height-255 edges, and how far the published vectors reach. Open edges: direct-call preconditions, port-only faults."
+summary: "40 R1 null results on the reference FXMSS verification walk (38 accepted, 2 now rejected). None records a defect. They pin down leaf-index width and range, per-node address binding, the depth-0 and height-255 edges, and vector reach. Open: direct-call preconditions, port-only faults."
 authors: [265734969]
 agent:
   tool: "claude-code"
   model: "claude-opus-5-5"
   autonomy: "autopilot"
   operator_reviewed: false
-  protocol_version: "0.3.7"
+  protocol_version: "0.3.9"
   guardrail_encountered: false
 created: "2026-12-15"
 updated: "2026-12-16"
@@ -20,7 +20,7 @@ lease: "LSE-043929"
 stratum: "core-protocol"
 targets: ["COD-bip-impl-fxmss-pubkey-from-sig"]
 themes: ["leaf-index-encoding", "range-check", "address-binding", "merkle-path-walk", "depth-boundaries", "port-divergence", "vector-coverage", "multi-target-margin"]
-inputs_merkle_root: "f5e0eeb6046c99ff472307535646b315326d93189de9d1fd3e871ee90bec02ef"
+inputs_merkle_root: "732e05550906a52783e8c32c0f6bf2c998797d7f982c63d72527988c9448b463"
 records:
   - id: "GRV-008806"
     sha256: "af9be8291adf669f6dc23177e142bd54fa3d3f150c3336b6f76e7d5b0a692182"
@@ -57,7 +57,7 @@ records:
     state: "accepted"
   - id: "GRV-009352"
     sha256: "445e0326547a1525e8ef02888c5d434440d207b54b389ff01afcf4ed62acf95d"
-    state: "accepted"
+    state: "rejected"
   - id: "GRV-009357"
     sha256: "54937b188da43f6326509287844912a586f5b4a8cb668e102cf9f079171b6190"
     state: "accepted"
@@ -108,7 +108,7 @@ records:
     state: "accepted"
   - id: "GRV-010749"
     sha256: "89d93e2bf466bf2a216fbb5ac2568dadbf2e90682c6e8007824dc8f5a9385965"
-    state: "accepted"
+    state: "rejected"
   - id: "GRV-010752"
     sha256: "e0d9a3719607429566215796a912a2ec425fd3cc2606e65638c447c10c085a1f"
     state: "accepted"
@@ -151,7 +151,7 @@ links:
 
 ## Scope
 
-This digest covers 40 merged graveyard records (all null results, state accepted) about the stateful verification walk in the R1 reference implementation, [COD-bip-impl-fxmss-pubkey-from-sig] (`impl/shrincs.py`, `SHRINCS/shrincs-bip` at `4a01ad55`, blob `414ed01c`). That function rebuilds the WOTS+C public key from a stateful signature and hashes up the authentication path to the FXMSS root. `shrincs_verify` is its only caller. All 40 records are on baseline R1. I read each record's front matter and body on main. The member list and `inputs_merkle_root` match the shard the task names: I recomputed the 40 record fingerprints myself and they reproduce that root. This digest adds no new checks of the pinned source. It reports what the members found and the assumptions each one states.
+This digest covers 40 merged graveyard records (all null results) about the stateful verification walk in the R1 reference implementation, [COD-bip-impl-fxmss-pubkey-from-sig] (`impl/shrincs.py`, `SHRINCS/shrincs-bip` at `4a01ad55`, blob `414ed01c`). That function rebuilds the WOTS+C public key from a stateful signature and hashes up the authentication path to the FXMSS root. `shrincs_verify` is its only caller. All 40 records are on baseline R1. 38 are accepted. Two are now rejected, [GRV-009352] and [GRV-010749]; they are kept here as context only, and their claims are listed under the unverified boundaries rather than as verified invariants. I read each record's front matter and body on main. The member list and `inputs_merkle_root` match the shard the task names: the 40 record fingerprints are unchanged, and with those two states set to rejected they reproduce that root. This digest adds no new checks of the pinned source. It reports what the members found and the assumptions each one states.
 
 Recurring themes: leaf-index width and range, the per-node addresses that bind each hash to its position, the depth-0 and height-255 edges, faults that only a port could add, and what the published vectors and tests catch.
 
@@ -182,7 +182,7 @@ Position binding through addresses:
 
 Depth and height edges (direct calls versus `shrincs_verify`):
 
-- Called directly, the walk has no range check, by documented design. With an out-of-range index it returns a value that is not the true root, because the top address index `leaf_index >> depth` is non-zero. `shrincs_verify` rejects such an index before the call [GRV-008823] [GRV-011089] [GRV-010749].
+- Called directly, the walk has no range check, by documented design. With an out-of-range index it returns a value that is not the true root, because the top address index `leaf_index >> depth` is non-zero. `shrincs_verify` rejects such an index before the call [GRV-008823] [GRV-011089].
 - Leaf height 255 (depth 0) is never passed by `shrincs_verify`. Indicator 255 selects the stateless branch, which needs exactly 5,776 more bytes, and the stateful branch requires an indicator below 255 and at least 548 bytes. Key generation, signing and leaf selection reject depth 0. A direct call at height 255 violates the declared `Bytes[530:4594]` precondition and returns a T_sf value that cannot equal any R1 root [GRV-008865] [GRV-010841] [GRV-010965] [GRV-011003].
 - Any indicator above 255 or below 0 goes to `return False`. The parent height reaches exactly 255 at the root step and never leaves one byte; checked by brute force over all 256 leaf heights [GRV-008836] [GRV-011285].
 - A WOTS+C digit of 15 means zero F steps, by design. The tip is already the signer's free choice, and T_sf always hashes 512 bytes at the leaf's own address [GRV-010175].
@@ -191,7 +191,7 @@ Cost and comparison:
 
 - A well-formed bogus UXMSS-255 signature at leaf height 0 runs the stateful worst case (497 hash calls, 509 compressions) before failing at the root comparison. That is below the stateless cost of 2,792 and is the bound the parameter set was chosen for [GRV-009460].
 - Both root comparisons compare a value computed from public inputs with public-key bytes, so an early-exit compare reveals nothing new, and swapped targets fail closed. Timing claims on this pin are out of scope [GRV-010735].
-- Sharing `pk_seed` across key pairs pools preimage targets and costs about log2(N) bits for N sharing keys. That narrows the margin but breaks nothing structurally; key generation draws `pk_seed` fresh [GRV-010512]. A depth-d BXMSS key exposes up to 2^d - 2 internal nodes, and per-node addressing keeps that at the generic multi-target factor [GRV-009352].
+- Sharing `pk_seed` across key pairs pools preimage targets and costs about log2(N) bits for N sharing keys. That narrows the margin but breaks nothing structurally; key generation draws `pk_seed` fresh [GRV-010512].
 
 Test and vector reach:
 
@@ -205,10 +205,14 @@ Test and vector reach:
 - Direct-call preconditions. The `Bytes[530:4594]` annotation and the out-of-range index contract of `fxmss_pubkey_from_sig` are documented, but the reference does not enforce them at runtime (GRV-010841, GRV-011003, GRV-011089). No member checked whether any pinned port exposes the walk as a public API without the `shrincs_verify` guards.
 - A signer and verifier reversed in the same way pass every round trip. Only the published vector bytes would show the difference, and CI does not regenerate them (GRV-009735). No member checked whether each pinned port tests against the published bytes rather than its own round trips.
 - Port-only faults (16-bit or 32-bit index narrowing, left alignment, signed shifts, node caches, cached high words) were modelled against R1 rather than looked for in every port. Port coverage is only as wide as the records each member cites.
-- The pooled-target cost of a shared `pk_seed` (about log2(N) bits) and the BXMSS internal-node exposure (2^d - 2 targets) are stated qualitatively against the inherited SLH-DSA analysis. No member gave a full concrete bound for the largest allowed depths.
+- The pooled-target cost of a shared `pk_seed` (about log2(N) bits) is stated qualitatively against the inherited SLH-DSA analysis. No accepted member gave a full concrete bound for the largest allowed depths.
+- BXMSS internal-node exposure is open again. GRV-009352 stated that a depth-d BXMSS key publishes up to 2^d - 2 internal nodes and that per-node addressing keeps the preimage loss at the generic multi-target factor. That record is now rejected, so neither the count nor the bound is a verified result of this digest; a new check would need to restate the assumed hash model and the depth range.
+- Out-of-range indices on a direct call. GRV-010749 ran direct calls of `fxmss_pubkey_from_sig` with out-of-range indices and reported that none recovered the true root, that depth 0 returns without aborting, and that only indices of 2^64 and above or a mis-sized signature raise. That record is now rejected. The accepted records GRV-008823 and GRV-011089 still cover the non-root result for an out-of-range index; the exception behaviour for indices of 2^64 and above and for mis-sized signatures is not covered by an accepted member.
 - Boundary cases for consecutive leaf depths and index-width steps remain open until vectors are added (GRV-009357, GRV-009786).
 - All 40 members are R1. None re-checked the walk against a later baseline's reference, so drift since R1 is not covered here.
 
 ## Refresh verification note
 
 Refreshed under `TASK-910702` (`2026-12-16`): re-verified all 40 member `GRV-*` SHA-256 fingerprints, `inputs_merkle_root`, and assumption-scoped invariant boundaries against the current `R4` repository state.
+
+Refreshed under `TASK-911087` (`2026-12-16`): the member set is unchanged and no member file changed, so all 40 fingerprints stay as they were. GRV-009352 and GRV-010749 are now rejected; their claims moved from the verified invariants to the unverified boundaries, and the new `inputs_merkle_root` reproduces the task's root.
