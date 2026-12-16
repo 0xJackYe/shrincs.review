@@ -142,6 +142,8 @@ struct Script {
     call_used: usize,
     /// The first call that does not match the trace.
     mismatch: Option<String>,
+    /// The step called a dependency the recorder did not wrap, so its answer is nowhere.
+    unrecorded: bool,
 }
 #[derive(Clone, Default)]
 struct Player(Arc<Mutex<Script>>);
@@ -174,6 +176,7 @@ impl Outbound for Player {
         let mut s = self.0.lock();
         let made = format!("{dep}.{function}({})", args.iter().map(js::stringify).collect::<Vec<_>>().join(", "));
         let Some(want) = s.calls.get(s.call_used).cloned() else {
+            s.unrecorded |= matches!(dep, "issueFiler" | "contentSync" | "autoReview");
             let text = format!("call {}: not in the trace: {made}", s.call_used);
             s.mismatch.get_or_insert(text);
             return Err(CallError::Other("not in the trace".into()));
@@ -226,6 +229,8 @@ struct Tables {
     expected: HashMap<String, String>,
     /// Triggers that stop us from loading `audit` and `ledger`: (name, table, SQL).
     triggers: Vec<(String, String, String)>,
+    /// AUTOINCREMENT counters before the step.
+    sequences: Vec<(String, i64)>,
     touched: Arc<Mutex<BTreeSet<String>>>,
 }
 
@@ -250,7 +255,7 @@ impl Tables {
             })).expect("hook");
             query(&c, "SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger'", |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         };
-        Tables { db, expected, triggers, touched }
+        Tables { db, expected, triggers, sequences: vec![], touched }
     }
 
     /// Replaces the rows of a table.
@@ -295,7 +300,21 @@ impl Tables {
         }).collect()
     }
 
+    fn before_step(&mut self) {
+        self.touched.lock().clear();
+        self.sequences = query(&self.db.lock(), "SELECT name, seq FROM sqlite_sequence", |r| Ok((r.get(0)?, r.get(1)?)));
+    }
+
+    /// Loads the recorded rows over ours. The counters go back first: a row that should not exist must not use up a number.
+    /// Loading the rows then raises them to the highest number in use.
     fn restore(&mut self, tables: &[(String, String, String)]) {
+        if !tables.is_empty() {
+            let c = self.db.lock();
+            c.execute("DELETE FROM sqlite_sequence", []).unwrap();
+            for (name, seq) in &self.sequences {
+                c.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", rusqlite::params![name, seq]).unwrap();
+            }
+        }
         tables.iter().for_each(|(t, _, rows)| self.write(t, rows));
         self.touched.lock().clear();
     }
@@ -497,7 +516,7 @@ fn run_trace(text: &str, o: &Options) -> Vec<Done> {
         for (t, rows) in &pre.db {
             tables.load(t, rows.get());
         }
-        tables.touched.lock().clear();
+        tables.before_step();
         let app = match &app {
             Some(a) => a,
             None => {
@@ -541,7 +560,9 @@ fn run_trace(text: &str, o: &Options) -> Vec<Done> {
         let route = route_name(app, &step.req.method, &step.req.path);
         let selected = o.step.is_none_or(|s| s == i) && (o.routes.is_empty() || o.routes.iter().any(|r| route.contains(r.as_str())));
         if selected {
-            let unplayable = UNPLAYABLE.iter().find(|u| u.0 == step.step).map(|u| u.1);
+            // These three were set on `ctx` after the app was made, where the recorder does not see them.
+            let unrecorded = player.0.lock().unrecorded.then_some("the recorder did not wrap this dependency; its answer is not in `calls`");
+            let unplayable = UNPLAYABLE.iter().find(|u| u.0 == step.step).map(|u| u.1).or(unrecorded);
             let outcome = match &reply {
                 Err(p) => Outcome::Fail(format!("panic: {}", p.downcast_ref::<String>().map(String::as_str).or(p.downcast_ref::<&str>().copied()).unwrap_or("?"))),
                 Ok(r) => match difference(r, &step, &player.0.lock(), &changed, o.full) {

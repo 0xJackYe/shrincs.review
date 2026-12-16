@@ -256,6 +256,14 @@ mod tests {
     use super::*;
     use crate::util::{Category, fail};
 
+    /// The same SQLite as Bun 1.4.5: another version may return rows in another order (PORTING.md).
+    #[test]
+    fn version() {
+        let shared = open_db(None).unwrap();
+        let v = Db::hold(&shared).get::<(String, String)>("SELECT sqlite_version(), sqlite_source_id()", []).unwrap().unwrap();
+        assert_eq!(v, ("3.54.1".into(), "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76".into()));
+    }
+
     #[test]
     fn transactions() {
         let shared = open_db(None).unwrap();

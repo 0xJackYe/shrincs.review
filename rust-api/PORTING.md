@@ -40,7 +40,16 @@ The test's stand-in for GitHub draws too: `startDeviceFlow` makes its device cod
 They count as failing.
 
 - **12 sign-in steps,** listed with their reasons in `UNPLAYABLE` in `src/bin/replay.rs`: the test aborts a request, shuts the app down, overlaps requests, or replaces the GitHub client with one the recorder does not see.
-- **Up to 109 of 115 `POST /api/v1/reports/bug` steps:** `api/test/bugreport.test.ts` sets `env.ctx.issueFiler` after the app is made, so the recorder never wraps it. The filer's answers are missing from `calls`. Not marked in the tool yet. To fix it, make `recorder.ts` wrap dependencies that are set on `ctx` later, and record again.
+- **Steps that call a dependency the recorder did not wrap.** The recorder wraps what `createApp` is given. Some tests set the dependency on `ctx` afterwards, so its answers are missing from `calls`. The replay reports such a step as "cannot be replayed" once the Rust handler makes the call.
+
+| Dependency | Tests | Steps |
+|---|---|---|
+| `issueFiler` | `bugreport`, `bugreport-effect`, `issuefiler` | up to 109 of the 115 `POST /api/v1/reports/bug`, and 12 `report_bug` calls through MCP |
+| `contentSync` | `contentsync` | 1 `POST /internal/events` |
+| `github` | `github` | 6, among the 12 above |
+| `autoReview` | `auto-review`, `autoreview-sql`, `round4-api` | none: no recorded request runs with automatic review on, so the traces do not test it |
+
+To fix this, make `recorder.ts` wrap dependencies that are set on `ctx` later too, and record again. Do that before part 7, and before counting on part 8's `auto-review.result` events.
 
 JSON cannot hold an infinity: the recorder wrote `null`. The replay loads a `null` in a NOT NULL column as infinity (`tasks.slots` in one test).
 
@@ -112,7 +121,23 @@ Status, headers, body, outbound calls, number of random draws and changed tables
 
 Parts 3, 4 and 5 have no routes of their own. `POST /internal/events` and `POST /api/v1/admin/control` (`reimport`) run them, and so does settling a lease.
 
-Several agents: give each its own worktree. The tool finds the test fixtures from its own checkout.
+The database counters of `AUTOINCREMENT` tables are restored with the rows.
+
+## Working in parallel
+
+Give each agent its own worktree. The replay finds the test fixtures from its own checkout. Every TypeScript file that is still to be ported already has an empty module, so `lib.rs` and `checker/mod.rs` should not need edits. These files are shared:
+
+| File | Parts |
+|---|---|
+| `src/tasks.rs` | 5, 6, 9 |
+| `src/leases.rs` | 6, 9 |
+| `src/ops.rs` | 7, 8 |
+| `src/http_public.rs` | 6, 7, 9, 10 |
+| `src/http_community.rs` | 7, 9 |
+| `src/bin/replay.rs`: `draws_of_call`, `UNPLAYABLE` | any |
+| `Cargo.toml`, the tables in this file | any |
+
+Keep edits there small, and merge often.
 
 ## Adding a route
 
@@ -158,7 +183,7 @@ Status is `steps passing / steps`, from the replay. Update it with every merge. 
 | 4 | Decisions and points | checker `derive` `points` `follow-ups` `auto-review` | `deriveFollowUps`, `similar` done |
 | 5 | Import and settlement | `tasks` `settle` `window` `replenish` `dedup` `graveyard-mission` `linked-accounts` | `refreshAllTiers`, `TitleIndex`, `linkedAccounts`, answered-question reads done |
 | 6 | Leases and dispatch | `leases` `http-lease-writes` `guardrail` `issue-map` | 21 / 1,707; ranking, eligibility, attention and stuck leases done |
-| 7 | Questions, implementers, reports, missions | `implementers` `questions` `bugreport` `http-community*` `http-graveyard-mission` | 8 / 524; up to 109 bug reports cannot be replayed |
+| 7 | Questions, implementers, reports, missions | `implementers` `questions` `bugreport` `http-community*` `http-graveyard-mission` | 8 / 524; up to 109 bug reports cannot be replayed as recorded |
 | 8 | Events, admin, auto-review | `ops` `autoreview` `pr-reconcile` `http-admin*` `http-internal` | 31 / 958 |
 | 9 | Reads: snapshot, board, live status, catalog, history | `snapshot` `live-status` `http-catalog` `http-accounts` `http-leases` | 22 / 364; 6 read routes exist in the first experiment |
 | 10 | Atlas and MCP | checker `knowledge-web`, `mcp/*` | 0 / 246; search exists in the first experiment, without derived states |
