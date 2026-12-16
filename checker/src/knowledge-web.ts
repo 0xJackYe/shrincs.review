@@ -290,8 +290,8 @@ export function classifySublayer(
     .toLowerCase();
 
   if (stratum === "core-protocol") {
-    if (/(sa-lean|libshrincs|-sa\b|prf-|formal|rocq|lean|security-analysis)/.test(tokens)) return "formal-proofs";
-    if (/(bip-impl|bip-vectors|tvs-|cod-bip-)/.test(tokens)) return "reference-vectors";
+    if (/(sa-lean|libshrincs|fiat-crypto|s2n-bignum|-sa\b|prf-|formal|rocq|lean|security-analysis)/.test(tokens)) return "formal-proofs";
+    if (/(bip-impl|bip-vectors|tvs-|cod-bip-|aws-lc-p521|openssl-ecc|botan-p521|libdecaf|schnorr448)/.test(tokens)) return "reference-vectors";
     return "spec-normative";
   }
   if (stratum === "core-consensus") {
@@ -483,6 +483,15 @@ export function classifyTargetIdStratum(targetId: string, sp: StrataPolicy = DEF
         ? "core-node"
         : "core-consensus";
     }
+    const codRest = targetId.slice(4).toLowerCase();
+    for (const s of STRATA) {
+      if (sp.strata[s].pin_keys.some((pk) => {
+        const k = pk.toLowerCase();
+        return codRest === k || codRest.startsWith(`${k}-`);
+      })) {
+        return s;
+      }
+    }
     return "auxiliary-apps";
   }
   if (targetId.startsWith("SPC-net-node-")) {
@@ -569,7 +578,7 @@ const STRIP_REPO_AND_SITE_RE =
 
 /** Matches genuine SHRINCS / BIP-360 / P2MR / P-521 / Tripwire / CHECKSIGMUX upgrade terms after stripping repo/site URLs. */
 const SHRINCS_UPGRADE_NEXUS_RE =
-  /(?:libshrincs|shrincs(?!net)|p2mr|tripwire|checksigmux|secp521r1|p521|signetblocktime)|(?:^|[^a-z0-9])(0xc2|0xc4|p-?521|bip[-_ ]?360|pk_mux|multi_mux|pk_mr|wots(?:\+c|\+tw|-tw|_tw|_c)?|fors|f?xmss|bxmss|uxmss|slh[-_ ]?dsa|sphincs\+?|h_?grind|script_verify_p2mr|witness[-_ ]v2|pqc)(?:$|[^a-z0-9])/i;
+  /(?:libshrincs|shrincs(?!net)|p2mr|tripwire|checksigmux|secp521r1|p521|decaf448|schnorr448|curve448|ed448|goldilocks|golditree|signetblocktime)|(?:^|[^a-z0-9])(0xc2|0xc4|p-?521|rfc[-_ ]?9496|sp[-_ ]?800[-_ ]?186|fips[-_ ]?186[-_ ]?5|bip[-_ ]?360|pk_mux|multi_mux|pk_mr|wots(?:\+c|\+tw|-tw|_tw|_c)?|fors|f?xmss|bxmss|uxmss|slh[-_ ]?dsa|sphincs\+?|h_?grind|script_verify_p2mr|witness[-_ ]v2|pqc)(?:$|[^a-z0-9])/i;
 
 const SHRINCS_UPGRADE_PATH_RE =
   /(?:^|\/)(?:src\/crypto\/shrincs|src\/crypto\/p521|src\/script\/p2mr|doc\/p2mr-pqc)/i;

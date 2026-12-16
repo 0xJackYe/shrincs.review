@@ -1,0 +1,144 @@
+id: "ecc-primitives"
+title: "P-521 & Decaf448 Cryptographic Primitives & C/C++ Reference Review"
+status: "active"
+owner: 6456095
+stratum: "core-protocol"
+subject: "analysis"
+
+targets:
+  - pin_key: "ext-fiat-crypto"
+    repo: "mit-plv/fiat-crypto"
+    branch: "master"
+    commit: "321c4f02cdf48c55be224410468810315a126455"
+    constant_time_claim: true
+    include_paths:
+      - "COPYRIGHT"
+      - "fiat-c/src/p521_64.c"
+      - "fiat-c/src/p521_32.c"
+      - "fiat-c/src/p448_solinas_64.c"
+      - "fiat-c/src/p448_solinas_32.c"
+  - pin_key: "ext-aws-lc-p521"
+    repo: "aws/aws-lc"
+    branch: "main"
+    commit: "3b08e1a903935429bbcaeb7d7f16f137b216406e"
+    constant_time_claim: true
+    include_paths:
+      - "LICENSE"
+      - "crypto/fipsmodule/ec/p521.c"
+      - "crypto/fipsmodule/ec/p521_table.h"
+      - "crypto/fipsmodule/ec/ec.c"
+      - "crypto/fipsmodule/ec/internal.h"
+      - "crypto/fipsmodule/ec/ec_test.cc"
+      - "third_party/fiat/p521_64.h"
+      - "third_party/fiat/p521_32.h"
+      - "third_party/fiat/LICENSE"
+  - pin_key: "ext-openssl-ecc"
+    repo: "openssl/openssl"
+    branch: "master"
+    commit: "ab056904134ab9f6e6b624426531e3331ce46e5e"
+    constant_time_claim: true
+    include_paths:
+      - "LICENSE.txt"
+      - "crypto/ec/ecp_nistp521.c"
+      - "crypto/ec/ecp_nistputil.c"
+      - "crypto/ec/curve448/"
+  - pin_key: "ext-botan-p521"
+    repo: "randombit/botan"
+    branch: "master"
+    commit: "4d839c138e0b0c812c8c90e8ef194753be1f9d8b"
+    constant_time_claim: true
+    include_paths:
+      - "license.txt"
+      - "src/lib/math/pcurves/pcurves_secp521r1/"
+      - "src/lib/math/pcurves/pcurves_impl/"
+  - pin_key: "ext-s2n-bignum-p521"
+    repo: "awslabs/s2n-bignum"
+    branch: "main"
+    commit: "662afc22c16f59e8c75d58b126958dc07be496a3"
+    constant_time_claim: true
+    include_paths:
+      - "LICENSE"
+      - "x86/p521/"
+      - "arm/p521/"
+      - "x86/proofs/bignum_mul_p521.ml"
+      - "x86/proofs/bignum_sqr_p521.ml"
+      - "x86/proofs/bignum_add_p521.ml"
+      - "x86/proofs/bignum_sub_p521.ml"
+      - "x86/proofs/bignum_inv_p521.ml"
+      - "x86/proofs/bignum_mod_p521_9.ml"
+  - pin_key: "ext-rfc9496-decaf448"
+    repo: "cfrg/draft-irtf-cfrg-ristretto255"
+    branch: "master"
+    commit: "fa5a0f4d4233a0135ba8b4cdd54b27d43905a008"
+    constant_time_claim: false
+    include_paths:
+      - "LICENSE.md"
+      - "README.md"
+      - "draft-irtf-cfrg-ristretto255-decaf448.md"
+      - "draft-irtf-cfrg-ristretto255-decaf448.txt"
+      - "draft-irtf-cfrg-ristretto255-decaf448.xml"
+  - pin_key: "ext-libdecaf"
+    repo: "otrv4/libgoldilocks"
+    branch: "master"
+    commit: "d07cb5b423995bae1155702aa949846c95d855c1"
+    constant_time_claim: true
+    include_paths:
+      - "LICENSE.txt"
+      - "README.md"
+      - "src/"
+  - pin_key: "ext-schnorr448"
+    repo: "BP-WG/schnorr448"
+    branch: "master"
+    commit: "96710ea251eceb396934b4457f611421f7b0b9f8"
+    constant_time_claim: true
+    include_paths:
+      - "LICENSE"
+      - "README.md"
+      - "include/"
+      - "src/"
+      - "tests/"
+  - pin_key: "ext-golditree-bips"
+    repo: "BP-WG/bips"
+    branch: "golditree"
+    commit: "f0a434df688dda169b894e5f37ddb7bd65920ae7"
+    constant_time_claim: false
+    include_paths:
+      - "bip-golditree.md"
+      - "bip-schnorr448sf.md"
+      - "bip-schnorr448util.md"
+
+cross_reference_pins:
+  - "PIN-R4-net-node"
+  - "PIN-R4-net-wallet"
+  - "PIN-R4-bip"
+  - "PIN-R4-libshrincs"
+
+seeding:
+  seed_count: 32
+  task_kind: "lead-research"
+  min_tier: "T1"
+  slots: 1
+  priority: 88
+  skill_tracks: ["cryptography", "engineering"]
+  scope_author_maintainer: true
+
+fan_out:
+  enabled: true
+  max_depth: 1
+  per_task_min: 2
+  per_task_max: 2
+  child_priority: 84
+  child_slots: 1
+  child_inline_prompt: true
+  terminal_follow_ups: "forbid"
+  total_task_cap: 120
+  bypass_daily_asker_cap: true
+
+dispatch:
+  max_window_share_pct: 25
+  replenish_auto_source: true
+  bypass_active_window: true
+
+safety:
+  zero_outside_writes: true
+  allow_local_execution: "sandbox-no-net"

@@ -191,8 +191,8 @@ macro_rules! patterns {
 }
 
 patterns! {
-    FORMAL = r"(sa-lean|libshrincs|-sa\b|prf-|formal|rocq|lean|security-analysis)";
-    REFERENCE = r"(bip-impl|bip-vectors|tvs-|cod-bip-)";
+    FORMAL = r"(sa-lean|libshrincs|fiat-crypto|s2n-bignum|-sa\b|prf-|formal|rocq|lean|security-analysis)";
+    REFERENCE = r"(bip-impl|bip-vectors|tvs-|cod-bip-|aws-lc-p521|openssl-ecc|botan-p521|libdecaf|schnorr448)";
     CSM = r"(\bcsm\b|spc-csm|checksigmux)";
     CONSENSUS_CRYPTO = r"(crypto\/shrincs|crypto\/p521|-shrincs-|-p521-)";
     CONSENSUS_SCRIPT = r"(script\/interpreter|script\/p2mr|checksig|sighash|-witness|con-p2mr|-helpers)";
@@ -207,7 +207,7 @@ patterns! {
     STRIP_REPO_AND_SITE = r#"https?:\/\/(?:www\.)?shrincs\.review(?:\/[^\s"'<>)]*)?|\bshrincsnet\/[A-Za-z0-9._-]+|\bshrincs\.review\b|\bshrincsnet\b|\b(?:non|pre)[-_ ](?:pqc|shrincs|p2mr)\b"#;
     // Genuine SHRINCS / BIP-360 / P2MR / P-521 / Tripwire / CHECKSIGMUX upgrade terms, after stripping repo and site URLs.
     // The second alternative is `shrincs(?!net)`.
-    SHRINCS_UPGRADE_NEXUS = r"(?:libshrincs|shrincs(?:$|[^n]|n(?:$|[^e]|e(?:$|[^t])))|p2mr|tripwire|checksigmux|secp521r1|p521|signetblocktime)|(?:^|[^a-z0-9])(0xc2|0xc4|p-?521|bip[-_ ]?360|pk_mux|multi_mux|pk_mr|wots(?:\+c|\+tw|-tw|_tw|_c)?|fors|f?xmss|bxmss|uxmss|slh[-_ ]?dsa|sphincs\+?|h_?grind|script_verify_p2mr|witness[-_ ]v2|pqc)(?:$|[^a-z0-9])";
+    SHRINCS_UPGRADE_NEXUS = r"(?:libshrincs|shrincs(?:$|[^n]|n(?:$|[^e]|e(?:$|[^t])))|p2mr|tripwire|checksigmux|secp521r1|p521|decaf448|schnorr448|curve448|ed448|goldilocks|golditree|signetblocktime)|(?:^|[^a-z0-9])(0xc2|0xc4|p-?521|rfc[-_ ]?9496|sp[-_ ]?800[-_ ]?186|fips[-_ ]?186[-_ ]?5|bip[-_ ]?360|pk_mux|multi_mux|pk_mr|wots(?:\+c|\+tw|-tw|_tw|_c)?|fors|f?xmss|bxmss|uxmss|slh[-_ ]?dsa|sphincs\+?|h_?grind|script_verify_p2mr|witness[-_ ]v2|pqc)(?:$|[^a-z0-9])";
     SHRINCS_UPGRADE_PATH = r"(?:^|\/)(?:src\/crypto\/shrincs|src\/crypto\/p521|src\/script\/p2mr|doc\/p2mr-pqc)";
     CORE_SHRINCS_PIN_PATH = r"^(?:src\/crypto\/shrincs|src\/crypto\/p521|src\/script\/p2mr|src\/script\/interpreter|doc\/p2mr-pqc\.md)";
     CORE_SHRINCS_CONSENSUS_CODE_PIN = r"^(?:src\/crypto\/shrincs|src\/crypto\/p521|src\/script\/p2mr|src\/script\/interpreter)";
@@ -410,14 +410,20 @@ impl<'a> Strata<'a> {
         if let Some(key) = id.strip_prefix("IMP-") {
             return self.classify_pin_key(key, "", "");
         }
-        if id.starts_with("COD-") {
-            return if id.starts_with("COD-bip-") || id.starts_with("COD-libshrincs") {
-                "core-protocol"
-            } else if id.starts_with("COD-net-node-") {
-                self.net_node_cod(id)
-            } else {
-                "auxiliary-apps"
-            };
+        if let Some(rest) = id.strip_prefix("COD-") {
+            if id.starts_with("COD-bip-") || id.starts_with("COD-libshrincs") {
+                return "core-protocol";
+            }
+            if id.starts_with("COD-net-node-") {
+                return self.net_node_cod(id);
+            }
+            let cod_rest = rest.to_lowercase();
+            for (i, s) in STRATA.iter().enumerate() {
+                if self.pin_keys[i].iter().any(|k| cod_rest == *k || (cod_rest.starts_with(k.as_str()) && cod_rest.as_bytes().get(k.len()) == Some(&b'-'))) {
+                    return s;
+                }
+            }
+            return "auxiliary-apps";
         }
         if id.starts_with("SPC-net-node-") {
             return if id.contains("-standardness") || id.contains("-signet") { "core-node" } else { "core-consensus" };
