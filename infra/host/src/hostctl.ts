@@ -1,11 +1,11 @@
-// Host helper for the API host, bundled into app/hostctl.js and run by the shipped Bun binary from systemd units:
+// Host helper for the API host, bundled into app/hostctl.js and run by the shipped Bun binary from systemd units: what has to talk to AWS.
 //   hostctl fetch-secrets --out /run/shrincs/api-secrets.env   (shrincs-api.service ExecStartPre)
 //   hostctl snapshot                                          (shrincs-snapshot.service, every 15 min)
 //   hostctl export                                            (shrincs-export.service, every 15 min)
-//   hostctl control <action> --reason <text> [key=value ...]  operator controls over AWS SSM (ADR 0030)
-//   hostctl controls                                          the controls listing (private; prints JSON)
-//   hostctl auto-review status|backfill|retry|confirm|clear          automatic AI review (ADR 0035)
+// `export` lets the API's own program write the files (`bin/shrincs-api ctl export`) and uploads them. The operator commands are
+// `shrincs-api ctl` too (shrincs-admin). Nothing here knows the API's rules or tables.
 // Configuration comes from /etc/shrincs/api.env (see infra/host/README.md).
+import { spawnSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
@@ -13,16 +13,6 @@ import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createZstdCompress } from "node:zlib";
 import * as Effect from "effect/Effect";
-import { defaultConfig, makeCtx } from "../../../api/src/context.ts";
-import type { GitHubClient } from "../../../api/src/github.ts";
-import { openDb } from "../../../api/src/db.ts";
-import { exportData, type ManifestFile } from "../../../api/src/snapshot.ts";
-import { listControls, operatorControl, OPERATOR_ACTOR_RE } from "../../../api/src/ops.ts";
-import { randomUUID } from "node:crypto";
-import { systemClock } from "../../../api/src/util.ts";
-import { bootContentRoot } from "../../../api/src/contentsync.ts";
-import { autoReviewEnabled, autoReviewStatus, backfill, clearDesignation, confirmDesignation, proverVerified, retryFailed } from "../../../api/src/autoreview.ts";
-import { loadRepo } from "../../../checker/src/loader.ts";
 import { getCredentials, getSecretValue, realFetch, s3Put, type AwsCtx, type Fetch } from "./aws.ts";
 import { REQUIRED_SECRETS, parseSecretArns, renderSecretsEnv } from "./envfile.ts";
 
@@ -184,44 +174,37 @@ export async function snapshot(env: Env, f: Fetch, now = new Date()): Promise<st
 
 // ---- data export ---------------------------------------------------------------------------------------
 
+/** One entry of `files` in api-manifest.json, as far as the upload needs it. */
+export interface ManifestFile {
+  path: string;
+}
+
 /** Content-addressed files not uploaded yet (the manifest itself is always uploaded last). */
 export function planUploads(files: ManifestFile[], uploaded: Set<string>): ManifestFile[] {
   return files.filter((f) => !uploaded.has(f.path));
 }
 
-export function exportCtx(env: Env) {
-  // The newer of the release content and the content synced from main (ADR 0031), as the API itself boots.
-  const contentRoot = env.CONTENT_SYNC === "0" ? req(env, "CONTENT_ROOT") : bootContentRoot(req(env, "CONTENT_ROOT"), env.CONTENT_STATE_DIR ?? "/var/lib/shrincs/content").root;
-  const project = JSON.parse(readFileSync(join(contentRoot, "config", "project.json"), "utf8")) as { siteOrigin: string; apiBase: string; protocolVersion: string; contentRepo: string; minisignPubkey?: string | null };
-  const siteOrigin = env.SITE_ORIGIN ?? project.siteOrigin;
-  const config = defaultConfig({
-    siteOrigin,
-    apiBase: env.API_BASE ?? `${siteOrigin}/api/v1`,
-    protocolVersion: env.PROTOCOL_VERSION ?? project.protocolVersion,
-    contentRepo: env.CONTENT_REPO ?? project.contentRepo,
-    jobQuotaPerDay: Number(env.JOB_QUOTA_PER_DAY ?? 5),
-    minisignPubkey: env.MINISIGN_PUBKEY ?? project.minisignPubkey ?? null,
-  });
-  // Export and the operator controls never use GitHub or the API secrets.
-  const unused = "export-does-not-use-secrets";
-  return makeCtx({
-    db: openDb(req(env, "DB_PATH")), clock: systemClock, github: {} as GitHubClient, repoRoot: contentRoot, config,
-    secrets: { internalHmacKey: unused, addressHashKey: unused, botRequestKey: unused },
-    // Operator commands re-settle the ledger. They must apply the same review gate as the API they run beside.
-    autoReviewGate: autoReviewEnabled(env) !== null,
-  });
+/** Lets the API write api-manifest.json and its files into `dir`. Its messages go to the journal. */
+export type WriteExport = (env: Env, dir: string) => void;
+const runExport: WriteExport = (env, dir) => {
+  // app/hostctl.js and bin/shrincs-api are of one release, also while another one is being installed.
+  const r = spawnSync(join(import.meta.dirname, "..", "bin", "shrincs-api"), ["ctl", "export", "--dir", dir], { env: env as NodeJS.ProcessEnv, stdio: ["ignore", "inherit", "inherit"] });
+  if (r.error) throw r.error;
+  if (r.status !== 0) throw new Error(`shrincs-api ctl export failed (${r.status ?? r.signal})`);
+};
+
+/** The files that the manifest names. Their paths become paths in the bucket and on the disk. */
+function readManifest(dir: string): ManifestFile[] {
+  const { files } = JSON.parse(readFileSync(join(dir, "api-manifest.json"), "utf8")) as { files?: ManifestFile[] };
+  if (!Array.isArray(files) || files.length === 0 || files.some((f) => !/^api\/[a-z-]+-[0-9a-f]{64}\.json$/.test(f?.path))) throw new Error("api-manifest.json: unexpected files");
+  return files;
 }
 
-export async function exportAndUpload(env: Env, f: Fetch): Promise<{ uploaded: number; manifest: string }> {
+export async function exportAndUpload(env: Env, f: Fetch, write: WriteExport = runExport): Promise<{ uploaded: number; manifest: string }> {
   const dir = env.EXPORT_DIR ?? "/var/lib/shrincs/export";
   const bucket = req(env, "SITE_BUCKET");
-  const ctx = exportCtx(env);
-  let files: ManifestFile[];
-  try {
-    files = exportData(ctx, dir).files;
-  } finally {
-    ctx.db.close();
-  }
+  write(env, dir);
+  const files = readManifest(dir);
   const statePath = join(dir, ".uploaded.json");
   const uploaded = new Set<string>(existsSync(statePath) ? (JSON.parse(readFileSync(statePath, "utf8")) as string[]) : []);
   const a = await aws(env, f);
@@ -250,125 +233,6 @@ export async function exportAndUpload(env: Env, f: Fetch): Promise<{ uploaded: n
   return { uploaded: todo.length, manifest: `s3://${bucket}/data/api-manifest.json` };
 }
 
-// ---- operator controls (ADR 0030) ----------------------------------------------------------------------
-
-/**
- * Parse `control <action> --reason <text> [--operator <name>] [--body <json>] [key=value ...]` into the same body as
- * POST /api/v1/admin/control. A value that parses as JSON (numbers, arrays, true/false) is used as such; anything else
- * is a string. `--body` gives the whole body as JSON; flags and pairs override its fields.
- */
-export function parseControlArgs(args: string[]): { actor: string; body: Record<string, unknown> } {
-  let body: Record<string, unknown> = {};
-  let actor = "operator:ssm";
-  const pairs: [string, unknown][] = [];
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]!;
-    const next = () => {
-      const v = args[++i];
-      if (v === undefined) throw new Error(`${a} needs a value`);
-      return v;
-    };
-    if (a === "--reason") pairs.push(["reason", next()]);
-    else if (a === "--operator") actor = `operator:${next()}`;
-    else if (a === "--body") {
-      const parsed = JSON.parse(next()) as unknown;
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("--body must be a JSON object");
-      body = parsed as Record<string, unknown>;
-    } else if (a.startsWith("--")) throw new Error(`unknown flag ${a}`);
-    else if (a.includes("=")) {
-      const k = a.slice(0, a.indexOf("="));
-      const raw = a.slice(a.indexOf("=") + 1);
-      if (!/^[a-z_]+$/.test(k)) throw new Error(`bad key ${k}`);
-      let v: unknown = raw;
-      try {
-        v = JSON.parse(raw);
-      } catch {
-        // a plain string
-      }
-      pairs.push([k, v]);
-    } else if (body.action === undefined && !pairs.some(([k]) => k === "action")) pairs.push(["action", a]);
-    else throw new Error(`unexpected argument ${a}`);
-  }
-  for (const [k, v] of pairs) body[k] = v;
-  if (!OPERATOR_ACTOR_RE.test(actor)) throw new Error("--operator: lower-case letters, digits and dashes");
-  return { actor, body };
-}
-
-export function runControl(env: Env, args: string[]): Record<string, unknown> {
-  const { actor, body } = parseControlArgs(args);
-  const ctx = exportCtx(env);
-  try {
-    return operatorControl(ctx, actor, body, `op-${randomUUID()}`);
-  } finally {
-    ctx.db.close();
-  }
-}
-
-export function runControls(env: Env): Record<string, unknown> {
-  const ctx = exportCtx(env);
-  try {
-    return listControls(ctx);
-  } finally {
-    ctx.db.close();
-  }
-}
-
-// ---- automatic AI review (ADR 0035) --------------------------------------------------------------------
-
-/**
- * `auto-review status | backfill [--kind finding|object] [--dry-run] | retry [--object <ID>] [--dry-run] | confirm <ID> --reason <text> | clear <ID> --reason <text>
- *  | prover-verified <FND> --evidence <text>` (prover rule: a compiling proof development the verifier agrees is valid)
- * [--operator <name>]. Writes go to the API DB directly (the API's 30 s sweep dispatches queued jobs).
- */
-export function runAutoReview(env: Env, args: string[]): Record<string, unknown> {
-  const [sub, ...rest] = args;
-  const flag = (n: string) => {
-    const i = rest.indexOf(n);
-    return i >= 0 ? rest[i + 1] : undefined;
-  };
-  const operator = flag("--operator");
-  if (operator !== undefined && !/^[a-z0-9][a-z0-9-]{0,38}$/.test(operator)) throw new Error("--operator must be a short lowercase name");
-  const actor = `operator:${operator ?? "ssm"}`;
-  const ctx = exportCtx(env);
-  try {
-    ctx.repo = loadRepo(ctx.repoRoot);
-    const rid = `op-${randomUUID()}`;
-    switch (sub) {
-      case "status":
-        return autoReviewStatus(ctx, env);
-      case "retry": {
-        const object = flag("--object");
-        if (rest.includes("--object") && (!object || object.startsWith("--"))) throw new Error("--object <ID>");
-        return retryFailed(ctx, { ...(object ? { object } : {}), dryRun: rest.includes("--dry-run") }, actor, rid);
-      }
-      case "backfill": {
-        const kind = flag("--kind");
-        if (kind !== undefined && kind !== "finding" && kind !== "object") throw new Error("--kind must be finding or object");
-        return backfill(ctx, { ...(kind ? { kind } : {}), dryRun: rest.includes("--dry-run") }, actor, rid);
-      }
-      case "confirm":
-      case "clear": {
-        const id = rest[0];
-        const reason = flag("--reason");
-        if (!id || id.startsWith("--")) throw new Error(`auto-review ${sub} <ID> --reason <text>`);
-        if (!reason) throw new Error("--reason is required");
-        return sub === "confirm" ? confirmDesignation(ctx, id, actor, reason, rid) : clearDesignation(ctx, id, actor, reason, rid);
-      }
-      case "prover-verified": {
-        const id = rest[0];
-        const evidence = flag("--evidence");
-        if (!id || id.startsWith("--")) throw new Error("auto-review prover-verified <FND-…> --evidence <text>");
-        if (!evidence) throw new Error("--evidence is required (proof development, compiling CI run, verifier verdict)");
-        return proverVerified(ctx, id, actor, evidence, rid);
-      }
-      default:
-        throw new Error("usage: hostctl auto-review status | backfill [--kind finding|object] [--dry-run] | retry [--object <ID>] [--dry-run] | confirm <ID> --reason <text> | clear <ID> --reason <text> | prover-verified <FND> --evidence <text>");
-    }
-  } finally {
-    ctx.db.close();
-  }
-}
-
 // ---- CLI -----------------------------------------------------------------------------------------------
 
 export async function main(argv: string[], env: Env = process.env): Promise<void> {
@@ -391,17 +255,8 @@ export async function main(argv: string[], env: Env = process.env): Promise<void
       console.log(`export: ${r.uploaded} new files, manifest ${r.manifest}`);
       return;
     }
-    case "control":
-      console.log(JSON.stringify(runControl(env, rest), null, 2));
-      return;
-    case "controls":
-      console.log(JSON.stringify(runControls(env), null, 2));
-      return;
-    case "auto-review":
-      console.log(JSON.stringify(runAutoReview(env, rest), null, 2));
-      return;
     default:
-      throw new Error("usage: hostctl fetch-secrets [--out <path>] | snapshot | export | control <action> --reason <text> [key=value ...] | controls");
+      throw new Error("usage: hostctl fetch-secrets [--out <path>] | snapshot | export");
   }
 }
 

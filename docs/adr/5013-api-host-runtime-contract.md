@@ -1,6 +1,7 @@
 # 5013 — API host runtime contract (listen address, health, api.env, smoke checks)
 
 Status: PROPOSED
+Amended by: ADR 5100 (the API is `bin/shrincs-api`)
 Date: 2026-12-10
 Spec references: 03 §2.3 A, §2.3 G (Route 53 health check on /healthz), §5 phases 1–2; 01 §6.3; ADR 4001
 

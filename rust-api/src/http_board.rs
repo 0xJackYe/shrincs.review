@@ -1,4 +1,4 @@
-//! The public board. Mirrors api/src/http-board.ts.
+//! The public board.
 use crate::{app::{Lane, Route, cached}, board::public_board, context::Ctx, http_boundary::{Reply, TaskRequest}, util::Res};
 
 pub const ROUTES: &[Route] = &[cached("/api/v1/board", Lane::Read, board)];

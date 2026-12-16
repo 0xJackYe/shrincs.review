@@ -9,7 +9,7 @@ terraform {
 }
 
 locals {
-  # ALERT markers emitted by the API host (api/src/api-workers.ts, api/src/server.ts) -> metric -> alarm.
+  # ALERT markers emitted by the API host (rust-api/src/api_workers.rs, server.rs, snapshot_service.rs) -> metric -> alarm.
   api_alerts = {
     "api-worker-failed"   = { metric = "ApiWorkerFailed" }
     "api-shutdown-failed" = { metric = "ApiShutdownFailed" }

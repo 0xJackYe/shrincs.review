@@ -14,24 +14,22 @@ path = "src/lib.rs"
 name = "shrincs-api"
 path = "src/main.rs"
 
-# Runs the recorded traces against the handlers. See PORTING.md.
-[[bin]]
+# The recorded requests and calls. See README.md.
+[[test]]
 name = "replay"
-path = "src/bin/replay/main.rs"
+path = "tests/replay/main.rs"
+harness = false
 
-# The first experiment: six read routes and MCP search, kept until parts 9 and 10 replace it.
-[[bin]]
-name = "first-slice"
-path = "src/bin/first_slice/main.rs"
-
-[[bin]]
-name = "load"
-path = "src/bin/load.rs"
+# The same rules in TypeScript (checker/) and here. Needs Bun.
+[[test]]
+name = "rules"
+path = "tests/rules/main.rs"
+harness = false
 
 # How long the snapshot takes, on a copy of a database.
 [[example]]
 name = "snapshot_time"
-path = "compare/snapshot_time.rs"
+path = "load/snapshot_time.rs"
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query"] }
@@ -83,6 +81,19 @@ mimalloc = { version = "0.1", default-features = false }
 tokio = { version = "1", features = ["test-util"] }
 # A slow SQL function, for an import that takes long.
 rusqlite = { version = "=0.43.0", features = ["functions"] }
+# The recording of tests/replay.
+zstd = { version = "0.14", features = ["zstdmt"] }
+
+# CI refuses every other warning of clippy (`-D warnings`).
+[lints.clippy]
+# The errors carry a whole answer, and the types name what a query gives. Boxes and aliases for them would only hide it.
+result_large_err = "allow"
+type_complexity = "allow"
+too_many_arguments = "allow"
+# Taste, not faults.
+unit_arg = "allow"
+collapsible_if = "allow"
+collapsible_match = "allow"
 
 [profile.release]
 lto = "thin"

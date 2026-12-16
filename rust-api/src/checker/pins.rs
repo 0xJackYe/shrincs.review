@@ -226,7 +226,7 @@ mod tests {
     fn original_verified_blobs_and_directory_entries_are_not_overridden() {
         let other = "a".repeat(40);
         let listed = net_pin(json!({ "src/rpc/util.cpp": other.as_str() }));
-        assert!(check(&[listed.clone()], &[
+        assert!(check(std::slice::from_ref(&listed), &[
             json!({ "pin": "PIN-R4-net-node", "path": "src/rpc/util.cpp", "blob": other.as_str() }),
         ]).is_empty());
         assert_eq!(check(&[listed], &[

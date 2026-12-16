@@ -1,4 +1,4 @@
-//! HMAC-signed calls of the gate and the orchestrator. Mirrors api/src/http-internal.ts.
+//! HMAC-signed calls of the gate and the orchestrator.
 //! The routes are complete. What they call (`handle_event`, `verify_lease` and so on) belongs to part 8, settling a lease to part 6.
 use crate::{
     app::{Lane, Route, plain}, auth::{SessionOptions, create_session}, autoreview::effective_designations,

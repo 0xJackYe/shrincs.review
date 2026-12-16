@@ -1,4 +1,4 @@
-//! Public audit history and hash-chain verification, both served through the 15 s cache. Mirrors api/src/http-history.ts.
+//! Public audit history and hash-chain verification, both served through the 15 s cache.
 use crate::{app::{Lane, Route, cached}, audit::{AuditQuery, read_audit_page, verify_db_chain}, context::Ctx, http_boundary::{Reply, TaskRequest}, js, util::Res};
 
 pub const ROUTES: &[Route] = &[cached("/api/v1/audit", Lane::Read, list), cached("/api/v1/audit/verify", Lane::Read, verify)];

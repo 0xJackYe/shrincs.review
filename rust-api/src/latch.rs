@@ -2,7 +2,7 @@
 //! connection; elsewhere on their own thread.
 use crate::{context::Ctx, util::Res};
 use parking_lot::Mutex;
-use std::{future::Future, pin::pin, sync::{Arc, OnceLock}, task::{Context, Poll, Wake, Waker}, thread::Thread};
+use std::{future::Future, pin::pin, sync::{Arc, OnceLock}, task::{Context, Wake, Waker}, thread::Thread};
 use tokio::sync::Semaphore;
 
 pub struct Latch(Semaphore);
@@ -29,7 +29,7 @@ impl Latch {
         }
         let waker = Waker::from(Arc::new(Parked(std::thread::current())));
         let mut wait = pin!(self.wait());
-        while let Poll::Pending = wait.as_mut().poll(&mut Context::from_waker(&waker)) {
+        while wait.as_mut().poll(&mut Context::from_waker(&waker)).is_pending() {
             std::thread::park();
         }
     }

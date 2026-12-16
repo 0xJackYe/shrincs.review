@@ -1,4 +1,4 @@
-//! Throughput profiles at the Task API (ADR 0020 + self-driving reputation & high-clip auto-climb). Mirrors api/src/throughput.ts
+//! Throughput profiles at the Task API (ADR 0020 + self-driving reputation & high-clip auto-climb).
 //! and the two wrappers of people.ts. Assignments come from:
 //!   1. maintainer emergency grant (`control` `throughput:<id>`, at most 7 days),
 //!   2. governance/throughput.yaml (loaded at start),

@@ -1,4 +1,4 @@
-//! Requests and replies, without a server: the replay and axum both use these. Mirrors api/src/http-boundary.ts.
+//! Requests and replies, without a server: the replay and axum both use these.
 use crate::{js, mutation_boundary::Claim, util::{ApiError, Category, Error, Object, Res, invalid}};
 use serde_json::{Value, json};
 use std::{cell::RefCell, sync::LazyLock};
@@ -201,6 +201,7 @@ thread_local! {
 }
 pub struct Trying;
 impl Trying {
+    #[allow(clippy::new_without_default)] // It sets a mark: no plain value.
     pub fn new() -> Trying {
         TRYING.set(true);
         Trying
@@ -322,7 +323,7 @@ pub fn request_path(path: &str) -> String {
 mod tests {
     use super::*;
 
-    /// api/test/http-diagnostics.test.ts: the kind and code of a failure with the request, never its text.
+    /// The kind and code of a failure with the request, never its text.
     #[test]
     fn failures_in_the_log() {
         let c = TaskRequest { raw: RawRequest { method: "POST".into(), path: "/x/private".into(), query: "private".into(), headers: vec![], body: b"private".into() }, path: "/x/private".into(), query: vec![], request_id: "req_1".into(), params: vec![], charged: false, again: false, claim: None };

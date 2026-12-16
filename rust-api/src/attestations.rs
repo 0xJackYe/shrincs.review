@@ -1,5 +1,4 @@
 //! Closed-loop offline execution attestations (result-collector -> POST /internal/events -> SQLite -> auto-review -> site).
-//! Mirrors api/src/attestations.ts.
 use crate::{
     audit::{AuditEntry, AuditInput, append_audit},
     autoreview::{designation_row, prover_verified, resettle},
@@ -46,7 +45,8 @@ fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> String {
 }
 
 fn normalize_check_url(raw: Option<&Value>) -> Res<Option<String>> {
-    static URL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^https://[^\s<>"]{1,500}$"#).unwrap());
+    // `/^https:\/\/[^\s<>"]{1,500}$/`
+    let is_url = |s: &str| s.strip_prefix("https://").is_some_and(|r| (1..=500).contains(&js::len(r)) && !r.contains(|c| js::is_space(c) || matches!(c, '<' | '>' | '"')));
     match raw {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) if s.is_empty() => Ok(None),
@@ -55,7 +55,7 @@ fn normalize_check_url(raw: Option<&Value>) -> Res<Option<String>> {
             if trimmed.is_empty() {
                 return Ok(None);
             }
-            if !URL_RE.is_match(trimmed) {
+            if !is_url(trimmed) {
                 return invalid("check_url");
             }
             Ok(Some(trimmed.to_owned()))
@@ -199,7 +199,7 @@ pub fn record_execution_attestation(ctx: &Ctx, ev: &Object, request_id: &str) ->
     Ok(out.into())
 }
 
-/// Deterministic audit replay for `execution.attested` rows (snapshot.ts rebuildFromAudit).
+/// Deterministic audit replay for `execution.attested` rows.
 pub fn replay_execution_attestation(ctx: &Ctx, e: &AuditEntry) -> Res<bool> {
     if e.op != "execution.attested" {
         return Ok(false);

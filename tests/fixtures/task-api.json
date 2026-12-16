@@ -1,0 +1,1360 @@
+{
+ "stories": {
+  "approvers": [
+   {
+    "method": "GET",
+    "path": "/internal/people",
+    "status": 200,
+    "answer": {
+     "people": [
+      {
+       "id": 1001,
+       "login": "user1001",
+       "tier": "T1",
+       "tier_inputs": {
+        "account_age_days": 4361,
+        "contributions": 10,
+        "distinct_months": 2,
+        "window_days": 365,
+        "entry_bar_met": true,
+        "accepted_outputs": 0,
+        "accepted_distinct_days": 0,
+        "reversal_last_30d": false,
+        "matched_reviews": 0,
+        "matched_distinct_days": 0,
+        "match_rate": 0,
+        "independence_violations": 0,
+        "centipoints": 0,
+        "findings_refuted": 0,
+        "findings_accepted": 0,
+        "computed_tier": "T1",
+        "exception": false
+       },
+       "badge": false,
+       "maintainer": false,
+       "probation": false,
+       "throughput": null,
+       "tier_source": "computed",
+       "exception": null,
+       "implementer": null
+      },
+      {
+       "id": 1002,
+       "login": "user1002",
+       "tier": "T3",
+       "tier_inputs": {
+        "account_age_days": 4361,
+        "contributions": 10,
+        "distinct_months": 2,
+        "window_days": 365,
+        "entry_bar_met": true,
+        "accepted_outputs": 0,
+        "accepted_distinct_days": 0,
+        "reversal_last_30d": false,
+        "matched_reviews": 0,
+        "matched_distinct_days": 0,
+        "match_rate": 0,
+        "independence_violations": 0,
+        "centipoints": 0,
+        "findings_refuted": 0,
+        "findings_accepted": 0,
+        "computed_tier": "T1",
+        "exception": false
+       },
+       "badge": false,
+       "maintainer": false,
+       "probation": false,
+       "throughput": null,
+       "tier_source": "computed",
+       "exception": null,
+       "implementer": null
+      },
+      {
+       "id": 1003,
+       "login": "user1003",
+       "tier": "T3",
+       "tier_inputs": {
+        "account_age_days": 4361,
+        "contributions": 10,
+        "distinct_months": 2,
+        "window_days": 365,
+        "entry_bar_met": true,
+        "accepted_outputs": 0,
+        "accepted_distinct_days": 0,
+        "reversal_last_30d": false,
+        "matched_reviews": 0,
+        "matched_distinct_days": 0,
+        "match_rate": 0,
+        "independence_violations": 0,
+        "centipoints": 0,
+        "findings_refuted": 0,
+        "findings_accepted": 0,
+        "computed_tier": "T1",
+        "exception": false
+       },
+       "badge": false,
+       "maintainer": false,
+       "probation": false,
+       "throughput": null,
+       "tier_source": "computed",
+       "exception": null,
+       "implementer": null
+      },
+      {
+       "id": 1004,
+       "login": "user1004",
+       "tier": "T3",
+       "tier_inputs": {
+        "account_age_days": 4361,
+        "contributions": 10,
+        "distinct_months": 2,
+        "window_days": 365,
+        "entry_bar_met": true,
+        "accepted_outputs": 0,
+        "accepted_distinct_days": 0,
+        "reversal_last_30d": false,
+        "matched_reviews": 0,
+        "matched_distinct_days": 0,
+        "match_rate": 0,
+        "independence_violations": 0,
+        "centipoints": 0,
+        "findings_refuted": 0,
+        "findings_accepted": 0,
+        "computed_tier": "T1",
+        "exception": false
+       },
+       "badge": false,
+       "maintainer": false,
+       "probation": false,
+       "throughput": null,
+       "tier_source": "computed",
+       "exception": null,
+       "implementer": null
+      },
+      {
+       "id": 1005,
+       "login": "user1005",
+       "tier": "T3",
+       "tier_inputs": {
+        "account_age_days": 4361,
+        "contributions": 10,
+        "distinct_months": 2,
+        "window_days": 365,
+        "entry_bar_met": true,
+        "accepted_outputs": 0,
+        "accepted_distinct_days": 0,
+        "reversal_last_30d": false,
+        "matched_reviews": 0,
+        "matched_distinct_days": 0,
+        "match_rate": 0,
+        "independence_violations": 0,
+        "centipoints": 0,
+        "findings_refuted": 0,
+        "findings_accepted": 0,
+        "computed_tier": "T1",
+        "exception": false
+       },
+       "badge": false,
+       "maintainer": false,
+       "probation": false,
+       "throughput": null,
+       "tier_source": "computed",
+       "exception": null,
+       "implementer": null
+      }
+     ]
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/internal/approvals/involvement",
+    "body": {
+     "pr": 30,
+     "author": 1001,
+     "approvers": [
+      1002,
+      1003
+     ],
+     "co_authors": []
+    },
+    "status": 200,
+    "answer": {
+     "pr": 30,
+     "authors": [
+      1001
+     ],
+     "approvers": [
+      {
+       "user_id": 1002,
+       "known": true,
+       "tier": "T3",
+       "maintainer": false,
+       "involved": false,
+       "reasons": []
+      },
+      {
+       "user_id": 1003,
+       "known": true,
+       "tier": "T3",
+       "maintainer": false,
+       "involved": false,
+       "reasons": []
+      }
+     ]
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/internal/approvals/involvement",
+    "body": {
+     "pr": 30,
+     "author": 1001,
+     "approvers": [
+      1002,
+      1004,
+      1005
+     ],
+     "co_authors": [
+      1005
+     ]
+    },
+    "status": 200,
+    "answer": {
+     "pr": 30,
+     "authors": [
+      1001,
+      1005
+     ],
+     "approvers": [
+      {
+       "user_id": 1002,
+       "known": true,
+       "tier": "T3",
+       "maintainer": false,
+       "involved": false,
+       "reasons": []
+      },
+      {
+       "user_id": 1004,
+       "known": true,
+       "tier": "T3",
+       "maintainer": false,
+       "involved": false,
+       "reasons": []
+      },
+      {
+       "user_id": 1005,
+       "known": true,
+       "tier": "T3",
+       "maintainer": false,
+       "involved": true,
+       "reasons": [
+        "author"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "approvers-without-subject": [
+   {
+    "method": "GET",
+    "path": "/internal/people",
+    "status": 200,
+    "answer": {
+     "people": [
+      {
+       "id": 1101,
+       "login": "user1101",
+       "tier": "T1",
+       "tier_inputs": {
+        "account_age_days": 4361,
+        "contributions": 10,
+        "distinct_months": 2,
+        "window_days": 365,
+        "entry_bar_met": true,
+        "accepted_outputs": 0,
+        "accepted_distinct_days": 0,
+        "reversal_last_30d": false,
+        "matched_reviews": 0,
+        "matched_distinct_days": 0,
+        "match_rate": 0,
+        "independence_violations": 0,
+        "centipoints": 0,
+        "findings_refuted": 0,
+        "findings_accepted": 0,
+        "computed_tier": "T1",
+        "exception": false
+       },
+       "badge": false,
+       "maintainer": false,
+       "probation": false,
+       "throughput": null,
+       "tier_source": "computed",
+       "exception": null,
+       "implementer": null
+      },
+      {
+       "id": 1102,
+       "login": "user1102",
+       "tier": "T1",
+       "tier_inputs": {
+        "account_age_days": 4361,
+        "contributions": 10,
+        "distinct_months": 2,
+        "window_days": 365,
+        "entry_bar_met": true,
+        "accepted_outputs": 0,
+        "accepted_distinct_days": 0,
+        "reversal_last_30d": false,
+        "matched_reviews": 0,
+        "matched_distinct_days": 0,
+        "match_rate": 0,
+        "independence_violations": 0,
+        "centipoints": 0,
+        "findings_refuted": 0,
+        "findings_accepted": 0,
+        "computed_tier": "T1",
+        "exception": false
+       },
+       "badge": false,
+       "maintainer": false,
+       "probation": false,
+       "throughput": null,
+       "tier_source": "computed",
+       "exception": null,
+       "implementer": null
+      }
+     ]
+    }
+   }
+  ],
+  "lease-holder": [
+   {
+    "method": "GET",
+    "path": "/internal/people",
+    "status": 200,
+    "answer": {
+     "people": [
+      {
+       "id": 1201,
+       "login": "user1201",
+       "tier": "T1",
+       "tier_inputs": {
+        "account_age_days": 4361,
+        "contributions": 10,
+        "distinct_months": 2,
+        "window_days": 365,
+        "entry_bar_met": true,
+        "accepted_outputs": 0,
+        "accepted_distinct_days": 0,
+        "reversal_last_30d": false,
+        "matched_reviews": 0,
+        "matched_distinct_days": 0,
+        "match_rate": 0,
+        "independence_violations": 0,
+        "centipoints": 0,
+        "findings_refuted": 0,
+        "findings_accepted": 0,
+        "computed_tier": "T1",
+        "exception": false
+       },
+       "badge": false,
+       "maintainer": false,
+       "probation": false,
+       "throughput": null,
+       "tier_source": "computed",
+       "exception": null,
+       "implementer": null
+      },
+      {
+       "id": 1202,
+       "login": "user1202",
+       "tier": "T1",
+       "tier_inputs": {
+        "account_age_days": 4361,
+        "contributions": 10,
+        "distinct_months": 2,
+        "window_days": 365,
+        "entry_bar_met": true,
+        "accepted_outputs": 0,
+        "accepted_distinct_days": 0,
+        "reversal_last_30d": false,
+        "matched_reviews": 0,
+        "matched_distinct_days": 0,
+        "match_rate": 0,
+        "independence_violations": 0,
+        "centipoints": 0,
+        "findings_refuted": 0,
+        "findings_accepted": 0,
+        "computed_tier": "T1",
+        "exception": false
+       },
+       "badge": false,
+       "maintainer": false,
+       "probation": false,
+       "throughput": null,
+       "tier_source": "computed",
+       "exception": null,
+       "implementer": null
+      }
+     ]
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/internal/approvals/involvement",
+    "body": {
+     "pr": 32,
+     "author": 1202,
+     "approvers": [
+      1201
+     ],
+     "co_authors": []
+    },
+    "status": 200,
+    "answer": {
+     "pr": 32,
+     "authors": [
+      1202
+     ],
+     "approvers": [
+      {
+       "user_id": 1201,
+       "known": true,
+       "tier": "T1",
+       "maintainer": false,
+       "involved": true,
+       "reasons": [
+        "lease-holder"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "branch-names-a-lease": [
+   {
+    "method": "GET",
+    "path": "/internal/people",
+    "status": 200,
+    "answer": {
+     "people": [
+      {
+       "id": 1301,
+       "login": "user1301",
+       "tier": "T1",
+       "tier_inputs": {
+        "account_age_days": 4361,
+        "contributions": 10,
+        "distinct_months": 2,
+        "window_days": 365,
+        "entry_bar_met": true,
+        "accepted_outputs": 0,
+        "accepted_distinct_days": 0,
+        "reversal_last_30d": false,
+        "matched_reviews": 0,
+        "matched_distinct_days": 0,
+        "match_rate": 0,
+        "independence_violations": 0,
+        "centipoints": 0,
+        "findings_refuted": 0,
+        "findings_accepted": 0,
+        "computed_tier": "T1",
+        "exception": false
+       },
+       "badge": false,
+       "maintainer": false,
+       "probation": false,
+       "throughput": null,
+       "tier_source": "computed",
+       "exception": null,
+       "implementer": null
+      },
+      {
+       "id": 1302,
+       "login": "user1302",
+       "tier": "T1",
+       "tier_inputs": {
+        "account_age_days": 4361,
+        "contributions": 10,
+        "distinct_months": 2,
+        "window_days": 365,
+        "entry_bar_met": true,
+        "accepted_outputs": 0,
+        "accepted_distinct_days": 0,
+        "reversal_last_30d": false,
+        "matched_reviews": 0,
+        "matched_distinct_days": 0,
+        "match_rate": 0,
+        "independence_violations": 0,
+        "centipoints": 0,
+        "findings_refuted": 0,
+        "findings_accepted": 0,
+        "computed_tier": "T1",
+        "exception": false
+       },
+       "badge": false,
+       "maintainer": false,
+       "probation": false,
+       "throughput": null,
+       "tier_source": "computed",
+       "exception": null,
+       "implementer": null
+      }
+     ]
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/internal/approvals/involvement",
+    "body": {
+     "pr": 33,
+     "author": 1302,
+     "approvers": [
+      1301
+     ],
+     "co_authors": []
+    },
+    "status": 200,
+    "answer": {
+     "pr": 33,
+     "authors": [
+      1302
+     ],
+     "approvers": [
+      {
+       "user_id": 1301,
+       "known": true,
+       "tier": "T1",
+       "maintainer": false,
+       "involved": false,
+       "reasons": []
+      }
+     ]
+    }
+   }
+  ],
+  "finding": [
+   {
+    "method": "GET",
+    "path": "/internal/people",
+    "status": 200,
+    "answer": {
+     "people": [
+      {
+       "id": 4242,
+       "login": "user4242",
+       "tier": "T1",
+       "tier_inputs": {
+        "account_age_days": 4361,
+        "contributions": 10,
+        "distinct_months": 2,
+        "window_days": 365,
+        "entry_bar_met": true,
+        "accepted_outputs": 0,
+        "accepted_distinct_days": 0,
+        "reversal_last_30d": false,
+        "matched_reviews": 0,
+        "matched_distinct_days": 0,
+        "match_rate": 0,
+        "independence_violations": 0,
+        "centipoints": 0,
+        "findings_refuted": 0,
+        "findings_accepted": 0,
+        "computed_tier": "T1",
+        "exception": false
+       },
+       "badge": false,
+       "maintainer": false,
+       "probation": false,
+       "throughput": null,
+       "tier_source": "computed",
+       "exception": null,
+       "implementer": null
+      }
+     ]
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/internal/leases/verify?lease=LSE-000001&holder=4242&finding=FND-000002",
+    "status": 200,
+    "answer": {
+     "lease": "LSE-000001",
+     "valid": true,
+     "reason": "ok",
+     "state": "active",
+     "in_grace": false,
+     "holder": 4242,
+     "holder_tier": "T1",
+     "kind": "unsolicited-finding",
+     "task": "unsolicited-finding",
+     "reserved_ids": [
+      "FND-000002"
+     ],
+     "holder_reserved_ids": [
+      "FND-000002"
+     ],
+     "subject": null,
+     "subject_round": null
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/internal/events",
+    "body": {
+     "type": "pr.opened",
+     "pr": 77,
+     "author": 4242,
+     "author_login": "finder",
+     "lease": "LSE-000001",
+     "checks": "passing",
+     "pr_url": "https://github.com/shrincsnet/shrincs.review/pull/77",
+     "submission_gate": "passed",
+     "finding": {
+      "id": "FND-000002",
+      "title": "A short claim",
+      "claim": "The bound is loose.",
+      "body": "Details.\n",
+      "finding_type": "sec",
+      "claimed_severity": "low"
+     }
+    },
+    "status": 200,
+    "answer": {
+     "delivery": "d-2",
+     "result": {
+      "pr": 77,
+      "recorded": true,
+      "intake": "FND-000002",
+      "link": {
+       "lease": "LSE-000001",
+       "pr": 77,
+       "state": "fulfilled",
+       "receipt_time": "2026-12-10T12:00:00.000Z",
+       "claim_hash": "49b81e149b3df0c8b98a3e581d7129b25aa1a23e6cf16cb48992c5ceaf55b15c",
+       "closing": true,
+       "flags": [
+        "quick-submission"
+       ]
+      }
+     }
+    }
+   }
+  ],
+  "foreign-finding": [
+   {
+    "method": "GET",
+    "path": "/internal/people",
+    "status": 200,
+    "answer": {
+     "people": [
+      {
+       "id": 4242,
+       "login": "user4242",
+       "tier": "T1",
+       "tier_inputs": {
+        "account_age_days": 4361,
+        "contributions": 10,
+        "distinct_months": 2,
+        "window_days": 365,
+        "entry_bar_met": true,
+        "accepted_outputs": 0,
+        "accepted_distinct_days": 0,
+        "reversal_last_30d": false,
+        "matched_reviews": 0,
+        "matched_distinct_days": 0,
+        "match_rate": 0,
+        "independence_violations": 0,
+        "centipoints": 0,
+        "findings_refuted": 0,
+        "findings_accepted": 0,
+        "computed_tier": "T1",
+        "exception": false
+       },
+       "badge": false,
+       "maintainer": false,
+       "probation": false,
+       "throughput": null,
+       "tier_source": "computed",
+       "exception": null,
+       "implementer": null
+      }
+     ]
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/internal/leases/verify?lease=LSE-000001&holder=4242&finding=FND-999999",
+    "status": 200,
+    "answer": {
+     "lease": "LSE-000001",
+     "valid": false,
+     "reason": "finding-id-not-reserved",
+     "state": "active",
+     "in_grace": false,
+     "holder": 4242,
+     "holder_tier": "T1",
+     "kind": "unsolicited-finding",
+     "task": "unsolicited-finding",
+     "reserved_ids": [
+      "FND-000002"
+     ],
+     "holder_reserved_ids": [
+      "FND-000002"
+     ],
+     "subject": null,
+     "subject_round": null
+    }
+   }
+  ],
+  "failing-finding": [
+   {
+    "method": "GET",
+    "path": "/internal/people",
+    "status": 200,
+    "answer": {
+     "people": [
+      {
+       "id": 4242,
+       "login": "user4242",
+       "tier": "T1",
+       "tier_inputs": {
+        "account_age_days": 4361,
+        "contributions": 10,
+        "distinct_months": 2,
+        "window_days": 365,
+        "entry_bar_met": true,
+        "accepted_outputs": 0,
+        "accepted_distinct_days": 0,
+        "reversal_last_30d": false,
+        "matched_reviews": 0,
+        "matched_distinct_days": 0,
+        "match_rate": 0,
+        "independence_violations": 0,
+        "centipoints": 0,
+        "findings_refuted": 0,
+        "findings_accepted": 0,
+        "computed_tier": "T1",
+        "exception": false
+       },
+       "badge": false,
+       "maintainer": false,
+       "probation": false,
+       "throughput": null,
+       "tier_source": "computed",
+       "exception": null,
+       "implementer": null
+      }
+     ]
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/internal/leases/verify?lease=LSE-000001&holder=4242&finding=FND-000002",
+    "status": 200,
+    "answer": {
+     "lease": "LSE-000001",
+     "valid": true,
+     "reason": "ok",
+     "state": "active",
+     "in_grace": false,
+     "holder": 4242,
+     "holder_tier": "T1",
+     "kind": "unsolicited-finding",
+     "task": "unsolicited-finding",
+     "reserved_ids": [
+      "FND-000002"
+     ],
+     "holder_reserved_ids": [
+      "FND-000002"
+     ],
+     "subject": null,
+     "subject_round": null
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/internal/events",
+    "body": {
+     "type": "pr.opened",
+     "pr": 77,
+     "author": 4242,
+     "author_login": "finder",
+     "lease": "LSE-000001",
+     "checks": "failing",
+     "pr_url": "https://github.com/shrincsnet/shrincs.review/pull/77"
+    },
+    "status": 200,
+    "answer": {
+     "delivery": "d-2",
+     "result": {
+      "pr": 77,
+      "recorded": true
+     }
+    }
+   }
+  ],
+  "involvement": [
+   {
+    "method": "POST",
+    "path": "/internal/approvals/involvement",
+    "body": {
+     "pr": 5,
+     "author": 901,
+     "approvers": [
+      901,
+      902
+     ]
+    },
+    "status": 200,
+    "answer": {
+     "pr": 5,
+     "authors": [
+      901
+     ],
+     "approvers": [
+      {
+       "user_id": 901,
+       "known": true,
+       "tier": "T1",
+       "maintainer": false,
+       "involved": true,
+       "reasons": [
+        "author",
+        "lease-holder"
+       ]
+      },
+      {
+       "user_id": 902,
+       "known": true,
+       "tier": "T1",
+       "maintainer": false,
+       "involved": false,
+       "reasons": []
+      }
+     ]
+    }
+   }
+  ],
+  "reassignable": [
+   {
+    "method": "GET",
+    "path": "/internal/leases/reassignable?limit=2",
+    "status": 200,
+    "answer": {
+     "leases": [
+      {
+       "id": "LSE-000001",
+       "task": "unsolicited-finding",
+       "slot": 1,
+       "kind": "unsolicited-finding",
+       "state": "released",
+       "reassigned": false,
+       "release_reason": "other",
+       "ended_at": "2026-12-10T12:00:00.000Z"
+      },
+      {
+       "id": "LSE-000002",
+       "task": "unsolicited-finding",
+       "slot": 2,
+       "kind": "unsolicited-finding",
+       "state": "released",
+       "reassigned": false,
+       "release_reason": "other",
+       "ended_at": "2026-12-10T12:00:00.000Z"
+      }
+     ],
+     "next_after": "LSE-000002"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/internal/leases/reassignable?limit=1",
+    "status": 200,
+    "answer": {
+     "leases": [
+      {
+       "id": "LSE-000001",
+       "task": "unsolicited-finding",
+       "slot": 1,
+       "kind": "unsolicited-finding",
+       "state": "released",
+       "reassigned": false,
+       "release_reason": "other",
+       "ended_at": "2026-12-10T12:00:00.000Z"
+      }
+     ],
+     "next_after": "LSE-000001"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/internal/leases/reassignable?after=LSE-000001&limit=1",
+    "status": 200,
+    "answer": {
+     "leases": [
+      {
+       "id": "LSE-000002",
+       "task": "unsolicited-finding",
+       "slot": 2,
+       "kind": "unsolicited-finding",
+       "state": "released",
+       "reassigned": false,
+       "release_reason": "other",
+       "ended_at": "2026-12-10T12:00:00.000Z"
+      }
+     ],
+     "next_after": "LSE-000002"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/internal/leases/reassignable?after=LSE-000002&limit=1",
+    "status": 200,
+    "answer": {
+     "leases": [
+      {
+       "id": "LSE-000003",
+       "task": "unsolicited-finding",
+       "slot": 3,
+       "kind": "unsolicited-finding",
+       "state": "released",
+       "reassigned": false,
+       "release_reason": "other",
+       "ended_at": "2026-12-10T12:00:00.000Z"
+      }
+     ],
+     "next_after": null
+    }
+   }
+  ],
+  "attestation": [
+   {
+    "method": "POST",
+    "path": "/internal/events",
+    "body": {
+     "type": "execution.attested",
+     "delivery_key": "exec-job-1",
+     "object": "FND-000002",
+     "content_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "job_type": "lean-build",
+     "status": "timeout",
+     "exit_code": -1,
+     "duration_s": 0,
+     "toolchain_digest": null,
+     "log_excerpt": "",
+     "check_url": "",
+     "at": "2026-12-10T12:00:00Z"
+    },
+    "status": 200,
+    "answer": {
+     "delivery": "d-0",
+     "result": {
+      "recorded": true,
+      "duplicate": false,
+      "object": "FND-000002",
+      "job_type": "lean-build",
+      "status": "timeout",
+      "mode": "quarantine"
+     }
+    }
+   }
+  ],
+  "snapshot": [
+   {
+    "method": "GET",
+    "path": "/api/v1/snapshot",
+    "status": 200,
+    "answer": {
+     "schema": "shrincs-api-snapshot/1",
+     "generated_at": "2026-12-10T12:00:00.000Z",
+     "ledger_entry_count": 0,
+     "ledger_max_seq": null,
+     "status": {
+      "task_window": {
+       "enabled": true,
+       "size": 5000,
+       "refill_below": 500,
+       "kinds": [
+        "lead-research"
+       ],
+       "on_offer": 0,
+       "active": 0,
+       "backlog": 0
+      },
+      "generated_at": "2026-12-10T12:00:00.000Z",
+      "components": [
+       {
+        "name": "task-api",
+        "state": "ok"
+       },
+       {
+        "name": "leasing",
+        "state": "ok"
+       }
+      ],
+      "mode": "normal",
+      "pauses": [],
+      "protocol": {
+       "version": "0.3.10",
+       "sha256": "9aea9ec992dc1aad93406497385b703a46c5a127a22af0e3fc7e619a77f035e3",
+       "minisign_pubkey": null,
+       "url": "https://github.com/shrincsnet/shrincs.review/blob/protocol-v0.3.10/protocol/protocol.txt",
+       "minisign_signed": false,
+       "minisign_key_id": null,
+       "last_signed_version": null
+      },
+      "limits": {
+       "tiers": {
+        "T0": {
+         "leases": 0,
+         "open_prs": 0,
+         "submissions_per_day": 0
+        },
+        "T1": {
+         "leases": 12,
+         "open_prs": 200,
+         "submissions_per_day": 200
+        },
+        "T2": {
+         "leases": 12,
+         "open_prs": 200,
+         "submissions_per_day": 200,
+         "accepted_outputs": 1,
+         "distinct_days": 1,
+         "no_reversal_days": 7
+        },
+        "T3": {
+         "leases": 12,
+         "open_prs": 200,
+         "submissions_per_day": 200,
+         "matched_reviews": 5,
+         "distinct_days": 1,
+         "match_rate": 0.8
+        },
+        "T4": {
+         "leases": 50,
+         "open_prs": 600,
+         "submissions_per_day": 600
+        },
+        "T5": {
+         "leases": 200,
+         "open_prs": 2000,
+         "submissions_per_day": 2000
+        },
+        "E": {
+         "leases": 12,
+         "open_prs": 200,
+         "submissions_per_day": 200
+        },
+        "M": {
+         "leases": 250,
+         "open_prs": 2500,
+         "submissions_per_day": null
+        }
+       },
+       "rates": {
+        "version": "rates-13",
+        "public_reads_per_minute": 120,
+        "public_burst": 30,
+        "contributor_mutations_per_minute": 30,
+        "next_task_min_interval_seconds": 10,
+        "heartbeat_min_interval_seconds": 300,
+        "signin_start_per_hour_per_address": 30,
+        "signin_start_global_per_hour": 300,
+        "oauth_start_per_minute_per_address": 10,
+        "internal_per_minute_per_address": 600,
+        "orchestrator_mutations_per_run": 100,
+        "idempotency_window_hours": 24,
+        "backoff": {
+         "first_seconds": 30,
+         "factor": 2,
+         "cap_seconds": 900,
+         "max_attempts": 6,
+         "jitter": true
+        },
+        "questions_per_day": 100,
+        "pushes_per_hour": 200,
+        "job_quota_per_day": 5,
+        "public_body_limit_bytes": 65536,
+        "internal_body_limit_bytes": 524288,
+        "follow_ups": {
+         "per_pr": 3,
+         "per_person_window": 500,
+         "window_days": 7,
+         "similarity": 0.8,
+         "min_tokens": 3,
+         "auto_task": true,
+         "auto_tasks_per_person_per_day": 25,
+         "auto_task_slots": 3
+        },
+        "implementer_focus": {
+         "auto_task": true,
+         "auto_tasks_per_person_per_day": 100000,
+         "auto_task_slots": 3,
+         "priority": 95
+        },
+        "mcp_calls_per_minute_per_address": 60,
+        "mcp_burst": 20,
+        "mcp_body_limit_bytes": 131072,
+        "questions": {
+         "auto_task": true,
+         "auto_tasks_per_person_per_day": 25,
+         "auto_task_slots": 2,
+         "priority": 92,
+         "review_tiers": [
+          "T0"
+         ],
+         "queue_per_person_per_day": 10,
+         "queue_max_pending": 500
+        }
+       },
+       "leases": {
+        "ttl_hours": {
+         "area-review": 24,
+         "finding-review": 24,
+         "object-review": 12,
+         "reproduce": 12,
+         "refute-attempt": 16,
+         "crosstest-vectors": 24,
+         "crosstest-adapter": 48,
+         "model-section": 48,
+         "proof-recheck": 48,
+         "proof-new": 48,
+         "statement-check": 16,
+         "lead-research": 24,
+         "explainer-module": 48,
+         "graph-curation": 6,
+         "triage": 4,
+         "baseline-update": 12,
+         "unsolicited-finding": 4
+        },
+        "max_extensions": 4,
+        "grace_minutes": 60,
+        "hoarding": {
+         "cannot_assess_per_24h": 6,
+         "cooldown_hours": 2,
+         "expiries_per_7d": 10,
+         "non_submitted_releases_per_7d": 15,
+         "slot_penalty_days": 2,
+         "min_slots": 1,
+         "cooldown_release_reasons": [
+          "cannot-assess",
+          "time-exhausted",
+          "other"
+         ]
+        }
+       }
+      },
+      "budget": {
+       "github_api": {},
+       "llm_month_usd": 0,
+       "llm_cap_usd": 1000,
+       "job_hours_today": 0,
+       "job_hours_cap": 40
+      },
+      "repo": {
+       "size_mb": null,
+       "commits_per_day": null,
+       "open_prs": 0
+      },
+      "incidents": []
+     },
+     "tasks": [
+      {
+       "id": "TASK-000001",
+       "state": "open",
+       "slots": 2,
+       "active": 0,
+       "fulfilled": 0,
+       "holders": [],
+       "flagged": false
+      },
+      {
+       "id": "TASK-000002",
+       "state": "open",
+       "slots": 1,
+       "active": 0,
+       "fulfilled": 0,
+       "holders": [],
+       "flagged": false
+      },
+      {
+       "id": "TASK-000003",
+       "state": "open",
+       "slots": 1,
+       "active": 0,
+       "fulfilled": 0,
+       "holders": [],
+       "flagged": false
+      },
+      {
+       "id": "TASK-900001",
+       "state": "open",
+       "slots": 3,
+       "active": 0,
+       "fulfilled": 0,
+       "holders": [],
+       "flagged": false,
+       "title": "Review FND-000001 (round 1)",
+       "kind": "finding-review",
+       "min_tier": "T2",
+       "targets": [
+        "FND-000001"
+       ],
+       "priority": 60
+      },
+      {
+       "id": "unsolicited-finding",
+       "state": "open",
+       "slots": 0,
+       "active": 0,
+       "fulfilled": 0,
+       "holders": [],
+       "flagged": false,
+       "title": "Unsolicited finding",
+       "kind": "unsolicited-finding",
+       "min_tier": "T1"
+      }
+     ],
+     "leases": [],
+     "audit": [
+      {
+       "seq": 1,
+       "at": "2026-12-10T12:00:00.000Z",
+       "actor": "system:import",
+       "op": "task.import",
+       "object": "TASK-000001",
+       "prior_state": null,
+       "new_state": "open",
+       "reason": null,
+       "request_id": "startup",
+       "data": {
+        "kind": "area-review",
+        "slots": 2,
+        "path": "tasks/TASK-000001.md"
+       },
+       "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+       "hash": "0286f3fb7cf084d6714bbdc9a663f53ab525610f55dfdbf6116f866a53a25c78"
+      },
+      {
+       "seq": 2,
+       "at": "2026-12-10T12:00:00.000Z",
+       "actor": "system:import",
+       "op": "task.import",
+       "object": "TASK-000002",
+       "prior_state": null,
+       "new_state": "open",
+       "reason": null,
+       "request_id": "startup",
+       "data": {
+        "kind": "graph-curation",
+        "slots": 1,
+        "path": "tasks/TASK-000002.md"
+       },
+       "prev_hash": "0286f3fb7cf084d6714bbdc9a663f53ab525610f55dfdbf6116f866a53a25c78",
+       "hash": "247b9cdde1063ec0d99f480cd42da24df3f4856080a11a3531051468793f4cb1"
+      },
+      {
+       "seq": 3,
+       "at": "2026-12-10T12:00:00.000Z",
+       "actor": "system:import",
+       "op": "task.import",
+       "object": "TASK-000003",
+       "prior_state": null,
+       "new_state": "open",
+       "reason": null,
+       "request_id": "startup",
+       "data": {
+        "kind": "proof-new",
+        "slots": 1,
+        "path": "tasks/TASK-000003.md"
+       },
+       "prev_hash": "247b9cdde1063ec0d99f480cd42da24df3f4856080a11a3531051468793f4cb1",
+       "hash": "db2d161edd3c487716bb8afe9af3c89aa7127e8aa29771e631d943d87af892ad"
+      },
+      {
+       "seq": 4,
+       "at": "2026-12-10T12:00:00.000Z",
+       "actor": "system:import",
+       "op": "task.synthesize",
+       "object": "unsolicited-finding",
+       "prior_state": null,
+       "new_state": "open",
+       "reason": null,
+       "request_id": "startup",
+       "data": null,
+       "prev_hash": "db2d161edd3c487716bb8afe9af3c89aa7127e8aa29771e631d943d87af892ad",
+       "hash": "fc0f675387e0c4502c502ee4a5ca5b60a7191204ee7ededaeae8bdce8e757011"
+      },
+      {
+       "seq": 5,
+       "at": "2026-12-10T12:00:00.000Z",
+       "actor": "system:import",
+       "op": "task.synthesize",
+       "object": "TASK-900001",
+       "prior_state": null,
+       "new_state": "open",
+       "reason": "finding-review for FND-000001 round 1",
+       "request_id": "startup",
+       "data": {
+        "kind": "finding-review",
+        "subject": "FND-000001",
+        "round": 1,
+        "slots": 3,
+        "available_at": "2026-12-10T12:00:00.000Z"
+       },
+       "prev_hash": "fc0f675387e0c4502c502ee4a5ca5b60a7191204ee7ededaeae8bdce8e757011",
+       "hash": "b6a8710e5a8695dff3aaebc18ca054eb07144ab81b742e5b3519ff94172f3849"
+      }
+     ],
+     "ledger": [],
+     "people": [],
+     "intake": [],
+     "orchestrator_runs": [],
+     "follow_ups": [],
+     "escalations_closed": [],
+     "require_final_auto_review": false,
+     "implementer": {
+      "roster": [],
+      "entries": []
+     },
+     "designations": [],
+     "execution_attestations": [],
+     "questions": [],
+     "research": {
+      "baseline": "R0",
+      "revision": "ae142a565c75bbc64fd03dc4663551cad5b51ed55104be1e4ca4ab92425c7113",
+      "questions": [],
+      "eligible": 0,
+      "flagged": 0,
+      "omitted": 0,
+      "blocked": 0,
+      "blockers": []
+     },
+     "guardrails": {
+      "reason": "guardrail",
+      "centipoints": 0,
+      "pay_per_person_per_day": 3,
+      "note_required": true,
+      "total": {
+       "ended": 0,
+       "guardrail": 0
+      },
+      "rows": [],
+      "truncated": false,
+      "hold_after_releases": 2,
+      "held_from_model_pattern": "claude|opus|sonnet|haiku|fable|mythos|anthropic|gpt|codex|openai|(^|[^a-z0-9])o[1-9]([^a-z0-9]|$)",
+      "held": []
+     },
+     "mirrors": {
+      "publications": [],
+      "feedback": []
+     }
+    }
+   }
+  ]
+ }
+}

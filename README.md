@@ -72,7 +72,7 @@ Other clients (JSON):
 | `config/` | Project configuration and clean mirror fork registry ([`config/mirrors.yaml`](config/mirrors.yaml)) |
 | `protocol/`, `policy/` | Contributor instructions, templates, and review rules (quorum, severity, limits, labels) |
 | `governance/` | Maintainer, implementer, trusted-reviewer, and conflict-of-interest lists |
-| `checker/`, `site/`, `api/` | Validation checker, static website (Astro), and Task/MCP API |
+| `checker/`, `site/`, `rust-api/` | Validation checker, static website (Astro), and Task/MCP API |
 | `infra/`, `scripts/`, `ops/` | Cloud infrastructure, mirror bridge, test scripts, and upstream drift reports |
 | `docs/` | Architecture decision records, verification guide, and runbooks |
 

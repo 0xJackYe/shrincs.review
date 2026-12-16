@@ -1,7 +1,7 @@
 //! Platform bug reports: POST /api/v1/reports/bug and the MCP `report_bug` tool share this code path. Validate and cap, redact,
 //! format Markdown, look for an open duplicate, then file (or +1) through the issue filer, or return Markdown and a prefilled form
 //! URL when no filer with `issues: write` is configured. Filing only ever targets `config.content_repo` (F4).
-//! Mirrors api/src/bugreport.ts. Everything that leaves the process goes through issuefiler.rs.
+//! Everything that leaves the process goes through issuefiler.rs.
 use crate::{
     audit::{AuditInput, append_audit}, checker::governance::active_trusted_reporter, context::Ctx, issuefiler::{self, FILING_BUDGET, FilingFailure, Issue}, js, release::release_version,
     snapshot::protocol_info, util::{ApiError, Category, DAY, Error, Ms, Object, Res, fail, invalid, utc_day},
@@ -816,4 +816,68 @@ pub fn file_bug(ctx: &Ctx, person: i64, body: &Object, request_id: &str) -> Res<
     Ok(json!({
         "status": "plus-one", "report": f.id, "filed": false, "duplicate_of": issue.url, "issue_number": number, "comment_url": comment, "comment_skipped": skipped, "redacted": f.removed,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bug(fields: Value) -> BugInput {
+        let mut b = json!({ "title": "A fault", "component": "api", "severity": "minor", "steps": "s", "expected": "e", "actual": "a" });
+        b.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        validate_bug(b.as_object().unwrap()).unwrap()
+    }
+    fn removed(list: &[Removed]) -> Vec<(&str, &str, usize)> {
+        let mut l: Vec<_> = list.iter().map(|r| (r.field.as_str(), r.kind, r.count)).collect();
+        l.sort_unstable();
+        l
+    }
+
+    /// Reports become public issues. None of the secrets here is real.
+    #[test]
+    fn secrets_are_removed() {
+        let (aws, hex) = (format!("AKIA{}0", "DUMMY".repeat(3)), "0123456789abcdef".repeat(4));
+        let jwt = ["eyJdummyheader00", "eyJdummypayload0", "dummysignature0"].join(".");
+        let github = format!("ghp_{}", "abcdefghijklmnopqrstuvwxyz0123456789");
+        let (clean, gone) = redact(&bug(json!({
+            "steps": "-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----", "expected": format!("the id was {hex}"), "actual": format!("{aws} then {aws} again"),
+            "environment": "me@example.com cookie=abcdef123456 Bearer abcdefghijklmnopqrstuvwxyz", "workaround": github, "error_body": format!(r#"{{"secrets":{{"pk":"dummy"}},"jwt":"{jwt}","aws":"{aws}"}}"#),
+        })));
+        let text = js::stringify(&clean.into());
+        for secret in [&aws, &hex, &jwt, &github, "MIIabc", "me@example.com", "abcdef123456", "abcdefghijklmnopqrstuvwxyz", "dummy"] {
+            assert!(!text.contains(secret), "{secret} is still in {text}");
+        }
+        let gone = removed(&gone);
+        for said in [("actual", "AWS access key", 2), ("error_body", "JWT", 1), ("error_body", "secrets object", 1), ("expected", "long hex secret", 1), ("workaround", "GitHub token", 1)] {
+            assert!(gone.contains(&said), "{said:?} is not in {gone:?}");
+        }
+    }
+
+    #[test]
+    fn a_seed_phrase_is_removed_and_prose_is_not() {
+        let words = "abandon ability able about above absent absorb abstract absurd abuse access accident";
+        let long = format!("{words} account accuse achieve acid acoustic acquire across act action actor actress actual");
+        let prose = "result came after the release and reversal was still true for the second check today here";
+        let (clean, gone) = redact(&bug(json!({ "steps": prose, "expected": "the api call returned error status after the lease check failed again", "environment": words, "workaround": long })));
+        assert_eq!((&clean["steps"], &clean["environment"], &clean["workaround"]), (&json!(prose), &json!("[removed: seed phrase]"), &json!("[removed: seed phrase]")));
+        assert_eq!(removed(&gone), [("environment", "seed phrase", 1), ("workaround", "seed phrase", 1)]);
+    }
+
+    /// An issue must not notify anybody, nor leave a link in a repository outside shrincsnet (protocol F4, F5).
+    #[test]
+    fn an_issue_reaches_nobody_outside() {
+        let b = bug(json!({
+            "title": "Check bitcoin/bips#2407 and @alice and https://github.com/bitcoin/bips/pull/2407", "steps": "@bob, bitcoin/bips#2407, `x`https://github.com/bitcoin/bips/pull/2407 and shrincsnet/shrincs.review#12",
+            "expected": "Escaped \\` https://github.com/bitcoin/bips/pull/2407 ` and mismatched ` https://github.com/bitcoin/bips/pull/2407 ``",
+        }));
+        let title = issue_title(&b);
+        assert!(title.contains("bitcoin/bips#\u{200b}2407") && title.contains("@\u{200b}alice") && !title.contains("https://github.com/bitcoin"), "{title}");
+        let recorded = r#"profile.update → {"languages":["@carol | x","https://github.com/bitcoin/bips/pull/2407"]}"#;
+        let facts = ServerFacts { reported_at: "2026-12-15T00:00:00Z".into(), protocol_version: "0.3.7".into(), protocol_sha256: "a".repeat(64), reporter: Some("bob".into()), requests: vec![("req-1".into(), recorded.into())] };
+        let body = format_body(&b, &facts, &[]);
+        for text in ["@\u{200b}bob", "@\u{200b}carol", "bitcoin/bips#\u{200b}2407", "`x` `https://github.com/bitcoin/bips/pull/2407`", "shrincsnet/shrincs.review#12", "https://github.\u{200b}com/bitcoin"] {
+            assert!(body.contains(text), "{text} is not in {body}");
+        }
+        assert!(!js::regex(r"(^|[^`])https://github\.com/bitcoin", "m").unwrap().is_match(&body), "{body}");
+    }
 }

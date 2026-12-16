@@ -1,4 +1,4 @@
-//! Sign-in, refresh, recheck and sign-out. Mirrors api/src/http-session-writes.ts.
+//! Sign-in, refresh, recheck and sign-out.
 use crate::{
     app::{self, Lane, Route, mutation, plain}, auth::{self, Auth}, context::Ctx, github, http_boundary::{PUBLIC_BODY_LIMIT, Reply, TaskRequest, attempt, parse_json_object, read_body},
     js, mutation_boundary::Access, util::{Category, HOUR, MIN, Object, Res, fail, invalid, iso, safe_equal, sha256},

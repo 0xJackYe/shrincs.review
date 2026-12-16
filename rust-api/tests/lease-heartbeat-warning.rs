@@ -1,5 +1,4 @@
 //! Issue #45846: heartbeat warns before the policy no-progress auto-release, without changing signal or writing extra state.
-//! Mirrors api/test/lease-heartbeat-warning.test.ts.
 mod common;
 use common::{Env, NOW};
 use serde_json::{Value, json};

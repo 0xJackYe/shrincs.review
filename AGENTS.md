@@ -69,7 +69,7 @@ table, checks) and [CONTRIBUTING.md](CONTRIBUTING.md) (trailers, branches, forms
 | `baseline/` | Pinned upstream references, `R<n>/PIN-R<n>-<key>.md` (link and pin only); `CURRENT` names the active one, **R4** ([1.2](#12-the-active-baseline-and-the-as-deployed-lane)) |
 | `tasks/`, `findings/`, `reviews/`, `decisions/`, `leads/`, `graveyard/` | Records |
 | `graph/`, `web/` | Knowledge-graph nodes (`spec/`, `concepts/`, `implementations/`, `code/`, `questions/`) and Knowledge Web syntheses (`web/digests/`, `web/topics/`) |
-| `checker/`, `api/`, `site/`, `infra/`, `scripts/` | Platform code (checker, Task API, static site, infrastructure, check suite and seed generators) |
+| `checker/`, `rust-api/`, `site/`, `infra/`, `scripts/` | Platform code (checker, Task API, static site, infrastructure, check suite and seed generators) |
 | `docs/adr/` | Architecture decision records |
 
 The SHRINCS BIP (`bitcoin/bips` PR 2407, version 0.2.0, Draft) and how it relates to the baseline: [section 8](#8-the-shrincs-bip-bitcoinbips-pr-2407).

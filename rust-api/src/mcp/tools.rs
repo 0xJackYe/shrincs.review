@@ -1,4 +1,4 @@
-//! MCP tools for shrincs.review (ADR 0029). Mirrors api/src/mcp/tools.ts. Read-only: no tool here writes anything, anywhere.
+//! MCP tools for shrincs.review (ADR 0029). Read-only: no tool here writes anything, anywhere.
 //! Input is validated strictly against each tool's JSON schema (unknown properties rejected); output is JSON text,
 //! size-capped and paginated. Names, descriptions and schemas are in listing.json, written from the TypeScript lists.
 use super::{corpus::{Corpus, ENTRY_KINDS, Entry, Live, MAX_QUERY_TOKENS, Prepared, corpus, pin_of, question_tasks, target_of}, related_records::rank_related_records, views::{brief, full}};

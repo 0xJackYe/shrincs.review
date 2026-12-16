@@ -1,5 +1,5 @@
 //! Issue #42882: the same-task pick cooldown applies to self-picked leases only, not to
-//! dispatcher-assigned leases from POST /leases/next. Mirrors api/test/same-task-pick-cooldown.test.ts.
+//! dispatcher-assigned leases from POST /leases/next.
 mod common;
 use common::Env;
 use serde_json::{Value, json};

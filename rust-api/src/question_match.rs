@@ -1,7 +1,6 @@
 //! Exact duplicate-question identity for dispatch: the same question text, baseline and target set within one kind.
 //! Record prose and title similarity are never consulted here; explicit task/lease provenance is handled separately.
 //! The key preserves operators, punctuation and letter case, folding only leading question labels and whitespace.
-//! Mirrors api/src/question-match.ts.
 use crate::{checker::{follow_ups::follow_up_policy, model::RecordFile, policy::Policy, text::tokens}, js, tasks::TaskRow, util::{parse_json, strings}};
 use serde_json::json;
 use std::{collections::{HashMap, HashSet}, sync::LazyLock};

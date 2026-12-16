@@ -251,7 +251,7 @@ describe("merge-queue main", () => {
     let rejectLookup = false;
     let removals: { createdAt: string }[] = [];
     const f = fakeFetch(
-      gh("GET", `/repos/${REPO}/contents/policy/paths.yaml`, () => new Response("platform: ['api/**']")),
+      gh("GET", `/repos/${REPO}/contents/policy/paths.yaml`, () => new Response("platform: ['rust-api/**']")),
       ...pulls.flatMap((p) => [
         gh("GET", `/repos/${REPO}/pulls/${p.number}`, () => jsonResponse(p)),
         gh("GET", `/repos/${REPO}/pulls/${p.number}/files`, () => jsonResponse([{ filename: "reviews/REV-000001.md" }])),
@@ -299,7 +299,7 @@ describe("merge-queue main", () => {
     ];
     const seen: Record<string, unknown>[] = [];
     const f = fakeFetch(
-      gh("GET", `/repos/${REPO}/contents/policy/paths.yaml`, () => new Response("platform: ['api/**']")),
+      gh("GET", `/repos/${REPO}/contents/policy/paths.yaml`, () => new Response("platform: ['rust-api/**']")),
       gh("POST", "/graphql", (r) => {
         const { query, variables } = JSON.parse(r.body);
         if (query.includes("mergeQueue(branch:")) {
@@ -339,7 +339,7 @@ describe("merge-queue main", () => {
     const checkRunsPath = `/repos/${REPO}/commits/${SHA}/check-runs`;
     const commitPullsPath = `/repos/${REPO}/commits/${SHA}/pulls`;
     const f = fakeFetch(
-      gh("GET", `/repos/${REPO}/contents/policy/paths.yaml`, () => new Response("platform:\n  - \"api/**\"\n", { status: 200, headers: { "content-type": "application/vnd.github.raw+json; charset=utf-8" } })),
+      gh("GET", `/repos/${REPO}/contents/policy/paths.yaml`, () => new Response("platform:\n  - \"rust-api/**\"\n", { status: 200, headers: { "content-type": "application/vnd.github.raw+json; charset=utf-8" } })),
       gh("GET", `/repos/${REPO}/pulls/1`, () => jsonResponse(pr)),
       gh("GET", `/repos/${REPO}/pulls/1/files`, () => jsonResponse([{ filename: "findings/FND-000010/finding.md", status: "added", additions: 1, deletions: 0, changes: 1 }])),
       gh("GET", checkRunsPath, () => jsonResponse({ check_runs: [{
@@ -399,7 +399,7 @@ describe("merge-queue main", () => {
     const warned: string[] = [];
     const seen: { gate: boolean; variables: Record<string, unknown> }[] = [];
     const f = fakeFetch(
-      gh("GET", `/repos/${REPO}/contents/policy/paths.yaml`, () => new Response("platform: ['api/**']")),
+      gh("GET", `/repos/${REPO}/contents/policy/paths.yaml`, () => new Response("platform: ['rust-api/**']")),
       ...pulls.flatMap((p) => [
         gh("GET", `/repos/${REPO}/pulls/${p.number}`, () => jsonResponse(p)),
         gh("GET", `/repos/${REPO}/pulls/${p.number}/files`, () => jsonResponse([{ filename: "reviews/REV-000001.md" }])),
@@ -463,7 +463,7 @@ describe("merge-queue main", () => {
       app: { slug: "github-actions" },
     }));
     const f = fakeFetch(
-      gh("GET", `/repos/${REPO}/contents/policy/paths.yaml`, () => new Response("platform: ['api/**']")),
+      gh("GET", `/repos/${REPO}/contents/policy/paths.yaml`, () => new Response("platform: ['rust-api/**']")),
       gh("GET", `/repos/${REPO}/pulls/1`, () => jsonResponse(p)),
       gh("GET", `/repos/${REPO}/commits/${SHA}/check-runs`, (r) => {
         const pg = Number(r.url.searchParams.get("page") ?? "1");
@@ -480,7 +480,7 @@ describe("merge-queue main", () => {
     await store.put("audit-bucket", SCAN_CURSOR_KEY, JSON.stringify({ cursor: "c-saved", cycle: 3 }));
     const seenAfter: (string | null)[] = [];
     const f = fakeFetch(
-      gh("GET", `/repos/${REPO}/contents/policy/paths.yaml`, () => new Response("platform: ['api/**']")),
+      gh("GET", `/repos/${REPO}/contents/policy/paths.yaml`, () => new Response("platform: ['rust-api/**']")),
       gh("POST", "/graphql", (r) => {
         const { query, variables } = JSON.parse(r.body);
         if (query.includes("pullRequests(")) {

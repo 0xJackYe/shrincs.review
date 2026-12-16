@@ -1,4 +1,4 @@
-//! Copied from `MIGRATIONS` in api/src/db.ts at the ported commit. Do not edit by hand.
+//! The schema, as steps. Append only: production has run every one that is here. See "Adding a migration" in CONTRIBUTING.md.
 pub const MIGRATIONS: &[&str] = &[
   // 1: core schema
   r#"

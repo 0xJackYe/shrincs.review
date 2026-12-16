@@ -1,4 +1,4 @@
-# shrincs.review Task API (api/src/server.ts bundled as app/server.js). Installed by infra/host/install.sh.
+# shrincs.review Task API (rust-api/, bin/shrincs-api). Installed by infra/host/install.sh.
 # Listens on 0.0.0.0:${API_PORT} (default 8080) inside the private subnet; CloudFront reaches it through a
 # VPC origin. Secrets are fetched at start from Secrets Manager into tmpfs (/run/shrincs), never written to disk.
 [Unit]
@@ -18,7 +18,7 @@ WorkingDirectory=/var/lib/shrincs
 Environment=API_PORT=8080
 Environment=HOST=0.0.0.0
 Environment=CONTENT_ROOT=/opt/shrincs/current/content
-# The release version shown in bug reports and /status (api/src/release.ts reads `version` from it).
+# The release version shown in bug reports and /status (rust-api/src/release.rs reads `version` from it).
 Environment=RELEASE_FILE=/opt/shrincs/current/release.json
 # Content sync from main (ADR 0031): versioned checkouts under /var/lib/shrincs/content, fallback timer 150 s,
 # and at least 300 s from the end of one run to the start of the next (a run takes 33-110 s on the full repo).
@@ -27,14 +27,25 @@ Environment=CONTENT_STATE_DIR=/var/lib/shrincs/content
 Environment=CONTENT_SYNC_INTERVAL_SECONDS=150
 Environment=CONTENT_SYNC_MIN_GAP_SECONDS=300
 Environment=DB_PATH=/var/lib/shrincs/api.sqlite
+# The services it may call. The program has no address of its own: an address outside this machine needs ALLOW_REAL_CLIENTS=1, so
+# a test or a comparison reaches nothing by accident. LAMBDA_BASE depends on the region and is in ExecStart.
+Environment=ALLOW_REAL_CLIENTS=1
+Environment=GITHUB_WEB_BASE=https://github.com
+Environment=GITHUB_API_BASE=https://api.github.com
+Environment=GITHUB_DOWNLOAD_BASE=https://codeload.github.com
+# The role of the instance. Without it the program asks for fixed AWS keys.
+Environment=AWS_METADATA_BASE=http://169.254.169.254
 EnvironmentFile=/etc/shrincs/api.env
 # Written by ExecStartPre. Marked optional because systemd also reads it before ExecStartPre runs; the API
 # itself refuses to start when a required secret is missing.
 EnvironmentFile=-/run/shrincs/api-secrets.env
+# Stops the clock, for comparisons only.
+UnsetEnvironment=FIXED_NOW
 RuntimeDirectory=shrincs
 RuntimeDirectoryMode=0700
 ExecStartPre=/opt/shrincs/current/bin/bun /opt/shrincs/current/app/hostctl.js fetch-secrets --out /run/shrincs/api-secrets.env
-ExecStart=/opt/shrincs/current/bin/bun /opt/shrincs/current/app/server.js
+# systemd puts the region in; `env` is replaced by the server, so the main process is bin/shrincs-api.
+ExecStart=/usr/bin/env LAMBDA_BASE=https://lambda.${AWS_REGION}.amazonaws.com /opt/shrincs/current/bin/shrincs-api
 ExecStopPost=/bin/rm -f /run/shrincs/api-secrets.env
 Restart=always
 RestartSec=5

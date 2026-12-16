@@ -1,6 +1,7 @@
 # 0030 — Operator-only admin controls: host CLI over AWS SSM, HTTP control routes off by default
 
 Status: ACCEPTED (owner decision, session 13: close the public admin endpoint)
+Amended by: ADR 5100 (the commands are `shrincs-api ctl` instead of `hostctl`)
 Date: 2026-12-11
 Spec references: 01 §6.1 (maintainer controls), REQ-312/REQ-1218 (audit), ADR 0020 (throughput grants), ADR 0025
 (implementer reservations, private operator audit), ADR 5010 (host release layout).

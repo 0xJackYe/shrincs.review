@@ -1,4 +1,4 @@
-//! Authenticated commands: role and CSRF checks, rate limits, idempotency. Mirrors api/src/mutation-boundary.ts.
+//! Authenticated commands: role and CSRF checks, rate limits, idempotency.
 use crate::{
     app, auth::{self, Auth}, checker::schema::is_lead_auto_id, context::{App, Ctx}, http_boundary::{self as http, PUBLIC_BODY_LIMIT, Reply, TaskRequest},
     js, latch::Latch, tasks, throughput::is_schnitzel, util::{ApiError, Category, Error, HOUR, Object, Res, fail, invalid, sha256},

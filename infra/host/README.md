@@ -3,10 +3,11 @@
 Everything that goes into the API host release tarball apart from the bundled code. The tarball is built on the
 admin machine by `bun run package` (scripts/package/) and installed on the API host by `host/install.sh`, which the
 cloud-init of `modules/web-host` runs. Decisions: ADR 5010 (content and layout), 5011 (binary pins), 5012 (no AWS
-SDK on the host), 5013 (API host runtime contract).
+SDK on the host), 5013 (API host runtime contract), 5100 (the API is one Rust program; releases and the way back).
 
 ## Build (admin machine, Bun 1.4.5)
 
+    bun run package:rust-api                            # bin/shrincs-api for the host, in a container (needs Docker)
     bun run package                                     # Lambda zips + host tarball, version = short git SHA
     bun run package -- --lambdas-only                   # dist/lambda/<name>.zip + manifest.json only
     bun run package -- --host-only --litestream ~/dl/litestream-v0.3.13-linux-arm64.tar.gz
@@ -16,19 +17,21 @@ Outputs:
 
 | Path | Meaning |
 |---|---|
+| `dist/rust-api/shrincs-api` | the Task API for arm64, the same file from every machine (`scripts/package/rust-api.Dockerfile`) |
 | `dist/lambda/<name>.zip` | one per `infra/lambdas/<name>/main.ts`; single `index.mjs`, handler `index.handler`, Node 22 ESM |
 | `dist/lambda/manifest.json` | name, zip, sha256, `base64_sha256` (OpenTofu `source_code_hash`), `REQUIRED_ENV` |
 | `dist/api-host/api-host-<version>.tar.gz` | the release (reproducible: sorted entries, mtime 0, uid/gid 0) |
 | `dist/api-host/api-host-<version>.tar.gz.sha256` | `sha256sum -c` format |
-| `dist/api-host/manifest.json` | version, git commit, sha256, bytes, bun and Litestream versions |
+| `dist/api-host/manifest.json` | version, git commit, sha256, bytes, bun and Litestream versions, sha256 of `bin/shrincs-api` |
 
-The packager **refuses** to build when the Bun npm tarball fails the pinned SRI integrity or binary sha256, or when
+The packager **refuses** to build when `bin/shrincs-api` is missing, is for another machine, or was built from other
+sources than the checkout. It also refuses when the Bun npm tarball fails the pinned SRI integrity or binary sha256, or when
 the Litestream asset does not match `pins.json`. The Litestream 0.3.13 pin was set on 2026-12-10 from the
 official release asset (see `verified` in `pins.json`). Upstream publishes no checksum for it, so it is a
 trust-on-first-use (TOFU) pin. Litestream 0.5.x publishes checksums; moving to it is PROPOSED in ADR 0013 (owner: stay on 0.3.13 for now).
 
-Release layout (`api-host-<version>/`): `bin/bun`, `bin/litestream`, `app/server.js` (`bun build --target bun
-api/src/server.ts`), `app/hostctl.js` (`infra/host/src/hostctl.ts`), `content/` (every git-tracked repo file: the
+Release layout (`api-host-<version>/`): `bin/bun`, `bin/litestream`, `bin/shrincs-api` (`rust-api/`),
+`app/hostctl.js` (`infra/host/src/hostctl.ts`), `content/` (every git-tracked repo file: the
 API reads `config/`, `policy/`, `governance/`, `tasks/`, `protocol/` and record files at runtime), `host/` (this
 directory without `src/`), `release.json`, `SHA256SUMS`.
 
@@ -40,15 +43,19 @@ directory without `src/`), `release.json`, `SHA256SUMS`.
 `install.sh` is idempotent. It verifies `SHA256SUMS`, validates `/etc/shrincs/api.env`, creates the system user
 `shrincs` and `/var/lib/shrincs` (0750; SQLite in WAL mode, `export/`, `tmp/`), copies the release to
 `/opt/shrincs/releases/<version>`, renders `/etc/shrincs/litestream.yml`, installs and enables the units, switches
-`/opt/shrincs/current` atomically, restarts, waits up to `SHRINCS_HEALTHZ_TIMEOUT` (default 300) seconds for `http://127.0.0.1:$API_PORT/healthz`, and keeps the three
-newest previous releases. Roll back by re-running an older release's `install.sh`.
+`/opt/shrincs/current` atomically, restarts, waits for `http://127.0.0.1:$API_PORT/healthz`, and keeps the release before and the
+three newest others. Before it changes anything, it runs `shrincs-api ctl check` of the new release on the host.
+
+It waits 300 seconds on a first boot, 120 on a host that was healthy (`SHRINCS_HEALTHZ_TIMEOUT` sets another limit). An upgrade
+that fails goes back to the release before by itself. By hand: `sudo shrincs-release back` (runbook
+`infra/docs/runbooks/api-release.md`).
 
 | Unit | What |
 |---|---|
-| `shrincs-api.service` | `bun app/server.js` on `0.0.0.0:$API_PORT`. `ExecStartPre` = `hostctl fetch-secrets` writes `/run/shrincs/api-secrets.env` (tmpfs, 0600, removed on stop). Hardened: `NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp`, `ReadWritePaths=/var/lib/shrincs` only, empty capability set, `MemoryMax=12G`, `Restart=always` |
+| `shrincs-api.service` | `bin/shrincs-api` on `0.0.0.0:$API_PORT`. `ExecStartPre` = `hostctl fetch-secrets` writes `/run/shrincs/api-secrets.env` (tmpfs, 0600, removed on stop). Hardened: `NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp`, `ReadWritePaths=/var/lib/shrincs` only, empty capability set, `MemoryMax=12G`, `Restart=always` |
 | `litestream.service` | `litestream replicate`, 60 s sync to `s3://$BACKUP_BUCKET/backups/web-wal/` |
 | `shrincs-snapshot.timer/.service` | every 15 min: `VACUUM INTO` + `integrity_check` + zstd → `s3://$BACKUP_BUCKET/backups/web-snapshots/YYYY/MM/DD/api-<ts>.sqlite.zst` with a 30-day Governance Object Lock, `If-None-Match: *` |
-| `shrincs-export.timer/.service` | every 15 min (offset 7 min): the API's `exportData()` → `s3://$SITE_BUCKET/data/api/<kind>-<sha256>.json` (immutable), then `data/api-manifest.json` last |
+| `shrincs-export.timer/.service` | every 15 min (offset 7 min): `shrincs-api ctl export` writes the files, `hostctl export` sends them → `s3://$SITE_BUCKET/data/api/<kind>-<sha256>.json` (immutable), then `data/api-manifest.json` last |
 
 Uploads from the host: `app/hostctl.js` is a small Bun program with a hand-written SigV4 signer (tested against the
 AWS published vectors) and `fetch`; credentials come from the instance role over IMDSv2. No AWS CLI or SDK is
@@ -148,7 +155,7 @@ monitor directly with `journalctl -fu shrincs-api -g 'ALERT api-(worker|shutdown
   pass logged no further failure and that active leases were extended (audit `lease.extend` with
   `reason=outage-grace`). Requests in between sweep without the grace, so check for leases expired just after start.
 - `ALERT api-shutdown-failed`: inspect the suffix for an HTTP (8s) or worker (5s) drain timeout, forced stop (1s)
-  or app disposal (1s) failure. Correlate with `journalctl -u shrincs-api --since '15 minutes ago'`, verify the replacement is
+  or database close failure. Correlate with `journalctl -u shrincs-api --since '15 minutes ago'`, verify the replacement is
   healthy if a restart was expected, and check outstanding reviews and content sync for interrupted work.
 
 ## Content sync from main (ADR 0031)
@@ -156,7 +163,7 @@ monitor directly with `journalctl -fu shrincs-api -g 'ALERT api-(worker|shutdown
 The API keeps its content current between releases. On every `push` to `main` (webhook, `after` SHA) and every
 `CONTENT_SYNC_INTERVAL_SECONDS` (default 150) it fetches the public repo at that commit through the egress proxy
 (`api.github.com` → `codeload.github.com`), unpacks it into `/var/lib/shrincs/content/<sha>/`, verifies it (top
-directory names the SHA; the checker's `loadPolicy`/`loadRepo` accept it), imports it, and only then points
+directory names the SHA; the API's own loader accepts it), imports it, and only then points
 `/var/lib/shrincs/content/current` at it and rewrites `state.json`. A failed fetch, verify or import keeps the last good
 content.
 
@@ -177,7 +184,7 @@ content.
 ## Operator admin controls (ADR 0030)
 
 `install.sh` installs `host/shrincs-admin.sh` as `/usr/local/sbin/shrincs-admin`. It runs the current release's
-`app/hostctl.js` as `shrincs` with the service environment (`systemd-run --pipe --wait`, so each call is in the journal):
+`bin/shrincs-api ctl` as `shrincs` with the service environment (`systemd-run --pipe --wait`, so each call is in the journal):
 
 ```
 aws ssm start-session --target <api-instance-id>
@@ -190,6 +197,7 @@ sudo shrincs-admin control clear-lease-penalty --reason "<why>" person=<id>
 sudo shrincs-admin control reimport --reason "<why>"
 ```
 
-Same validation as the HTTP route; every call (accepted or refused) adds an `operator_audit` row with actor
+`sudo shrincs-admin auto-review …` has the commands of automatic review (ADR 0035). Each command is one short transaction beside
+the running server. Same validation as the HTTP route; every call (accepted or refused) adds an `operator_audit` row with actor
 `operator:ssm` (`--operator <name>` gives `operator:<name>`) and the reason; accepted actions also write their usual
 public audit entry with that actor. Public reads are cached for 15 s, so `/status` shows a pause within 15 s.

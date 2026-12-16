@@ -1,9 +1,6 @@
-//! The Task API in Rust: an experiment. Start with PORTING.md.
+//! The Task API. Start with README.md and CONTRIBUTING.md.
 //!
-//! One module per TypeScript file of `api/src`, with the same names; `checker` holds the parts of `checker/src` the API uses.
-
-#[macro_use]
-pub mod stubs;
+//! `checker` holds the rules that `checker/src` also has, and tests/rules compares them.
 
 pub mod api_config;
 pub mod api_workers;
@@ -19,6 +16,7 @@ pub mod checker;
 pub mod contentsync;
 pub mod context;
 pub mod controls;
+pub mod ctl;
 pub mod db;
 pub mod dedup;
 pub mod github;

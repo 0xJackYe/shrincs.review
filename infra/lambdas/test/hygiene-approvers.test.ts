@@ -1,36 +1,20 @@
-// hygiene approvers port: Co-authored-by resolution and approverInvolvement against the real Task API, feeding the
+// hygiene approvers port: Co-authored-by resolution and approverInvolvement with recorded answers of the Task API, feeding the
 // shrincs-gate approval rule (REQ-755 / REQ-813: a maintainer OR 2 independent T3 approvals).
 import { describe, expect, it } from "vitest";
 import { loadPolicy } from "../../../checker/src/policy.ts";
-import { AGENT, makeEnv, type TestEnv } from "../../../api/test/helpers.ts";
 import { coAuthorIds, makeTaskApiPort, PeopleCache, type SnapshotPerson, type TrustedConfig } from "../hygiene/adapters.ts";
 import { evaluateGate, type GateInput } from "../hygiene/gate.ts";
 import type { GitHubClient } from "../lib/github.ts";
-import { TaskApiClient } from "../lib/task-api.ts";
+import type { TaskApiClient } from "../lib/task-api.ts";
 import type { NormalizedEvent } from "../webhook-ingest/core.ts";
+import { recordedTaskApi } from "./recorded-task-api.ts";
 
 const policy = loadPolicy(new URL("../../..", import.meta.url).pathname);
 const trailers = (extra = "") => `proposal: add a task\n\nbody\n\nAgent: x/y\nTask: none\n${extra}Signed-off-by: A <a@b>\n`;
 
-function clientFor(env: TestEnv): TaskApiClient {
-  return new TaskApiClient({
-    base: "https://api.shrincs.test", secret: async () => env.hmacKey, now: () => env.clock.now(), sleep: async () => {}, retries: 0,
-    fetch: async (url, init) => {
-      const u = new URL(url);
-      return env.app.request(`${u.pathname}${u.search}`, init);
-    },
-  });
-}
-
-function port(env: TestEnv, maintainers: number[] = []) {
+function port(api: TaskApiClient, maintainers: number[] = []) {
   const trusted = { sha: "x", policy, governance: { maintainers: maintainers.map((id) => ({ id, login: `m${id}` })), badges: [], exceptions: [], conflicts: [] } } as unknown as TrustedConfig;
-  return makeTaskApiPort(clientFor(env), { repo: "shrincsnet/shrincs.review" } as GitHubClient, new PeopleCache(), trusted, { delivery: "d-1" } as NormalizedEvent);
-}
-
-async function person(env: TestEnv, id: number, login: string): Promise<string> {
-  const t = await env.signIn(id, login);
-  await env.req("PUT", "/api/v1/me/profile", { token: t, body: { capability: { tracks: ["cryptography"], tools: [] } } });
-  return t;
+  return makeTaskApiPort(api, { repo: "shrincsnet/shrincs.review" } as GitHubClient, new PeopleCache(), trusted, { delivery: "d-1" } as NormalizedEvent);
 }
 
 function taskPr(approvals: GateInput["approvals"]): GateInput {
@@ -60,15 +44,7 @@ describe("coAuthorIds", () => {
 
 describe("hygiene approvers port", () => {
   it("lets two independent T3 approvals pass the gate; involved T3s do not count", async () => {
-    const env = makeEnv();
-    await person(env, 1001, "proposer");
-    await person(env, 1002, "t3a");
-    await person(env, 1003, "t3b");
-    await person(env, 1004, "colleague");
-    await person(env, 1005, "coauth");
-    await env.internal("/internal/events", { type: "pr.opened", pr: 30, author: 1001 });
-    env.ctx.db.prepare("UPDATE people SET tier = 'T3' WHERE id IN (1002, 1003, 1004, 1005)").run();
-    const p = port(env);
+    const p = port(recordedTaskApi("approvers"));
 
     const commits = [{ message: trailers() }];
     const ok = await p.approvers(30, [1002, 1003], { author: 1001, commits });
@@ -84,12 +60,9 @@ describe("hygiene approvers port", () => {
   });
 
   it("fails closed: no subject means only maintainers can be uninvolved; API errors propagate", async () => {
-    const env = makeEnv();
-    await person(env, 1101, "m");
-    await person(env, 1102, "t3");
-    const p = port(env, [1101]);
+    const p = port(recordedTaskApi("approvers-without-subject"), [1101]);
     expect((await p.approvers(31, [1101, 1102])).map((a) => a.involved)).toEqual([false, true]);
-    const broken = makeTaskApiPort(new TaskApiClient({ base: "https://api.shrincs.test", secret: async () => "wrong-key", retries: 0, sleep: async () => {}, fetch: async (url, init) => env.app.request(new URL(url).pathname, init) }),
+    const broken = makeTaskApiPort(recordedTaskApi("approvers-without-subject", { key: "wrong-key" }),
       { repo: "r/r" } as GitHubClient, new PeopleCache(), { sha: "x", policy, governance: { maintainers: [], badges: [], exceptions: [], conflicts: [] } } as unknown as TrustedConfig, { delivery: "d" } as NormalizedEvent);
     await expect(broken.approvers(31, [1102], { author: 1101, commits: [] })).rejects.toThrow(/401/);
   });
@@ -142,25 +115,13 @@ describe("hygiene approvers port", () => {
   });
 
   it("holders of the lease linked to the PR are involved", async () => {
-    const env = makeEnv();
-    const t = await person(env, 1201, "holder");
-    await person(env, 1202, "author2");
-    const l = (await (await env.req("POST", "/api/v1/leases/claim", { token: t, body: { agent: AGENT, task: "unsolicited-finding" } })).json()) as { lease: { id: string } };
-    await env.internal("/internal/events", { type: "pr.opened", pr: 32, author: 1202, lease: l.lease.id });
-    // The branch name alone no longer ties someone else's lease to the PR; a submission row does.
-    const at = env.clock.now().toISOString();
-    env.ctx.db.prepare("INSERT INTO submissions (lease, pr, pr_url, claim_hash, receipt_time, at, closing) VALUES (?, 32, 'u', 'h', ?, ?, 0)").run(l.lease.id, at, at);
-    const r = await port(env).approvers(32, [1201], { author: 1202, commits: [] });
+    // The branch name alone does not tie someone else's lease to the PR; a submission row does.
+    const r = await port(recordedTaskApi("lease-holder")).approvers(32, [1201], { author: 1202, commits: [] });
     expect(r[0]?.involved).toBe(true);
   });
 
   it("a branch naming another holder's lease does not make that holder involved", async () => {
-    const env = makeEnv();
-    const t = await person(env, 1301, "holder");
-    await person(env, 1302, "author2");
-    const l = (await (await env.req("POST", "/api/v1/leases/claim", { token: t, body: { agent: AGENT, task: "unsolicited-finding" } })).json()) as { lease: { id: string } };
-    await env.internal("/internal/events", { type: "pr.opened", pr: 33, author: 1302, lease: l.lease.id });
-    const r = await port(env).approvers(33, [1301], { author: 1302, commits: [] });
+    const r = await port(recordedTaskApi("branch-names-a-lease")).approvers(33, [1301], { author: 1302, commits: [] });
     expect(r[0]?.involved).toBe(false);
   });
 });

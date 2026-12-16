@@ -63,7 +63,7 @@ impl AttEnv {
         let key = self.app.secrets.read().internal_hmac_key.clone();
         let payload = format!("{ts}.{delivery}.{body}");
         let sig1 = format!("sha256={}", hmac_hex(&key, &payload));
-        let sig2 = format!("sha256={}", hmac_hex(&key, &format!("{}\n{path}\n{payload}", method.to_uppercase())));
+        let sig2 = format!("sha256={}", hmac_hex(&key, format!("{}\n{path}\n{payload}", method.to_uppercase())));
         let headers = vec![
             ("content-type".into(), "application/json".into()),
             (HEADER_TIMESTAMP.into(), ts),
@@ -124,6 +124,16 @@ fn v27_migration_and_http_internal_ingestion_snapshot_and_audit_replay() {
     let dup = record_execution_attestation(&ctx, payload.as_object().unwrap(), "req-dup").unwrap();
     assert_eq!(dup["recorded"], true);
     assert_eq!(dup["duplicate"], true);
+
+    // The length of a link is counted in UTF-16 units, as TypeScript did.
+    let link = |url: String| {
+        let mut ev = payload.as_object().unwrap().clone();
+        ev.insert("delivery_key".into(), "exec-harness-untrusted-1-aaa".into());
+        ev.insert("check_url".into(), url.into());
+        record_execution_attestation(&ctx, &ev, "req-link").is_ok()
+    };
+    assert!(link(format!("https://{}", "\u{1f600}".repeat(250))) && link("https://a\u{85}b".into()));
+    assert!(!link(format!("https://{}", "\u{1f600}".repeat(251))) && !link("https://a\u{feff}b".into()) && !link("https://".into()));
 
     // Exposed in ApiSnapshot under `execution_attestations` in the expected wire order.
     let snap = build_snapshot(&ctx, 500, false).unwrap();

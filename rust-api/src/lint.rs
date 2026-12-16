@@ -1,5 +1,5 @@
 //! REQ-576 content lint for lease notes, with the checker's rules (REQ-565). Control and bidi characters are refused: the
-//! protocol forbids them in any submitted text. Mirrors api/src/lint.ts.
+//! protocol forbids them in any submitted text.
 use crate::{checker::{frontmatter::has_forbidden_chars, lint_content::lint_content, policy::Policy}, util::Res};
 
 pub struct LintResult {

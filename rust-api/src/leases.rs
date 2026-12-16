@@ -1,5 +1,5 @@
 //! Leasing lifecycle (01 §3.2, §4.5, §5.4–5.7, §5.10, §6.2): eligibility, dispatch, heartbeat, extend, notes,
-//! release, expiry sweep, submissions and ID reservation. Mirrors api/src/leases.ts.
+//! release, expiry sweep, submissions and ID reservation.
 //! Every mutation runs in BEGIN IMMEDIATE with its audit entry.
 use crate::{checker::derive::is_finding_id, mirror_feedback::mirror_view_for_finding};
 use crate::{
@@ -1648,7 +1648,8 @@ fn is_capability_refusal(e: &Error) -> bool {
 
 /// The refusal `e`, with other tasks this person could take, when the one they named is gone.
 fn offering_alternatives(ctx: &Ctx, e: Error, task: &str, person: i64, profile: Option<&Value>, model: Option<&str>, claim: bool) -> Error {
-    if !is_lost_race(&e) && !(claim && is_capability_refusal(&e)) {
+    let another_would_help = is_lost_race(&e) || (claim && is_capability_refusal(&e));
+    if !another_would_help {
         return e;
     }
     let caller = CallerFilterInput {
@@ -2438,7 +2439,7 @@ pub fn post_note(ctx: &Ctx, person: i64, id: &str, body: &Object, request_id: &s
         // protocol.txt 5.6 names the field "text"; "content" is the original name. Both are accepted.
         let Some(content) = either(body, "content", "text").and_then(Value::as_str).filter(|c| !js::trim(c).is_empty()) else { return bad_input("content".into()) };
         let max = js::number_of(ctx.policy.at(&["leases", "note_max_chars"]));
-        if js::points(&content) as f64 > max {
+        if js::points(content) as f64 > max {
             return bad_input(format!("content longer than {} characters", js::number_text(max)));
         }
         // `notes_cap_exempt_types` (policy: `progress`) are not counted, so a long lease can keep reporting the progress
@@ -3040,5 +3041,35 @@ mod tests {
         let seen = ["protocol/own.md", "protocol/templates/lead-research.md", "protocol/link.md", "../outside/lead-research.md"].map(file);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(seen, [Some(4), None, None, None]);
+    }
+
+    #[test]
+    fn agents() {
+        let agent = |subagents: Value| json!({ "tool": "t", "model": "m", "autonomy": "supervised", "operator_reviewed": true, "protocol_version": "0.1.0", "subagents": subagents });
+        let nine: Vec<Value> = (0..9).map(|i| json!({ "model": format!("m{i}") })).collect();
+        for bad in [json!("gpt"), json!([{}]), json!([{ "model": "" }]), json!([{ "model": "m", "effort": "high" }]), json!([{ "model": "x".repeat(101) }]), json!([{ "model": "m", "role": 3 }]), json!(nine)] {
+            assert!(parse_agent(Some(&agent(bad.clone()))).is_err(), "{bad}");
+        }
+        assert!(parse_agent(Some(&agent(json!([{ "model": "m", "role": "r" }])))).is_ok());
+    }
+
+    /// Reviews of one finding come from different vendors: two names of one vendor are one family.
+    #[test]
+    fn families() {
+        for (a, b) in [("openai/gpt-6.1-sol", "gpt-6.1-sol"), ("claude-agent/opus", "claude-opus-5-5"), ("anthropic/claude-sonnet-5-5", "claude-haiku-5-5"), ("google/gemini-4-neon", "gemini-4-neon")] {
+            assert_eq!(model_family(a), model_family(b));
+        }
+        assert_eq!(model_family("fireworks-ai/accounts/fireworks/models/deepseek-v4p1-flash-1017"), "deepseek");
+        assert_ne!(model_family("gpt-6.1-sol"), model_family("claude-opus-5-5"));
+        let both = declared_families(&json!({ "model": "claude-opus-5-5", "subagents": [{ "model": "gpt-6" }, { "model": "claude-x" }] }));
+        assert_eq!(both, [model_family("claude-opus-5-5"), model_family("gpt-6")]);
+    }
+
+    /// The end of an outage counts as a heartbeat, but never one in the future.
+    #[test]
+    fn heartbeat_after_an_outage() {
+        let now = js::parse_date("2026-12-15T12:00:00.000Z").unwrap();
+        let at = |stored: &str, grace: Option<&str>| effective_last_heartbeat_at(&format!("2026-12-15T{stored}:00.000Z"), grace.map(|g| format!("2026-12-15T{g}:00.000Z")).as_deref(), now)[11..16].to_owned();
+        assert_eq!([at("11:40", Some("11:55")), at("11:58", Some("11:55")), at("11:40", Some("12:05")), at("11:40", None)], ["11:55", "11:58", "12:00", "11:40"]);
     }
 }

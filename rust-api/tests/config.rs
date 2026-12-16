@@ -1,5 +1,4 @@
-//! The startup configuration. The cases are those of api/test/api-config.test.ts, and the rule that no client exists unless its
-//! address is set.
+//! The startup configuration, and the rule that no client exists unless its address is set.
 mod common;
 use common::{Temp, checkout, content_tree};
 use serde_json::{Value, json};

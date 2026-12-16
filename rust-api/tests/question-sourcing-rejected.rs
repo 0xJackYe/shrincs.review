@@ -1,6 +1,6 @@
 //! A question rejected from the review queue does not block the same wording under a sourcing lease (#54321).
 //! An approved question whose task is closed still blocks sourcing even though the ordinary check skips it.
-//! Mirrors api/test/replenish.test.ts. All IDs and people here are synthetic.
+//! All IDs and people here are synthetic.
 mod common;
 use common::{Env, NOW};
 use serde_json::json;

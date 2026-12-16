@@ -2,7 +2,7 @@
 //! content current between releases: on a push to main, and on a fallback timer, it fetches the public repo at the pushed (or
 //! latest main) commit into a versioned directory outside the release, verifies it, imports it, and only then swaps `current`
 //! atomically. Any failure keeps the last good content and is audited and logged with the stable marker
-//! "ALERT content-sync-failed". Reads only: GitHub's commits, compare and tarball endpoints. Mirrors api/src/contentsync.ts.
+//! "ALERT content-sync-failed". Reads only: GitHub's commits, compare and tarball endpoints.
 //!
 //! **What is held when.** Fetching, unpacking and loading hold no lock and no connection. The import holds the writer, so other
 //! writes wait for it, and reads go on with the old content and the old rows: the import works on staged content

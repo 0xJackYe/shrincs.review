@@ -1,4 +1,4 @@
-//! Maintainer commands. Mirrors api/src/http-admin-writes.ts.
+//! Maintainer commands.
 use crate::{
     app::{self, Lane, Route, mutation, plain}, auth::{Auth, check_maintainer_fresh}, context::Ctx, http_boundary::{Reply, TaskRequest, attempt}, js,
     mutation_boundary::Access::{Maintainer, Steward}, ops::{self, ControlActor}, questions, util::{Object, Res},

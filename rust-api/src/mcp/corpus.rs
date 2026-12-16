@@ -1,11 +1,10 @@
-//! Read-only index over the API's last import of main (`ctx.repo`) for the MCP server (ADR 0029). Mirrors
-//! api/src/mcp/corpus.ts and search-index.ts. Built once per imported content and state of the designations, and shared.
+//! Read-only index over the API's last import of main (`ctx.repo`) for the MCP server (ADR 0029). Built
+//! once per imported content and state of the designations, and shared.
 //!
-//! TypeScript copies the fields of every record into its entries. Here an entry keeps the record, and reads texts, links,
+//! An entry keeps the record, and reads texts, links,
 //! pins and facts from it when a tool asks.
 //!
-//! The word index is a map in memory where TypeScript has an SQLite FTS5 table on a read worker. That table only says which
-//! entries hold a word: it ranks nothing. A word in the title counts 3, anywhere else 1, and equal scores come in the order of
+//! The word index is a map in memory. It only says which entries hold a word: it ranks nothing. A word in the title counts 3, anywhere else 1, and equal scores come in the order of
 //! the IDs (`search` in tools.rs).
 use super::related_records::{RelatedIndex, RelatedView, Retired};
 use crate::checker::loader::read_content;

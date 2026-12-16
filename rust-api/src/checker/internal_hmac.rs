@@ -72,4 +72,18 @@ mod tests {
         h.delivery = Some("d.1".into());
         assert_eq!(verify_internal("k", &h, "{}", at, req), Err("malformed-signature-headers"));
     }
+
+    /// Made by `signInternal` of checker/src/internal-hmac.ts. The same numbers are in infra/lambdas/test/internal-hmac-crosscheck.test.ts.
+    #[test]
+    fn signatures_of_the_callers() {
+        let h = HmacHeaders {
+            timestamp: Some("1796904000".into()), delivery: Some("d-1".into()), signature: Some("sha256=db734e9fa2971aaa02b34fcf9bd36cfa240ecaca1266bc2f4d7a03a994c5116c".into()),
+            signature_v2: Some("sha256=76fab314e2af7c8359597754ea9c44527e333140e014c41ad7cc3cfe40fefdd8".into()),
+        };
+        let req = RequestBinding { method: "POST", path_with_query: "/internal/events?x=1" };
+        assert_eq!(verify_internal("k", &h, r#"{"a":"é"}"#, 1_796_904_000_000, Some(req)), Ok("d-1"));
+        for delivery in ["a.b", "a_b", "a:b", ""] {
+            assert!(verify_internal("k", &HmacHeaders { delivery: Some(delivery.into()), ..h.clone() }, r#"{"a":"é"}"#, 1_796_904_000_000, Some(req)).is_err(), "{delivery}");
+        }
+    }
 }

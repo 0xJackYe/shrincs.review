@@ -176,6 +176,11 @@ fn watch_feed_unpaginated_default_filters_provisional_and_dossiers() {
     // When cursor is passed without limit, defaults to 50 (here 45 remaining).
     assert_eq!(p2.items.len(), 45);
     assert_eq!(p2.next_cursor, None);
+    // As Buffer.from(cursor, "base64url"): padding, characters outside the alphabet and the other alphabet do no harm.
+    let cursor = p1.next_cursor.as_deref().unwrap();
+    for c in [format!("{cursor}=="), format!("{}\n!{}", &cursor[..10], &cursor[10..])] {
+        assert_eq!(paginate_watch_items(synthetic_items.clone(), None, Some(&c)).unwrap().items.len(), 45, "{c}");
+    }
 
     // 2. Provisional filter excludes decided findings, and kinds=dossier returns dossiers in scope.
     let tmp = Temp::new();

@@ -1,4 +1,4 @@
-//! The MCP endpoint (ADRs 0029, 0041): public reads and bearer-only questions and bug filing. Its routes are in api/src/app.ts.
+//! The MCP endpoint (ADRs 0029, 0041): public reads and bearer-only questions and bug filing.
 use crate::{
     app::{Lane, Route, addr_key, is_schnitzel_bearer, plain, public_read}, auth::authenticate, context::Ctx, http_boundary::{Reply, TaskRequest, attempt, read_body}, js,
     mcp::server::{McpAuth, handle_mcp}, util::{Error, Res},

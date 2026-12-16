@@ -591,7 +591,7 @@ describe("hygiene verifies the form lease of a review branch", () => {
     expect(calls.closed).toEqual([]);
   });
   it("a fulfilled lease still verifies, so a corrected PR for the same REV ID passes after an earlier one closed", async () => {
-    // GET /internal/leases/verify reports a fulfilled lease valid, outside any grace window (api/src/ops.ts).
+    // GET /internal/leases/verify reports a fulfilled lease valid, outside any grace window (rust-api/src/ops.rs).
     const { deps, calls } = reviewPr("LSE-000266", async () => ({ ...OK, state: "fulfilled", in_grace: false }) as never);
     await handleHygiene(ev(), deps);
     expect(calls.checks[0]).toMatchObject({ conclusion: "success" });

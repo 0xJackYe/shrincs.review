@@ -1,4 +1,4 @@
-//! Lease commands. Mirrors api/src/http-lease-writes.ts.
+//! Lease commands.
 //! Sweeps, ownership checks and writes happen while the request holds the writer. Only `submit` lets go of it, during its call.
 use crate::{
     app::{Route, mutation, person_limit}, auth::Auth, context::{CallError, Ctx}, http_boundary::TaskRequest,

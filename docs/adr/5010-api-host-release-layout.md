@@ -1,6 +1,7 @@
 # 5010 — API host release tarball: layout and runtime content
 
 Status: PROPOSED
+Amended by: ADR 5100 (`bin/shrincs-api` takes the place of `app/server.js`, and writes the export)
 Date: 2026-12-10
 Spec references: 03 §2.3 A (API host, Data export), §2.3 G (backups), §5 phase 1; 01 §6, REQ-614, REQ-1303
 

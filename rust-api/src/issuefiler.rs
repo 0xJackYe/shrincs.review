@@ -1,6 +1,6 @@
 //! Filing issues on GitHub, as the `issueFiler` dependency of the server: every call goes through `Ctx::try_call`, so without a
-//! client nothing reaches GitHub. Mirrors the `IssueFiler` interface of api/src/bugreport.ts and, below, api/src/issuefiler.ts:
-//! the broker's tokens (`Broker`) and the client (`BrokerIssueFiler`). The egress proxy is in http_client.rs, the Lambda call in
+//! client nothing reaches GitHub. Below are the
+//! broker's tokens (`Broker`) and the client (`BrokerIssueFiler`). The egress proxy is in http_client.rs, the Lambda call in
 //! aws.rs.
 use crate::{
     aws::{Lambda, system_now}, context::{CallError, Ctx}, http_client::{Base, Fault, Http, read_json, send}, js::{self, Ms}, util::{Error, Res},

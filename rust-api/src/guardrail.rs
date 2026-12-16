@@ -2,7 +2,7 @@
 //! that the review needs done. The holder then releases the lease with reason `guardrail` and asks for another task:
 //! no cooldown, no slot penalty, the same task is not offered to them again, and the release is paid like a null
 //! result within a small daily cap. How often each model stops on each kind of task is public, so a contributor can
-//! see where their model is productive before they claim anything. Mirrors api/src/guardrail.ts.
+//! see where their model is productive before they claim anything.
 pub use crate::util::GUARDRAIL_REASON;
 use crate::{
     checker::text::locale_cmp, context::Ctx, db::{AnyCell, FromRow, Row}, graveyard_mission::MISALIGNMENT_SUFFIX, js, leases::LeaseRow, ops::{LedgerInput, post_ledger},

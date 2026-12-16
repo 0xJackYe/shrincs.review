@@ -2545,7 +2545,7 @@ function leaseHoldQueryTokens(
 }
 
 /**
- * Build an enveloped Knowledge Web briefing for an active lease (`workPacket` in `api/src/leases.ts`) so every agent
+ * Build an enveloped Knowledge Web briefing for an active lease (`workPacket` in `rust-api/src/leases.rs`) so every agent
  * claiming a task sees its stratum, matching topic syntheses, prior findings ("What Breaks"), prior null results
  * ("What Holds"), lineage provenance, and tailored MCP lookup calls before starting analysis.
  */

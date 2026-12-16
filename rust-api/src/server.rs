@@ -1,5 +1,4 @@
-//! The server: startup, the clients behind `Outbound`, the HTTP listener, the jobs of the workers and the shutdown. Mirrors
-//! api/src/server.ts and api/src/server-runtime.ts.
+//! The server: startup, the clients behind `Outbound`, the HTTP listener, the jobs of the workers and the shutdown.
 //!
 //! # Threads and limits
 //!
@@ -723,7 +722,8 @@ pub async fn serve(mut s: Settings, parts: Parts, signal: impl Future<Output = &
         let readers = 2 * std::thread::available_parallelism().map_or(4, usize::from);
         let reader = || open_reader(&s.db_path).map_err(shown);
         let doors = (0..DOORS).map(|_| reader()).collect::<Result<_, _>>()?;
-        let content = Content { policy: loader::load_policy(root)?.into(), governance: loader::load_governance(root)?.into(), repo: None, repo_root: root.to_string_lossy().into() };
+        let (policy, governance) = loader::load_rules(root)?;
+        let content = Content { policy: policy.into(), governance: governance.into(), repo: None, repo_root: root.to_string_lossy().into() };
         let host = System { fixed_now: s.fixed_now };
         let flags = Flags {
             auto_review: s.auto_review.as_ref().map(|r| json!({ "functionName": r.function, "model": r.model, "maxInFlight": js::num(r.max_in_flight), "onResult": true, "scheduleResettle": true })),

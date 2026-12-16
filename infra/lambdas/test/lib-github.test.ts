@@ -294,7 +294,7 @@ describe("GitHubClient", () => {
 
   it("returns raw YAML/JSON file bodies served as application/vnd.github.raw+json unparsed (real GitHub type)", async () => {
     const RAW = "application/vnd.github.raw+json; charset=utf-8"; // observed 2026-12-10, GET contents ?ref=main
-    const yaml = "# Paths each kind may touch\nplatform:\n  - \"api/**\"\n";
+    const yaml = "# Paths each kind may touch\nplatform:\n  - \"rust-api/**\"\n";
     const json = '{"roots":[]}\n';
     const { gh } = client([(r) => {
       const p = r.url.pathname;

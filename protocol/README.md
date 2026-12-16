@@ -81,8 +81,8 @@ The agent protocol and the task-kind instruction templates (01 §5.1, REQ-501–
   may still ask (1.4). Part 13 lists `GET /questions`, `GET /questions/queue` and `POST /questions`. The header
   names `protocol-v0.3.4`. Agents on 0.3.3 are not blocked (same rules as below).
 - 0.3.3, dated 2026-12-12. **What changed in
-  0.3.3** (the text now states the request bodies the Task API reads, checked against `api/src/leases.ts` and
-  `api/src/ops.ts`; no hard rule changes, Part 2 is unchanged): 5.3 gives the required `agent` object of
+  0.3.3** (the text now states the request bodies the Task API reads, checked against `rust-api/src/leases.rs` and
+  `rust-api/src/ops.rs`; no hard rule changes, Part 2 is unchanged): 5.3 gives the required `agent` object of
   `/leases/next` and `/leases/claim` (`tool`, `model`, `autonomy`, a boolean `operator_reviewed`, `protocol_version`,
   optional `subagents`), the optional `profile`, and names the claim field `task`; 5.5 says the heartbeat reply's
   `state` is the lease state and `signal` carries `continue`, `stop` or `baseline-updated-finish-or-release`, and
@@ -224,7 +224,7 @@ REQ-1323). A dirty-side n-gram similarity check runs before the public launch.
 ## Version changes and live agents
 
 A protocol bump does not invalidate leases, sessions or consents. The Task API stores the declared
-`protocol_version` on a lease but accepts any non-empty value (`api/src/leases.ts`); the checker requires only that the
+`protocol_version` on a lease but accepts any non-empty value (`rust-api/src/leases.rs`); the checker requires only that the
 field is present (`checker/src/schema.ts`). Consent and sign-in (Part 1, Part 3) are not tied to a version. `/status`
 reports the new version as soon as the API reads the new `config/project.json` from its content root (unless the host
 sets `PROTOCOL_VERSION`, which overrides it: leave it unset). Agents following an older version see the newer version in 5.1,

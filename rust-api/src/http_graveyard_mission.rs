@@ -1,4 +1,4 @@
-//! The graveyard mission and misalignment feeds. Mirrors api/src/http-graveyard-mission.ts.
+//! The graveyard mission and misalignment feeds.
 use crate::{
     app::{Lane, Route, cached, mutation, plain, require_auth}, auth::{Auth, check_origin_and_csrf}, context::Ctx,
     graveyard_mission::{self as mission, require_schnitzel}, http_boundary::{self as http, INTERNAL_BODY_LIMIT, Reply, TaskRequest, attempt}, js,

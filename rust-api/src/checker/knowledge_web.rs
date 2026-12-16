@@ -595,7 +595,7 @@ impl<'a> Builder<'a> {
         let half = |key: &str| g.str(key).map_or(String::new(), |t| neutralize(js::trim(t)));
         let (attempt, limit) = (half("what_was_tried"), half("where_it_broke"));
         let tried = head(&attempt, if limit.is_empty() { 240 } else { 96 + 140_usize.saturating_sub(js::len(&limit)) });
-        let stopped = head(&limit, if tried.is_empty() { 240 } else { 236 - js::len(&tried) });
+        let stopped = head(&limit, if tried.is_empty() { 240 } else { 236_usize.saturating_sub(js::len(&tried)) });
         let cut = [(tried.len() < attempt.len(), "what_was_tried"), (stopped.len() < limit.len(), "where_it_broke")];
         let tested = [tried, stopped].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" -> ");
         Ok(Some(LiveRecordFact {

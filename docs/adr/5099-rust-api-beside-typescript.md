@@ -1,6 +1,7 @@
 # 5099 — The Rust Task API beside the TypeScript API on the API host
 
 Status: PROPOSED
+Amended by: ADR 5100 (the TypeScript server and the switch are gone)
 Date: 2026-12-16
 Spec references: 03 §2.3 A (API host), §2.3 G (backups); ADRs 0002, 0031, 5010, 5013, 5070
 

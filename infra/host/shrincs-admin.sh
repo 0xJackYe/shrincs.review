@@ -10,7 +10,7 @@
 #   sudo shrincs-admin auto-review confirm FND-000123 --reason "<why>"   (high/critical designations)
 #   sudo shrincs-admin auto-review status | clear <ID> --reason "<why>"
 #   sudo shrincs-admin auto-review prover-verified FND-000123 --evidence "<proof dev, compiling CI run, verifier>"   (prover rule)
-# Runs app/hostctl.js of the current release as the service user, with the service's environment, through
+# Runs `bin/shrincs-api ctl` of the current release as the service user, with the service's environment, through
 # systemd-run (so the call is in the journal). Each control call writes an operator_audit row with actor
 # operator:ssm (or operator:<name> with --operator <name>) and the reason.
 set -euo pipefail
@@ -25,4 +25,4 @@ exec systemd-run --quiet --pipe --wait --collect \
   -p EnvironmentFile=/etc/shrincs/api.env \
   -E CONTENT_ROOT="$PREFIX/current/content" -E DB_PATH=/var/lib/shrincs/api.sqlite \
   -p WorkingDirectory=/var/lib/shrincs \
-  "$PREFIX/current/bin/bun" "$PREFIX/current/app/hostctl.js" "$@"
+  "$PREFIX/current/bin/shrincs-api" ctl "$@"

@@ -1,5 +1,5 @@
 //! The whole server over HTTP, with fake GitHub and Lambda on 127.0.0.1: startup, shutdown, and what the traces cannot show,
-//! because they hold one request at a time. The cases of api/test/server-lifecycle.test.ts, server-runtime and http-abort are here.
+//! because they hold one request at a time.
 mod common;
 use common::{Answer, Fake, Temp, content_tree, ok, status, tarball, wait};
 use reqwest::{Method, Response};
@@ -840,6 +840,7 @@ async fn writes_leave_a_quarter_of_the_connections() {
 }
 
 /// A probe above its rate is refused without the database.
+#[allow(clippy::await_holding_lock)] // The point: a probe is answered while somebody holds it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_limited_probe_waits_for_nothing() {
     let mut api = Start::new(0).go().await;
@@ -1276,7 +1277,7 @@ async fn a_shutdown_cuts_what_has_not_written_and_finishes_what_has_begun() {
 }
 
 /// An import in the middle of its transaction ends, whole, before the database closes.
-/// api/test/http-boundary.test.ts: a shutdown during the upload of an MCP call is answered in the form of MCP.
+/// A shutdown during the upload of an MCP call is answered in the form of MCP.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_shutdown_during_an_mcp_upload() {
     let mut api = Start::new(0).go().await;
@@ -1388,4 +1389,106 @@ async fn the_binary_exits_on_sigterm() {
     // A configuration that would reach the world does not start.
     let out = tokio::process::Command::new(env!("CARGO_BIN_EXE_shrincs-api")).env_clear().envs(&s.env).env("GITHUB_API_BASE", "https://api.github.com").output().await.unwrap();
     assert_eq!((out.status.code(), String::from_utf8_lossy(&out.stderr).trim()), (Some(1), "task api failed to start: GITHUB_API_BASE is not on 127.0.0.1: set ALLOW_REAL_CLIENTS=1 to allow that"));
+}
+
+/// The state of a database file and of the content directory at this moment, as the end of the process leaves them.
+fn as_if_killed(from: &Temp) -> Temp {
+    let to = Temp::new();
+    for f in std::fs::read_dir(&from.0).unwrap().flatten().map(|f| f.file_name()) {
+        assert!(std::process::Command::new("cp").arg("-a").arg(from.0.join(&f)).arg(&to.0).status().unwrap().success());
+    }
+    to
+}
+
+/// An import is one transaction. Until its COMMIT everybody reads the rows and the content of before, every write waits for it, also
+/// that of an operator's command in another process, and a process that ends leaves nothing of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_is_one_transaction() {
+    const OLD: &str = "Curate concept nodes for one-time signatures";
+    let (inside, go) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let s = settled();
+    std::fs::write(s.tmp.join("rel/content/tasks/TASK-000002.md"), std::fs::read_to_string(common::fixture().join("tasks/TASK-000002.md")).unwrap()).unwrap();
+    let (i, g) = (inside.clone(), go.clone());
+    // All rows of the import are written when its entry in the audit log is: there it stops.
+    let api = Arc::new(s.ready(move |s| {
+        let (i, g) = (i.clone(), g.clone());
+        let c = s.writer.lock();
+        c.create_scalar_function("hold", 0, rusqlite::functions::FunctionFlags::SQLITE_UTF8, move |_| {
+            i.store(true, Ordering::SeqCst);
+            while !g.load(Ordering::SeqCst) { std::thread::sleep(Duration::from_millis(5)) }
+            Ok(1)
+        }).unwrap();
+        c.execute_batch("CREATE TEMP TRIGGER held BEFORE INSERT ON main.audit WHEN NEW.op = 'content.sync' AND NEW.new_state = 'imported' BEGIN SELECT hold(); END").unwrap();
+    }).await);
+    let token = api.sign_in().await;
+    let (status, body) = api.post("/api/v1/leases/claim", Some(&token), agent("TASK-000002")).await;
+    assert_eq!(status, 200, "{body}");
+    let lease = body["lease"]["id"].as_str().unwrap().to_owned();
+    let posted = "SELECT COUNT(*) AS n FROM ledger";
+    assert_eq!(api.rows(posted), [json!({ "n": 0 })]);
+
+    // New content: the task under that lease has another title, there is one more, and the first sync pays for the findings.
+    let t = Temp::new();
+    let tree = t.join("tree");
+    common::copy(&api.tmp.join("rel/content"), &tree);
+    let text = std::fs::read_to_string(tree.join("tasks/TASK-000002.md")).unwrap();
+    assert!(text.contains(OLD));
+    std::fs::write(tree.join("tasks/TASK-000002.md"), text.replace(OLD, "Another title")).unwrap();
+    std::fs::write(tree.join("tasks/TASK-000950.md"), text.replace("TASK-000002", "TASK-000950").replace(OLD, "One more")).unwrap();
+    let tar = common::tar_of(&tree, &format!("o-r-{}", &B[..7]));
+    *api.world.main.lock().unwrap() = Some((B.into(), tar.clone()));
+    assert_eq!(api.event(json!({ "type": "push", "ref": "refs/heads/main", "after": B })).await.0, 200);
+    wait(|| inside.load(Ordering::SeqCst)).await;
+
+    // Readers: the rows and the content of before.
+    let (_, seen) = answer(api.get("/api/v1/tasks/TASK-000002").await).await;
+    assert_eq!(seen["title"], OLD);
+    assert_eq!(api.get("/api/v1/tasks/TASK-000950").await.status(), 404);
+    assert!(!api.server.upgrade().unwrap().app.content.read().repo_root.contains(B));
+    // Writers: a note on the lease of the task that the import has changed, and a pause from another process.
+    let note = tokio::spawn({
+        let (api, token, lease) = (api.clone(), token.clone(), lease.clone());
+        async move { api.post(&format!("/api/v1/leases/{lease}/notes"), Some(&token), json!({ "type": "progress", "text": "Written while an import holds the writer." })).await }
+    });
+    let file = api.tmp.join("api.sqlite");
+    let pause = tokio::task::spawn_blocking(move || {
+        let c = rusqlite::Connection::open(file).unwrap();
+        c.busy_timeout(Duration::from_secs(90)).unwrap();
+        c.execute_batch("BEGIN IMMEDIATE; INSERT INTO advisory (kind, object, at) VALUES ('pause', 'x', (SELECT COUNT(*) FROM audit WHERE op = 'content.sync')); COMMIT").unwrap();
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!note.is_finished() && !pause.is_finished());
+    // The process ends here.
+    let killed = as_if_killed(&api.tmp);
+
+    go.store(true, Ordering::SeqCst);
+    let (status, body) = note.await.unwrap();
+    assert_eq!(status, 200, "{body}");
+    pause.await.unwrap();
+    assert_eq!(api.rows("SELECT title FROM tasks WHERE id IN ('TASK-000002', 'TASK-000950') ORDER BY id"), [json!({ "title": "Another title" }), json!({ "title": "One more" })]);
+    // Both came after the whole import, and lost nothing: the pause counted its entry.
+    assert_eq!(api.rows("SELECT (SELECT COUNT(*) FROM notes) AS notes, (SELECT at FROM advisory WHERE kind = 'pause') AS imports"), [json!({ "notes": 1, "imports": "1" })]);
+    assert_eq!(api.rows("SELECT state FROM leases"), [json!({ "state": "active" })]);
+    let paid = api.rows(posted);
+    assert!(paid[0]["n"].as_i64().unwrap() > 0);
+    assert_eq!(api.alerts(), [""; 0]);
+    Arc::into_inner(api).unwrap().stop().await;
+
+    // What the killed process left: nothing of the import. The next one starts with it and does the import again.
+    {
+        let db = open_db(Some(&killed.join("api.sqlite"))).unwrap();
+        let db = Db::hold(&db);
+        assert_eq!(db.all::<String>("PRAGMA integrity_check", []).unwrap(), ["ok"]);
+        assert_eq!(db.all::<String>("SELECT title FROM tasks WHERE id IN ('TASK-000002', 'TASK-000950')", []).unwrap(), [OLD]);
+        assert_eq!((db.count(posted, []).unwrap(), db.count("SELECT COUNT(*) FROM audit WHERE op = 'content.sync'", []).unwrap()), (0, 0));
+        assert!(!killed.join("state/current").exists());
+    }
+    let mut s = Start::new(0);
+    (s.env, s.tmp) = (environment(&killed), killed);
+    *s.world.main.lock().unwrap() = Some((B.into(), tar));
+    let mut api = s.go().await;
+    wait(|| !api.rows("SELECT 1 FROM audit WHERE op = 'content.sync' AND new_state = 'imported'").is_empty()).await;
+    assert_eq!(api.rows("SELECT title FROM tasks WHERE id = 'TASK-000950'"), [json!({ "title": "One more" })]);
+    assert_eq!((api.rows(posted), api.rows("SELECT state FROM leases")), (paid, vec![json!({ "state": "active" })]));
+    api.stop().await;
 }

@@ -516,7 +516,7 @@ describe("hygiene with verified merge group CI", () => {
       if (path === "/actions/workflows/448495780/runs") return jsonResponse({ total_count: 1, workflow_runs: [
         { ...attempt, repository: repo, head_repository: repo },
       ] });
-      if (path === `/contents/${workflow.path}`) return jsonResponse({ path: workflow.path, type: "file", sha: "e44596023341d64ede229e5734d8ac003b8489d3" });
+      if (path === `/contents/${workflow.path}`) return jsonResponse({ path: workflow.path, type: "file", sha: "9d13e8f6611edb00ee769ee193f42cf3848aabe3" });
       if (path === `/actions/runs/17/attempts/${state.attempt}/jobs`) return jsonResponse({
         total_count: 1, jobs: [{ ...attempt, run_id: 17, name: "ci-merge-group" }],
       });
@@ -1025,7 +1025,7 @@ describe("hygiene main", () => {
       files: [
         f("findings/FND-000005/finding.md"),
         // Moved out of a platform path into an allowed record path: only the new path used to be checked.
-        f("findings/FND-000005/evidence/app.md", "renamed", "api/src/app.ts"),
+        f("findings/FND-000005/evidence/app.md", "renamed", "rust-api/src/app.ts"),
         f("findings/FND-000005/evidence/link.md"),
         f("findings/FND-000005/evidence/sub"),
       ],
@@ -1038,7 +1038,7 @@ describe("hygiene main", () => {
     const summary = (s.gh.checks[0] as { conclusion: string; output: { summary: string } });
     expect(summary.conclusion).toBe("failure");
     expect(summary.output.summary).toContain("platform-approval-required");
-    expect(summary.output.summary).toContain('- paths.not-allowed "api/src/app.ts"');
+    expect(summary.output.summary).toContain('- paths.not-allowed "rust-api/src/app.ts"');
     expect(summary.output.summary).toContain('- paths.special "findings/FND-000005/evidence/link.md"');
     expect(summary.output.summary).toContain('- paths.unreadable "findings/FND-000005/evidence/sub"');
     expect(s.api.events.map((e) => [e.body.checks, e.body.submission_gate])).toEqual([["failing", undefined]]); // no intake

@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { humanize, limitsView, tierLabel } from "../src/lib/limits.ts";
 
-// The shape the task API sends (api/src/snapshot.ts): the tiers of policy/tiers.yaml, the rates and the lease rules.
+// The shape the task API sends (rust-api/src/snapshot.rs): the tiers of policy/tiers.yaml, the rates and the lease rules.
 const API = {
   tiers: {
     T0: { leases: 0, open_prs: 0, submissions_per_day: 0 },

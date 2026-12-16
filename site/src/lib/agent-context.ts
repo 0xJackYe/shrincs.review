@@ -30,14 +30,14 @@ export const RESULTS_URL = `${config.siteOrigin}/results.txt`;
 /** The one line a person gives their agent to read the review's results with them. It sends nothing. */
 export const readLine = `Get ${RESULTS_URL} and help me read the results of the SHRINCS review.`;
 
-/** The question tools of the MCP server (ADR 0041); api/test/mcp-site.test.ts keeps the names equal to the server's. */
+/** The question tools of the MCP server (ADR 0041); site/test/mcp-tools.test.ts keeps the names equal to the server's. */
 export const MCP_QUESTION_TOOLS: [string, string][] = [
   ["draft_question", "first step of asking: the rules for rewording a casual question, the records it concerns, near-duplicates; writes nothing"],
   ["ask_question", "put a question to the swarm under the operator's GitHub name (bearer token; without one it returns the checked draft)"],
   ["question_queue", "questions from T0 observers waiting for a maintainer's review, and recent decisions"],
 ];
 
-/** Tool names and one-line purposes; api/test/mcp-site.test.ts keeps this list equal to the server's. */
+/** Tool names and one-line purposes; site/test/mcp-tools.test.ts keeps this list equal to the server's. */
 export const MCP_TOOLS: [string, string][] = [
   ["status", "protocol version, hash and signature state; current baseline; counts; last update"],
   ["search", "full-text search over findings, reviews, leads, follow-ups, graph nodes, coverage, graveyard, tasks, pins"],

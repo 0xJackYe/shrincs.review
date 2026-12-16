@@ -2,7 +2,6 @@
 //! Indexes all open claimable tasks (active window + backlog, repo + synthetic questions/follow-ups) into the
 //! 4 canonical areas, architectural sublayers, and Knowledge Atlas topics, overlaying real-time lease/reservation/PR
 //! availability, 2-hour question queue-only head starts, caller eligibility/quotas, and viewer-seeded anti-herd jitter.
-//! Mirrors api/src/issue-map.ts.
 use crate::{
     checker::{
         envelope::{envelope, new_boundary}, follow_ups::{derive_follow_ups, follow_up_policy}, knowledge_web::{BuildAtlasOptions, build_knowledge_atlas},

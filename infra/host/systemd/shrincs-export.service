@@ -1,5 +1,5 @@
 # 15-minute public data export: api-manifest.json + content-addressed audit/ledger/lease segments, written with the
-# API's own exportData() and uploaded to s3://<SITE_BUCKET>/data/ (03 §2.3 A Data export; REQ-612, REQ-1303).
+# API's own program (bin/shrincs-api ctl export) and uploaded to s3://<SITE_BUCKET>/data/ (03 §2.3 A Data export; REQ-612, REQ-1303).
 # Triggered by shrincs-export.timer; runs app/hostctl.js with the shipped Bun binary.
 [Unit]
 Description=shrincs.review Task API data export

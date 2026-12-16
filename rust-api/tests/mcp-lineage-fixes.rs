@@ -53,7 +53,7 @@ fn lineage_tree_stays_under_the_cap_with_truncation_metadata() {
     assert_eq!(tree["truncated"], true);
     assert_eq!(tree["requested_depth"], 3);
     let effective = tree["effective_depth"].as_i64().unwrap();
-    assert!(effective < 3 && effective >= 1);
+    assert!((1..3).contains(&effective));
     assert_eq!(tree["max_bytes"], MAX_RESULT_BYTES);
     let (total, returned) = (tree["total_nodes"].as_u64().unwrap(), tree["returned_nodes"].as_u64().unwrap());
     assert!(returned > 1 && total > returned);

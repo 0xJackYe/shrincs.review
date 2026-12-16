@@ -3,7 +3,7 @@
 
 export interface EntryBar { account_age_days?: number; min_contributions?: number; min_distinct_months?: number; window_days?: [number, number] }
 
-/** A requirement that is absent, 0 or not a positive number is not in force (as in api/src/people.ts). */
+/** A requirement that is absent, 0 or not a positive number is not in force (as in rust-api/src/people.rs). */
 const inForce = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n > 0;
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 

@@ -1,4 +1,4 @@
-//! shrincs.review MCP server (ADR 0029): stateless JSON. Mirrors api/src/mcp/server.ts, and what it uses of the official
+//! shrincs.review MCP server (ADR 0029): stateless JSON. It answers like the official
 //! TypeScript SDK (1.32.2): the JSON response mode of `WebStandardStreamableHTTPServerTransport`, the request handlers of
 //! `Protocol` and `Server`, and the zod schemas of the requests with their error texts.
 //! Two tools write, both only with a bearer token: report_bug and ask_question (ADR 0041).

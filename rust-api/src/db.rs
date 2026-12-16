@@ -1,4 +1,4 @@
-//! SQLite access (ADR 0002): WAL, busy_timeout = 5000, BEGIN IMMEDIATE per mutation. Mirrors api/src/db.ts.
+//! SQLite access (ADR 0002): WAL, busy_timeout = 5000, BEGIN IMMEDIATE per mutation.
 //!
 //! `Db` is one request's hold on a connection. The API has one writer connection; a request that may write holds it from
 //! its first statement to its last, except during outbound calls. That gives what TypeScript has from its single thread:
@@ -411,8 +411,8 @@ pub fn number(n: f64) -> Sql {
     if n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_991.0 { Sql::Integer(n as i64) } else { Sql::Real(n) }
 }
 
-/// A JSON value as a parameter, as `normalizeBindParams` of api/src/sqlite-client.ts binds it: a missing key is NULL, a boolean
-/// 1 or 0, and a list or an object is refused. node:sqlite binds every number as a REAL: a TEXT column gets "1.0" for 1.
+/// A JSON value as a parameter: a missing key is NULL, a boolean 1 or 0, and a list or an object is refused. Every number is bound as
+/// a REAL, so that a TEXT column gets "1.0" for 1, as in the rows that are there.
 pub fn bind(v: Option<&Value>) -> Res<Sql> {
     Ok(match v {
         None | Some(Value::Null) => Sql::Null,
@@ -486,6 +486,32 @@ pub fn open_reader(path: &Path) -> Res<Shared> {
     Ok(Arc::new(Mutex::new(c)))
 }
 
+/// The database of the server, for a command that runs beside it: neither created nor migrated here.
+pub fn open_existing(path: &Path) -> Res<Shared> {
+    let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    tune(&c)?;
+    // The server holds the writer for most of a content import (40 s): an operator's `pause` has to get through all the same.
+    c.busy_timeout(Duration::from_secs(90))?;
+    let shared = Arc::new(Mutex::new(c));
+    require_schema(&shared)?;
+    Ok(shared)
+}
+
+/// A command that runs beside the server works on every schema that the server works on, except one that it would migrate first.
+/// A newer one is there after `shrincs-release back`: migrations only add (ADR 5100).
+pub fn require_schema(source: &Shared) -> Res {
+    let (version, own) = (schema_version(source)?, MIGRATIONS.len() as i64);
+    if version < own {
+        return Err(Error::Internal(format!("the database has schema {version}, this release {own}: the server of this release has to run first")));
+    }
+    Ok(())
+}
+
+/// How many migrations the database has seen.
+pub fn schema_version(source: &Shared) -> Res<i64> {
+    Db::hold(source).get::<i64>("SELECT version FROM schema_version", [])?.ok_or_else(|| Error::Internal("the database has no schema version".into()))
+}
+
 pub fn migrate(db: &Db) -> Res {
     db.batch("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")?;
     let version = match db.get::<i64>("SELECT version FROM schema_version", [])? {
@@ -506,7 +532,7 @@ mod tests {
     use super::*;
     use crate::util::{Category, fail};
 
-    /// The same SQLite as Bun 1.4.5: another version may return rows in another order (PORTING.md).
+    /// The same SQLite as Bun 1.4.5: another version may return rows in another order.
     #[test]
     fn version() {
         let shared = open_db(None).unwrap();

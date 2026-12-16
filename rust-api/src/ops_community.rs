@@ -1,5 +1,4 @@
-//! Reports on records, and the two badge actions: `report`, `confirmHuman`, `acceptAnswer` of api/src/ops.ts. The rest of that
-//! file is in ops.rs.
+//! Reports on records, and the two badge actions: `report`, `confirmHuman`, `acceptAnswer`. The rest is in ops.rs.
 use crate::{
     audit::{AuditInput, append_audit}, context::Ctx, js, people::{is_badge, require_person},
     util::{Category, Object, Res, aliased, canonical, fail, hmac_hex, invalid, sha256, utc_day},

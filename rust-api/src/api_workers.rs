@@ -1,4 +1,4 @@
-//! The timers of the API and its shutdown. Mirrors api/src/api-workers.ts.
+//! The timers of the API and its shutdown.
 //!
 //! The jobs are futures, so the tests run them on tokio's paused time as TypeScript's run on a `TestClock`. The server's own jobs
 //! (server.rs) work on blocking threads.

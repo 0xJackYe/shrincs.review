@@ -1,8 +1,8 @@
-//! Public lease reads. Mirrors api/src/http-leases.ts. The detail never includes notes.
+//! Public lease reads. The detail never includes notes.
 use crate::{
     app::{Lane, Route, cached, unauth_call}, auth, context::Ctx, http_boundary::{Reply, TaskRequest}, http_internal::verify_request, js,
     leases::{lease_row, work_packet}, snapshot::{LeaseSelection, read_leases},
-    util::{ApiError, Category, Error, MIN, Res, iso},
+    util::{Error, MIN, Res, iso},
 };
 use serde_json::{Value, json};
 
@@ -53,7 +53,7 @@ fn detail(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
 /// Missing, non-holder, inactive and overdue leases share the public 404.
 fn holder_packet(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
     let Some(a) = auth::authenticate(ctx, c.header("authorization").as_deref(), c.header("cookie").as_deref())? else {
-        return Err(ApiError::bare(Category::Unauthenticated).into());
+        return Ok(Reply::json(401, &json!({ "error": "unauthenticated" })));
     };
     let now = ctx.now_iso();
     let Some(lease) = lease_row(ctx, c.param("id"))?.filter(|l| {

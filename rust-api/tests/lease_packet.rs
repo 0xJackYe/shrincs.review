@@ -1,5 +1,5 @@
 //! Opt-in recovery of an active lease's work packet for its authenticated holder
-//! (issues #51930, #51776, #51501, #40184, #52198). Mirrors api/test/lease-packet-recovery.test.ts.
+//! (issues #51930, #51776, #51501, #40184, #52198).
 mod common;
 use common::{Env, NOW};
 use serde_json::{Value, json};

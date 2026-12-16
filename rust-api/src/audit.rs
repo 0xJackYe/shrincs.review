@@ -1,4 +1,4 @@
-//! Hash-chained append-only audit log (REQ-611, REQ-612, REQ-614). Mirrors api/src/audit.ts.
+//! Hash-chained append-only audit log (REQ-611, REQ-612, REQ-614).
 use crate::{context::Ctx, db::{Args, Db}, js, util::{Error, Object, Res, canonical, parse_json, sha256}};
 use rusqlite::params;
 use serde_json::{Value, json};

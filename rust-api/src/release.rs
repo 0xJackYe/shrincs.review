@@ -1,4 +1,4 @@
-//! The release version of the API host, for bug reports and the live status. Mirrors api/src/release.ts.
+//! The release version of the API host, for bug reports and the live status.
 use crate::js;
 use regex::Regex;
 use serde_json::Value;

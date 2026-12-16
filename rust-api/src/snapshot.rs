@@ -1,5 +1,5 @@
 //! The public snapshot (REQ-604, REQ-612, REQ-1303), the content-addressed export, the rebuild from the audit log (REQ-614), the
-//! intake page (REQ-1211), the protocol and the status. Mirrors api/src/snapshot.ts.
+//! intake page (REQ-1211), the protocol and the status.
 use crate::attestations::{all_execution_attestations, replay_execution_attestation};
 use crate::mirror_feedback::mirror_snapshot_data;
 use crate::{

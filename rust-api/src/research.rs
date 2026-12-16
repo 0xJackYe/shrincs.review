@@ -1,5 +1,5 @@
 //! The board of open research questions. Both the publisher and the scheduled worker use this projection. No holds, mutations,
-//! model calls or user lookups. Mirrors api/src/research.ts.
+//! model calls or user lookups.
 use crate::{
     checker::{envelope::{envelope, new_boundary}, research_whiteboard::{BLOCKER_DAYS, BLOCKER_LIMIT, ResearchQuestion, rank_questions, recent_council_roles}, text::locale_cmp},
     context::Ctx, controls::{mode, pauses}, js, task_catalog::read_research_catalog, tasks::{TaskRow, task_duplicate_texts}, util::{DAY, Error, Object, Res, iso, sha256},

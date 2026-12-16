@@ -1,7 +1,7 @@
 //! Fast O(tokens) semantic duplicate lookup over task and deliverable titles using an inverted token index with
 //! Jaccard prefix filtering. Only titles with at least `follow_ups.min_tokens` distinct tokens (default 3) are indexed
 //! or matched, so short or generic titles (such as synthetic test stubs like "t" or "Question") never trigger false
-//! positives. Mirrors api/src/dedup.ts.
+//! positives.
 use crate::checker::{follow_ups::{FollowUpPolicy, follow_up_policy}, policy::Policy, text::tokens};
 use std::collections::{HashMap, HashSet};
 

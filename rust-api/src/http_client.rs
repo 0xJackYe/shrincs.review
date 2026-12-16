@@ -229,7 +229,7 @@ mod tests {
         }
     }
 
-    /// api/test/issuefiler.test.ts: picks the proxy from HTTPS_PROXY unless NO_PROXY matches.
+    /// Picks the proxy from HTTPS_PROXY unless NO_PROXY matches.
     #[test]
     fn proxies() {
         let lambda = Url::parse("https://lambda.us-east-1.amazonaws.com/2015-03-31/functions/f/invocations").unwrap();

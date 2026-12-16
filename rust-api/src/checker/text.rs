@@ -20,7 +20,7 @@ fn word(b: u8) -> bool {
     b.is_ascii_lowercase() || b.is_ascii_digit()
 }
 
-/// `hasWord()` of api/src/mcp/corpus.ts: `tok` stands alone between characters that are not a-z or 0-9.
+/// Whether `tok` stands alone between characters that are not a-z or 0-9.
 pub fn has_word(lower: &str, tok: &str) -> bool {
     let b = lower.as_bytes();
     lower.match_indices(tok).any(|(i, _)| (i == 0 || !word(b[i - 1])) && b.get(i + tok.len()).is_none_or(|c| !word(*c)))

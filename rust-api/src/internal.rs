@@ -1,6 +1,5 @@
 //! Public queue snapshot and signed internal reads for hygiene (approver involvement, REQ-813/REQ-755) and the
 //! orchestrator (reassignable leases, 01 §8.4). Also the sweeper-driven lease release on `pr.closed` (§7.5).
-//! Mirrors api/src/internal.ts.
 use crate::{
     audit::{AuditInput, append_audit}, context::Ctx, graveyard_mission::restore_misalignment_slots_for_closed_prs, controls::{clusters, mode}, db::{AnyCell, Args}, js, leases::{LeaseRow, lease_row},
     people::{PersonRow, effective_tier, is_conflicted, is_maintainer},

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Install or upgrade one API host release. Idempotent; run as root from inside an extracted release:
 #   tar -xzf api-host-<version>.tar.gz -C /tmp && sudo /tmp/api-host-<version>/host/install.sh [--no-start]
+# An upgrade that does not become healthy goes back to the release that ran before (`shrincs-release back`, ADR 5100).
 # Reads /etc/shrincs/api.env (written by cloud-init; contract in host/README.md). Never prints secret values.
 set -euo pipefail
 umask 022
@@ -31,6 +32,8 @@ VERSION="$(sed -n 's/^  "version": "\([A-Za-z0-9._-]*\)",\{0,1\}$/\1/p' "$REL_DI
 
 log "verifying release $VERSION"
 (cd "$REL_DIR" && sha256sum --quiet --strict -c SHA256SUMS) || die "SHA256SUMS check failed"
+
+[ -x "$REL_DIR/bin/shrincs-api" ] || die "release $VERSION has no bin/shrincs-api: it cannot run here (package it with scripts/package)"
 
 # ---- api.env (parsed, never sourced) -------------------------------------------------------------------
 [ -f "$ENV_FILE" ] || die "$ENV_FILE is missing (cloud-init writes it)"
@@ -88,6 +91,15 @@ elif [ "$REL_DIR" != "$DEST" ]; then
 fi
 (cd "$DEST" && sha256sum --quiet --strict -c SHA256SUMS) || die "installed release failed SHA256SUMS"
 
+# ---- the new program, before anything that runs is touched ---------------------------------------------
+# It runs on this host, takes the settings and reads the content. The environment is the one of the unit.
+if [ "${SHRINCS_SKIP_SYSTEMCTL:-0}" != 1 ]; then
+  SET=(-E "LAMBDA_BASE=https://lambda.${CFG[AWS_REGION]}.amazonaws.com")
+  while IFS= read -r line; do SET+=(-E "${line//\/opt\/shrincs\/current/$DEST}"); done < <(sed -n 's/^Environment=//p' "$DEST/host/systemd/shrincs-api.service")
+  systemd-run --quiet --pipe --wait --collect --uid="$SVC_USER" --gid="$SVC_USER" -p EnvironmentFile="$ENV_FILE" "${SET[@]}" "$DEST/bin/shrincs-api" ctl check \
+    || die "nothing changed: release $VERSION cannot start on this host"
+fi
+
 # ---- Litestream config ---------------------------------------------------------------------------------
 LS_CONF="$(dirname "$ENV_FILE")/litestream.yml"
 sed -e "s|@DB_PATH@|${CFG[DB_PATH]}|" -e "s|@BACKUP_BUCKET@|${CFG[BACKUP_BUCKET]}|" -e "s|@AWS_REGION@|${CFG[AWS_REGION]}|" \
@@ -121,13 +133,28 @@ for u in "${UNITS[@]}"; do
   install -o root -g root -m 0644 "$DEST/host/systemd/$u" "$UNIT_DIR/$u"
 done
 
-# ---- operator admin CLI (ADR 0030): /usr/local/sbin/shrincs-admin -> current release's app/hostctl.js -------
+# ---- operator commands: shrincs-admin (ADR 0030) runs `bin/shrincs-api ctl` of the current release; shrincs-release (ADR 5100) --
 SBIN_DIR="${SHRINCS_SBIN_DIR:-/usr/local/sbin}"
 install -o root -g root -m 0755 "$DEST/host/shrincs-admin.sh" "$SBIN_DIR/shrincs-admin"
-log "installed $SBIN_DIR/shrincs-admin"
+install -o root -g root -m 0755 "$DEST/host/shrincs-release.sh" "$SBIN_DIR/shrincs-release.tmp"
+mv -f "$SBIN_DIR/shrincs-release.tmp" "$SBIN_DIR/shrincs-release" # A `shrincs-release back` may be reading the old one.
+log "installed $SBIN_DIR/shrincs-admin and $SBIN_DIR/shrincs-release"
 
 # ---- activate (atomic symlink swap) --------------------------------------------------------------------
 PREV="$(readlink "$PREFIX/current" 2>/dev/null || true)"
+WAS_HEALTHY=0
+if curl -fsS --max-time 2 --noproxy '*' "http://127.0.0.1:${CFG[API_PORT]}/healthz" >/dev/null 2>&1; then WAS_HEALTHY=1; fi
+# Releases with a TypeScript server ran the Rust one through a drop-in (ADR 5099). The unit does that itself now. The drop-in stays
+# for the way back to that release, outside systemd's directories. One in /run was on trial only.
+DROP_IN="$UNIT_DIR/shrincs-api.service.d/50-rust.conf"
+if [ -f "$DROP_IN" ]; then
+  OF="$(sed -n 's/^# release: //p' "$DROP_IN")"
+  if [[ "$OF" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; then install -D -o root -g root -m 0644 "$DROP_IN" "$(dirname "$ENV_FILE")/before/$OF/50-rust.conf"; fi
+  rm -f "$DROP_IN"
+  log "removed $DROP_IN: the unit starts the API directly"
+fi
+rm -f /run/systemd/system/shrincs-api.service.d/50-rust.conf "$SBIN_DIR/shrincs-server"
+rmdir --ignore-fail-on-non-empty "$(dirname "$DROP_IN")" 2>/dev/null || true
 ln -sfn "releases/$VERSION" "$PREFIX/current.tmp"
 mv -Tf "$PREFIX/current.tmp" "$PREFIX/current"
 log "current -> releases/$VERSION${PREV:+ (was $PREV)}"
@@ -143,8 +170,9 @@ if [ "${SHRINCS_SKIP_SYSTEMCTL:-0}" != 1 ]; then
     # A failed start is not fatal here: Restart=always with no start limit keeps retrying, and the healthz wait
     # below is the real check.
     systemctl restart shrincs-api.service || log "WARNING: shrincs-api.service first start failed; systemd retries it (Restart=always), waiting for healthz"
-    # First boot can be slow (proxy still starting, secrets fetch backing off): wait up to SHRINCS_HEALTHZ_TIMEOUT s.
-    HEALTHZ_TIMEOUT="${SHRINCS_HEALTHZ_TIMEOUT:-300}"
+    # First boot can be slow (proxy still starting, secrets fetch backing off): wait up to SHRINCS_HEALTHZ_TIMEOUT s. An upgrade of
+    # a healthy host has no such excuse: 120 s, or until the program ended twice.
+    HEALTHZ_TIMEOUT="${SHRINCS_HEALTHZ_TIMEOUT:-$([ "$WAS_HEALTHY" = 1 ] && echo 120 || echo 300)}"
     [[ "$HEALTHZ_TIMEOUT" =~ ^[0-9]{1,4}$ ]] || die "SHRINCS_HEALTHZ_TIMEOUT must be a number of seconds"
     healthy=0
     for _ in $(seq 1 "$HEALTHZ_TIMEOUT"); do
@@ -153,14 +181,25 @@ if [ "${SHRINCS_SKIP_SYSTEMCTL:-0}" != 1 ]; then
         log "healthz OK"
         break
       fi
+      if [ "$WAS_HEALTHY" = 1 ] && [ "$(systemctl show -p NRestarts --value shrincs-api.service)" -ge 2 ]; then log "the API ended twice"; break; fi
       sleep 1
     done
-    [ "$healthy" = 1 ] || die "API did not become healthy within ${HEALTHZ_TIMEOUT}s; see journalctl -u shrincs-api"
+    if [ "$healthy" != 1 ]; then
+      log "API did not become healthy within ${HEALTHZ_TIMEOUT}s; see journalctl -u shrincs-api"
+      if [ "$WAS_HEALTHY" = 1 ] && [ "${SHRINCS_NO_BACK:-0}" != 1 ] && [ "$PREV" != "releases/$VERSION" ] && [ -x "$PREFIX/$PREV/bin/shrincs-api" ]; then
+        SHRINCS_FROM_FAILED=1 SHRINCS_HEALTHZ_TIMEOUT=120 "$SBIN_DIR/shrincs-release" back "${PREV#releases/}" || die "release $VERSION failed, and so did the way back to ${PREV#releases/}"
+        die "release $VERSION failed: ${PREV#releases/} runs again"
+      fi
+      die "release $VERSION is installed but not healthy"
+    fi
   fi
 fi
 
-# ---- keep the current release plus the three newest others --------------------------------------------
-mapfile -t OLD < <(ls -1t "$PREFIX/releases" | grep -vx "$VERSION" | grep -v '\.tmp$' | tail -n +4 || true)
+# For `shrincs-release back`. Not before this release runs: a failed one leaves the way back as it was. `back` sets it itself.
+if [ "${SHRINCS_NO_BACK:-0}" != 1 ] && [ -n "$PREV" ] && [ "$PREV" != "releases/$VERSION" ] && [ -d "$PREFIX/$PREV" ]; then ln -sfn "$PREV" "$PREFIX/previous"; fi
+
+# ---- keep the current release, the one before it and the three newest others --------------------------------------------
+mapfile -t OLD < <(ls -1t "$PREFIX/releases" | grep -vx "$VERSION" | grep -vx "$(basename "$(readlink "$PREFIX/previous" 2>/dev/null || echo none)")" | grep -v '\.tmp$' | tail -n +4 || true)
 for r in "${OLD[@]}"; do
   [ -n "$r" ] && rm -rf "${PREFIX:?}/releases/$r"
 done

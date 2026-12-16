@@ -28,7 +28,7 @@ locals {
     var.bedrock_foundation_model_arns,
   ))
 
-  # ALERT markers (api/src/autoreview.ts, infra/lambdas/auto-reviewer/handler.ts) -> metric -> alarm.
+  # ALERT markers (rust-api/src/autoreview.rs, infra/lambdas/auto-reviewer/handler.ts) -> metric -> alarm.
   alerts = {
     # sustained: one failed job is logged and stays queued for backfill, so alarm only when failures persist (6 of
     # the last 12 five-minute periods). It flapped 42 times in 48 hours at 1 of 1. Budget exhaustion alarms at once.

@@ -7,7 +7,6 @@
 //! is in, or when the holder says the part has no more questions (POST /api/v1/leases/:id/sourcing-done).
 //! Everything here is rebuilt from the audit log: `task.synthesize` carries the task text, `question.ask` the
 //! questions (their subject names the lease), `task.state`, `lease.fulfill` and `ledger.post` the rest.
-//! Mirrors api/src/replenish.ts.
 use crate::mirror_feedback::mirror_learning_index;
 use crate::{
     audit::{AuditInput, append_audit}, autoreview::designations_fingerprint,
@@ -877,7 +876,7 @@ mod tests {
         ] {
             policy.0["strata"]["synthesis"][k] = v;
         }
-        let mut repo = loader::load_repo(&root.join("api/test/fixtures/repo")).unwrap();
+        let mut repo = loader::load_repo(&root.join("rust-api/tests/fixtures/repo")).unwrap();
         repo.findings.clear();
         repo.graveyard.clear();
         repo.nodes.push(Arc::new(RecordFile {

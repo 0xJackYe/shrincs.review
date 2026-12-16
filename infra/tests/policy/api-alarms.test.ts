@@ -11,11 +11,13 @@ it("routes API worker and shutdown markers from the host log group to SNS withou
   expect(read(join(INFRA, "envs/prod/main.tf"))).toMatch(/api_log_group_name\s+= module.web_host.log_group_name/);
   const runbook = read(join(INFRA, "host/README.md"));
   const journalPattern = new RegExp(/Regex MESSAGE (.+)/.exec(runbook)?.[1] ?? "(?!)");
-  const source = ["api-workers.ts", "server.ts"].map((file) => read(join(INFRA, "../api/src", file))).join("\n");
+  // The lines as the API writes them. `api_workers.rs` puts the marker of a failed worker together: rust-api/tests/workers.rs has the
+  // whole line.
+  const source = ["src/api_workers.rs", "src/server.rs", "src/snapshot_service.rs", "tests/workers.rs"].map((file) => read(join(INFRA, "../rust-api", file))).join("\n");
   for (const marker of ["api-worker-failed", "api-shutdown-failed"]) {
-    const lines = source.split("\n").filter((line) => line.includes(`ALERT ${marker}`));
-    expect(lines.length).toBeGreaterThan(0);
-    for (const line of lines) expect(line.slice(line.indexOf("ALERT"))).toMatch(journalPattern);
+    const lines = [...source.matchAll(new RegExp(`"(ALERT ${marker}.*)`, "g"))].map((m) => m[1]!);
+    expect(lines.length).toBeGreaterThan(1);
+    for (const line of lines) expect(line).toMatch(journalPattern);
     for (const body of [filter, alarm]) {
       expect(monitoring).toContain(`"${marker}"`);
       expect(body).toMatch(/for_each\s+= local.api_alerts/);

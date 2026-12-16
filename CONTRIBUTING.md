@@ -269,7 +269,7 @@ advisory is published.
 ## Paths
 
 A record PR may touch only the paths its task kind allows ([policy/paths.yaml](policy/paths.yaml)). Platform paths
-(`protocol/`, `policy/`, `governance/`, `baseline/`, `site/`, `api/`, `checker/`, `infra/`, `orchestrator/`, `.github/`,
+(`protocol/`, `policy/`, `governance/`, `baseline/`, `site/`, `rust-api/`, `checker/`, `infra/`, `orchestrator/`, `.github/`,
 root files) need a maintainer-approved platform PR.
 
 ### Waiting to merge

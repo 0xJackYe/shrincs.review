@@ -211,7 +211,7 @@ export const deriveCtx: DeriveContext = {
   policy,
   people: reviewerInfo,
   now: NOW,
-  // Same lookup as the API (api/src/autoreview.ts designationLookup), so site states match the API's.
+  // Same lookup as the API (rust-api/src/autoreview.rs designation_lookup), so site states match the API's.
   designation: (id) => {
     const d = designations.get(id);
     if (!d) return undefined;
@@ -231,7 +231,7 @@ export const deriveCtx: DeriveContext = {
     };
   },
   reviewRecordedAt: (reviewId) => reviewLeaseIssuedAt.get(reviewId),
-  // Two-stage review, as in the API (api/src/tasks.ts deriveCtx): once automatic review runs, the reviews filed before
+  // Two-stage review, as in the API (rust-api/src/tasks.rs derive_ctx): once automatic review runs, the reviews filed before
   // a designation are its input and do not decide the finding on their own. Uses the snapshot's explicit flag when
   // present and falls back to whether the snapshot carries any designation for older snapshots without it.
   requireFinalAutoReview: requireFinalAutoReviewFromSnapshot(snapshot),
@@ -568,7 +568,7 @@ export const FIX_STEPS = [
 ] as const;
 export type FixStatus = (typeof FIX_STEPS)[number]["key"];
 
-/** Fix status beside (never instead of) the review outcome. Same rule as fixStatus in api/src/implementers.ts. */
+/** Fix status beside (never instead of) the review outcome. Same rule as fix_status in rust-api/src/implementers.rs. */
 export function fixStatus(entries: SnapshotImplementerEntry[]): FixStatus {
   if (entries.some((e) => e.kind === "verified-fixed")) return "verified-fixed";
   if (entries.some((e) => e.kind === "addressed")) return "addressed-upstream";

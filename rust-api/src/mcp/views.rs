@@ -1,4 +1,4 @@
-//! Public views of corpus entries for MCP responses. Mirrors api/src/mcp/views.ts.
+//! Public views of corpus entries for MCP responses.
 //!
 //! Every contributor-written string is wrapped in the protocol Part 8 untrusted envelope with one boundary per response
 //! (REQ-572); maintainer-gated text (pins, maintainer-scoped task scopes) is returned as is. A pin reference's `symbol` is

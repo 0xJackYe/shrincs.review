@@ -1,4 +1,4 @@
-//! The public catalog half of api/src/tasks.ts: `taskPublic`, `readTaskCatalog`, `readTaskSummaries`, `allTasksPublic` and the
+//! The public catalog: `taskPublic`, `readTaskCatalog`, `readTaskSummaries`, `allTasksPublic` and the
 //! queries they share. The rest is in tasks.rs.
 use crate::{
     context::Ctx, db::FromRow, snapshot_build::Rows, graveyard_mission::is_misalignment_task, guardrail::{GuardrailPolicy, guardrail_policy, held_by_releases, is_guardrail_held}, implementers::is_focus_lab_task, js,
@@ -7,7 +7,7 @@ use crate::{
 };
 use rusqlite::{params, types::{FromSql, FromSqlError, FromSqlResult, ValueRef}};
 use serde_json::{Value, json};
-use std::{collections::{BTreeMap, HashMap, HashSet}, fmt::Write, sync::Arc};
+use std::{collections::{HashMap, HashSet}, fmt::Write, sync::Arc};
 
 /// A number column that old front matter can have filled with text (`PublicTaskSlots`). NULL and blobs are refused.
 #[derive(Clone, Debug, PartialEq)]
@@ -107,7 +107,7 @@ fn compare(ctx: &Ctx, all: &HashMap<String, Occupancy>) -> Res {
     let (answered, in_review, held) = (sets("answered"), sets("pending"), ctx.db.all::<String>("SELECT task FROM leases WHERE state = 'active'", [])?.into_iter().collect::<HashSet<_>>());
     for task in all.keys().map(String::as_str).chain(strict.iter().map(|s| s.1.as_str())) {
         let why = if answered.contains(task) { Some("answered") } else if in_review.contains(task) { Some("answer-in-review") } else if held.contains(task) { Some("in-progress") } else { None };
-        if all.get(task).and_then(|o| o.strict) != why && !(why.is_none() && !all.contains_key(task)) {
+        if all.get(task).and_then(|o| o.strict) != why {
             panic!("{task} is kept back as {:?}, not as {why:?}", all.get(task).and_then(|o| o.strict));
         }
     }
@@ -475,7 +475,7 @@ pub fn task_priority_bucket(priority: &Loose) -> &'static str {
         "0"
     } else if n > 0.0 && n < 50.0 {
         "1-49"
-    } else if n >= 50.0 && n < 90.0 {
+    } else if (50.0..90.0).contains(&n) {
         "50-89"
     } else if n >= 90.0 {
         "90+"
@@ -484,14 +484,19 @@ pub fn task_priority_bucket(priority: &Loose) -> &'static str {
     }
 }
 
-fn count_object(counts: BTreeMap<String, i64>) -> Value {
-    Value::Object(counts.into_iter().map(|(k, v)| (k, Value::from(v))).collect())
+/// `Object.fromEntries` of the sorted counts: keys in the order of their UTF-16 units, those that are whole numbers first.
+fn count_object(counts: HashMap<String, i64>) -> Value {
+    let mut counts: Vec<(String, i64)> = counts.into_iter().collect();
+    counts.sort_by(|a, b| js::cmp(&a.0, &b.0));
+    let mut out = Value::Object(counts.into_iter().map(|(k, v)| (k, Value::from(v))).collect());
+    js::normalise(&mut out);
+    out
 }
 
 /// Lightweight catalog counts grouped by kind, campaign and priority bucket.
 pub fn task_summary_counts(ctx: &Ctx) -> Res<Object> {
     let rows = ctx.db.all::<(String, Option<String>, Loose)>("SELECT kind, campaign, priority FROM tasks ORDER BY id", [])?;
-    let (mut kinds, mut campaigns, mut buckets): (BTreeMap<String, i64>, BTreeMap<String, i64>, BTreeMap<String, i64>) = Default::default();
+    let (mut kinds, mut campaigns, mut buckets): (HashMap<String, i64>, HashMap<String, i64>, HashMap<String, i64>) = Default::default();
     let total = rows.len() as i64;
     for (kind, campaign, priority) in rows {
         *kinds.entry(kind).or_insert(0) += 1;

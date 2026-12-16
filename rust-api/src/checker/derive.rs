@@ -1017,13 +1017,15 @@ pub fn supersessions(repo: &RepoContent, dctx: Option<&DeriveContext>) -> Res<In
     // A record may only supersede work its own authors share: otherwise any accepted record could gain a `supersedes`
     // link in a later edit (no re-review) and deprecate other contributors' accepted records, reversing their points.
     let targets: HashSet<&str> = declaring.iter().flat_map(|n| supersedes(n)).collect();
-    let authors: HashMap<&str, Vec<i64>> = records().filter_map(|r| Some((r.str("id").filter(|id| targets.contains(id))?, raw_authors(r)))).collect();
+    let listed = |r: &RecordFile| r.get("authors").and_then(Value::as_array).cloned().unwrap_or_default();
+    let authors: HashMap<&str, Vec<Value>> = records().filter_map(|r| Some((r.str("id").filter(|id| targets.contains(id))?, listed(r)))).collect();
     // "Share" means the superseding record's first author, the one the gate ties to the pull request author, is an
     // author of the target. Later entries of `authors` are written by the submitter with no consent from the people
     // named, so listing a target's author there must not unlock deprecating that person's record.
     let shares_author = |n: &RecordFile, target: &str| match authors.get(target) {
         None => true,
-        Some(of) => raw_authors(n).first().is_some_and(|submitter| of.contains(submitter)),
+        // The values as they are: two that are no person are not the same one.
+        Some(of) => listed(n).first().is_some_and(|submitter| of.contains(submitter)),
     };
     for n in declaring {
         if accepted.as_ref().is_some_and(|a| !a.contains(n.id())) {

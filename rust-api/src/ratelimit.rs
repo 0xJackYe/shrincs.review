@@ -1,5 +1,4 @@
 //! In-memory token buckets (01 §6.4, policy/rates.yaml). Keys are numeric IDs or keyed hashes of addresses (REQ-1318).
-//! Mirrors api/src/ratelimit.ts.
 use crate::util::{ApiError, Category, Res};
 use std::collections::{BTreeMap, HashMap};
 

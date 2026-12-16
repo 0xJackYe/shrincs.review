@@ -2,7 +2,7 @@
 // Task API offers "question sourcing" work: one person lists new security questions about one part of SHRINCS that
 // has little work recorded on it. This file holds the pure parts: the policy block, how many sourcing tasks are
 // needed, which part is chosen, the plain-language check on a sourced question and the pay for a batch. The Task API
-// (api/src/replenish.ts) does the rest.
+// (rust-api/src/replenish.rs) does the rest.
 import { excludedCampaignPinKeys } from "./campaigns.ts";
 import { pinKeyOf } from "./ids.ts";
 import { classifyCuratedNode, classifyTargetIdStratum, strataPolicy } from "./knowledge-web.ts";

@@ -1,4 +1,4 @@
-//! Public catalog reads, including cacheable resource misses. Mirrors api/src/http-catalog.ts.
+//! Public catalog reads, including cacheable resource misses.
 use crate::{
     app::{Lane, Route, cached}, autoreview::{all_designations, claimed_severity_of, designation_row, public_designation}, context::Ctx, http_boundary::{Reply, TaskRequest},
     internal::queue_snapshot, snapshot::{protocol_info, status_object}, js, task_catalog::{TaskCatalogQuery, all_tasks_public, one_task_public, read_task_catalog_page, task_summary_counts}, util::{Error, Object, Res},

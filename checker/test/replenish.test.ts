@@ -1,5 +1,5 @@
 // Refilling the question pool (ADR 0040): the pure parts in checker/src/replenish.ts. The Task API side is tested in
-// api/test/replenish.test.ts.
+// rust-api/tests/replay.
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_REPLENISH_POLICY, areaLabel, batchPay, pickArea, plainQuestionIssue, rankAreas, replenishPolicy, sourcingTasksNeeded, type ReplenishPolicy,

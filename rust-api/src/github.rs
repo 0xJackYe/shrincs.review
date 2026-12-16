@@ -1,5 +1,5 @@
 //! GitHub access goes only through these calls (sign-in App 0: device flow + web flow, no repo permissions).
-//! Mirrors api/src/github.ts: first the calls, then the client behind them, `HttpGitHubClient`.
+//! First the calls, then the client behind them.
 use crate::{
     context::{CallError, Ctx}, http_client::{Base, Fault, Http, read_json, send, within}, issuefiler::ReadCredential, js::{self, Ms}, util::{ApiError, Category, Object, Res},
 };
@@ -139,7 +139,7 @@ pub fn transient_viewer_failure(error: &ApiError) -> bool {
     let Some(detail) = error.reason.as_deref().and_then(|r| r.strip_prefix("github-graphql-")) else { return false };
     match detail {
         "timeout" | "network" | "unavailable" => true,
-        status => status.bytes().all(|b| b.is_ascii_digit()) && status.parse::<u16>().is_ok_and(|code| code == 429 || code >= 500),
+        status => status.len() == 3 && status.bytes().all(|b| b.is_ascii_digit()) && status.parse::<u16>().is_ok_and(|code| code == 429 || code >= 500),
     }
 }
 

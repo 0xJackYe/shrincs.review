@@ -8,12 +8,11 @@
   },
   "workspaces": [
     "checker",
-    "api",
     "site",
     "infra/lambdas"
   ],
   "scripts": {
-    "lint": "oxlint -c oxlintrc.json checker/src api/src site/src scripts tests infra/lambdas infra/train",
+    "lint": "oxlint -c oxlintrc.json checker/src rust-api/tests/rules rust-api/load site/src scripts tests infra/lambdas infra/train",
     "typecheck": "bun scripts/typecheck.ts && tsc -p tsconfig.e2e.json",
     "test": "vitest run",
     "build": "bun run --cwd site build",
@@ -21,6 +20,7 @@
     "validate": "bun --smol checker/src/cli.ts validate",
     "check": "bash scripts/check-all.sh",
     "package": "bun scripts/package/cli.ts",
+    "package:rust-api": "bun scripts/package/rust-api.ts",
     "smoke": "bun scripts/smoke/cli.ts",
     "sign-protocol": "bun scripts/sign-protocol/cli.ts",
     "drift": "bun scripts/ops/upstream-drift.ts",

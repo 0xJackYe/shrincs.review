@@ -4,7 +4,7 @@
 //! approves it (the task opens) or rejects it. Both paths use the same machinery as implementer focus
 //! (`implementers::store_ask`): add-only storage, content and bidi lints, the untrusted envelope on every read, the public
 //! audit entry, the synthetic task, asker-cannot-claim and the daily cap. Credit follows ADR 0033: `follow_up_credit` only when
-//! someone else's finding from the task is accepted. Mirrors api/src/questions.ts.
+//! someone else's finding from the task is accepted.
 use crate::{
     audit::{AuditInput, append_audit},
     checker::{envelope::{envelope, new_boundary}, follow_ups::{derive_follow_ups, follow_up_policy, similar}},

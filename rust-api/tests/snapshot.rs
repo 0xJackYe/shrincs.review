@@ -141,7 +141,7 @@ fn post_on(db: &Db, reverses: Option<i64>) {
     let i = seq as usize;
     let event = if reverses.is_some() { ["points-reversal", "reconcile-adjust"][i % 2] } else { ["task-done", "finding-refuted", "review"][i % 3] };
     db.run("INSERT INTO ledger (seq, person, centipoints, event, subject, policy_version, at, agent, reverses) VALUES (?, ?, ?, ?, ?, 'p1', ?, ?, ?)",
-        shrincs_api::db::params![seq, 1000 + seq % 60, seq * 25 - 100, event, TEXTS[i % 7], js::iso(NOW + seq), (i % 4 > 0).then_some(AGENTS[i % 6]), reverses]).unwrap();
+        shrincs_api::db::params![seq, 1000 + seq % 60, seq * 25 - 100, event, TEXTS[i % 7], js::iso(NOW + seq), (!i.is_multiple_of(4)).then_some(AGENTS[i % 6]), reverses]).unwrap();
 }
 
 /// Random changes between builds, each build compared with one from nothing.

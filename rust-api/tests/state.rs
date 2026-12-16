@@ -40,7 +40,7 @@ fn readers_during_a_reimport() {
     impl Loader for Turns {
         fn repo(&self, _: &str) -> Res<Arc<RepoContent>> {
             let mut repo = loader::load_repo(&fixture()).unwrap();
-            if self.0.fetch_add(1, Ordering::SeqCst) % 2 == 0 { repo.tasks.pop(); }
+            if self.0.fetch_add(1, Ordering::SeqCst).is_multiple_of(2) { repo.tasks.pop(); }
             Ok(repo.into())
         }
         fn governance(&self, _: &str) -> Res<Arc<GovernanceRoster>> { Ok(self.2.clone()) }

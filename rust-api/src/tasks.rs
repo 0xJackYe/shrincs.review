@@ -1,4 +1,4 @@
-//! Tasks: import, synthesis, live state, answered questions, the public catalog. Mirrors api/src/tasks.ts.
+//! Tasks: import, synthesis, live state, answered questions, the public catalog.
 //! The public catalog goes into task_catalog.rs (part 9).
 use crate::{
     audit::{AuditInput, append_audit}, autoreview::{designation_lookup, enqueue_from_import},
@@ -610,7 +610,7 @@ pub fn read_answered_or_pending(ctx: &Ctx) -> Res<AnsweredOrPending> {
 }
 
 /// The tasks that the content answers, for the public task list (`readCatalogWithheldSets`). Unlike `answered_or_pending_task_ids`,
-/// it counts a record that names no task but a lease of this one whoever wrote it: see "Oddities" in PORTING.md.
+/// it counts a record that names no task but a lease of this one whoever wrote it: see "Behavior that may surprise you" in CONTRIBUTING.md.
 pub fn answered_in_catalog(ctx: &Ctx) -> Res<HashSet<String>> {
     let Some(idx) = answer_index(ctx) else { return Ok(HashSet::new()) };
     let mut out: HashSet<String> = idx.by_task.keys().cloned().collect();

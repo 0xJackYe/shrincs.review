@@ -2,7 +2,7 @@
 //! time. An open task of a windowed kind (policy dispatch.active_window.kinds) is either active (`tasks.backlog = 0`) or in
 //! the backlog (`backlog = 1`: open, not offered by next-task, a claim by name refused). The dispatcher reads active rows
 //! only, through an index that holds no backlog row. When fewer than `refill_below` windowed tasks are on offer, the sweep
-//! promotes backlog tasks until `size` are. Mirrors api/src/window.ts.
+//! promotes backlog tasks until `size` are.
 //!
 //! Every change of the flag is in the audit log, so a rebuild reproduces the same active set (`replay_window`):
 //! `task.import` / `task.synthesize` carry `backlog: true` for a task that entered the backlog, `window.promote` lists

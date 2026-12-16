@@ -1,5 +1,5 @@
 //! Automatic AI review and designation (ADR 0035). The API owns the queue, the hard budget, the designation and its
-//! effect; a Lambda makes the model call. Mirrors api/src/autoreview.ts.
+//! effect; a Lambda makes the model call.
 //!
 //! An import of main enqueues one job per object and content hash; the first import after enabling records the backlog
 //! without queueing it (`backfill` queues that). A sweep dispatches: it reserves the per-item worst case against the day and

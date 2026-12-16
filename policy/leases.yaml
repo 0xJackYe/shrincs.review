@@ -53,7 +53,7 @@ notes_per_lease: 40
 notes_cap_exempt_types: [progress]
 # Launch-phase limits (owner decision 2026-12-12, ADR 0037): notes_per_lease 15 -> 40, cannot_assess_per_24h 2 -> 6,
 # expiries_per_7d 3 -> 10, non_submitted_releases_per_7d 4 -> 15, slot_penalty_days 7 -> 2. slot_penalty_days is
-# also the look-back the Task API counts expiries and releases over (api/src/people.ts `limits`), so both counts
+# also the look-back the Task API counts expiries and releases over (rust-api/src/people.rs `limits`), so both counts
 # are now over the last 2 days, not 7.
 hoarding:
   cannot_assess_per_24h: 6

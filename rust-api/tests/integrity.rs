@@ -11,7 +11,7 @@ fn internal<T>(r: Result<T, Error>) -> bool {
     matches!(r, Err(Error::Internal(_)))
 }
 
-/// `JSON.parse` throws in `fromRow` of api/src/audit.ts, and the request ends with a 503: no answer is given about such a log, neither
+/// The request ends with a 503: no answer is given about such a log, neither
 /// "ok" nor a place.
 #[test]
 fn an_unreadable_audit_payload_is_no_empty_one() {
@@ -129,7 +129,7 @@ fn numbers_that_json_lacks_are_not_absent_fields() {
     assert!(has(&finding("finder_confidence: ~"), "finder_confidence: is required"));
 }
 
-/// `String(data.by ?? "maintainer")` of api/src/throughput.ts: the actor is part of the audit chain.
+/// The actor is part of the audit chain.
 #[test]
 fn a_grant_by_nobody_expires_in_the_name_of_the_maintainer() {
     for (by, actor) in [(json!(null), "maintainer"), (json!("maintainer:7"), "maintainer:7"), (json!(7), "7")] {

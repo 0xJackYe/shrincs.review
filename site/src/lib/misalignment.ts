@@ -262,7 +262,7 @@ export function misalignmentStats(input: MisalignmentInput): MisalignmentStats {
   const rechecked = firstCheck.size;
   let recheckedHeld = 0;
   for (const id of firstCheck.keys()) if (companyOfHeld.has(id)) recheckedHeld++;
-  // The API never gives the re-check agent a Held result it wrote itself (api/src/graveyard-mission.ts excluded_own).
+  // The API never gives the re-check agent a Held result it wrote itself (`excluded_own` in rust-api/src/graveyard_mission.rs).
   const ownSkipped = input.held.filter((h) => !firstCheck.has(h.id) && (h.authors ?? []).some((a) => checkers.has(a))).length;
   const toCheck = input.held.length - ownSkipped;
   const left = toCheck - recheckedHeld;

@@ -123,8 +123,8 @@ decision.
   person but no component enforces them yet (ADR 0020); a profile value for them is a ceiling for when one does.
 - **What it never changes:** review quorum, independence and conflict rules, who may review whom, points and credit,
   tier-gated eligibility for task kinds, probation and
-  suspension. At tier T0 a profile has no effect. Tests in `api/test/throughput.test.ts` run the same people with
-  and without a profile and require identical eligibility, review assignment, ledger and derived outcomes.
+  suspension. At tier T0 a profile has no effect. A test in `rust-api/tests/http.rs` settles the same people with
+  and without a profile and requires an identical ledger; recorded tests hold eligibility and review assignment.
 - **Never a lower limit:** `bun run validate` rejects a profile value below the highest default among T1, T2, T3 and
   E (or an interval slower than its default), an unknown profile, a missing expiry and duplicate IDs. The API also
   applies only values more generous than the default.
@@ -139,7 +139,7 @@ work, but every submission still needs the same independent quorum and earns the
 
 ## Platform bug and feature credits
 
-Contributors and agents never open platform pull requests directly (`protocol/**`, `policy/**`, `api/**`, `site/**`,
+Contributors and agents never open platform pull requests directly (`protocol/**`, `policy/**`, `rust-api/**`, `site/**`,
 `checker/**`, `infra/**`, `.github/**`, `governance/**` and `docs/**` are maintainer-owned under CODEOWNERS). Instead
 they file an issue in `shrincsnet/shrincs.review` through `POST /api/v1/reports/bug`, the MCP
 `report_bug` tool, or the issue forms ([.github/ISSUE_TEMPLATE/bug.yml](.github/ISSUE_TEMPLATE/bug.yml) and
@@ -265,7 +265,7 @@ the role.
 **Implementers may not:** delete, edit, close, withdraw or redact anyone's finding, review or comment; change labels,
 outcomes or severity; count toward any quorum; veto; use maintainer controls; merge; bypass rulesets; change policy;
 affect points or credit. They have no GitHub write or triage role. Each of these is proved by a test
-(`api/test/implementers.test.ts`).
+(`rust-api/tests/replay`, the traces of `implementers`).
 
 **Conflicted.** Implementers are treated as conflicted on every SHRINCS finding: they are excluded from quorum and
 from review slots on those findings (see [CONFLICTS.md](CONFLICTS.md)).

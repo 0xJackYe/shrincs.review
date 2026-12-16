@@ -1,4 +1,4 @@
-//! The task map, task search and guardrails. These routes are in api/src/app.ts.
+//! The task map, task search and guardrails.
 use crate::{
     app::{Lane, Route, addr_key, cached, optional_person, plain, public_read}, context::Ctx, guardrail::guardrail_stats, http_boundary::{Reply, TaskRequest},
     issue_map::{CallerFilterInput, SearchOpenTasksOptions, build_open_tasks_map, check_task_claimability, search_open_tasks}, js, util::{Object, Res, invalid, not_found},

@@ -1,4 +1,4 @@
-//! Pull request state, checked against GitHub (issues 4539, 16785, 17658, 20850). Mirrors api/src/pr-reconcile.ts.
+//! Pull request state, checked against GitHub (issues 4539, 16785, 17658, 20850).
 //!
 //! The `prs` table is fed by webhook events only. When a `pr.merged` or `pr.closed` event never arrives (the API was
 //! restarting, a delivery was dropped), the row stays `open` for good: a pull request that failed a check once stays on its

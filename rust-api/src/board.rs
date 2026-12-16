@@ -1,4 +1,4 @@
-//! Public board occupancy without the full snapshot, per-task queries or lease identifiers. Mirrors api/src/board.ts.
+//! Public board occupancy without the full snapshot, per-task queries or lease identifiers.
 use crate::{context::Ctx, js, ledger_reads::read_ledger_watermark, task_catalog::Loose, tasks::{LIVE_LEASE_SQL, MERGED_LEASE_SQL, SlotCounts, live_state}, util::{Error, Res, string_array}};
 use serde_json::{Value, json};
 

@@ -1,5 +1,4 @@
 //! Task catalog filters, compact projection, summary counts and conditional reads (#50713).
-//! Mirrors api/test/http-catalog-pagination.test.ts.
 mod common;
 use common::Env;
 use serde_json::{Value, json};
@@ -88,8 +87,12 @@ fn filters_compact_summary_and_conditional_reads() {
     assert_eq!(header(&headers_mismatch, "etag"), Some(etag.as_str()));
     assert_eq!(body_mismatch, body);
 
-    let (_, headers, _, _) = get(&env, "/api/v1/tasks/summary", "", &[]);
+    let (_, headers, text, _) = get(&env, "/api/v1/tasks/summary", "", &[]);
     let summary_etag = header(&headers, "etag").unwrap().to_owned();
+    // The hash of the answer without `generated_at`, its first field, and with the others in their order.
+    let text = String::from_utf8(text).unwrap();
+    let rest = format!("{{{}", text.split_once(',').unwrap().1);
+    assert_eq!(summary_etag, format!("W/\"{}\"", shrincs_api::util::sha256(rest)));
     assert!(summary_etag.starts_with("W/\"") && summary_etag.ends_with('"'));
     let (status, _, body304, _) = get(&env, "/api/v1/tasks/summary", "", &[("if-none-match", summary_etag.as_str())]);
     assert_eq!((status, body304.is_empty()), (304, true));
@@ -135,4 +138,18 @@ fn caches_new_task_filter_parameters_separately() {
     env.clock.fetch_add(2_000, Ordering::SeqCst);
     let (_, headers, _, _) = get(&env, "/api/v1/tasks", "min_priority=1&fields=compact", &[]);
     assert_eq!(header(&headers, "cache-control"), Some("public, max-age=15"));
+}
+
+/// Names that are whole numbers come first, as in every JSON object that JavaScript writes.
+#[test]
+fn summary_counts_have_their_keys_in_order() {
+    let env = Env::new();
+    {
+        let db = Db::hold(&env.db);
+        for (task, campaign) in [("TASK-000001", "10"), ("TASK-000002", "9"), ("TASK-000003", "a-b")] {
+            db.run("UPDATE tasks SET campaign = ? WHERE id = ?", [campaign, task]).unwrap();
+        }
+    }
+    let (_, _, _, body) = get(&env, "/api/v1/tasks/summary", "", &[]);
+    assert_eq!(body["by_campaign"].as_object().unwrap().keys().collect::<Vec<_>>(), ["9", "10", "a-b", "uncampaigned"]);
 }

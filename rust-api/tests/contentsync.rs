@@ -1,5 +1,4 @@
-//! Content sync (ADR 0031): fetch, verify, import, swap; keep the last good content on any failure. The cases are those of
-//! api/test/contentsync.test.ts, contentsync-effect and contentsync-errors.
+//! Content sync (ADR 0031): fetch, verify, import, swap; keep the last good content on any failure.
 mod common;
 use common::{Answer, Env, Fake, Temp, content_tree, failed, fixture, ok, status, tar_of, tarball, wait};
 use futures_util::{FutureExt, future::BoxFuture};

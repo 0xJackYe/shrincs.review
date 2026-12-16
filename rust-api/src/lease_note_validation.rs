@@ -1,5 +1,5 @@
 //! User-facing validation for lease note text (protocol 5.6 accepts "content", with "text" as an alias).
-//! Mirrors api/src/lease-note-validation.ts without changing note storage or lease state handling.
+//! It changes neither how notes are stored nor the state of the lease.
 use crate::{js, util::{Object, Res, invalid}};
 use serde_json::Value;
 

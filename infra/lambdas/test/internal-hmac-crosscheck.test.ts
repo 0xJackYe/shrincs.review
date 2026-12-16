@@ -1,44 +1,27 @@
-// Cross-check (owner decision 2026-12-10, ADR 0007): what an internal caller signs, the Task API accepts, and both
-// sides apply the same delivery-ID rule `^[A-Za-z0-9-]{1,100}$` (no dots).
+// The signer of the internal callers (owner decision 2026-12-10, ADR 0007), with the delivery-ID rule `^[A-Za-z0-9-]{1,100}$` (no dots).
+// The API has its own: rust-api/src/checker/internal_hmac.rs checks a signature made here, and refuses the same.
 import { describe, expect, it } from "vitest";
 import { DELIVERY_ID_RE, signInternal, verifyInternal } from "../../../checker/src/internal-hmac.ts";
 import { signInternal as ingestSign } from "../webhook-ingest/core.ts";
-import { makeEnv } from "../../../api/test/helpers.ts";
 
-const ev = { type: "question.needs-expert", object: "discussion:7" };
-
-async function post(env: ReturnType<typeof makeEnv>, headers: Record<string, string>, raw: string) {
-  return env.app.request("/internal/events", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: raw });
-}
-
-describe("internal HMAC: one implementation shared by callers and the API", () => {
+describe("internal HMAC: one implementation for all callers", () => {
   it("webhook-ingest re-exports the shared signer", () => {
     expect(ingestSign).toBe(signInternal);
   });
 
-  it("the API accepts a request signed by the shared caller helper", async () => {
-    const env = makeEnv();
-    const raw = JSON.stringify(ev);
-    const ts = String(Math.floor(env.clock.now().getTime() / 1000));
-    const res = await post(env, { ...ingestSign(env.hmacKey, ts, "gh-delivery-1", raw, { method: "POST", pathWithQuery: "/internal/events" }) }, raw);
-    expect(res.status).toBe(200);
+  it("signs as the API expects (the same numbers are in rust-api/src/checker/internal_hmac.rs)", () => {
+    expect(signInternal("k", "1796904000", "d-1", '{"a":"é"}', { method: "POST", pathWithQuery: "/internal/events?x=1" })).toMatchObject({
+      "x-shrincs-signature-256": "sha256=db734e9fa2971aaa02b34fcf9bd36cfa240ecaca1266bc2f4d7a03a994c5116c",
+      "x-shrincs-signature-v2-256": "sha256=76fab314e2af7c8359597754ea9c44527e333140e014c41ad7cc3cfe40fefdd8",
+    });
   });
 
-  it("dotted or over-long delivery IDs are refused by the signer and by the API", async () => {
-    const env = makeEnv();
-    const raw = JSON.stringify(ev);
-    const ts = String(Math.floor(env.clock.now().getTime() / 1000));
+  it("dotted or over-long delivery IDs are refused by the signer", () => {
+    const raw = "{}", ts = "1796904000";
     for (const bad of ["a.b", "x".repeat(101), "", "a_b", "a:b"]) {
       expect(DELIVERY_ID_RE.test(bad)).toBe(false);
-      expect(() => signInternal(env.hmacKey, ts, bad, raw)).toThrow();
+      expect(() => signInternal("k", ts, bad, raw)).toThrow();
     }
-    // A hand-signed dotted ID: valid MAC, but the API must still reject it as malformed.
-    const { createHmac } = await import("node:crypto");
-    const sig = `sha256=${createHmac("sha256", env.hmacKey).update(`${ts}.a.b.${raw}`).digest("hex")}`;
-    const sigV2 = `sha256=${createHmac("sha256", env.hmacKey).update(`POST\n/internal/events\n${ts}.a.b.${raw}`).digest("hex")}`;
-    const res = await post(env, { "x-shrincs-timestamp": ts, "x-shrincs-delivery": "a.b", "x-shrincs-signature-256": sig, "x-shrincs-signature-v2-256": sigV2 }, raw);
-    expect(res.status).toBe(401);
-    expect(await res.json()).toMatchObject({ reason: "malformed-signature-headers" });
   });
 
   it("verifyInternal mirrors the API's reasons", () => {

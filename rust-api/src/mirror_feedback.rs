@@ -1,4 +1,4 @@
-//! Clean organizational mirror publications & three-tier maintainer/trusted feedback loop. Mirrors api/src/mirror-feedback.ts.
+//! Clean organizational mirror publications & three-tier maintainer/trusted feedback loop.
 //! It makes no outbound call: the mirror jobs send events to `POST /internal/events`.
 //!
 //! - Never changes a finding's file or the `finding_hash` of a designation.

@@ -1,4 +1,4 @@
-//! Advisory related-record ranking for `duplicate_check`. Mirrors api/src/mcp/related-records.ts. This is a retrieval aid only:
+//! Advisory related-record ranking for `duplicate_check`. This is a retrieval aid only:
 //! it never decides a duplicate, rejects a question, or retires/withholds a task. It reads record titles, summaries, identifiers
 //! and structured metadata (targets, links, pins), never the bodies.
 //!

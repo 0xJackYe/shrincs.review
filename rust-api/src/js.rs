@@ -8,7 +8,7 @@ use std::{borrow::Cow, cmp::Ordering, collections::HashMap, sync::{Arc, LazyLock
 pub type Ms = i64;
 
 const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
-/// Deeper JSON than this is refused, to bound the stack. Bun has no limit (see PORTING.md, differences kept).
+/// Deeper JSON than this is refused, to bound the stack. Bun has no limit.
 const MAX_DEPTH: usize = 2_000;
 
 // ---- halves of characters -------------------------------------------------------------------------

@@ -1,6 +1,5 @@
 //! Auto-review dispatch while something else happens during the outbound call. The traces hold neither the moment of such an
-//! event nor an error whose fields cannot be read, so these cases are in `UNPLAYABLE` of the replay. They mirror the tests of
-//! the same names in api/test/auto-review.test.ts and api/test/server-lifecycle.test.ts.
+//! event nor an error whose fields cannot be read, so these cases are in `UNPLAYABLE` of the replay.
 use serde_json::{Value, json};
 use shrincs_api::{
     autoreview::{Dispatched, apply_result, dispatch}, checker::loader,
@@ -53,7 +52,7 @@ impl Env {
     /// Three versions of one finding wait for a review.
     fn new(invoke: Box<Invoke>) -> Env {
         let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let root = checkout.join("api/test/fixtures/repo");
+        let root = checkout.join("rust-api/tests/fixtures/repo");
         let repo = loader::load_repo(&root).unwrap();
         let finding = repo.findings[0].finding.id().to_owned();
         let content = Content {

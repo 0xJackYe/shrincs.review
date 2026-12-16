@@ -1,4 +1,4 @@
-//! People, tiers (01 §2.3, policy/tiers.yaml), probation, limits, conflicts and badges. Mirrors api/src/people.ts.
+//! People, tiers (01 §2.3, policy/tiers.yaml), probation, limits, conflicts and badges.
 use crate::{
     audit::{AuditInput, append_audit}, checker::{governance::{active_exception, active_implementers}, model::TierException}, context::Ctx, controls::get_control,
     db::Args, github::Viewer, js, linked_accounts::{LinkedAccounts, linked_accounts},

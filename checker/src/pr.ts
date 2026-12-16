@@ -25,7 +25,7 @@ export interface BranchInfo {
 const SEQ = (p: string) => `${p}-\\d{6,}`;
 const LEASE = `(?:LSE-)?(\\d+)`;
 /**
- * The standing unsolicited-finding task's ID is this literal, not a `TASK-` number (api/src/tasks.ts `UNSOLICITED`,
+ * The standing unsolicited-finding task's ID is this literal, not a `TASK-` number (rust-api/src/tasks.rs `UNSOLICITED`,
  * the finding schema's `task:`). Its template names the branch `t/<TASK-id>/<lease-number>/<FND-id>` and the trailer
  * `Task: <TASK-id>`, so a finding PR under such a lease uses the literal in both places (issue 767).
  */

@@ -1,4 +1,4 @@
-//! Ledger settlement (01 §9, REQ-901–903, REQ-908, REQ-1108, REQ-5104). Mirrors api/src/settle.ts.
+//! Ledger settlement (01 §9, REQ-901–903, REQ-908, REQ-1108, REQ-5104).
 //!
 //! After each import of `main` and each designation change, recompute the points that the published rules assign (checker
 //! `derive_finding` + `points_for_outcomes` for decided findings; `object_points` for accepted graph nodes, deliverables and

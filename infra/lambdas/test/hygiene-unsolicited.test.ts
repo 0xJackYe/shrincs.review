@@ -1,44 +1,27 @@
 // Issue 767: a finding PR filed under a lease on the standing `unsolicited-finding` task. The task's ID is that
-// literal (api/src/tasks.ts UNSOLICITED), so the template's branch `t/<TASK-id>/<lease-number>/<FND-id>` and trailer
-// `Task: <TASK-id>` carry it. End to end: a real Task API issues the lease and reserves the FND ID, the hygiene
-// handler verifies that lease through the real internal route, and shrincs-gate evaluates the PR.
+// literal (rust-api/src/tasks.rs UNSOLICITED), so the template's branch `t/<TASK-id>/<lease-number>/<FND-id>` and trailer
+// `Task: <TASK-id>` carry it. The Task API issued the lease and reserved the FND ID (recorded answers), the hygiene
+// handler verifies that lease, and shrincs-gate evaluates the PR.
 import { describe, expect, it } from "vitest";
 import { loadPolicy } from "../../../checker/src/policy.ts";
 import { checkCommits, checkMainCommits, checkPrNaming, parseBranch } from "../../../checker/src/pr.ts";
-import { AGENT, makeEnv, type TestEnv } from "../../../api/test/helpers.ts";
 import { makeTaskApiPort, PeopleCache, type TrustedConfig } from "../hygiene/adapters.ts";
 import { CHECK_NAME, handleHygiene, type GithubPort, type HygieneDeps, type PrDetails } from "../hygiene/handler.ts";
 import type { GitHubClient } from "../lib/github.ts";
-import { TaskApiClient } from "../lib/task-api.ts";
+import type { TaskApiClient } from "../lib/task-api.ts";
 import type { NormalizedEvent } from "../webhook-ingest/core.ts";
+import { recordedTaskApi } from "./recorded-task-api.ts";
 
 const policy = loadPolicy(new URL("../../..", import.meta.url).pathname);
 const AUTHOR = 4242;
 const TICK = "- [x] No writes outside the `shrincsnet` organisation: neither I nor my agent created anything outside it.\n";
 
-function clientFor(env: TestEnv): TaskApiClient {
-  return new TaskApiClient({
-    base: "https://api.shrincs.test", secret: async () => env.hmacKey, now: () => env.clock.now(), sleep: async () => {}, retries: 0,
-    fetch: async (url, init) => {
-      const u = new URL(url);
-      return env.app.request(`${u.pathname}${u.search}`, init);
-    },
-  });
-}
-
-async function unsolicitedLease(env: TestEnv): Promise<{ lease: string; digits: string; fnd: string }> {
-  const t = await env.signIn(AUTHOR, "finder");
-  await env.req("PUT", "/api/v1/me/profile", { token: t, body: { capability: { tracks: ["cryptography"], tools: [] } } });
-  const r = (await (await env.req("POST", "/api/v1/leases/claim", { token: t, body: { agent: AGENT, task: "unsolicited-finding" } })).json()) as { lease: { id: string; kind: string; reserved_ids: string[] } };
-  expect(r.lease.kind).toBe("unsolicited-finding");
-  const fnd = r.lease.reserved_ids.find((id) => id.startsWith("FND-"));
-  if (!fnd) throw new Error("no FND ID reserved");
-  return { lease: r.lease.id, digits: String(Number(r.lease.id.slice(4))), fnd };
-}
+/** The lease of every story here, and the ID it reserved. */
+const lease = "LSE-000001", digits = "1", fnd = "FND-000002";
 
 interface PrShape { branch: string; title: string; task: string; trailer: string; fnd: string; lease: string }
 
-function deps(env: TestEnv, s: PrShape) {
+function deps(client: TaskApiClient, s: PrShape) {
   const calls: { checks: { conclusion: string; output: { summary: string } }[]; closed: [number, string][]; events: Record<string, unknown>[] } = { checks: [], closed: [], events: [] };
   const path = `findings/${s.fnd}/finding.md`;
   const finding = `---\nid: ${s.fnd}\ntask: ${s.task}\nlease: ${s.lease}\ntitle: A short claim\nclaim: The bound is loose.\nfinding_type: sec\nclaimed_severity: low\npins:\n  - {pin: PIN-R4-bip, path: SHRINCS.md}\n---\nDetails.\n`;
@@ -59,7 +42,7 @@ function deps(env: TestEnv, s: PrShape) {
   const trusted = { sha: "x", policy, governance: { maintainers: [], badges: [], exceptions: [], conflicts: [] } } as unknown as TrustedConfig;
   const gh = { repo: "shrincsnet/shrincs.review", searchIssuesCount: async () => 1 } as unknown as GitHubClient;
   const ev = { delivery: "d-767" } as NormalizedEvent;
-  const real = makeTaskApiPort(clientFor(env), gh, new PeopleCache(), trusted, ev);
+  const real = makeTaskApiPort(client, gh, new PeopleCache(), trusted, ev);
   const api = { ...real, postEvent: async (e: Record<string, unknown>) => (calls.events.push(e), real.postEvent(e)) };
   const d: HygieneDeps = { policy, github, api, isQueueTip: async () => false, validateTree: async () => [], repoUrl: "https://github.com/shrincsnet/shrincs.review" };
   const event: NormalizedEvent = {
@@ -71,9 +54,7 @@ function deps(env: TestEnv, s: PrShape) {
 
 describe("unsolicited-finding PRs (issue 767)", () => {
   it("a finding PR in the template's form passes shrincs-gate, records intake and links the lease", async () => {
-    const env = makeEnv();
-    const { lease, digits, fnd } = await unsolicitedLease(env);
-    const { d, event, calls } = deps(env, {
+    const { d, event, calls } = deps(recordedTaskApi("finding"), {
       branch: `t/unsolicited-finding/${digits}/${fnd}`, title: `${fnd} sec: a short claim summary`,
       task: "unsolicited-finding", trailer: "unsolicited-finding", fnd, lease,
     });
@@ -84,14 +65,10 @@ describe("unsolicited-finding PRs (issue 767)", () => {
     expect(calls.closed).toEqual([]);
     expect(r.intake).toEqual([fnd]);
     expect(calls.events[0]).toMatchObject({ type: "pr.opened", pr: 77, lease, submission_gate: "passed", finding: { id: fnd } });
-    expect(env.ctx.db.prepare("SELECT state FROM intake WHERE id = ?").get(fnd)).toMatchObject({ state: "intake" });
-    expect(env.ctx.db.prepare("SELECT lease FROM prs WHERE pr = 77").get()).toMatchObject({ lease });
   });
 
   it("the lease number may carry the LSE- prefix, as on other finding branches", async () => {
-    const env = makeEnv();
-    const { lease, fnd } = await unsolicitedLease(env);
-    const { d, event, calls } = deps(env, {
+    const { d, event, calls } = deps(recordedTaskApi("finding"), {
       branch: `t/unsolicited-finding/${lease}/${fnd}`, title: `${fnd} sec: a short claim summary`,
       task: "unsolicited-finding", trailer: "unsolicited-finding", fnd, lease,
     });
@@ -100,10 +77,8 @@ describe("unsolicited-finding PRs (issue 767)", () => {
   });
 
   it("an FND ID the lease did not reserve closes the PR with no-lease", async () => {
-    const env = makeEnv();
-    const { lease, digits } = await unsolicitedLease(env);
     const other = "FND-999999";
-    const { d, event, calls } = deps(env, {
+    const { d, event, calls } = deps(recordedTaskApi("foreign-finding"), {
       branch: `t/unsolicited-finding/${digits}/${other}`, title: `${other} sec: a short claim summary`,
       task: "unsolicited-finding", trailer: "unsolicited-finding", fnd: other, lease,
     });
@@ -114,10 +89,8 @@ describe("unsolicited-finding PRs (issue 767)", () => {
   });
 
   it("the trailer must name the branch's task: `Task: none` or another task fails pr.trailer-task", async () => {
-    const env = makeEnv();
-    const { lease, digits, fnd } = await unsolicitedLease(env);
     for (const trailer of ["none", "TASK-000001"]) {
-      const { d, event, calls } = deps(env, {
+      const { d, event, calls } = deps(recordedTaskApi("failing-finding"), {
         branch: `t/unsolicited-finding/${digits}/${fnd}`, title: `${fnd} sec: a short claim summary`,
         task: "unsolicited-finding", trailer, fnd, lease,
       });

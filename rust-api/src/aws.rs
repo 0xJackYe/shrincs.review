@@ -169,7 +169,7 @@ impl Lambda {
         js::parse(&js::from_utf8(&a.body)).ok_or_else(|| json!({ "name": "SyntaxError", "message": "the function's answer is not JSON" }))
     }
 
-    /// Queues the event and does not wait for the function (InvocationType Event): `asyncLambdaInvoker` of api/src/autoreview.ts.
+    /// Queues the event and does not wait for the function (InvocationType Event).
     pub async fn queue(&self, function: &str, payload: &Value) -> Result<(), InvokeError> {
         let a = self.send(function, "Event", js::stringify(payload).into_utf8()).await?;
         if a.status != 202 {

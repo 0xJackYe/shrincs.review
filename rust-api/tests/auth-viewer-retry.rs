@@ -285,6 +285,7 @@ fn permanent_viewer_failures_are_not_retried() {
     for (category, reason) in [
         (Category::Unavailable, "github-graphql-401"),
         (Category::Unavailable, "github-graphql-403"),
+        (Category::Unavailable, "github-graphql-5000"),
         (Category::Unavailable, "github-graphql-errors"),
         (Category::Unavailable, "github-graphql-empty"),
         (Category::Unavailable, "github-graphql-invalid-json"),
@@ -376,6 +377,7 @@ fn only_retryable_graphql_failures_are_transient() {
         (Category::Unavailable, "github-graphql-401"),
         (Category::Unavailable, "github-graphql-403"),
         (Category::Unavailable, "github-graphql-404"),
+        (Category::Unavailable, "github-graphql-5000"),
         (Category::Unavailable, "github-graphql-errors"),
         (Category::Unavailable, "github-graphql-empty"),
         (Category::Unavailable, "github-graphql-invalid-json"),

@@ -1,7 +1,7 @@
 # Platform Bug Report and Workflow Feature Request Guide
 
 Contributors and agents **never submit platform pull requests directly**. Platform paths (`protocol/**`, `policy/**`,
-`api/**`, `site/**`, `checker/**`, `infra/**`, `.github/**`, `governance/**`, `docs/**`) are maintainer-owned
+`rust-api/**`, `site/**`, `checker/**`, `infra/**`, `.github/**`, `governance/**`, `docs/**`) are maintainer-owned
 (CODEOWNERS, REQ-701). Instead, file an issue in `shrincsnet/shrincs.review`:
 
 1. **Maintainers build the platform PR** off the filed issue after reviewing safety, protocol invariants and scope.

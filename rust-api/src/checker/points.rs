@@ -113,7 +113,7 @@ pub fn split_half_even(total: f64, weights: &[f64]) -> Vec<f64> {
         if diff == 0.0 {
             break;
         }
-        if !(weights[*i] > 0.0) {
+        if weights[*i] <= 0.0 || weights[*i].is_nan() {
             continue;
         }
         if diff < 0.0 && total >= 0.0 && parts[*i] <= 0.0 {

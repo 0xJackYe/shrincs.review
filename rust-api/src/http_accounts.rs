@@ -1,4 +1,4 @@
-//! Private account reads, including the browser alias for listing sessions. Mirrors api/src/http-accounts.ts.
+//! Private account reads, including the browser alias for listing sessions.
 use crate::{
     app::{self, Lane, Route, plain}, auth::list_sessions, context::Ctx, http_boundary::{Reply, TaskRequest}, leases::attention, ops, util::Res,
 };

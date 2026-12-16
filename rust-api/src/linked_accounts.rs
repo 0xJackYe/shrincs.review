@@ -1,6 +1,6 @@
 //! Linked accounts (REQ-593 rings/clusters, REQ-596 independence violations, REQ-204 conflicts register). One source for
 //! settlement (a linked reviewer's own review payout is withheld) and derivation (a linked reviewer's review does not
-//! count toward quorum, `DeriveContext.notCounted`). Mirrors api/src/linked-accounts.ts.
+//! count toward quorum, `DeriveContext.notCounted`).
 use crate::{checker::{derive::ById, model::{Records, RepoContent}}, context::Ctx, controls::clusters, util::Res};
 use regex::Regex;
 use serde_json::Value;

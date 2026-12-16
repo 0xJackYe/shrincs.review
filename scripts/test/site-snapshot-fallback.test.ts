@@ -216,12 +216,10 @@ describe("resolveSnapshot", () => {
     }
   });
   it("accepts an actual API snapshot before the first points have posted", async () => {
-    const { makeEnv } = await import("../../api/test/helpers.ts");
-    const { buildSnapshot } = await import("../../api/src/snapshot.ts");
-    const env = makeEnv();
-    const snapshot = buildSnapshot(env.ctx);
+    const { NOW, recordedSnapshot } = await import("../../infra/lambdas/test/recorded-task-api.ts");
+    const snapshot = recordedSnapshot();
     expect(snapshot.ledger).toEqual([]);
-    expect(snapshotProblems(snapshot, { contentHasTasks: true }, env.clock.now().getTime())).toEqual([]);
+    expect(snapshotProblems(snapshot, { contentHasTasks: true }, NOW.getTime())).toEqual([]);
   });
   it("fetch fails with a last good snapshot: stale build with a warning and the older time", async () => {
     const d = deps([new Error("HTTP 404")]);

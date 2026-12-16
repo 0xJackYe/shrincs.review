@@ -447,11 +447,8 @@ impl Job {
     }
     /// Jobs that have to be done first. `FollowUps` derives from new content what the research board needs too.
     fn needs(&self, other: &Job) -> bool {
-        match (self, other) {
-            (Job::Count(..), Job::Links) | (Job::Counted, Job::Count(..)) | (Job::Research, Job::FollowUps) => true,
-            (Job::Tasks | Job::Research | Job::People(..) | Job::Guardrails, Job::Counted) => true,
-            _ => false,
-        }
+        matches!((self, other), (Job::Count(..), Job::Links) | (Job::Counted, Job::Count(..)) | (Job::Research, Job::FollowUps)
+            | (Job::Tasks | Job::Research | Job::People(..) | Job::Guardrails, Job::Counted))
     }
     fn run(&self, ctx: &Ctx, old: &Old) -> Res<Made> {
         let mut out = Rows::new(self.name(), old);

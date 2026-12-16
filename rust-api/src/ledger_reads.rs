@@ -1,4 +1,4 @@
-//! Reads of the points ledger. Mirrors api/src/ledger-reads.ts.
+//! Reads of the points ledger.
 use crate::{checker::ledger_reasons::explain_ledger_entry, context::Ctx, js, util::{Res, parse_json}};
 use serde_json::{Value, json};
 use std::collections::HashMap;

@@ -1,8 +1,7 @@
 //! Cache in front of the snapshot build: one build at a time, and no request waits for a rebuild while a recent enough body
-//! exists. Mirrors api/src/snapshot-service.ts, `snapshotResponse` of api/src/app.ts and the snapshot job of api/src/read-worker.ts.
+//! exists.
 //!
-//! TypeScript builds in a worker thread over a read-only connection. Here a thread builds over one of the readers. What the
-//! build finds missing in the audit log is written afterwards, over the writer.
+//! A thread builds over the readers. What the build finds missing in the audit log is written afterwards, over the writer.
 use crate::{app::share_large_body, context::{App, Ctx}, db::{Db, Shared}, http_boundary::{Reply, log_failure}, js::{self, Ms}, latch::Latch, people::record_throughput_changes, snapshot_build::{self, Beside, Body, Built, Kept}, util::{Error, Res}};
 use flate2::{Compression, write::GzEncoder};
 use parking_lot::{Condvar, Mutex};

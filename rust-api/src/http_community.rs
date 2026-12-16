@@ -1,5 +1,5 @@
-//! Public community reads (ADRs 0016, 0025, 0039). Mirrors api/src/http-community.ts. An unknown subject still
-//! has an empty public view. The question queue and the watch feed are in api/src/app.ts.
+//! Public community reads (ADRs 0016, 0025, 0039). An unknown subject still
+//! has an empty public view.
 use crate::{
     app::{Lane, Route, cached, plain, public_read}, context::Ctx, http_boundary::{Reply, TaskRequest}, js,
     implementers::{EntryFilter, all_entries, context_index as context_ids, paginate_watch_items, parse_scope, parse_watch_filter, read_index, snapshot_section, subject_view, watch_items, watch_rss},

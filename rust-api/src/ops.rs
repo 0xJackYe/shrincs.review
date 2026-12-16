@@ -1,4 +1,4 @@
-//! Profile, reports, ledger, admin controls, badge actions and internal (HMAC) operations. Mirrors api/src/ops.ts.
+//! Profile, reports, ledger, admin controls, badge actions and internal (HMAC) operations.
 //! `report`, `confirmHuman` and `acceptAnswer` go into ops_community.rs (part 7).
 use crate::attestations::record_execution_attestation;
 use crate::mirror_feedback::{record_mirror_feedback, record_mirror_published};
@@ -318,7 +318,7 @@ pub enum ControlActor<'a> {
 }
 
 /// `OPERATOR_ACTOR_RE`.
-fn is_operator(actor: &str) -> bool {
+pub fn is_operator(actor: &str) -> bool {
     static ACTOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^operator:[a-z0-9][a-z0-9-]{0,31}$").unwrap());
     ACTOR.is_match(actor)
 }
@@ -767,7 +767,7 @@ fn pr_ended(ctx: &Ctx, ev: &Object, pr: i64, merged: bool, request_id: &str) -> 
 
 fn review_result(ctx: &Ctx, ev: &Object, reviewer: i64, subject: &str, request_id: &str) -> Res<Value> {
     let authors = ev.get("authors").and_then(Value::as_array).cloned().unwrap_or_default();
-    // `INSERT OR IGNORE` drops a null author. Anything else that is no whole number is refused (see PORTING.md, differences kept).
+    // `INSERT OR IGNORE` drops a null author. Anything else that is no whole number is refused.
     let ids = authors.iter().filter(|a| !a.is_null()).map(|a| js::integer(Some(a))).collect::<Option<Vec<i64>>>();
     let ids = ids.ok_or_else(|| Error::Internal("event: authors are not person IDs".into()))?;
     let matched = ev.get("matched").and_then(Value::as_bool);

@@ -7,7 +7,7 @@ interface Step {
 
 const steps: Step[] = [
   { name: "checker", cmd: ["tsc", "-p", "checker"] },
-  { name: "api", cmd: ["tsc", "-p", "api"] },
+  { name: "rust-api", cmd: ["tsc", "-p", "rust-api"] },
   { name: "infra", cmd: ["tsc", "-p", "infra"] },
   { name: "scripts", cmd: ["tsc", "-p", "scripts"] },
   { name: "site", cmd: ["tsc", "-p", "site", "--noEmit", "--runExternalCode"] },

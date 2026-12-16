@@ -1,5 +1,4 @@
-//! The timers and the shutdown, on tokio's paused time. The cases are those of api/test/api-workers.test.ts, worker-diagnostics and
-//! http-abort's "joins a disconnected handler".
+//! The timers and the shutdown, on tokio's paused time.
 use futures_util::{FutureExt, future::BoxFuture};
 use parking_lot::Mutex;
 use shrincs_api::{api_workers::{ApiWorkers, Fault, Hooks, Job, Jobs, Listener, Syncing, Work, start_api_workers}, http_client::Stop};

@@ -282,6 +282,14 @@ fn finding_scope_rules_and_validate_draft_parity() {
     let issues = check_finding_record_scope("findings/FND-099901/finding.md", &contrib_p2mr, FindingScopeOpts { policy: Some(&policy), ..Default::default() }).unwrap();
     assert!(issues.is_empty(), "contrib/p2mr/ should pass: {issues:?}");
 
+    // `.` matches no line end of JavaScript, so this names no net-node record.
+    let mut odd = contrib_p2mr.clone();
+    odd["targets"] = json!(["COD-net-node-\u{2028}"]);
+    odd["links"] = json!([]);
+    odd["pins"] = json!([{ "pin": "PIN-R4-bip", "path": "impl/a.py" }]);
+    let issues = check_finding_record_scope("findings/FND-099901/finding.md", &odd, FindingScopeOpts { policy: Some(&policy), ..Default::default() }).unwrap();
+    assert!(issues.is_empty(), "{issues:?}");
+
     let rpc_unpinned = json!({
         "id": "FND-099902",
         "title": "SHRINCS mempool RPC check",

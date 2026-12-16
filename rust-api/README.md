@@ -1,52 +1,112 @@
-# Task API in Rust: an experiment
+# The Task API
 
-A port of the whole Task API (`api/` and the parts of `checker/` it uses) at commit `0f4b021ef7`. **Not deployed, and not ready to replace the TypeScript API.** [PORTING.md](PORTING.md) has the rules, the status of each part, the known differences and how to compare the two.
+The server behind `https://shrincs.review/api/v1`: sign-in, tasks and leases, submissions and points, the knowledge tools over MCP, the snapshot for the site. One program, one SQLite database, the content of `main` as files. It runs on the API host ([infra/host](../infra/host/README.md)).
 
-## How it was checked
+[CONTRIBUTING.md](CONTRIBUTING.md) says how the code is laid out, how to add a route, a migration or a test, and which behavior may surprise you.
 
-| Check | Result |
-|---|---|
-| The TypeScript API's own tests, recorded and replayed | 11,811 of 11,859 steps equal, 0 wrong, 48 cannot be replayed |
-| Five content versions imported in turn, and a heavily edited one, from an empty and from an older database | every row of every table equal, with the ledger and audit hashes |
-| A restored production backup with production's content, on 2026-12-16 | the same points for all 511 people; only lease times after the simulated downtime differ, because the two servers started 32 s apart |
+## Build and run
 
-The recordings are not in the repository. PORTING.md says how to make them.
+    cd rust-api && cargo build --release
+    CONTENT_ROOT=<checkout> DB_PATH=<file> API_PORT=8102 \
+      INTERNAL_HMAC_KEY=k ADDRESS_HASH_KEY=a BOT_REQUEST_KEY=b target/release/shrincs-api
 
-## Speed
+Use a new file or a copy of a database: the start migrates it and imports the content into it. The server listens on 127.0.0.1 and reaches nothing outside: a client for GitHub, Lambda or the issue broker exists only when its address is set, and an address that is not on 127.0.0.1 also needs `ALLOW_REAL_CLIENTS=1`. `src/api_config.rs` has every setting.
 
-Mock agents on a separate server of production's size (8 ARM cores, 32 GB), on a production backup restored on 2026-12-16, 90 s per run. Reads follow the busiest recorded minute; the share of writes is an assumption. TypeScript is release `be221d0fb8`. At 5 times the load most of its requests timed out after 60 s.
+## Test
 
-| | TypeScript, busiest minute | Rust, busiest minute | Rust, 5 times that |
-|---|---|---|---|
-| Median | 10.2 s | 0.7 ms | 0.7 ms |
-| 99th percentile | 49 s | 0.44 s | 0.20 s |
-| Slowest | 60 s | 1.3 s | 1.5 s |
-| Peak memory | 6.9 GB | 2.6 GB | 2.7 GB |
+    cargo test --release
 
-No content import ran during these runs. Rust is slower at building the full snapshot: 3.7 s against 2.7 s.
+This needs Bun 1.4.5 and `bun install` for one part, and takes a few minutes. Without `--release` it also checks numbers for overflow, and takes longer.
 
-## Before it could replace anything
-
-- **Imports hold the writer:** writes waited 4 to 13 s during a content import. Otherwise, on a generated database of production's size, at 5 times the busiest minute heartbeats and next-task answer in about 1 s or less (99th percentile), and at 10 times in 2.6 s.
-- **Outside services:** the GitHub, Lambda and auto-review clients only ever ran against fake servers.
-- **Review:** no person has reviewed the code.
-
-## Test offline
-
-From `rust-api/`, with Rust installed, warm Cargo's cache once while online:
+It reaches nothing outside this machine. To build it without a network too, fetch the crates once, then use `cargo test --frozen`:
 
     cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
 
-Then run `cargo test --frozen` offline, or `cargo test --frozen --test contentsync --test server`
-for sync and HTTP integration tests. The tests use local fixtures and loopback servers.
-The separate oracle replay needs recordings (see PORTING.md).
+How long a content import holds the writer, on the records of this checkout (a minute): `cargo test --release --test import_writer_hold -- --ignored --nocapture`.
 
-## Run it
+| Part | What it checks |
+|---|---|
+| `tests/replay` | 12,477 recorded requests and calls: status, headers, body, and every row of every table, byte for byte |
+| `tests/rules` | The rules in `src/checker/` give what those in `checker/` give, on the content and on random input |
+| `tests/http.rs` | The rules behind sign-in, rights, signatures, limits and points, each with its reason |
+| `tests/contract.rs` | What the Lambdas ask and get, in the file that their own tests use |
+| The other `tests/*.rs`, `#[cfg(test)]` | What a recording cannot show: requests at the same time, shutdown, timeouts, the clients of GitHub and AWS, timers |
 
-    cd rust-api && cargo build --release
-    CONTENT_ROOT=<checkout> DB_PATH=<copy of a database> API_PORT=8102 \
-      INTERNAL_HMAC_KEY=k ADDRESS_HASH_KEY=a BOT_REQUEST_KEY=b target/release/shrincs-api
+## The recorded answers
 
-Use a copy: the start migrates the database and imports the content into it. Without the addresses of outside services the server has no client for them, and an address that is not on 127.0.0.1 also needs `ALLOW_REAL_CLIENTS=1`.
+`tests/replay/recording.jsonl.zst` (6 MB) holds 1,033 short stories, called traces. Each begins with a database and some content, then come its steps: a request, or a call of one function, with the time, the random bytes, the answers of GitHub and the like, and then what the API answered and which rows it wrote. They were recorded from the tests of the earlier TypeScript API on 2026-12-16, so they hold what that API did.
 
-`compare/traffic/` has the mock traffic. `src/bin/first_slice/` is the first experiment with six read routes. The scripts directly in `compare/` belong to it and have fixed paths.
+The files that the steps read are in the recording too: those of the checkout, which it calls `/repo`, and those of the tests' temporary directories. The replay reads content nowhere else, so it gives the same result on every machine. A failing step says so when the files of its directory are missing.
+
+    cargo test --release --test replay                          # all
+    cargo test --release --test replay -- -r leases/claim       # the steps of one route
+    cargo test --release --test replay -- --trace ID/3 -f       # one step, with all it sent and expects
+
+A failing step shows the first place where the answer differs:
+
+    FAIL 6MqjlGPF-ihUhowc/1  GET /api/v1/snapshot
+      http-leases > includes the grace cutoff but keeps recent fulfilled leases exclusive to snapshot
+      body .leases[0].notes length
+          rust:  0
+          trace: 2
+
+**If you did not mean to change that answer, the change has a fault.** Nothing else in this repository knows most of these answers.
+
+### When an answer is meant to change
+
+1. **Make the change** and run all steps. Read every failing one. Each has to follow from your change.
+2. **Write the new answers** of the steps you mean. Choose them by route, by the name of the test, or one at a time:
+
+       cargo test --release --test replay -- -r 'GET /api/v1/snapshot' --update
+       cargo test --release --test replay -- 'guardrail releases' --update
+       cargo test --release --test replay -- --trace 6MqjlGPF-ihUhowc/1 --update
+
+   It prints every difference that it writes. `UPDATED` is a step you chose. `FOLLOWS` is a later step of the same trace, which now begins with other rows. The hashes of the audit log change with every row before them and are not shown.
+3. **Run all steps again.** Commit the recording with your change, and put the printed differences or a summary of them in the pull request.
+
+`git checkout rust-api/tests/replay/recording.jsonl.zst` takes it back.
+
+**As a reviewer,** you cannot read that file in a diff. Print what a branch changes:
+
+    git show origin/main:rust-api/tests/replay/recording.jsonl.zst > /tmp/old.zst
+    cargo test --release --test replay -- --diff /tmp/old.zst
+
+Check that each difference follows from the change that the pull request describes. Look above all at points (`ledger`), at `401` and `403`, and at rows that are gone.
+
+**What it cannot do:**
+
+- **A step that calls the outside in another way** cannot be updated: nobody knows what GitHub would have answered. Remove the trace and write a test in Rust.
+- **Tables that a test filled itself** later in the trace keep their old rows.
+- **New behavior** has no steps. Write a test in Rust for it.
+
+### When the tables change
+
+A migration that adds a table, an index or a column needs nothing at first: the steps still pass, with a note that new columns are not compared. Write them into the recording in a commit of its own, which changes no answer:
+
+    cargo test --release --test replay -- --migrate
+
+Do this before `--update`. When two branches both change the recording, take the one on `main` and run the command of your branch again.
+
+### When a route goes
+
+    cargo test --release --test replay -- 'name of the test' --remove
+
+### Steps that cannot be replayed
+
+49 steps show something that the recording does not hold, such as two requests at the same time or a file in a directory that is gone. They are listed in `UNPLAYABLE` in `tests/replay/main.rs` with their reasons. They still run, and a wrong answer there fails nothing.
+
+## The rules exist twice
+
+`checker/` (TypeScript) decides for the site, the gate, the Lambdas and the command line. `src/checker/` (Rust) decides for the API. Both derive the state of findings, the points, the strata, the follow-ups, the knowledge atlas, and both check records and read the policy. **They have to agree:** otherwise the site shows other states and points than the API pays.
+
+    cargo test --release --test rules                       # all, about a minute
+    cargo test --release --test rules -- cases schema       # two parts
+    RULES_SEED=7 RULES_SCALE=10 cargo test --release --test rules
+
+A change of a rule goes into both, in one pull request. A difference is printed with the input that shows it.
+
+## Load
+
+`load/` sends the traffic of mock agents to a server on this machine, and measures it. See the top of `load/run.sh`.
+
+`cargo run --release --example snapshot_time -- DB CONTENT` measures the public snapshot on a copy of a database. It writes to that copy.

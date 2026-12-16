@@ -1,4 +1,4 @@
-//! The application and one request's view of it. Mirrors api/src/context.ts.
+//! The application and one request's view of it.
 //!
 //! - `App` lives as long as the process: configuration, the content in force, outbound dependencies and everything
 //!   TypeScript keeps in module variables or closures.
@@ -139,7 +139,7 @@ pub enum CallError {
 }
 
 /// Everything outside the process: `dep` and `function` are the names in the TypeScript interfaces (`github`
-/// `fetchViewer`). Arguments and result are JSON as in the traces; dates are ISO strings. Typed wrappers live beside the
+/// `fetchViewer`). Arguments and result are JSON as in the recording of tests/replay; dates are ISO strings. Typed wrappers live beside the
 /// code that uses them (github.rs).
 pub trait Outbound: Send + Sync {
     fn call(&self, dep: &str, function: &str, args: &[Value]) -> Result<Value, CallError>;
@@ -412,7 +412,7 @@ impl Ctx {
     pub fn random(&self) -> f64 {
         self.app.host.random()
     }
-    /// `randomToken(n)`. The order of draws must be the TypeScript order: see PORTING.md.
+    /// `randomToken(n)`. The recorded steps count the draws and depend on their order (tests/replay).
     pub fn random_token(&self, bytes: usize) -> String {
         base64url(&self.app.host.random_bytes(bytes))
     }

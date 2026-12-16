@@ -364,7 +364,7 @@ describe("makeMergeQueueHandlerEffect (TestClock)", () => {
     const f = fakeFetch((req) => {
       if (req.url.pathname === `/repos/${REPO}/contents/policy/paths.yaml`) {
         policyReads++;
-        return new Response("platform:\n  - \"api/**\"\n");
+        return new Response("platform:\n  - \"rust-api/**\"\n");
       }
       if (req.url.pathname === "/graphql") {
         return jsonResponse({
@@ -454,7 +454,7 @@ describe("makeMergeQueueHandlerEffect (TestClock)", () => {
     const warnLogs: string[] = [];
     const f = fakeFetch((req) => {
       if (req.url.pathname === `/repos/${REPO}/contents/policy/paths.yaml`) {
-        return new Response("platform:\n  - \"api/**\"\n");
+        return new Response("platform:\n  - \"rust-api/**\"\n");
       }
       if (req.url.pathname === "/graphql") {
         return jsonResponse({

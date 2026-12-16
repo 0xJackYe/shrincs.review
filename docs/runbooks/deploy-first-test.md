@@ -160,6 +160,7 @@ Open one infra PR with 3.1–3.3. **OWNER** reviews and merges it (CODEOWNERS on
 ```sh
 git fetch origin && git checkout <merged commit on main>
 git status --porcelain          # must be empty
+bun run package:rust-api        # the Task API for the host, in a container (Docker, about five minutes)
 bun run package -- --litestream /dev/shm/litestream-v0.3.13-linux-arm64.tar.gz
 ls dist/lambda/                 # broker, dispatcher, edge-not-found, hygiene, mail-forwarder, merge-queue,
                                 # orchestrator, reaper, reconciler, result-collector, site-deployer, sweeper,

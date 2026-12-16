@@ -1,5 +1,4 @@
 //! Sign-in result and one next action (ADR 0019). Shared by GET /me and the device-flow poll success body.
-//! Mirrors api/src/onboarding.ts.
 use crate::{
     context::Ctx, js, leases::peek_first_task, people::{PersonRow, effective_tier, missing_requirements, tier_source}, util::{DAY, Object, Res, iso, tier_rank, utc_day},
 };

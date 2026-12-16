@@ -1,4 +1,4 @@
-//! Startup configuration from the chosen content checkout and the host's environment. Mirrors api/src/api-config.ts.
+//! Startup configuration from the chosen content checkout and the host's environment.
 //!
 //! Two things differ from TypeScript, so that a server started for a test or comparison reaches nothing outside:
 //!
@@ -165,6 +165,15 @@ fn outside(env: &Env) -> Result<Outside, String> {
     Ok(Outside {
         github_api, github_downloads: base("GITHUB_DOWNLOAD_BASE", false)?, sign_in, lambda, broker, read_token: env.get("GITHUB_APP_READ_TOKEN").filter(|t| !t.is_empty()).cloned(), proxy,
     })
+}
+
+/// Whether the server could start with these settings, without the secrets, which only its unit has.
+pub fn check(env: &Env) -> Result<Settings, String> {
+    let mut env = env.clone();
+    for secret in ["GITHUB_CLIENT_SECRET", "INTERNAL_HMAC_KEY", "ADDRESS_HASH_KEY", "BOT_REQUEST_KEY"] {
+        env.entry(secret.into()).or_insert_with(|| "not-known-here".into());
+    }
+    load_api_config(&env, &|_| {})
 }
 
 /// Reads everything once. `log` gets the line that names the content the server starts with.

@@ -1,4 +1,4 @@
-//! Public live operational telemetry and stuck-work triage detector (GET /api/v1/status/live). Mirrors api/src/live-status.ts.
+//! Public live operational telemetry and stuck-work triage detector (GET /api/v1/status/live).
 //! Memoized for 2 seconds so rapid browser polling (every 3-5 s across tabs) stays cheap, while remaining strictly public
 //! (never reads sessions, operator_audit, implementer_reservations, report notes, or raw errors).
 use crate::{

@@ -414,7 +414,7 @@ describe("merge-queue", () => {
   it("looks at every candidate within ceil(candidates / window) scans when none of them can go in", async () => {
     // Green, mergeable PRs that the listing cannot rule out and that never leave: each touches a platform path.
     // Four calls each, so 30 of them outlast a 60-call budget, scan after scan. One green PR sits among them.
-    const prs = [...backlog(), ...Array.from({ length: 30 }, (_, i) => pr(71 + i, { files: ["api/src/app.ts"] })), pr(101)];
+    const prs = [...backlog(), ...Array.from({ length: 30 }, (_, i) => pr(71 + i, { files: ["rust-api/src/app.ts"] })), pr(101)];
     const { mq, deps } = setup(prs, { maxApiCalls: 60, pageSize: 50 });
     const window = Math.floor((60 - 3) / (CALLS_TO_UNKNOWN + CALLS_TO_ENQUEUE));
     const bound = Math.ceil(31 / window);
@@ -463,7 +463,7 @@ describe("merge-queue", () => {
     expect(m, "merge_queue_schedule default").not.toBeNull();
     expect(SCAN_INTERVAL_MS).toBe(Number(m![1]) * 60_000);
     // Candidates that all fit the budget: consecutive scans start on consecutive PRs, in creation order.
-    const open = Array.from({ length: 3 }, (_, i) => pr(i + 1, { files: ["api/src/app.ts"] }));
+    const open = Array.from({ length: 3 }, (_, i) => pr(i + 1, { files: ["rust-api/src/app.ts"] }));
     const starts: number[] = [];
     for (let i = 0; i < 4; i++) {
       const { mq, deps } = setup(open);
@@ -516,7 +516,7 @@ describe("merge-queue", () => {
       pr(1, { draft: true }),
       pr(2, { mergeable: false, mergeable_state: "dirty" }),
       pr(3, { labels: [{ name: "hygiene:lease-unverified" }] }),
-      pr(4, { files: ["api/src/app.ts"] }),
+      pr(4, { files: ["rust-api/src/app.ts"] }),
       pr(5, { mergeable: null }),
       pr(6, { files: ["baseline/R1/PIN-R1-bip.md"] }), // CODEOWNERS-approved baseline PRs do go in (REQ-755)
       pr(7, { base: { ref: "develop" } }),
@@ -528,7 +528,7 @@ describe("merge-queue", () => {
 
   it("counts a rename's old path and skips PRs whose file list is cut short", async () => {
     const { mq } = setup([
-      pr(1, { files: [{ filename: "findings/FND-000011/notes.md", previous_filename: "api/src/app.ts" }] }),
+      pr(1, { files: [{ filename: "findings/FND-000011/notes.md", previous_filename: "rust-api/src/app.ts" }] }),
       pr(2, { files: [{ filename: "findings/FND-000012/b.md", previous_filename: "findings/FND-000012/a.md" }] }),
       pr(3, { changed_files: 3001 }), // GitHub lists at most 3000 files
       pr(4, { changed_files: undefined }),

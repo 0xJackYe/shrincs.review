@@ -1,4 +1,4 @@
-//! Add-only contributions and profile replacement. Mirrors api/src/http-community-writes.ts.
+//! Add-only contributions and profile replacement.
 use crate::{
     app::{Route, mutation}, auth::Auth, bugreport, context::Ctx, http_boundary::TaskRequest, implementers, js, mutation_boundary::Access::Contributor, ops, ops_community, questions,
     util::{Category, Object, Res, fail},

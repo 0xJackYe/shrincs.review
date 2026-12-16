@@ -1,5 +1,5 @@
 //! Bounded question reads filter, order and paginate in SQL before projecting only the kept page.
-//! Mirrors api/test/questions-read.test.ts. All IDs and people here are synthetic.
+//! All IDs and people here are synthetic.
 mod common;
 use common::Env;
 use serde_json::Value;

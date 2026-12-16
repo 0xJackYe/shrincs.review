@@ -39,7 +39,7 @@ platform:
   - "protocol/**"
   - "policy/**"
   - "site/**"
-  - "api/**"
+  - "rust-api/**"
   - "orchestrator/**"
   - "checker/**"
   - "scripts/**"

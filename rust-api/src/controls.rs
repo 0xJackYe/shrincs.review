@@ -1,4 +1,4 @@
-//! Maintainer controls: pauses (global/kind/task), mode (REQ-1312), caps, tier overrides, clusters. Mirrors api/src/controls.ts.
+//! Maintainer controls: pauses (global/kind/task), mode (REQ-1312), caps, tier overrides, clusters.
 use crate::{context::Ctx, js, util::{Object, Res, numbers, parse_json, parse_object}};
 use rusqlite::params;
 use serde_json::Value;

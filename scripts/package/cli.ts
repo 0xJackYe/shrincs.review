@@ -8,10 +8,10 @@
 //   --bun-tgz <path>       local copy of the pinned @oven/bun-linux-aarch64 npm tarball (default: download)
 //   --litestream <path>    local Litestream release asset (.tar.gz or bare binary), checked against pins.json
 //   --download-litestream  download the pinned Litestream asset from its official release URL
-//   --rust-api <path>      also pack the Rust Task API (arm64 binary built from this checkout) as bin/shrincs-api.
-//                          The host still runs the TypeScript API: infra/docs/runbooks/rust-api-switch.md
+//   --rust-api <path>      the Task API, built from this checkout (default: dist/rust-api/shrincs-api, from
+//                          `bun run package:rust-api`); refused when it comes from other sources
 import { join, resolve } from "node:path";
-import { packageHost, loadPins } from "./host.ts";
+import { RUST_API_DEFAULT, packageHost, loadPins } from "./host.ts";
 import { packageLambdas } from "./lambdas.ts";
 import { loadNodePin, packageTrain } from "./train.ts";
 import { VERSION_RE, gitVersion } from "./util.ts";
@@ -80,7 +80,7 @@ export async function main(argv: string[]): Promise<void> {
   if (!a.lambdasOnly) {
     await packageHost({
       repoRoot, outDir: join(out, "api-host"), version, pins: loadPins(join(repoRoot, "infra", "host", "pins.json")),
-      bunTgz: a.bunTgz, litestream: a.litestream, downloadLitestream: a.downloadLitestream, rustApi: a.rustApi, cacheDir: join(out, "cache"),
+      bunTgz: a.bunTgz, litestream: a.litestream, downloadLitestream: a.downloadLitestream, rustApi: resolve(a.rustApi ?? join(repoRoot, RUST_API_DEFAULT)), cacheDir: join(out, "cache"),
     });
   }
 }

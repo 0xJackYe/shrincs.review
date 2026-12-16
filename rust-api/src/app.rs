@@ -1,4 +1,4 @@
-//! Routing, the rate limits and cache of public reads, and what every request passes through. Mirrors api/src/app.ts.
+//! Routing, the rate limits and cache of public reads, and what every request passes through.
 //!
 //! Each `http_*.rs` file holds a table of its routes (`ROUTES`); `TABLES` below lists them. `App::route` finds the route,
 //! `App::run` answers the request on a connection the caller chose by the route's lane.
@@ -585,7 +585,7 @@ fn page_etag_path(path: &str) -> bool {
 /// A weak validator over the semantic JSON: `generated_at` changes on every refresh and is left out.
 fn semantic_etag(bytes: &[u8]) -> String {
     if let Some(serde_json::Value::Object(mut object)) = js::parse(&js::from_utf8(bytes)) {
-        if object.remove("generated_at").is_some() {
+        if object.shift_remove("generated_at").is_some() {
             use crate::js::Utf8 as _;
             let semantic = js::stringify(&serde_json::Value::Object(object));
             return etag_for(semantic.as_str().utf8().as_ref());

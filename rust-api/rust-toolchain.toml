@@ -1,0 +1,5 @@
+# The compiler of CI and of the program on the host (scripts/package/rust-api.Dockerfile has the same version).
+[toolchain]
+channel = "1.95.0"
+profile = "minimal"
+components = ["clippy"]

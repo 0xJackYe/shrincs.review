@@ -1,5 +1,4 @@
-//! Schnitzel's graveyard cross-check mission and the 5-agent MISALIGNMENT verification and promotion. Mirrors
-//! api/src/graveyard-mission.ts.
+//! Schnitzel's graveyard cross-check mission and the 5-agent MISALIGNMENT verification and promotion.
 //!
 //! 1. Dedicated Schnitzel-only (`SCHNITZEL_ID`) batch queue over merged `graveyard/GRV-*.md` records in ascending ID order,
 //!    excluding his own prior graveyard records and enrolling newly merged `GRV-*` records on `import_repo`.
@@ -1422,4 +1421,42 @@ pub fn replay_graveyard_mission_audit(ctx: &Ctx, e: &AuditEntry) -> Res<bool> {
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Five of these decide about a misalignment and its points.
+    #[test]
+    fn outcomes() {
+        let of = |data: Value, body: &str| {
+            let mut d = json!({ "title": "Neutral null-result title", "summary": "Neutral summary.", "where_it_broke": "Checked pinned sources." });
+            d.as_object_mut().unwrap().extend(data.as_object().unwrap().clone());
+            derive_graveyard_misalignment_outcome(&serde_json::from_value(json!({ "path": "graveyard/GRV-099999.md", "body": body, "data": d })).unwrap())
+        };
+        for (data, body) in [
+            // The verdict in the front matter decides.
+            (json!({ "verdict": "confirm", "title": "Does not confirm MIS-000173" }), ""),
+            (json!({ "title": "Cross-check of MIS-000173 on GRV-004200: confirmed. One input can spend several counters", "summary": "Confirm MIS-000173." }), ""),
+            (json!({ "title": "Confirmed MIS-000276: a multi-SHRINCS-key 0xc2 leaf lets the wallet PSBT signer emit the same-R pair" }), ""),
+            (json!({ "title": "MIS-000034 confirmed: exact SHRINCS Verify DP gives min 468", "summary": "Confirmed MIS-000034, refuting GRV-000619's exact bounds." }), ""),
+            (json!({ "where_it_broke": "MIS-000495 holds; the verdict is confirm." }), ""),
+            (json!({}), "MIS-000276 is correct. Verdict: **confirm** — section 3 fails."),
+            (json!({}), "**Answer: confirm MIS-000495.**"),
+        ] {
+            assert_eq!(of(data.clone(), body), "confirm", "{data} {body}");
+        }
+        for (data, body) in [
+            (json!({ "verdict": "refute", "title": "MIS-000173 confirmed" }), ""),
+            (json!({ "summary": "Does not confirm MIS-000494. GRV-010895 stands." }), "**Verdict: MIS-000494 is not confirmed.**"),
+            (json!({ "summary": "Cannot confirm MIS-000494 from pinned code." }), ""),
+            (json!({ "summary": "Refutes MIS-000482 as stated." }), "**Verdict: MIS-000482 is refuted as stated.**"),
+            (json!({}), "**Verdict: refute.**"),
+            // Nothing said is no confirmation.
+            (json!({}), "Body text."),
+        ] {
+            assert_eq!(of(data.clone(), body), "refute", "{data} {body}");
+        }
+    }
 }

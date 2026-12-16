@@ -1,4 +1,4 @@
-//! Sessions and project tokens (REQ-521, REQ-522; 01 §6.1; 03 §2.3 A). Mirrors api/src/auth.ts.
+//! Sessions and project tokens (REQ-521, REQ-522; 01 §6.1; 03 §2.3 A).
 //! Only SHA-256 hashes of tokens are stored. GitHub tokens are used once and discarded.
 //!
 //! Not here: cancellation. TypeScript stops an outbound call when the client disconnects or the server drains; these

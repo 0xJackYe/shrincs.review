@@ -18,10 +18,11 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
+// `.` of JavaScript, which ends a line at `\r`, U+2028 and U+2029 too, is written out.
 static PIN_ID_PREFIX_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^PIN-(?:R[0-9]+|EXT)-").unwrap());
-static NET_NODE_REF_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:IMP-net-node|PIN-[A-Za-z0-9_-]+-net-node|COD-net-node-.+)$").unwrap());
+static NET_NODE_REF_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:IMP-net-node|PIN-[A-Za-z0-9_-]+-net-node|COD-net-node-[^\n\r\x{2028}\x{2029}]+)$").unwrap());
 static NET_NODE_PIN_ID_RE: LazyLock<Folded> = LazyLock::new(|| Folded::new(r"^PIN-[A-Za-z0-9_-]+-net-node$"));
-static NET_WALLET_TARGET_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:IMP-net-wallet|COD-net-wallet-.+)$").unwrap());
+static NET_WALLET_TARGET_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:IMP-net-wallet|COD-net-wallet-[^\n\r\x{2028}\x{2029}]+)$").unwrap());
 static LINE_PIN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9]+(?:-[0-9]+)?$").unwrap());
 static STRIP_ORG_NAMES_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i-u)shrincsnet/[A-Za-z0-9_.-]+|shrincs\.review").unwrap());
 
@@ -46,7 +47,7 @@ fn has_shrincs_upgrade_nexus_re() -> Arc<js::Regex> {
 /// Pinned `shrincsnet/bitcoin-dev` paths dedicated purely to the SHRINCS / P2MR / P-521 upgrade.
 static PINNED_SHRINCS_UPGRADE_PATH_RE: LazyLock<Folded> = LazyLock::new(|| {
     Folded::new(
-        r"^(?:src/crypto/(?:shrincs|p21|p521)[^/]*|src/script/p2mr[^/]*|doc/p2mr-pqc\.md|contrib/p2mr/.+|src/test/(?:data/)?[^/]*(?:shrincs|p2mr|p521)[^/]*|test/functional/(?:.*/)?[^/]*(?:shrincs|p2mr|p521)[^/]*)$",
+        r"^(?:src/crypto/(?:shrincs|p21|p521)[^/]*|src/script/p2mr[^/]*|doc/p2mr-pqc\.md|contrib/p2mr/[^\n\r\x{2028}\x{2029}]+|src/test/(?:data/)?[^/]*(?:shrincs|p2mr|p521)[^/]*|test/functional/(?:[^\n\r\x{2028}\x{2029}]*/)?[^/]*(?:shrincs|p2mr|p521)[^/]*)$",
     )
 });
 
@@ -280,7 +281,7 @@ pub fn check_finding_record_scope(file_path: &str, data: &Value, opts: FindingSc
             }
             for m in rpc_re.find_all(text) {
                 let raw = m.group(1).map_or("", |r| &text[r]);
-                let ref_path = raw.trim_end_matches(|c| matches!(c, ')' | ',' | '.' | ':' | ';' | '\'' | '"' | '`')).to_lowercase();
+                let ref_path = raw.trim_end_matches([')', ',', '.', ':', ';', '\'', '"', '`']).to_lowercase();
                 if !ALLOWED_NET_NODE_RPC_PATH_RE.is_match(&ref_path) {
                     let shown = if ref_path.is_empty() { "src/rpc/" } else { ref_path.as_str() };
                     rpc_violation = Some(format!(
@@ -325,7 +326,10 @@ pub fn check_finding_record_scope(file_path: &str, data: &Value, opts: FindingSc
         let passes_net_node_scope = has_dedicated_upgrade_pin || (has_modified_core_pin && has_upgrade_nexus);
 
         let only_rpc_pins = !net_node_pins.is_empty() && net_node_pins.iter().all(|p| ANY_RPC_PIN_PATH_RE.is_match(normalize_pin_path(p.path)));
-        if !passes_net_node_scope && !(rpc_violation.is_some() && only_rpc_pins && has_upgrade_nexus) && (!concrete_pins.is_empty() || !has_upgrade_nexus) {
+        // Another rule says it already: the violation of the RPC rule, or the missing pins.
+        let rpc_says_it = rpc_violation.is_some() && only_rpc_pins && has_upgrade_nexus;
+        let pins_say_it = concrete_pins.is_empty() && has_upgrade_nexus;
+        if !passes_net_node_scope && !rpc_says_it && !pins_say_it {
             issues.push(err(
                 file_path,
                 "finding.out-of-scope-generic-node",

@@ -1,4 +1,4 @@
-//! Errors, hashing and small helpers. Mirrors api/src/util.ts.
+//! Errors, hashing and small helpers.
 use crate::js;
 pub use crate::js::{DAY, HOUR, MIN, Ms, iso, utc_day};
 use hmac::{Hmac, Mac};
@@ -87,9 +87,9 @@ impl ApiError {
 #[derive(Clone, Debug)]
 pub enum Error {
     Api(Box<ApiError>),
-    /// Anything else TypeScript would throw: the client sees `unavailable: internal-error`, the log sees the text.
+    /// Anything else: the client sees `unavailable: internal-error`, the log sees the text.
     Internal(String),
-    /// Not ported yet: 501.
+    /// There is no client for what this needs: 501.
     NotPorted(&'static str),
 }
 pub type Res<T = ()> = Result<T, Error>;
@@ -114,11 +114,6 @@ pub fn invalid<T>(reason: impl Into<String>) -> Res<T> {
 pub fn not_found(what: &str) -> Error {
     ApiError::new(Category::InvalidInput, format!("not-found: {what}")).status(404).into()
 }
-/// Marks a function or branch that is not ported. Name the TypeScript function.
-pub fn not_ported<T>(what: &'static str) -> Res<T> {
-    Err(Error::NotPorted(what))
-}
-
 pub fn hex(b: &[u8]) -> String {
     b.iter().fold(String::with_capacity(b.len() * 2), |mut s, x| {
         s.push(char::from_digit(u32::from(x >> 4), 16).unwrap());

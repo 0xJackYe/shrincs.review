@@ -1,5 +1,4 @@
-//! The clients of GitHub and AWS against fake servers on 127.0.0.1. The cases are those of api/test/github.test.ts,
-//! github-auth-effect, issuefiler, issuefiler-effect, broker-token-effect, pr-reconcile and contentsync-fetch.
+//! The clients of GitHub and AWS against fake servers on 127.0.0.1.
 mod common;
 use common::{Answer, Fake, ok, status, wait};
 use futures_util::{FutureExt, future::BoxFuture};
@@ -173,7 +172,7 @@ async fn one_deadline_covers_the_answer_and_its_body_and_closes_the_connection()
     }
 }
 
-/// What Bun 1.4.5 gives for the same broken servers (scratch script, see PORTING.md).
+/// What Bun 1.4.5 gives for the same broken servers.
 #[tokio::test]
 async fn broken_connections() {
     let cut = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\"sha\"".to_vec();

@@ -205,6 +205,11 @@ pub fn load_governance(root: &Path) -> Result<GovernanceRoster, String> {
     serde_json::from_value(out.into()).map_err(|e| format!("governance: {e}"))
 }
 
+/// Policy and roster, as the server reads them when it starts. `ctl check` reads the same before a release is installed.
+pub fn load_rules(root: &Path) -> Result<(Policy, GovernanceRoster), String> {
+    Ok((load_policy(root)?, load_governance(root)?))
+}
+
 /// policy/*.yaml.
 pub fn load_policy(root: &Path) -> Result<Policy, String> {
     let (mut out, c) = (crate::util::Object::new(), Checkout::new(root));
@@ -222,7 +227,7 @@ pub fn load_policy(root: &Path) -> Result<Policy, String> {
     let strata = root.join("policy/strata.yaml");
     out.insert("strata".into(), if c.exists(&strata) { rules(&strata)? } else { DEFAULT_STRATA_POLICY.clone() });
     let policy = Policy(out.into());
-    // TypeScript compiles these when it uses them. Here some could take all memory (PORTING.md, differences kept).
+    // checker/ compiles these when it uses them. Here some could take all memory.
     let one = |path: &[&str]| policy.str(path).map(str::to_owned).into_iter();
     let patterns = one(&["leases", "guardrail", "held_from_model_pattern"]).chain(one(&["leases", "stuck", "blocked_note_pattern"]))
         .chain(policy.strings(&["contentLint", "imperative_patterns"])).chain(policy.strings(&["contentLint", "guardrail_patterns"]));

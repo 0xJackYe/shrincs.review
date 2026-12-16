@@ -1,4 +1,4 @@
-//! Reads that api/src/app.ts defines itself: live status, the snapshot and the intake page.
+//! Public reads with a form of their own: live status, the snapshot and the intake page.
 //! Its other routes are in http_issue_map.rs, http_community.rs and http_mcp.rs.
 use crate::{
     app::{Lane, Route, cached, plain, public_read}, context::Ctx, http_boundary::{Reply, TaskRequest, log_failure}, live_status::live_status_bytes, snapshot::{INTAKE_CSP, render_asked_question, build_snapshot, render_intake}, snapshot_service::writer_ctx,
