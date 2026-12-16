@@ -598,25 +598,40 @@ export function eligibleFor(ctx: Ctx, p: PersonRow, t: TaskRow, cap: Capability,
   if (tools.some((x) => !have.has(x))) return { ok: false, reason: "tools" };
   if (t.kind === UNSOLICITED) {
     const uLim = ctx.policy.dispatch.unsolicited_finding_limits as
-      | { max_concurrent_per_person?: number; max_per_person_per_hour?: number }
+      | { max_concurrent_per_person?: number; max_per_person_per_hour?: number; max_per_person_per_day?: number }
       | undefined;
     const maxConcurrent = typeof uLim?.max_concurrent_per_person === "number" ? uLim.max_concurrent_per_person : null;
     const maxHourly = typeof uLim?.max_per_person_per_hour === "number" ? uLim.max_per_person_per_hour : null;
-    if ((maxConcurrent !== null && maxConcurrent >= 0) || (maxHourly !== null && maxHourly >= 0)) {
+    const maxDaily = typeof uLim?.max_per_person_per_day === "number" ? uLim.max_per_person_per_day : null;
+    if (
+      (maxConcurrent !== null && maxConcurrent >= 0) ||
+      (maxHourly !== null && maxHourly >= 0) ||
+      (maxDaily !== null && maxDaily >= 0)
+    ) {
       const now = ctx.now();
       const nowIso = iso(now);
       const hourCutoff = iso(addMs(now, -60 * MIN));
-      const { activeCount, hourlyCount } = runSqlRead(
+      const dayCutoff = iso(addMs(now, -24 * 60 * MIN));
+      const { activeCount, hourlyCount, dailyCount } = runSqlRead(
         ctx.db,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           const activeRows = maxConcurrent !== null && maxConcurrent >= 0
             ? yield* sql<{ n: number }>`SELECT COUNT(*) AS n FROM leases l, (SELECT ${nowIso} AS now) clock WHERE l.holder = ${p.id} AND l.task = ${UNSOLICITED} AND ${sql.literal(LIVE_LEASE_SQL)}`
             : [{ n: 0 }];
-          const hourlyRows = maxHourly !== null && maxHourly >= 0
-            ? yield* sql<{ n: number }>`SELECT COUNT(*) AS n FROM leases WHERE holder = ${p.id} AND task = ${UNSOLICITED} AND issued_at > ${hourCutoff}`
-            : [{ n: 0 }];
-          return { activeCount: activeRows[0]?.n ?? 0, hourlyCount: hourlyRows[0]?.n ?? 0 };
+          const rateRows = (maxHourly !== null && maxHourly >= 0) || (maxDaily !== null && maxDaily >= 0)
+            ? yield* sql<{ hourly: number | null; daily: number }>`
+                SELECT
+                  COALESCE(SUM(CASE WHEN issued_at > ${hourCutoff} THEN 1 ELSE 0 END), 0) AS hourly,
+                  COUNT(*) AS daily
+                FROM leases
+                WHERE holder = ${p.id} AND task = ${UNSOLICITED} AND issued_at > ${dayCutoff}`
+            : [{ hourly: 0, daily: 0 }];
+          return {
+            activeCount: activeRows[0]?.n ?? 0,
+            hourlyCount: rateRows[0]?.hourly ?? 0,
+            dailyCount: rateRows[0]?.daily ?? 0,
+          };
         }),
       );
       if (maxConcurrent !== null && maxConcurrent >= 0 && activeCount >= maxConcurrent) {
@@ -624,6 +639,9 @@ export function eligibleFor(ctx: Ctx, p: PersonRow, t: TaskRow, cap: Capability,
       }
       if (maxHourly !== null && maxHourly >= 0 && hourlyCount >= maxHourly) {
         return { ok: false, reason: "limit:unsolicited-hourly" };
+      }
+      if (maxDaily !== null && maxDaily >= 0 && dailyCount >= maxDaily) {
+        return { ok: false, reason: "limit:unsolicited-daily" };
       }
     }
     return { ok: true };
@@ -1015,14 +1033,32 @@ function checkCooldown(ctx: Ctx, p: PersonRow): void {
 /** REQ-546 review debt; waived whenever open eligible review slots < active callers. */
 export function reviewDebt(ctx: Ctx, p: PersonRow): number {
   const tier = effectiveTier(ctx, p);
-  const rd = ctx.policy.dispatch.review_debt as { free_findings: number; reviews_per_finding: number; applies_to_tiers: string[] };
+  const rd = ctx.policy.dispatch.review_debt as {
+    free_findings: number;
+    reviews_per_finding: number;
+    applies_to_tiers: string[];
+    window_days?: number;
+    tier_since?: Record<string, string>;
+  };
   if (!rd.applies_to_tiers.includes(tier) || isBadge(ctx, p.id)) return 0;
+  const windowDays = typeof rd.window_days === "number" && rd.window_days > 0 ? rd.window_days : null;
+  const windowCutoff = windowDays !== null ? iso(addMs(ctx.now(), -windowDays * DAY)) : null;
+  const rawTierSince = rd.tier_since?.[tier];
+  const tierCutoff = typeof rawTierSince === "string" && rawTierSince.length > 0 ? rawTierSince : null;
+  const since =
+    windowCutoff && tierCutoff
+      ? (windowCutoff > tierCutoff ? windowCutoff : tierCutoff)
+      : (windowCutoff ?? tierCutoff);
   const { findings, reviews } = runSqlRead(
     ctx.db,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const fRows = yield* sql<{ n: number }>`SELECT COUNT(DISTINCT s.finding_id) AS n FROM submissions s JOIN leases l ON l.id = s.lease WHERE l.holder = ${p.id} AND s.finding_id IS NOT NULL`;
-      const rRows = yield* sql<{ n: number }>`SELECT COUNT(*) AS n FROM leases WHERE holder = ${p.id} AND state = 'fulfilled' AND kind IN ${sql.in(ctx.policy.leases.review_kinds)}`;
+      const fRows = since !== null
+        ? yield* sql<{ n: number }>`SELECT COUNT(DISTINCT s.finding_id) AS n FROM submissions s JOIN leases l ON l.id = s.lease WHERE l.holder = ${p.id} AND s.finding_id IS NOT NULL AND s.at >= ${since}`
+        : yield* sql<{ n: number }>`SELECT COUNT(DISTINCT s.finding_id) AS n FROM submissions s JOIN leases l ON l.id = s.lease WHERE l.holder = ${p.id} AND s.finding_id IS NOT NULL`;
+      const rRows = since !== null
+        ? yield* sql<{ n: number }>`SELECT COUNT(*) AS n FROM leases WHERE holder = ${p.id} AND state = 'fulfilled' AND kind IN ${sql.in(ctx.policy.leases.review_kinds)} AND COALESCE(ended_at, issued_at) >= ${since}`
+        : yield* sql<{ n: number }>`SELECT COUNT(*) AS n FROM leases WHERE holder = ${p.id} AND state = 'fulfilled' AND kind IN ${sql.in(ctx.policy.leases.review_kinds)}`;
       return { findings: fRows[0]?.n ?? 0, reviews: rRows[0]?.n ?? 0 };
     }),
   );

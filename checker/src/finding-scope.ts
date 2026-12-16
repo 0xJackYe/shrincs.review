@@ -5,6 +5,8 @@
 // while leaving `validate` on merged historical `main` records untouched.
 import { parseFrontMatter } from "./frontmatter.ts";
 import { err, type Issue } from "./issues.ts";
+import { classifyRecordMission } from "./knowledge-web.ts";
+import type { PointsPolicy } from "./model.ts";
 import { DEFAULT_EXCLUDED_PIN_KEYS, type Policy } from "./policy.ts";
 import type { BranchInfo, PrFile } from "./pr.ts";
 
@@ -44,6 +46,7 @@ interface PinEntry {
 }
 
 interface LinkEntry {
+  type?: string;
   target?: string;
 }
 
@@ -72,7 +75,10 @@ function extractLinks(raw: unknown): LinkEntry[] {
   for (const item of raw) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const obj = item as Record<string, unknown>;
-    out.push({ target: typeof obj.target === "string" ? obj.target : undefined });
+    out.push({
+      type: typeof obj.type === "string" ? obj.type : undefined,
+      target: typeof obj.target === "string" ? obj.target : undefined,
+    });
   }
   return out;
 }
@@ -232,10 +238,51 @@ export function checkFindingRecordScope(
     );
   }
 
+  // Rule U1: Reject unsolicited informational findings targeting external/inventory-only software
+  // while keeping core-protocol, core-consensus, core-node, and core-libraries (bdk-dev, rust-miniscript-dev) allowed (#47003).
+  // Amendments are exempt, so an author can still correct a merged finding or lower it to informational.
+  if (!opts.amendment && effectiveTask === "unsolicited-finding") {
+    const claimedSeverity = typeof data.claimed_severity === "string" ? data.claimed_severity : "";
+    const findingType = typeof data.finding_type === "string" ? data.finding_type : "";
+
+    if (claimedSeverity === "informational") {
+      const validPins = pins
+        .filter((p): p is { pin: string; path?: string; symbol?: string } => typeof p.pin === "string" && p.pin.length > 0)
+        .map((p) => ({ pin: p.pin, path: p.path ?? "", ...(p.symbol ? { symbol: p.symbol } : {}) }));
+      const validLinks = links
+        .filter((l): l is { type?: string; target: string } => typeof l.target === "string" && l.target.length > 0)
+        .map((l) => ({ type: l.type ?? "about", target: l.target }));
+      const cls = classifyRecordMission(
+        {
+          id: typeof data.id === "string" ? data.id : undefined,
+          targets,
+          pins: validPins,
+          links: validLinks,
+          findingType: findingType || undefined,
+          title,
+          summary,
+          claim,
+        },
+        undefined,
+        opts.policy?.strata,
+        opts.policy?.points as Partial<PointsPolicy> | undefined,
+      );
+      if (cls.missionTier === "auxiliary-apps" || cls.missionTier === "inventory-only") {
+        issues.push(
+          err(
+            filePath,
+            "finding.unsolicited-aux-informational",
+            "unsolicited informational findings targeting external/inventory-only ecosystem software are out of scope; submit low+ findings or use assigned tasks",
+          ),
+        );
+      }
+    }
+  }
+
   return issues;
 }
 
-/** Whether a parsed `finding.md` front-matter object violates the Qt/GUI, `net-node`, or excluded-pin mission-scope rules. */
+/** Whether a parsed `finding.md` front-matter object violates the Qt/GUI, `net-node`, excluded-pin, or unsolicited mission-scope rules. */
 export function isQtOrGenericNodeOutOfScope(
   data: Record<string, unknown>,
   opts: { branch?: BranchInfo; policy?: Policy } = {},
@@ -245,7 +292,7 @@ export function isQtOrGenericNodeOutOfScope(
 
 /**
  * PR-level mission-scope check for added or modified `findings/FND-<id>/finding.md` files.
- * Rule C (excluded pins) applies to new files only: a `modified` finding is already on the base branch.
+ * Rules C (excluded pins) and U1 (unsolicited informational) apply to new files only: a `modified` finding is already on the base branch.
  * Maintainer PRs (`m/<slug>`) bypass this check; malformed front matter is left to schema validation.
  */
 export function checkFindingMissionScope(

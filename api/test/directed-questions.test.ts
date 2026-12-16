@@ -52,6 +52,7 @@ const claim = async (env: TestEnv, t: string, task: string) => (await env.req("P
 async function withDebt(env: TestEnv, t: string): Promise<void> {
   task(env, { id: "TASK-009799", kind: "finding-review" }); // keeps the unsolicited-finding task from being the only work
   for (let i = 0; i < 4; i++) {
+    if (i > 0 && i % 2 === 0) env.clock.advance(61 * 60_000);
     const u = (await (await env.req("POST", "/api/v1/leases/claim", { token: t, body: { agent: AGENT, task: "unsolicited-finding" } })).json()) as { lease: { id: string }; reserved_ids: string[] };
     await env.req("POST", `/api/v1/leases/${u.lease.id}/submissions`, { token: t, body: { pr: 700 + i, claim: "c", finding_id: u.reserved_ids[0] } });
   }
@@ -65,7 +66,7 @@ const launchOff = (): Policy => {
 
 describe("directed questions in next-task (ADR 0037 amendment, dispatch-2)", () => {
   it("the repository policy: finding reviews priority 60 above bulk lead-research (<50); directed from priority 50 for explicit questions", () => {
-    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-14", review_priority: 60, bulk_lead_research_priority_cap: 45, directed_priority_min: 50, directed_kinds: ["lead-research"] });
+    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-15", review_priority: 60, bulk_lead_research_priority_cap: 45, directed_priority_min: 50, directed_kinds: ["lead-research"] });
     const r = POLICY.rates as unknown as { version: string; implementer_focus: { priority: number }; questions: { priority: number } };
     expect(r.version).toBe("rates-13");
     expect(r.implementer_focus.priority).toBe(95);

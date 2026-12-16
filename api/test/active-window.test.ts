@@ -104,7 +104,7 @@ async function take(env: TestEnv, n: number, firstPerson: number): Promise<strin
 describe("the repository policy (dispatch-7)", () => {
   it("ships the window on: 5000 on offer, refill below 500, lead-research only", () => {
     expect(POLICY.dispatch).toMatchObject({
-      version: "dispatch-14",
+      version: "dispatch-15",
       active_window: {
         enabled: true,
         size: 5000,

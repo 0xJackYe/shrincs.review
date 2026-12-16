@@ -172,6 +172,7 @@ describe("review debt counts the same slots for claim and next-task (issue 356, 
     const t = await contributor(env, 3567, "finder");
     setTier(env, 3567, "T2");
     for (let i = 0; i < 4; i++) {
+      if (i > 0 && i % 2 === 0) env.clock.advance(61 * MIN);
       const u = (await (await env.req("POST", "/api/v1/leases/claim", { token: t, body: { agent: AGENT, task: "unsolicited-finding" } })).json()) as { lease: { id: string }; reserved_ids: string[] };
       await env.req("POST", `/api/v1/leases/${u.lease.id}/submissions`, { token: t, body: { pr: 300 + i, claim: "c", finding_id: u.reserved_ids[0] } });
     }
@@ -181,6 +182,7 @@ describe("review debt counts the same slots for claim and next-task (issue 356, 
     expect((await env.req("POST", "/api/v1/leases/claim", { token: t, body: { agent: AGENT, task: "TASK-000001" } })).status).toBe(200);
     // A review this person can take brings the debt rule back, for claim as for next-task.
     reviewTask(env, "TASK-009902", "FND-009902", [9001], 5);
+    env.clock.advance(61 * MIN);
     expect(await (await env.req("POST", "/api/v1/leases/claim", { token: t, body: { agent: AGENT, task: "unsolicited-finding" } })).json()).toMatchObject({ error: "not-eligible", reason: "review-debt" });
   });
 });

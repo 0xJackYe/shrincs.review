@@ -689,3 +689,95 @@ describe("finding mission-scope gate — Rule C (excluded inventory-only / relat
     ).toEqual([]);
   });
 });
+
+describe("finding mission-scope gate — Rule U1 (unsolicited external informational guardrail, #47003)", () => {
+  it("rejects unsolicited informational findings targeting external/inventory-only repos while allowing core-libraries (bdk-dev, rust-miniscript-dev), low+, assigned tasks, and core-protocol", () => {
+    const auxInfo = {
+      claimed_severity: "informational",
+      finding_type: "docs",
+      title: "Minor comment typo in flockroot verifier",
+      summary: "Typo in comment.",
+      claim: "In COD-flockroot-signer, doc comment omits parameter name.",
+      targets: ["COD-flockroot-signer"],
+      pins: [{ pin: "PIN-R1-impl-flockroot", path: "src/signer.rs", blob: "a".repeat(40) }],
+    };
+    expect(runScope(auxInfo).map((i) => i.rule)).toEqual(["finding.unsolicited-aux-informational"]);
+
+    // Case-insensitive real-repo target IDs (e.g. IMP-famc-quip without pins) are also caught, by Rule C as well.
+    expect(
+      runScope({
+        claimed_severity: "informational",
+        finding_type: "docs",
+        title: "Minor doc nit in QuipNetwork hashsigs-rs",
+        summary: "Doc typo.",
+        claim: "In IMP-famc-quip, README omits flag.",
+        targets: ["IMP-famc-quip"],
+        pins: [],
+      }).map((i) => i.rule),
+    ).toEqual(["finding.out-of-scope-excluded-pin", "finding.unsolicited-aux-informational"]);
+
+    // Amending a merged finding (e.g. lowering it to informational) is permitted; renamed files are still rejected.
+    const auxMd = findingMd(auxInfo);
+    const statusRules = (status: "modified" | "renamed") =>
+      checkFindingMissionScope({ [FND_PATH]: auxMd }, [{ path: FND_PATH, status, bytes: auxMd.length }], policy, {
+        branch: parseBranch("a/FND-090001"),
+      }).map((i) => i.rule);
+    expect(statusRules("modified")).toEqual([]);
+    expect(statusRules("renamed")).toEqual(["finding.unsolicited-aux-informational"]);
+
+    // Same finding submitted under an assigned TASK-* is permitted.
+    expect(
+      runScope({ ...auxInfo, task: "TASK-000123" }, "t/TASK-000123/7/FND-090001"),
+    ).toEqual([]);
+
+    // Low+ unsolicited findings on auxiliary repos remain allowed.
+    expect(runScope({ ...auxInfo, claimed_severity: "low", finding_type: "sec" })).toEqual([]);
+
+    // Core libraries (bdk-dev / net-wallet and rust-miniscript-dev / net-miniscript) remain allowed!
+    const bdkInfo = {
+      claimed_severity: "informational",
+      finding_type: "docs",
+      title: "Clarify P2MR descriptor comment in bdk-dev",
+      summary: "Doc note on P2MR wallet state handling.",
+      claim: "In COD-net-wallet-state, comment misstates counter advance order.",
+      targets: ["COD-net-wallet-state"],
+      pins: [{ pin: "PIN-R3-net-wallet", path: "src/wallet/mod.rs", blob: "a".repeat(40) }],
+    };
+    expect(runScope(bdkInfo)).toEqual([]);
+
+    const miniscriptInfo = {
+      claimed_severity: "informational",
+      finding_type: "docs",
+      title: "Clarify CHECKSIGMUX descriptor doc in rust-miniscript-dev",
+      summary: "Doc note on pk_mux fragment.",
+      claim: "In COD-net-miniscript-mux, doc comment omits leaf version 0xc2.",
+      targets: ["COD-net-miniscript-mux"],
+      pins: [{ pin: "PIN-R3-net-miniscript", path: "src/miniscript/mod.rs", blob: "a".repeat(40) }],
+    };
+    expect(runScope(miniscriptInfo)).toEqual([]);
+
+    // Unsolicited informational findings on core-protocol (BIP-363 spec/proofs) remain allowed.
+    const coreInfo = {
+      claimed_severity: "informational",
+      finding_type: "ambiguity",
+      title: "SHRINCS.md wording note on domain separator endianness",
+      summary: "Clarifies prose in SHRINCS.md.",
+      claim: "In SHRINCS.md, byte order is implicit in section 4.",
+      targets: ["SPC-wots-c"],
+      pins: [{ pin: "PIN-R1-bip", path: "SHRINCS.md", blob: "a".repeat(40) }],
+    };
+    expect(runScope(coreInfo)).toEqual([]);
+
+    // Unsolicited impl-bug without an evidence/ file is NOT rejected (Rule U2 intentionally omitted).
+    const staticBug = {
+      claimed_severity: "medium",
+      finding_type: "impl-bug",
+      title: "SHRINCS P2MR witness parser accepts trailing bytes",
+      summary: "Concrete bug in src/script/p2mr.cpp.",
+      claim: "In shrincsnet/bitcoin-dev, p2mr witness check ignores trailing byte.",
+      targets: ["COD-net-node-p2mr-witness"],
+      pins: [{ pin: "PIN-R4-net-node", path: "src/script/p2mr.cpp", blob: "a".repeat(40) }],
+    };
+    expect(runScope(staticBug)).toEqual([]);
+  });
+});

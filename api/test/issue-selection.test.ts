@@ -133,10 +133,10 @@ describe("1. Shipped policy contract (leases-7, dispatch-13, throughput-8)", () 
       max_per_person_per_hour: 15,
     });
 
-    expect(real.dispatch.version).toBe("dispatch-14");
+    expect(real.dispatch.version).toBe("dispatch-15");
     expect((real.dispatch as Record<string, unknown>).allow_backlog_claim).toBe(true);
     expect((real.dispatch as Record<string, unknown>).question_pick_delay_minutes).toBe(120);
-    expect((real.dispatch.review_debt as { applies_to_tiers: string[] }).applies_to_tiers).toEqual(["T1", "T2", "T3"]);
+    expect((real.dispatch.review_debt as { applies_to_tiers: string[] }).applies_to_tiers).toEqual(["T1", "T2", "T3", "T4", "T5"]);
 
     expect(real.throughput?.version).toBe("throughput-8");
     expect((real.throughput as any)?.auto_climb?.rungs.map((r: any) => r.profile)).toEqual([

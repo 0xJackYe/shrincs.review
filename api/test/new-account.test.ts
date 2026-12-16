@@ -43,7 +43,13 @@ describe("new accounts", () => {
     expect(refused.status).toBe(403);
     expect(JSON.stringify(await refused.json())).toContain("new-account-leases");
     expect(newAccountAllowance(env.ctx, requirePerson(env.ctx, 9102))).toBeUndefined();
-    for (let i = 0; i < 3; i++) expect((await claim(env, old)).status).toBe(200);
+    const firstOld = await claim(env, old);
+    expect(firstOld.status).toBe(200);
+    expect((await claim(env, old)).status).toBe(200);
+    const firstOldId = ((await firstOld.json()) as { lease: { id: string } }).lease.id;
+    expect((await env.req("POST", `/api/v1/leases/${firstOldId}/release`, { token: old, body: { reason: "already-reported" } })).status).toBe(200);
+    env.clock.advance(61 * MIN);
+    expect((await claim(env, old)).status).toBe(200);
   });
 
   it("an eligibility exception, a throughput profile or tier T2 ends the allowance", async () => {

@@ -420,6 +420,7 @@ describe("review debt (REQ-546)", () => {
     const t = await contributor(env, 500, "debt");
     setTier(env, 500, "T2");
     for (let i = 0; i < 4; i++) {
+      if (i > 0 && i % 2 === 0) env.clock.advance(61 * MIN);
       const u = (await (await env.req("POST", "/api/v1/leases/claim", { token: t, body: { agent: AGENT, task: "unsolicited-finding" } })).json()) as any;
       await env.req("POST", `/api/v1/leases/${u.lease.id}/submissions`, { token: t, body: { pr: 100 + i, claim: "c", finding_id: u.reserved_ids[0] } });
     }

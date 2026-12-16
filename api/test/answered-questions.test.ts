@@ -100,7 +100,7 @@ const SEVERAL_HOLDERS = { single_answer_kinds: [] };
 
 describe("the repository policy (dispatch-5)", () => {
   it("retires answered questions on merge and does not re-offer after already-reported, premise-doubtful or out-of-scope", () => {
-    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-14", answered_retire_after: 0, no_reoffer_release_reasons: ["already-reported", "premise-doubtful", "out-of-scope"] });
+    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-15", answered_retire_after: 0, no_reoffer_release_reasons: ["already-reported", "premise-doubtful", "out-of-scope"] });
   });
 });
 
@@ -403,7 +403,7 @@ describe("3. retiring an answered question", () => {
 
 describe("3b. a question with no linked answer that enough people released as already-reported (dispatch-9, issue 5301)", () => {
   it("the repository policy retires it after two different people", () => {
-    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-14", already_reported_retire_after: 2 });
+    expect(POLICY.dispatch).toMatchObject({ version: "dispatch-15", already_reported_retire_after: 2 });
   });
 
   it("is retired by the second person's release, not by one person releasing twice; next-task and a claim no longer issue it", async () => {

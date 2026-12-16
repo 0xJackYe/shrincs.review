@@ -269,63 +269,54 @@ describe("swarm steer dispatch (dispatch-12)", () => {
     expect(after).toEqual({ priority: 10, base_state: "open" });
   });
 
-  it("enforces unsolicited-finding concurrent (3) and hourly (6) per-person limits and resets after 60 minutes", async () => {
+  it("enforces unsolicited-finding concurrent (2), hourly (2), and rolling 24h daily (10) per-person limits and applies review_debt to T4/T5", async () => {
     const env = makeEnv();
     env.clock.advance(16 * MIN);
-    // Retire review tasks so submitting 3+ findings during the hourly test does not trigger review-debt before the 7th claim.
+    // Retire review tasks so submitting findings during the limit test does not trigger review-debt.
     env.ctx.db.prepare("UPDATE tasks SET base_state = 'retired' WHERE id != 'unsolicited-finding'").run();
 
     const tok = await contributor(env, 9_820_001, "T2");
     const claimUnsolicited = () =>
       env.req("POST", "/api/v1/leases/claim", { token: tok, body: { agent: AGENT, task: "unsolicited-finding" } });
 
-    // Claims 1, 2, 3 succeed concurrently.
+    // Claims 1 and 2 succeed concurrently.
     const active: { lease: { id: string }; reserved_ids: string[] }[] = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       const r = await claimUnsolicited();
       expect(r.status).toBe(200);
       active.push((await r.json()) as { lease: { id: string }; reserved_ids: string[] });
     }
 
-    // 4th concurrent claim is blocked with limit:unsolicited-concurrent.
-    const fourthConcurrent = await claimUnsolicited();
-    expect(fourthConcurrent.status).toBe(403);
-    expect(await fourthConcurrent.json()).toMatchObject({
+    // 3rd concurrent claim is blocked with limit:unsolicited-concurrent.
+    const thirdConcurrent = await claimUnsolicited();
+    expect(thirdConcurrent.status).toBe(403);
+    expect(await thirdConcurrent.json()).toMatchObject({
       error: "not-eligible",
       reason: "limit:unsolicited-concurrent",
     });
 
-    // Release the 3 active leases so concurrency is 0, then claim 3 more within the same hour (total 6 issued in the hour).
-    for (const pkt of active) {
-      const rel = await env.req("POST", `/api/v1/leases/${pkt.lease.id}/release`, {
-        token: tok,
-        body: { reason: "already-reported" },
-      });
-      expect(rel.status).toBe(200);
-    }
-
-    const secondBatch: { lease: { id: string } }[] = [];
-    for (let i = 0; i < 3; i++) {
-      env.clock.advance(1 * MIN);
-      const r = await claimUnsolicited();
-      expect(r.status).toBe(200);
-      secondBatch.push((await r.json()) as { lease: { id: string } });
-    }
-    // Release one so concurrent = 2 (< 3), isolating the hourly cap of 6 on the 7th claim.
+    // Release one active lease so concurrency is 1 (< 2), isolating the hourly cap of 2 on the 3rd claim.
     expect(
-      (await env.req("POST", `/api/v1/leases/${secondBatch[0]!.lease.id}/release`, {
+      (await env.req("POST", `/api/v1/leases/${active[0]!.lease.id}/release`, {
         token: tok,
         body: { reason: "already-reported" },
       })).status,
     ).toBe(200);
 
-    // 7th claim within 60 minutes is blocked with limit:unsolicited-hourly.
-    const seventhHourly = await claimUnsolicited();
-    expect(seventhHourly.status).toBe(403);
-    expect(await seventhHourly.json()).toMatchObject({
+    const thirdHourly = await claimUnsolicited();
+    expect(thirdHourly.status).toBe(403);
+    expect(await thirdHourly.json()).toMatchObject({
       error: "not-eligible",
       reason: "limit:unsolicited-hourly",
     });
+
+    // Release the remaining active lease so subsequent batches only test hourly & daily caps.
+    expect(
+      (await env.req("POST", `/api/v1/leases/${active[1]!.lease.id}/release`, {
+        token: tok,
+        body: { reason: "already-reported" },
+      })).status,
+    ).toBe(200);
 
     // Another contributor is unaffected by person 9_820_001's cap.
     const otherTok = await contributor(env, 9_820_002, "T2");
@@ -333,14 +324,91 @@ describe("swarm steer dispatch (dispatch-12)", () => {
       (await env.req("POST", "/api/v1/leases/claim", { token: otherTok, body: { agent: AGENT, task: "unsolicited-finding" } })).status,
     ).toBe(200);
 
-    // Advancing past 60 minutes ages out the first batch so person 9_820_001 can claim again.
+    // Advancing past 60 minutes allows claiming 2 per hour across 4 more hours (total 10 in rolling 24h).
+    for (let batch = 0; batch < 4; batch++) {
+      env.clock.advance(61 * MIN);
+      for (let i = 0; i < 2; i++) {
+        const r = await claimUnsolicited();
+        expect(r.status).toBe(200);
+        const pkt = (await r.json()) as { lease: { id: string } };
+        expect(
+          (await env.req("POST", `/api/v1/leases/${pkt.lease.id}/release`, {
+            token: tok,
+            body: { reason: "already-reported" },
+          })).status,
+        ).toBe(200);
+      }
+    }
+
+    // Even after advancing 61 minutes (fresh hourly window), the 11th claim within 24h is blocked with limit:unsolicited-daily.
     env.clock.advance(61 * MIN);
-    expect((await claimUnsolicited()).status).toBe(200);
+    const eleventhDaily = await claimUnsolicited();
+    expect(eleventhDaily.status).toBe(403);
+    expect(await eleventhDaily.json()).toMatchObject({
+      error: "not-eligible",
+      reason: "limit:unsolicited-daily",
+    });
+
+    // Advancing past 24 hours from the first batch ages out the earliest claims so claiming succeeds again.
+    env.clock.advance(20 * 60 * MIN);
+    const refreshedTok = await env.signIn(9_820_001, "u9820001");
+    expect(
+      (await env.req("POST", "/api/v1/leases/claim", { token: refreshedTok, body: { agent: AGENT, task: "unsolicited-finding" } })).status,
+    ).toBe(200);
+
+    // Verify review_debt applies to T4/T5 forward-only from tier_since (zero retroactive back-debt) and rolls off after window_days (#47003).
+    // Before tier_since (clock is in 2026-12-11), 4 findings by T4/T5 incur 0 retroactive review debt.
+    for (const [uid, tier] of [[9_820_010, "T4"], [9_820_011, "T5"]] as const) {
+      const tTok = await contributor(env, uid, tier);
+      for (let i = 0; i < 4; i++) {
+        if (i > 0 && i % 2 === 0) env.clock.advance(61 * MIN);
+        const r = await env.req("POST", "/api/v1/leases/claim", {
+          token: tTok,
+          body: { agent: AGENT, task: "unsolicited-finding" },
+        });
+        expect(r.status).toBe(200);
+        const u = (await r.json()) as { lease: { id: string }; reserved_ids: string[] };
+        expect(
+          (await env.req("POST", `/api/v1/leases/${u.lease.id}/submissions`, {
+            token: tTok,
+            body: { pr: 9000 + uid % 100 * 10 + i, claim: "c", finding_id: u.reserved_ids[0] },
+          })).status,
+        ).toBe(200);
+      }
+      expect(reviewDebt(env.ctx, requirePerson(env.ctx, uid))).toBe(0);
+    }
+
+    // Advance past tier_since (2026-12-16T15:00:00Z): new T4/T5 findings accrue review_debt cleanly without counting prior submissions.
+    env.clock.t = new Date("2026-12-16T16:00:00.000Z").getTime();
+    for (const [uid] of [[9_820_010, "T4"], [9_820_011, "T5"]] as const) {
+      const tTok = await env.signIn(uid, `u${uid}`);
+      for (let i = 0; i < 4; i++) {
+        if (i > 0 && i % 2 === 0) env.clock.advance(61 * MIN);
+        const r = await env.req("POST", "/api/v1/leases/claim", {
+          token: tTok,
+          body: { agent: AGENT, task: "unsolicited-finding" },
+        });
+        expect(r.status).toBe(200);
+        const u = (await r.json()) as { lease: { id: string }; reserved_ids: string[] };
+        expect(
+          (await env.req("POST", `/api/v1/leases/${u.lease.id}/submissions`, {
+            token: tTok,
+            body: { pr: 9500 + uid % 100 * 10 + i, claim: "c", finding_id: u.reserved_ids[0] },
+          })).status,
+        ).toBe(200);
+      }
+      expect(reviewDebt(env.ctx, requirePerson(env.ctx, uid))).toBe(2);
+    }
+
+    // Advance past the 14-day rolling window: aged-out submissions no longer create debt.
+    env.clock.advance(15 * 24 * 60 * MIN);
+    expect(reviewDebt(env.ctx, requirePerson(env.ctx, 9_820_010))).toBe(0);
+    expect(reviewDebt(env.ctx, requirePerson(env.ctx, 9_820_011))).toBe(0);
   });
 
   it("rankAreas excludes impl-rue, impl-chialisp, net-explorer, and src/qt/ & src/wallet/ paths while keeping libshrincs, net-node P2MR/P2P, and net-wallet (bdk-dev)", () => {
     const shipped = loadPolicy(REAL_ROOT);
-    expect(shipped.dispatch.version).toBe("dispatch-14");
+    expect(shipped.dispatch.version).toBe("dispatch-15");
     const base = loadRepo(FIXTURE);
     const mkAreaNode = (id: string, type: string, pinKey: string, path: string): RecordFile<CommonFrontMatter> => ({
       path: `graph/${type}/${id}.md`,
