@@ -329,6 +329,9 @@ describe("lead decisions on pins and governance (integration)", () => {
     const p = pinRec();
     expect(rules("baseline-pin", p.path, { ...p.data, paths: { "SHRINCS.md": "unverified", "tests/": "unverified" } })).toEqual([]);
     expect(rules("baseline-pin", p.path, { ...p.data, paths: { "tests/": "a".repeat(40) } })).toContain("pin.directory-path");
+    // license_paths may name only the pin's own paths.
+    expect(rules("baseline-pin", p.path, { ...p.data, license_paths: ["SHRINCS.md"] })).not.toContain("pin.license-paths");
+    expect(rules("baseline-pin", p.path, { ...p.data, license_paths: ["other.md"] })).toContain("pin.license-paths");
   });
   it("allows unverified: true on maintainers and badges", () => {
     expect(

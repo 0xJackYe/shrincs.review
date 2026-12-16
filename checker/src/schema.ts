@@ -329,6 +329,9 @@ const PIN: Record<string, FieldSpec> = {
   // Values: blob/tree OID, sha256 digest, or the literal `unverified` where docs/02 gives none (lead decision).
   paths: req(record(/^\S.*$/, anyOf("a 40/64-hex blob, a sha256:<hex> digest or unverified", HEX, pattern(/^sha256:[0-9a-f]{64}$/, "sha256:<hex>"), literal("unverified")), "a path")),
   license: req(str),
+  // The pinned paths the stated licence covers (protocol 6.7: unlicensed files in a licensed repository are quoted
+  // under the unlicensed limits). Absent: the licence covers every pinned path.
+  license_paths: opt(array(str)),
   family: req(oneOf(["A", "B", "C", "-"])),
   tier: opt(str),
   bip_window: req(str),
@@ -615,6 +618,11 @@ function semanticChecks(kind: RecordKind, d: Record<string, unknown>, path: stri
     if (d.paths && typeof d.paths === "object") {
       for (const [p, v] of Object.entries(d.paths as Record<string, unknown>)) {
         if (p.endsWith("/") && v !== "unverified") out.push(err(path, "pin.directory-path", `paths.${p}: directory entries must have the value unverified`));
+      }
+    }
+    if (Array.isArray(d.license_paths) && d.paths && typeof d.paths === "object") {
+      for (const p of d.license_paths) {
+        if (!(String(p) in (d.paths as Record<string, unknown>))) out.push(err(path, "pin.license-paths", `license_paths: ${String(p)} is not one of this pin's paths`));
       }
     }
     if (d.first_party !== undefined && d.first_party !== false) {

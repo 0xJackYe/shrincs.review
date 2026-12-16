@@ -407,6 +407,8 @@ export interface PinFrontMatter {
   object_format: "sha1" | "sha256";
   paths: Record<string, string>; // path -> blob or sha256
   license: string; // upstream license as stated
+  /** The pinned paths the stated licence covers; absent means all of them. Others are quoted as unlicensed (6.7). */
+  license_paths?: string[];
   family: "A" | "B" | "C" | "-";
   tier?: string;
   bip_window: string;

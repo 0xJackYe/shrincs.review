@@ -40,11 +40,39 @@ function attributionTemplate(text: string): "A" | "B" | undefined {
   return undefined;
 }
 
+/**
+ * The upstream paths a Template A attribution names: the backticked path after the commit and the permalink's
+ * `/blob/<commit>/<path>`. Both are returned so that a quote naming two different files is judged by both.
+ */
+export function quotedPaths(attr: string): string[] {
+  const out = new Set<string>();
+  const ticks = [...attr.matchAll(/`([^`]+)`/g)].map((m) => m[1] ?? "");
+  // Template A: `owner/repo`, `commit`, `path`, `lines`.
+  if (ticks.length >= 3 && /^[0-9a-f]{7,64}$/.test(ticks[1] ?? "") && ticks[2]) out.add(ticks[2].trim());
+  for (const m of attr.matchAll(/\/blob\/[0-9a-f]{7,64}\/([^\s#?<>)\]]+)/g)) {
+    const raw = (m[1] ?? "").replace(/[.,;:]+$/, "");
+    try {
+      out.add(decodeURIComponent(raw));
+    } catch {
+      out.add(raw);
+    }
+  }
+  return [...out].filter((p) => p.length > 0);
+}
+
 function resolveLicense(attr: string, template: "A" | "B", pins: PinFrontMatter[]): { license: string; pin?: string } {
   if (template === "B") return { license: "CC-BY-4.0" };
   const sha = /\b([0-9a-f]{7,64})\b/.exec(attr.replace(/`/g, " "))?.[1];
-  const pin = sha ? pins.find((p) => typeof p.commit === "string" && p.commit.startsWith(sha)) : undefined;
-  if (pin) return { license: String(pin.license), pin: pin.id };
+  const matches = sha ? pins.filter((p) => typeof p.commit === "string" && p.commit.startsWith(sha)) : [];
+  if (matches.length > 0) {
+    // Several pins can share a commit (one per file group): judge the quote by the pin that lists the quoted file.
+    // A pin with license_paths licenses only those files; any other file, or a quote that names none, is unlicensed.
+    const files = quotedPaths(attr);
+    const lists = (p: PinFrontMatter) => files.length > 0 && files.every((f) => f in (p.paths ?? {}));
+    const pin = matches.find(lists) ?? matches[0]!;
+    const covered = pin.license_paths === undefined || (files.length > 0 && files.every((f) => pin.license_paths!.includes(f)));
+    return { license: covered ? String(pin.license) : "none", pin: pin.id };
+  }
   const stated = statedLicense(attr);
   if (!stated || /no license/i.test(stated)) return { license: "none" };
   return { license: stated };
