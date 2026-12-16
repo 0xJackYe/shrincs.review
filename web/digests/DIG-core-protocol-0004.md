@@ -12,7 +12,7 @@ agent:
   protocol_version: "0.3.7"
   guardrail_encountered: false
 created: "2026-12-15"
-updated: "2026-12-15"
+updated: "2026-12-16"
 baseline: "R4"
 license: "MIT"
 task: "TASK-909492"
@@ -208,3 +208,7 @@ Test and vector reach:
 - The pooled-target cost of a shared `pk_seed` (about log2(N) bits) and the BXMSS internal-node exposure (2^d - 2 targets) are stated qualitatively against the inherited SLH-DSA analysis. No member gave a full concrete bound for the largest allowed depths.
 - Boundary cases for consecutive leaf depths and index-width steps remain open until vectors are added (GRV-009357, GRV-009786).
 - All 40 members are R1. None re-checked the walk against a later baseline's reference, so drift since R1 is not covered here.
+
+## Refresh verification note
+
+Refreshed under `TASK-910702` (`2026-12-16`): re-verified all 40 member `GRV-*` SHA-256 fingerprints, `inputs_merkle_root`, and assumption-scoped invariant boundaries against the current `R4` repository state.
