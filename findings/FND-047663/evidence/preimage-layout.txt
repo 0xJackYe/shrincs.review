@@ -1,0 +1,137 @@
+FND-047663 evidence: the seven H_grind sources, verbatim and blob-verified
+Collected 2026-16 under LSE-056772 (TASK-036004). Static reading only; nothing was compiled
+or executed. Every file below was fetched read-only at the pinned commit and verified with
+`git hash-object` against the pin record before reading.
+
+--------------------------------------------------------------------------------
+1. R4 BIP text - SHRINCS/bips 7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de
+   bip-XXXX.md, blob 1269d9fabe800d835f1cec0a09066c6c3a4cb763, lines 1011-1013
+   (license of the BIP: CC0-1.0 OR MIT)
+
+   def H_grind(pk_seed: Bytes[16], ADRS: WotsCGrind, digest: Bytes[32], counter: UInt16) -> Bytes[16]:
+     return sha256(pk_seed + zeros(48) + ADRS.serialize()[:10] + digest + zeros(8) + to_bytes(counter, 2))[:16]
+
+--------------------------------------------------------------------------------
+2. R4 BIP reference implementation - same commit
+   bip-XXXX/impl/shrincs.py, blob 414ed01cf03ab909cc4c3e1e248b890a33d9b04b, line 494
+
+   return sha256(pk_seed + zeros(48) + ADRS.serialize()[:10] + digest + zeros(8) + to_bytes(counter, 2))[:16]
+
+--------------------------------------------------------------------------------
+3. libshrincs C reference - SHRINCS/libshrincs e33b4a62a686330f68b043e1c75ff70deeb8db71
+   (commit dated 2026-12-08T03:32:12Z)
+   src/wots.c, blob d0db3c28eadc26b2223f9b7ed020b97979503176, lines 22-32
+
+   /* The H_grind preimage:
+        pk_seed(16) || zeros(48) || ADRS[0..10) || digest(32) || zeros(4) || counter(2). */
+   GRIND_ADRS_PREFIX = 10, /* height + index + type */
+   GRIND_PAD = 4,
+   GRIND_AT_PAD = N,                                          /* 16 */
+   GRIND_AT_ADRS = GRIND_AT_PAD + SHRINCS_THASH_PKSEED_PAD,   /* 64 */
+   GRIND_AT_DIGEST = GRIND_AT_ADRS + GRIND_ADRS_PREFIX,       /* 74 */
+   GRIND_AT_ZEROS = GRIND_AT_DIGEST + SHRINCS_WOTS_MSG_BYTES,/* 106 */
+   GRIND_AT_COUNTER = GRIND_AT_ZEROS + GRIND_PAD,            /* 110 */
+   GRIND_BYTES = GRIND_AT_COUNTER + COUNTER_BYTES            /* 112 */
+
+   src/wots.c, lines 73-88 (the construction):
+
+   static void shrincs_wots_c_h_grind(uint8_t out[N], const uint8_t pk_seed[N],
+                                      uint8_t node_height, uint64_t node_index,
+                                      const uint8_t digest[SHRINCS_WOTS_MSG_BYTES],
+                                      uint32_t counter)
+   {
+       uint8_t addr[SHRINCS_THASH_ADDR_BYTES];
+       uint8_t buf[GRIND_BYTES];
+       uint8_t hash[SHRINCS_SHA256_DIGEST_BYTES];
+       shrincs_adrs_pack(addr, node_height, node_index, SF_WOTS_C_GRIND, 0, 0, 0);
+       shrincs_memcpy(buf, pk_seed, N);
+       shrincs_memset(buf + GRIND_AT_PAD, 0, SHRINCS_THASH_PKSEED_PAD);
+       shrincs_memcpy(buf + GRIND_AT_ADRS, addr, GRIND_ADRS_PREFIX);
+       shrincs_memcpy(buf + GRIND_AT_DIGEST, digest, SHRINCS_WOTS_MSG_BYTES);
+       shrincs_memset(buf + GRIND_AT_ZEROS, 0, GRIND_PAD);
+       buf[GRIND_AT_COUNTER] = (uint8_t)(counter >> 8);
+       buf[GRIND_AT_COUNTER + 1] = (uint8_t)(counter);
+       shrincs_sha256(hash, buf, GRIND_BYTES);
+       shrincs_memcpy(out, hash, N);
+   }
+
+--------------------------------------------------------------------------------
+4. libshrincs Rocq leaf spec - same commit
+   proof/spec.v, blob 448f38ad3e399b423066553b7f4d096eaab8f8c9, lines 168-172
+
+   Definition H_grind (pk_seed : Bytes 16) (ADRS : Address) (digest : Bytes 32) (counter : UInt16)
+     : Bytes 16 :=
+     slice (sha256 (pk_seed ++ zeros 48 ++ slice (to_bytes ADRS) 0 10 ++ digest ++ zeros 4
+                    ++ int_to_bytes counter 2)) 0 16.
+
+--------------------------------------------------------------------------------
+5. libshrincs README - same commit
+   README.md, blob 8fe03e5f3c9ddaa92320cf58bb24db2ce15b9dc0, lines 5-16
+
+   Two machine-checked proofs use the literal specification in [proof/spec.v](proof/spec.v):
+   - `proof/internal/vst/` proves that the C computes the specification functions, using Rocq 9.2 and VST with CompCert.
+   - `proof/internal/ssprove/` bounds the advantage in the known-message experiment `KOTS_vc_game` by six explicit reductions against hash games on truncated SHA-256. The concrete scheme directly calls the specification functions.
+
+   [proof/spec.v](proof/spec.v) transcribes the full SHRINCS scheme from the shrincs-bip Python
+   reference at commit `4fe68e3`: WOTS+C, stateful FXMSS, the stateless SLH path and full key
+   generation, signing and verification. The C tests and kernel specification checks read the
+   same reference vectors.
+
+   (The transcription window 4fe68e3 is an older draft of the BIP, before the H_grind pad
+   changed from 4 to 8 at f6ec72b on 2026-12-07; GRV-020015 attributes the C-side pad to the
+   older window 86cfca6.)
+
+--------------------------------------------------------------------------------
+6. bitcoin-dev C++ verifier - shrincsnet/bitcoin-dev d8b78453361927175ce9c3c4465bd9294659f26a
+   src/crypto/shrincs.cpp, blob 74d6838f409dd5d9856c448f94de7663683cc78b, lines 144-153
+   (m_seeded is the SHA-256 midstate after pk_seed || zeros(48), one block)
+
+   Node Grind(const Adrs& adrs, Bytes digest, uint16_t counter) const
+   {
+       assert(digest.size() == CSHA256::OUTPUT_SIZE);
+       CSHA256 hasher{m_seeded};
+       const auto packed{adrs.Pack()};
+       unsigned char tail[10]{};
+       WriteBE16(tail + 8, counter);
+       hasher.Write(packed.data(), 10).Write(digest.data(), digest.size()).Write(tail, sizeof(tail));
+       return Finish(hasher);
+   }
+
+   The 10-byte tail is 8 value-initialized zero bytes plus the 2-byte counter
+   (WriteBE16 at tail+8), so the preimage after the midstate is ADRS[0..10) + digest(32) +
+   zeros(8) + counter(2).
+
+--------------------------------------------------------------------------------
+7. bdk-dev Rust signer - shrincsnet/bdk-dev 88a2202a87c4cce92db474c5c0c4997ada2d4cab
+   crates/shrincs/src/hash.rs, blob 12023b83558dad81d2de04f46b3ab829cfb35bd2, lines 143-153
+
+   /// `H_grind`.
+   pub fn h_grind(&self, adrs: &Adrs, digest: &[u8; 32], counter: u16) -> Node {
+       let mut e = self.engine();
+       e.input(&adrs.0[..10]);
+       e.input(digest);
+       e.input(&[0u8; 8]);
+       e.input(&counter.to_be_bytes());
+       truncate(sha256::Hash::from_engine(e))
+   }
+
+--------------------------------------------------------------------------------
+Byte arithmetic
+
+  BIP / bitcoin-dev / bdk-dev : 16 + 48 + 10 + 32 + 8 + 2 = 116 bytes
+  libshrincs C / Rocq spec.v  : 16 + 48 + 10 + 32 + 4 + 2 = 112 bytes
+
+  The ADRS prefix is 10 bytes in all six sources (height 1 + index 8 + type 1); the
+  divergence is exactly the 4-versus-8 zero pad between the digest and the 2-byte
+  big-endian counter. SHA-256 is byte-sequential, so the two preimages hash to
+  unrelated digests for every input.
+
+Blob verifications (git hash-object vs the pin records)
+
+  bip-XXXX.md                1269d9fabe800d835f1cec0a09066c6c3a4cb763  == PIN-R4-bip
+  bip-XXXX/impl/shrincs.py   414ed01cf03ab909cc4c3e1e248b890a33d9b04b  == PIN-R4-bip
+  libshrincs src/wots.c      d0db3c28eadc26b2223f9b7ed020b97979503176  == PIN-R4-libshrincs
+  libshrincs src/params.h    f2aadb630116bc79405bd92a6d8a9b3f71fb57ce  == PIN-R4-libshrincs
+  libshrincs proof/spec.v    448f38ad3e399b423066553b7f4d096eaab8f8c9  == PIN-R4-libshrincs
+  bitcoin-dev shrincs.cpp    74d6838f409dd5d9856c448f94de7663683cc78b  == PIN-R4-net-node
+  bdk-dev hash.rs            12023b83558dad81d2de04f46b3ab829cfb35bd2  == PIN-R4-net-wallet
