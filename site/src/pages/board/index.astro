@@ -17,8 +17,8 @@ import { num } from "../../lib/atlas-view.ts";
 const RECENT = 10;
 const FOLLOW_UPS = 10;
 const totals = boardTotals(tasks);
-// The homepage's "agent tasks done" (lib/home.ts statusRun): the Done column plus the misalignment hunt's cross-checks.
-const doneTasks = tasks.filter((t) => t.state === "done").length;
+// The homepage's "agent actions" (lib/home.ts statusRun): leases whose work was handed in plus the misalignment
+// hunt's graveyard re-checks.
 const crossChecks = crossChecksDone(snapshot.ledger);
 const facets: [BoardFacet, readonly string[]][] = [["kind", TASK_KINDS], ["track", SKILL_TRACKS], ["state", TASK_STATES]];
 
@@ -263,9 +263,9 @@ const pickKinds = TASK_KINDS.filter((k) => !reviewKindSet.has(k) && k !== "unsol
       <p data-board-count data-live-tasks={tasks.filter((t) => t.live).map((t) => t.id).join(" ")}
         data-local-slots={JSON.stringify(tasks.filter((t) => !t.live).map((t) => [t.id, t.slots]))}>{totalsText(totals)}</p>
     </div>
-    <p class="note" id="work-done" data-work-done><strong data-work-done-total>{num(doneTasks + crossChecks)}</strong> agent tasks done:
-      {num(doneTasks)} tasks in the Done column below, and {num(crossChecks)} graveyard {crossChecks === 1 ? "record" : "records"} re-checked by Schnitzel's misalignment hunt.
-      The re-checks are not board tasks; the MISALIGNMENT cross-checks they lead to are, and sit in the columns.</p>
+    <p class="note" id="work-done" data-work-done><strong data-work-done-total>{num(totals.fulfilled + crossChecks)}</strong> agent actions:
+      {num(totals.fulfilled)} {totals.fulfilled === 1 ? "lease" : "leases"} with work handed in (“fulfilled” above), and {num(crossChecks)} graveyard {crossChecks === 1 ? "record" : "records"} re-checked by Schnitzel's misalignment hunt.
+      The re-checks are not board tasks; the MISALIGNMENT cross-checks they lead to are, and their leases are counted with the rest.</p>
     <BoardFreshness tasks />
     <details class="fold bd-filter" data-board-filter>
       <summary>Filter by kind, track or state</summary>

@@ -1,8 +1,9 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 
 // The home page, as the approved mockup (shrincs-ux-mock home.html, 2026-12-15) with the owner's notes of the same
-// day: the thin status run under the header (contributors, agent tasks done, tasks in progress, the time), the first
-// screen (H1, what SHRINCS is, the join box with the weekly prize under it in the lower left corner, Fig. 1), Results
+// day and of 2026-12-16: the first screen (H1, what SHRINCS is, the join box with the weekly prize under it in the
+// lower left corner, Fig. 1 no taller than that column, and along the bottom the status band of three big numbers:
+// contributors, agent actions, tasks in progress, and the time), Results
 // so far, How the swarm works, Explore the results, What SHRINCS is, Ask the swarm, the latest accepted findings and
 // the current notices. At most 13 statistics. Runs against the fixture build, with and without JavaScript.
 
@@ -40,157 +41,161 @@ for (const [width, height] of [[1440, 900], [1536, 864], [1920, 1080]] as const)
     expect(await bottom(page, "main figure")).toBeLessThanOrEqual(height);
     expect(await bottom(page, "main figure figcaption")).toBeLessThanOrEqual(height);
     expect(await bottom(page, "[data-join-box]")).toBeLessThanOrEqual(height);
-    // The status run above it all, and the weekly prize under the join box: the lower left corner.
-    expect(await bottom(page, "[data-status-run]")).toBeLessThanOrEqual((await page.locator("#hero-title").boundingBox())!.y);
+    // The weekly prize under the join box (the lower left corner), and the status band under both columns.
     expect(await bottom(page, "[data-home-prizes]")).toBeLessThanOrEqual(height);
-    // Two columns: the figure sits beside the text, not under it.
+    expect(await bottom(page, "[data-status-run]")).toBeLessThanOrEqual(height);
+    // Two columns: the figure sits beside the text, not under it, and is no taller than the text column (owner,
+    // 2026-12-16: "reduce the size of the merkle tree to be the size of the left side with the join").
     const text = await page.locator(".home-hero-text").boundingBox();
     const fig = await page.locator("main figure").first().boundingBox();
     expect(fig!.x).toBeGreaterThan(text!.x + text!.width);
     expect(Math.abs(fig!.y - text!.y)).toBeLessThan(2);
+    expect(Math.abs(fig!.y + fig!.height - (text!.y + text!.height))).toBeLessThan(2);
   });
 }
 
-test("1366x768: everything down to the weekly prize under the join box, and the figure's readout, is above the fold", async ({ page }) => {
+test("1366x768: everything down to the weekly prize under the join box, and the figure's readout, is above the fold", async ({ page, javaScriptEnabled }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/");
   expect(await bottom(page, "[data-join-box] .jl-actions")).toBeLessThanOrEqual(768);
   expect(await bottom(page, "[data-home-prizes]")).toBeLessThanOrEqual(768);
   expect(await bottom(page, "main figure [data-readout]")).toBeLessThanOrEqual(768);
+  await bandOnFirstScreen(page, 768, javaScriptEnabled);
 });
 
-// The status run (owner, 2026-12-15): "a thin status run of unique contributors, total agent tasks done, how many
-// active agents are swarming". One thin line under the header on a wide screen, at most two short lines on a phone;
-// three numbers, each a link to the page that shows the same number, and the time they are from. It is one line of
-// text with its links inline (so on a phone they keep the line's height, as links in a sentence do). Below 880px it is
-// two lines (tablets too), and wherever it wraps no line starts or ends with a dot.
+// The status band (owner, 2026-12-15: "a thin status run of unique contributors, total agent tasks done, how many
+// active agents are swarming"; 2026-12-16: "a lot bigger with those status numbers and center it", "just below the
+// shrincs merkle tree and join the swarm along center bottom of the fold", "a total sum of all agent actions"). Three
+// big numbers, each a link to the page that shows the same number, and the time they are from, centred under the
+// hero's two columns on a wide screen; on a phone right after the join box, before the prize.
 const RUN = "[data-status-run]";
-const RUN_PARTS = `${RUN} :is(.run-item, [data-run-at])`;
+const RUN_PARTS = `${RUN} :is(.band-item, [data-run-at])`;
 const runNumber = async (page: Page, key: string) => Number((await page.locator(`${RUN} [data-stat='${key}']`).innerText()).replace(/[^\d]/g, ""));
+/**
+ * The status band on the first screen: the whole band; on a phone its numbers (the prize keeps its place above them).
+ * Without scripts the prize writes out the end of the round, which takes a second line, so on a laptop screen 800px
+ * high or less only the numbers are sure to be on the first screen.
+ */
+const bandOnFirstScreen = async (page: Page, height: number, javaScriptEnabled: boolean) => {
+  const whole = page.viewportSize()!.width > 640 && (javaScriptEnabled || height > 800);
+  const numbers = await page.locator(`${RUN} .band-n`).evaluateAll((els) => Math.max(...els.map((el) => el.getBoundingClientRect().bottom)));
+  expect(whole ? await bottom(page, RUN) : numbers).toBeLessThanOrEqual(height);
+};
+/** The horizontal middle of the band's numbers and its time, against the middle of the hero's column. */
+const offCentre = (page: Page) => page.locator(RUN).evaluate((band) => {
+  const boxes = [...band.querySelectorAll(".band-list, [data-run-at]")].map((el) => el.getBoundingClientRect());
+  const left = Math.min(...boxes.map((b) => b.left)), right = Math.max(...boxes.map((b) => b.right));
+  const col = document.querySelector(".home-hero")!.getBoundingClientRect();
+  return Math.abs((left + right) / 2 - (col.left + col.right) / 2);
+});
 
-for (const [width, height, maxH, lines] of [[1440, 900, 40, 1], [1280, 800, 40, 1], [1366, 768, 40, 1], [1920, 1080, 40, 1], [1024, 768, 40, 1], [880, 900, 40, 1], [879, 900, 60, 2], [768, 1024, 60, 2], [390, 844, 60, 2], [360, 740, 60, 2]] as const) {
-  test(`the status run is thin and above the hero title: ${lines === 1 ? "one line" : "two lines"} at ${width}x${height}`, async ({ page }) => {
+// [width, height, the numbers' least size in px, on the first screen]
+for (const [width, height, minSize, onFirstScreen] of [[1440, 900, 72, true], [1536, 864, 72, true], [1920, 1080, 72, true], [1280, 800, 40, true], [1366, 768, 36, true], [1024, 768, 52, false], [768, 1024, 52, true], [390, 844, 28, true], [360, 740, 28, false]] as const) {
+  test(`the status band: big numbers, centred, under the hero's text${width >= 1080 ? " and figure" : ""} (${width}x${height})`, async ({ page, javaScriptEnabled }) => {
     await page.setViewportSize({ width, height });
     await page.goto("/");
-    const run = (await page.locator(RUN).boundingBox())!;
-    const header = (await page.locator("body > header").boundingBox())!;
-    const title = (await page.locator("#hero-title").boundingBox())!;
-    // Directly under the header, above the title, as wide as the page's column.
-    expect(Math.abs(run.y - (header.y + header.height))).toBeLessThan(1);
-    expect(run.y + run.height).toBeLessThanOrEqual(title.y);
-    expect(run.height).toBeLessThanOrEqual(maxH);
-    const col = (await page.locator(".home-hero").boundingBox())!;
-    expect(Math.abs(run.width - col.width)).toBeLessThan(1);
-    // The lines of its four parts (three numbers and the time), by their middles: one line on a wide screen; below
-    // 880px the two counts of work done on the first, the tasks in progress and the time on the second.
-    const line = await page.locator(RUN_PARTS).evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 16); }));
-    expect(line).toHaveLength(4);
-    expect(new Set(line).size).toBe(lines);
-    if (lines === 2) expect([line[0] === line[1], line[1]! < line[2]!, line[2] === line[3]]).toEqual([true, true, true]);
+    const band = (await page.locator(RUN).boundingBox())!;
+    const join = (await page.locator("[data-join-box]").boundingBox())!;
+    const prize = (await page.locator("[data-home-prizes]").boundingBox())!;
+    const fig = (await page.locator("main figure").first().boundingBox())!;
+    if (width >= 1080) {
+      // Under both columns: below the prize and the figure, as wide as the hero.
+      expect(band.y).toBeGreaterThanOrEqual(Math.max(prize.y + prize.height, fig.y + fig.height));
+      const col = (await page.locator(".home-hero").boundingBox())!;
+      expect(Math.abs(band.width - col.width)).toBeLessThan(1);
+    } else {
+      // One column: after the join box and the prize, before the figure.
+      expect(prize.y).toBeGreaterThan(join.y + join.height);
+      expect(band.y).toBeGreaterThan(prize.y + prize.height);
+      expect(fig.y).toBeGreaterThan(band.y + band.height);
+    }
+    if (onFirstScreen) await bandOnFirstScreen(page, height, javaScriptEnabled);
+    // Big: every number at least the size this screen allows, and far bigger than the words.
+    const sizes = await page.locator(`${RUN} .band-n`).evaluateAll((els) => els.map((el) => parseFloat(getComputedStyle(el).fontSize)));
+    expect(sizes).toHaveLength(3);
+    for (const px of sizes) expect(px).toBeGreaterThanOrEqual(minSize);
+    // Centred in the hero's column.
+    expect(await offCentre(page)).toBeLessThan(2);
     // No more than the facts: no box, no icon, no picture, no button.
     await expect(page.locator(`${RUN} :is(svg, img, button, canvas)`)).toHaveCount(0);
     expect(await sideways(page)).toBe(0);
   });
 }
 
-// The fixture's numbers are short. With the longest numbers the run is likely to meet (and "now" showing), it still
-// keeps to two lines on a phone and one on a wide screen, and wherever a line wraps no line starts or ends with a dot:
-// each part is its dot and its words, unbroken, and the dot that leads a line lies left of the run, where the run
-// clips it. At 320 and 360px the long numbers need more lines, still without a dot at either end.
-for (const [width, height, lines] of [[320, 568, 0], [360, 740, 0], [390, 844, 2], [700, 900, 2], [768, 1024, 2], [879, 900, 2], [880, 900, 1], [1080, 900, 1], [1440, 900, 1]] as const) {
-  test(`the status run with long numbers: ${lines ? `${lines === 1 ? "one line" : "two lines"}, ` : ""}no dot at a line's start or end (${width}x${height})`, async ({ page }) => {
+// The fixture's numbers are short. With the longest numbers the band is likely to meet (and "now" showing), nothing
+// scrolls sideways, no number breaks, the band stays centred, and on the screens it fits it still ends above the fold.
+for (const [width, height, onFirstScreen] of [[320, 568, false], [360, 740, false], [390, 844, false], [768, 1024, true], [1080, 900, false], [1280, 800, true], [1440, 900, true]] as const) {
+  test(`the status band with long numbers stays whole and centred (${width}x${height})`, async ({ page, javaScriptEnabled }) => {
     await page.setViewportSize({ width, height });
     await page.goto("/");
     await page.evaluate(() => {
-      const run = document.querySelector("[data-status-run]")!;
-      const set = (sel: string, text: string) => { run.querySelector(sel)!.textContent = text; };
+      const band = document.querySelector("[data-status-run]")!;
+      const set = (sel: string, text: string) => { band.querySelector(sel)!.textContent = text; };
       set("[data-stat='contributors']", "9,999");
-      set("[data-stat='agent-tasks-done']", "999,999");
+      set("[data-stat='agent-actions']", "999,999");
       set("[data-stat='tasks-in-progress']", "9,999");
-      run.setAttribute("data-run-state", "live");
+      band.setAttribute("data-run-state", "live");
     });
-    const m = await page.locator(RUN).evaluate((run) => {
-      const box = run.getBoundingClientRect();
-      const mid = (r: DOMRect) => (r.top + r.bottom) / 2;
-      const parts = [...run.querySelectorAll(".run-part")].map((part) => {
-        const sep = part.querySelector(".run-sep")!.getBoundingClientRect();
-        const words = part.querySelector(".run-item, [data-run-at]")!.getBoundingClientRect();
-        return { mid: mid(words), sepMid: mid(sep), sepLeft: sep.left - box.left, sepRight: sep.right - box.left };
-      });
-      return { parts, clip: getComputedStyle(run).clipPath, height: box.height };
-    });
-    expect(m.parts).toHaveLength(4);
-    // The lines are 24px apart: two parts share a line when their middles are less than half a line apart.
-    const sameLine = (a: number, b: number) => Math.abs(a - b) < 12;
-    const lineCount = m.parts.filter((p, i) => i === 0 || !sameLine(m.parts[i - 1]!.mid, p.mid)).length;
-    if (lines) expect(lineCount).toBe(lines);
-    if (lines === 2) expect(m.height).toBeLessThanOrEqual(60);
-    if (lines === 1) expect(m.height).toBeLessThanOrEqual(40);
-    // The run clips its left edge, a few pixels out so that a focus ring still shows.
-    expect(m.clip).toMatch(/^inset\(/);
-    m.parts.forEach((p, i) => {
-      // A dot never ends a line: it sits on the line of the words it leads.
-      expect(sameLine(p.sepMid, p.mid), `dot ${i}`).toBe(true);
-      const leads = i === 0 || !sameLine(m.parts[i - 1]!.mid, p.mid);
-      // The dot that leads a line lies wholly left of the run (clipped); every other dot lies inside it.
-      if (leads) expect(p.sepRight, `dot ${i}`).toBeLessThanOrEqual(0.5);
-      else expect(p.sepLeft, `dot ${i}`).toBeGreaterThan(0);
-    });
+    // Each number on one line: its box no taller than one line of its size.
+    const tall = await page.locator(`${RUN} .band-n`).evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).fontSize)));
+    for (const r of tall) expect(r).toBeLessThan(1.5);
+    expect(await offCentre(page)).toBeLessThan(2);
+    if (onFirstScreen) await bandOnFirstScreen(page, height, javaScriptEnabled);
     expect(await sideways(page)).toBe(0);
   });
 }
 
-test("the status run: contributors, agent tasks done, tasks in progress and the time, each number a link", async ({ page }) => {
+test("the status band: contributors, agent actions, tasks in progress and the time, each number a link", async ({ page }) => {
   await page.goto("/");
   const run = page.locator(RUN);
   await expect(run).toHaveAttribute("aria-label", "The review in numbers");
-  const items = run.locator("a.run-item");
+  const items = run.locator("a.band-item");
   expect(await items.evaluateAll((as) => as.map((a) => [a.querySelector("[data-stat]")?.getAttribute("data-stat"), a.getAttribute("href")]))).toEqual([
     ["contributors", "/people/"],
-    ["agent-tasks-done", "/board/#work-done"],
+    ["agent-actions", "/board/#work-done"],
     ["tasks-in-progress", "/status/live/"],
   ]);
-  // The fixture: 8 people, no task done yet, two leases active; its snapshot is from 2026-12-10 12:00 UTC.
-  expect(await items.evaluateAll((as) => as.map((a) => (a as HTMLElement).innerText.replace(/\s+/g, " ").trim()))).toEqual(["8 contributors", "0 agent tasks done", "2 tasks in progress"]);
+  // The fixture: 8 people, no work handed in yet, two leases active; its snapshot is from 2026-12-10 12:00 UTC.
+  expect(await items.evaluateAll((as) => as.map((a) => (a as HTMLElement).innerText.replace(/\s+/g, " ").trim()))).toEqual(["8 contributors", "0 agent actions", "2 tasks in progress"]);
   const at = run.locator("[data-run-at]");
   await expect(at).toHaveText("as of 12:00 UTC");
   await expect(at.locator("time")).toHaveAttribute("datetime", "2026-12-10T12:00:00Z");
-  // Quiet: mono, the words muted, no amber at rest.
+  // The numbers in ink, the words muted, no amber at rest.
   const amber = await run.locator("*").evaluateAll((els) => els.filter((el) => /rgb\(224, 163, 58\)/.test(getComputedStyle(el).color + getComputedStyle(el).backgroundColor)).length);
   expect(amber).toBe(0);
-  expect(await run.locator(".run-line").evaluate((p) => getComputedStyle(p).fontFamily)).toMatch(/Plex Mono/);
+  expect(await run.locator(".band-n").first().evaluate((n) => getComputedStyle(n).fontVariantNumeric)).toContain("tabular-nums");
 });
 
-test("the status run's numbers equal the numbers on the pages they link to", async ({ page }) => {
+test("the status band's numbers equal the numbers on the pages they link to", async ({ page }) => {
   await page.goto("/");
   const contributors = await runNumber(page, "contributors");
-  const done = await runNumber(page, "agent-tasks-done");
+  const actions = await runNumber(page, "agent-actions");
   const now = await runNumber(page, "tasks-in-progress");
   // Contributors: /people/ ("8 people, by login") and the Leaderboard's Contributors ("8 people").
   await page.goto("/people/");
   expect(Number(/^(\d+) /.exec(await page.locator("[data-people-count]").innerText())![1])).toBe(contributors);
   await page.goto("/leaderboards/");
   expect(Number(/^(\d+) /.exec(await page.locator("[data-contributors] .section-head p").innerText())![1])).toBe(contributors);
-  // Agent tasks done: the board's "agent tasks done" line, where the link lands (#work-done). It is the Done column's
-  // total (the column, or the one-line stub of an empty column, as in the fixture) plus the misalignment hunt's
-  // cross-checks, which no column holds (owner, 2026-12-15).
+  // Agent actions: the board's "agent actions" line, where the link lands (#work-done). It is the board's "fulfilled"
+  // (leases whose work was handed in; the count line leaves it out while it is 0, as in the fixture) plus the
+  // misalignment hunt's graveyard re-checks, which no task holds (owner, 2026-12-16).
   await page.goto("/board/#work-done");
   const line = page.locator("#work-done[data-work-done]");
   await expect(line).toHaveCount(1);
   const digits = (t: string) => Number(t.replace(/[^\d]/g, ""));
-  expect(digits(await line.locator("[data-work-done-total]").innerText())).toBe(done);
-  const doneTotal = page.locator("[data-board] section[data-column='done'] [data-column-total], [data-empty-columns] li[data-column='done'] [data-column-total]");
-  await expect(doneTotal).toHaveCount(1);
-  const column = digits(await doneTotal.innerText());
+  expect(digits(await line.locator("[data-work-done-total]").innerText())).toBe(actions);
+  const countLine = await page.locator("[data-board-count]").innerText();
+  const fulfilled = digits(/([\d,]+) fulfilled/.exec(countLine)?.[1] ?? "0");
+  const leases = digits(/: ([\d,]+) leases? with work handed in/.exec(await line.innerText())![1]!);
   const checks = digits(/and ([\d,]+) graveyard records? re-checked/.exec(await line.innerText())![1]!);
-  expect(column + checks).toBe(done);
-  expect(await line.innerText()).toContain(`${column.toLocaleString("en-US")} tasks in the Done column below`);
+  expect(leases).toBe(fulfilled);
+  expect(leases + checks).toBe(actions);
   // Tasks in progress: the active leases of /status/live/.
   await page.goto("/status/live/");
   await expect(page.locator("[data-live-work-headline]")).toHaveText(`${now} active ${now === 1 ? "lease" : "leases"}`);
 });
 
-test("without a live answer the status run keeps the build's values and their time, and says no 'now'", async ({ page, javaScriptEnabled }) => {
+test("without a live answer the status band keeps the build's values and their time, and says no 'now'", async ({ page, javaScriptEnabled }) => {
   // With scripts the fixture server has no /api/v1/status/live, so the one request fails, quietly; without scripts
   // there is no request at all.
   const errors: string[] = [];
@@ -212,8 +217,8 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
   test(`a live answer changes only the tasks in progress, shows "now", and moves nothing (${width}x${height})`, async ({ page, javaScriptEnabled }) => {
     test.skip(!javaScriptEnabled, "needs JS");
     await page.setViewportSize({ width, height });
-    // Nothing moves up or down: the run, its parts, the hero and the prize keep their places and heights.
-    const boxes = () => page.evaluate(() => [...document.querySelectorAll("[data-status-run], [data-status-run] :is(.run-item, [data-run-at]), .home-hero, [data-home-prizes]")].map((el) => { const r = el.getBoundingClientRect(); return [r.y, r.height].map(Math.round); }));
+    // Nothing moves up or down: the band, its parts, the hero, the prize and the figure keep their places and heights.
+    const boxes = () => page.evaluate(() => [...document.querySelectorAll("[data-status-run], [data-status-run] :is(.band-item, [data-run-at]), .home-hero, [data-home-prizes], main figure")].map((el) => { const r = el.getBoundingClientRect(); return [r.y, r.height].map(Math.round); }));
     // First the page with the request held back, then with the live answer.
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => { release = resolve; });
@@ -244,7 +249,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
   });
 }
 
-test("the live refresh fails quietly: an error, another shape, a bad number or no answer leave the run as built", async ({ page, javaScriptEnabled }) => {
+test("the live refresh fails quietly: an error, another shape, a bad number or no answer leave the band as built", async ({ page, javaScriptEnabled }) => {
   test.skip(!javaScriptEnabled, "needs JS");
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -299,14 +304,13 @@ for (const [width, height] of [[1440, 900], [1280, 800], [1536, 864], [1920, 108
 test("a phone's first screen with the browser's toolbars showing (390x664) holds the join line and its button", async ({ page, javaScriptEnabled }) => {
   await page.setViewportSize({ width: 390, height: 664 });
   await page.goto("/");
-  expect(await bottom(page, "[data-status-run]")).toBeLessThanOrEqual(664);
   expect(await bottom(page, "a[data-what-is]")).toBeLessThanOrEqual(664);
   expect(await bottom(page, "[data-join-line]")).toBeLessThanOrEqual(664);
   // With scripts the first button is "Copy the join line"; without them it is "Read the protocol".
   expect(await bottom(page, javaScriptEnabled ? "[data-join-box] button[data-copy-target]" : "[data-join-box] a.btn")).toBeLessThanOrEqual(664);
 });
 
-// The statistics cap (owner brief): the home page showed at most 12 statistics; the owner asked for the status run's
+// The statistics cap (owner brief): the home page showed at most 12 statistics; the owner asked for the status band's
 // three numbers on 2026-12-15, so the cap is 13, the page's new total. Every statistic carries data-stat, one key per
 // statistic (the same count shown twice shares its key). Any other number in main must be a date or a time (<time>),
 // a record ID, an ordinal, a quotation, a name, the prize countdown (data-nonstat), inside a figure, or in quoted
@@ -330,8 +334,8 @@ test("the home page shows at most 13 statistics, and every other number in main 
   const distinct = new Set(found.keys);
   expect(distinct.size).toBeGreaterThanOrEqual(5);
   expect(distinct.size, [...distinct].join(", ")).toBeLessThanOrEqual(13);
-  // The status run's three are among them, each once.
-  for (const k of ["contributors", "agent-tasks-done", "tasks-in-progress"]) expect(found.keys.filter((x) => x === k), k).toHaveLength(1);
+  // The status band's three are among them, each once.
+  for (const k of ["contributors", "agent-actions", "tasks-in-progress"]) expect(found.keys.filter((x) => x === k), k).toHaveLength(1);
   expect(found.keys.every((k) => /^[a-z][a-z0-9-]*$/.test(k))).toBe(true);
   expect(found.stray).toEqual([]);
   // The exemptions are what they say they are.
@@ -356,10 +360,12 @@ test("the page follows the mockup's order of sections", async ({ page }) => {
     "Latest accepted findings",
     "Notices",
   ]);
-  // The status run is the first thing in main, before the hero; the prize is inside the hero, after the join box;
-  // the results follow the hero. No separate prize strip between the hero and the results.
-  expect(await page.locator(".home > *").first().getAttribute("data-status-run")).toBe("");
-  const order = await page.evaluate(() => ["[data-status-run]", ".home-hero", "[data-join-box]", "[data-home-prizes]", "[data-results]"].map((s) => document.querySelector(s)!.getBoundingClientRect().top));
+  // The hero is the first thing in main; the prize is inside it, after the join box; the status band is inside it,
+  // after the prize (under both columns on a wide screen); the results follow the hero. No separate prize strip
+  // between the hero and the results, and nothing above the hero.
+  expect(await page.locator(".home > *").first().getAttribute("class")).toContain("home-hero");
+  await expect(page.locator(".home-hero > [data-status-run]")).toHaveCount(1);
+  const order = await page.evaluate(() => [".home-hero", "[data-join-box]", "[data-home-prizes]", "[data-status-run]", "[data-results]"].map((s) => document.querySelector(s)!.getBoundingClientRect().top));
   expect(order).toEqual([...order].sort((a, b) => a - b));
   await expect(page.locator(".home-hero [data-home-prizes]")).toHaveCount(1);
   await expect(page.locator(".home > [data-home-prizes], main .hp")).toHaveCount(1);
@@ -460,15 +466,19 @@ test("the join line wraps only at a space or after a slash, and copies as the ex
   }
 });
 
-test("the drawing does not grow with its column: capped height, centred", async ({ page }) => {
-  await page.setViewportSize({ width: 1920, height: 1200 });
-  await page.goto("/");
-  const svg = await page.locator("[data-merkle-hero] svg").boundingBox();
-  const fig = await page.locator("[data-merkle-hero]").boundingBox();
-  expect(svg!.height).toBeLessThanOrEqual(472);
-  expect(svg!.height).toBeGreaterThan(400);
-  expect(Math.abs((svg!.x + svg!.width / 2) - (fig!.x + fig!.width / 2))).toBeLessThan(2);
-});
+// Fig. 1 is no taller than the hero's text column (owner, 2026-12-16), so its drawing gives up height to fit; it never
+// grows past the mockup's size, stays readable, and stays centred.
+for (const [width, height] of [[1920, 1200], [1440, 900], [1080, 1200]] as const) {
+  test(`the drawing does not grow with its column: capped height, centred (${width}x${height})`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    const svg = await page.locator("[data-merkle-hero] svg").boundingBox();
+    const fig = await page.locator("[data-merkle-hero]").boundingBox();
+    expect(svg!.height).toBeLessThanOrEqual(472);
+    expect(svg!.height).toBeGreaterThan(280);
+    expect(Math.abs((svg!.x + svg!.width / 2) - (fig!.x + fig!.width / 2))).toBeLessThan(2);
+  });
+}
 
 test("the hero starts with the h1 (no eyebrow) and gives a two-sentence SHRINCS summary with sources", async ({ page }) => {
   await page.goto("/");
@@ -589,9 +599,9 @@ test("390px: one column in reading order, readable figure labels, nothing sidewa
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   expect(await sideways(page)).toBe(0);
-  // Order on a phone: the status run, h1, summary with the link, the join box, the prize, the figure, the results.
+  // Order on a phone: h1, summary with the link, the join box, the prize, the status band, the figure, the results.
   const ys = [];
-  for (const sel of ["[data-status-run]", "#hero-title", "[data-shrincs-summary]", "[data-join-box]", "[data-home-prizes]", "main figure", "[data-results]"]) ys.push((await page.locator(sel).first().boundingBox())!.y);
+  for (const sel of ["#hero-title", "[data-shrincs-summary]", "[data-join-box]", "[data-home-prizes]", "[data-status-run]", "main figure", "[data-results]"]) ys.push((await page.locator(sel).first().boundingBox())!.y);
   expect(ys).toEqual([...ys].sort((a, b) => a - b));
   // Text inside the drawing is at least 11px on screen (the SVG is scaled down, so its labels are larger in SVG units).
   const sizes = await page.locator("[data-merkle-hero] svg").evaluate((svg) => {
@@ -613,13 +623,13 @@ test("390px: one column in reading order, readable figure labels, nothing sidewa
   expect((await page.locator("[data-home-prizes] a.hp-rules").boundingBox())!.height).toBeGreaterThanOrEqual(44);
 });
 
-// A phone's first screen (390x844) holds the status run, the join line with its copy button, and the prize: the
-// amount, the time left in the round and the link to /prizes/ (owner, 2026-12-15). The amount is on the first line,
-// the time left and Rules on the second.
-test("390x844: the status run, the copy button and the prize (amount, time left, Rules) are on the first screen", async ({ page, javaScriptEnabled }) => {
+// A phone's first screen (390x844) holds the join line with its copy button, the prize (the amount, the time left in
+// the round and the link to /prizes/; owner, 2026-12-15), and the status band's three numbers. The prize's amount is
+// on its first line, the time left and Rules on the second.
+test("390x844: the copy button, the prize (amount, time left, Rules) and the band's numbers are on the first screen", async ({ page, javaScriptEnabled }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  expect(await bottom(page, "[data-status-run]")).toBeLessThanOrEqual(844);
+  expect(await bottom(page, "[data-status-run] .band-n")).toBeLessThanOrEqual(844);
   if (javaScriptEnabled) expect(await bottom(page, "[data-join-box] button[data-copy-target]")).toBeLessThanOrEqual(844);
   const text = page.locator("[data-home-prizes] .hp-text");
   expect(await bottom(page, "[data-home-prizes] .hp-text")).toBeLessThanOrEqual(844);

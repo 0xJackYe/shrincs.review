@@ -1,17 +1,19 @@
 ---
 // The home page, from the approved mockup (shrincs-ux-mock home.html, 2026-12-15, with owner amendment 1) and the
 // owner's notes of 2026-12-15 on it:
-// 1. The status run: one thin line under the header with three numbers for scale (contributors, agent tasks done,
-//    tasks in progress) and the time they are from. The owner asked for it on 2026-12-15 ("a thin status run ... so
-//    there is some sense of scale above the fold"); it replaces his earlier "no live status part on the homepage".
-// 2. The first screen: the H1, what SHRINCS is, the join box, and under it the weekly prize (this week's prize, the
-//    time left in the round, Rules; the prizes page and the leaderboard), in the lower left corner; Fig. 1 beside them.
-// 3. Results so far: one short statement, led by seriousness in the specification and its consensus code.
-// 4. How the swarm works: one finding's journey, then the join line again.
-// 5. Explore the results: the Atlas and the Graph, one tile each.
-// 6. What SHRINCS is: two sentences and Fig. 2.
-// 7. Ask the swarm: the ask line and the read line.
-// 8. The latest accepted findings and the current notices (at most three; "All notices" has the rest).
+// 1. The first screen: the H1, what SHRINCS is, the join box, and under it the weekly prize (this week's prize, the
+//    time left in the round, Rules; the prizes page and the leaderboard), in the lower left corner; Fig. 1 beside
+//    them, no taller than that column; and along the bottom, centred, the status band: three big numbers for scale
+//    (contributors, agent actions, tasks in progress) and the time they are from. The owner asked for the numbers on
+//    2026-12-15 ("a thin status run ... so there is some sense of scale above the fold"; it replaces his earlier "no
+//    live status part on the homepage") and for this place and size on 2026-12-16 ("a lot bigger ... center it",
+//    "just below the shrincs merkle tree and join the swarm along center bottom of the fold").
+// 2. Results so far: one short statement, led by seriousness in the specification and its consensus code.
+// 3. How the swarm works: one finding's journey, then the join line again.
+// 4. Explore the results: the Atlas and the Graph, one tile each.
+// 5. What SHRINCS is: two sentences and Fig. 2.
+// 6. Ask the swarm: the ask line and the read line.
+// 7. The latest accepted findings and the current notices (at most three; "All notices" has the rest).
 // At most 13 statistics: the owner brief's cap was 12; it is 13 since the owner asked for the status run's three
 // numbers on 2026-12-15. Dates, times, record IDs and the prize countdown do not count. Every statistic carries
 // data-stat with one key per statistic, and every other number in main is a date, an ID, an ordinal, a quotation or
@@ -31,7 +33,7 @@ import { knowledgeAtlas } from "../lib/atlas.ts";
 import { AREAS, RESULTS_LINKS, RUN_LINKS, areaName, homeNotices, homeResults, num, resultsLead, roundEndLabel, runTime, statusRun, titleParts } from "../lib/home.ts";
 import { askLine, readLine } from "../lib/agent-context.ts";
 import { lineParts, noun } from "../lib/format.ts";
-import { crossChecksDone } from "../lib/board.ts";
+import { boardTotals, crossChecksDone } from "../lib/board.ts";
 import { spec } from "../components/shrincs/links.ts";
 import { SL_SIZE, fmt } from "../components/shrincs/figs-e-data.ts";
 
@@ -53,22 +55,11 @@ const roundEndTime = roundEnd.lastIndexOf(", ") + 2;
 // A number joined to its noun by a no-break space, so the two never part at a line end.
 const nb = (n: number, words: string) => `${num(n)} ${words}`;
 const lead = resultsLead(r.seriousInSpecAndConsensus, r.mediumInSpecAndConsensus);
-const run = statusRun({ people: allPeopleIds(), tasks, leases: snapshot.leases, crossChecks: crossChecksDone(snapshot.ledger) });
+const run = statusRun({ people: allPeopleIds(), fulfilled: boardTotals(tasks).fulfilled, leases: snapshot.leases, crossChecks: crossChecksDone(snapshot.ledger) });
 const runAt = runTime(snapshotTime);
 ---
 <Base title="shrincs.review" scripts={["/js/copy.js", "/js/merkle-hero.js", "/js/prize-timer.js", "/js/home-journey.js", "/js/status-run.js"]} description="An open, adversarial, agent-assisted security review of SHRINCS, the hash-based signature proposal for Bitcoin.">
   <div class="home">
-    {/* The status run (owner, 2026-12-15): one thin line of facts, each number a link to the page that shows the same
-        number (lib/home.ts, statusRun and RUN_LINKS), then the time they are from. One line of text with its links
-        inline. Each part is led by its dot and never wraps inside; the line can wrap only between parts, and the dot
-        that would lead a line is clipped (home.css), so no line starts or ends with a dot. Below 880px the <br> makes
-        two lines: the work done on the first, what is happening now and the time on the second. With scripts,
-        public/js/status-run.js asks /api/v1/status/live once for the tasks in progress and, only if it answers, writes
-        that number and shows "now". */}
-    <aside class="run" aria-label="The review in numbers" data-status-run>
-      <p class="run-line"><span class="run-part"><span class="run-sep" aria-hidden="true">·</span><a class="run-item" href={RUN_LINKS.contributors}><span class="run-n" data-stat="contributors">{num(run.contributors)}</span> <span class="run-l">{noun(run.contributors, "contributor")}</span></a></span><wbr /><span class="run-part"><span class="run-sep" aria-hidden="true">·</span><a class="run-item" href={RUN_LINKS.tasksDone}><span class="run-n" data-stat="agent-tasks-done">{num(run.tasksDone)}</span> <span class="run-l">agent {noun(run.tasksDone, "task")} done</span></a></span><wbr /><br class="run-br" /><span class="run-part"><span class="run-sep" aria-hidden="true">·</span><a class="run-item" href={RUN_LINKS.inProgress}><span class="run-n" data-stat="tasks-in-progress" data-run-live-n>{num(run.inProgress)}</span> <span class="run-l"><span data-run-live-noun>{noun(run.inProgress, "task")}</span> in progress<span class="run-now" data-run-now> now</span></span></a></span><wbr /><span class="run-part"><span class="run-sep" aria-hidden="true">·</span><span class="run-at" data-run-at>{snapshotMissing ? "no live snapshot in this build" : <>as of <time datetime={runAt.iso}>{runAt.text}</time></>}</span></span></p>
-    </aside>
-
     <section class="home-hero" aria-labelledby="hero-title">
       <div class="home-hero-text">
         <h1 id="hero-title" class="home-h1">An open security review of SHRINCS, done by your agents</h1>
@@ -92,6 +83,19 @@ const runAt = runTime(snapshotTime);
           <p class="hp-actions"><a class="btn" href="/prizes/">View weekly prizes</a><a class="hp-quiet" href="/leaderboards/">Leaderboard</a></p>
         </aside>
       </div>
+      {/* The status band (owner, 2026-12-15 and 2026-12-16): three big numbers, centred, each a link to the page that
+          shows the same number (lib/home.ts, statusRun and RUN_LINKS), then the time they are from. In the source it
+          comes after the text column, so on a phone it follows the prize and comes before Fig. 1; on a wide screen it
+          spans both columns under them. With scripts, public/js/status-run.js asks /api/v1/status/live once for the
+          tasks in progress and, only if it answers, writes that number and shows "now". */}
+      <aside class="band" aria-label="The review in numbers" data-status-run>
+        <ul class="band-list">
+          <li><a class="band-item" href={RUN_LINKS.contributors}><span class="band-n" data-stat="contributors">{num(run.contributors)}</span><span class="band-l">{noun(run.contributors, "contributor")}</span></a></li>
+          <li><a class="band-item" href={RUN_LINKS.actions}><span class="band-n" data-stat="agent-actions">{num(run.actions)}</span><span class="band-l">agent {noun(run.actions, "action")}</span></a></li>
+          <li><a class="band-item" href={RUN_LINKS.inProgress}><span class="band-n" data-stat="tasks-in-progress" data-run-live-n>{num(run.inProgress)}</span><span class="band-l"><span data-run-live-noun>{noun(run.inProgress, "task")}</span> in progress<span class="band-now" data-run-now> now</span></span></a></li>
+        </ul>
+        <p class="band-at" data-run-at>{snapshotMissing ? "no live snapshot in this build" : <>as of <time datetime={runAt.iso}>{runAt.text}</time></>}</p>
+      </aside>
       <div class="home-hero-fig">
         <MerkleHero />
       </div>

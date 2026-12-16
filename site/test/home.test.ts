@@ -1,8 +1,7 @@
 // The homepage's numbers, sentences, links and lists (site/src/lib/home.ts). The guide its read line points at
 // (/results.txt) is checked in results-txt.test.ts, which loads the fixture records.
 import { describe, expect, it } from "vitest";
-import type { TaskState } from "@shrincs/checker";
-import { boardColumns, crossChecksDone } from "../src/lib/board.ts";
+import { boardTotals, crossChecksDone } from "../src/lib/board.ts";
 import { AREAS, HOME_NOTICES_MAX, RESULTS_LINKS, RUN_LINKS, areaName, atlasLink, currentNotices, homeNotices, homeResults, num, resultsLead, roundEndLabel, runTime, statusRun, titleParts, type AcceptedFinding } from "../src/lib/home.ts";
 
 describe("homeResults", () => {
@@ -83,28 +82,27 @@ describe("where the results lead", () => {
 });
 
 describe("statusRun", () => {
-  const task = (state: TaskState) => ({ state });
   const lease = (state: string) => ({ state });
+  const row = (fulfilled: number) => ({ slots: 5, active: 0, fulfilled });
 
-  it("counts contributors, the tasks done, and the leases active now", () => {
+  it("counts contributors, the agent actions, and the leases active now", () => {
     const run = statusRun({
       people: [1, 2, 3],
-      tasks: [task("done"), task("open"), task("done"), task("awaiting-outcome"), task("full"), task("retired")],
+      fulfilled: 7,
       leases: [lease("active"), lease("active"), lease("active"), lease("fulfilled"), lease("released"), lease("expired"), lease("revoked")],
       crossChecks: 0,
     });
-    expect(run).toEqual({ contributors: 3, tasksDone: 2, inProgress: 3 });
+    expect(run).toEqual({ contributors: 3, actions: 7, inProgress: 3 });
   });
 
-  it("counts the tasks done as the task board's Done column does, not the work handed in but not merged", () => {
-    // Work handed in for every slot but not merged yet is "awaiting-outcome", not done.
-    const tasks = [task("done"), task("awaiting-outcome"), task("done"), task("open"), task("done")];
-    const run = statusRun({ people: [], tasks, leases: [], crossChecks: 0 });
-    expect(run.tasksDone).toBe(3);
-    expect(run.tasksDone).toBe(boardColumns(tasks).find((c) => c.state === "done")!.total);
+  it("counts as agent actions every lease whose work was handed in, the board's \"fulfilled\" (owner, 2026-12-16)", () => {
+    // Handed in but not merged still counts: the owner asked for "all leases where something was submitted".
+    const rows = [row(5), row(3), row(0)];
+    const run = statusRun({ people: [], fulfilled: boardTotals(rows).fulfilled, leases: [], crossChecks: 0 });
+    expect(run.actions).toBe(8);
   });
 
-  it("adds the cross-checks of the misalignment hunt, which no task holds (owner, 2026-12-15)", () => {
+  it("adds the graveyard records re-checked in the misalignment hunt, which no task holds", () => {
     const ledger = [
       { seq: 1, event: "graveyard-mission-check" },
       { seq: 2, event: "graveyard-mission-check" },
@@ -112,20 +110,20 @@ describe("statusRun", () => {
       { seq: 4, event: "graveyard-mission-check" },
       { seq: 5, event: "reversal", reverses: 4 },
     ];
-    // Three checks, one taken back by the ledger.
+    // Three re-checks, one taken back by the ledger.
     expect(crossChecksDone(ledger)).toBe(2);
     expect(crossChecksDone([])).toBe(0);
-    const run = statusRun({ people: [], tasks: [task("done"), task("open")], leases: [], crossChecks: crossChecksDone(ledger) });
-    expect(run.tasksDone).toBe(3);
+    const run = statusRun({ people: [], fulfilled: 40, leases: [], crossChecks: crossChecksDone(ledger) });
+    expect(run.actions).toBe(42);
   });
 
   it("counts nothing when there is nothing", () => {
-    expect(statusRun({ people: [], tasks: [], leases: [], crossChecks: 0 })).toEqual({ contributors: 0, tasksDone: 0, inProgress: 0 });
+    expect(statusRun({ people: [], fulfilled: 0, leases: [], crossChecks: 0 })).toEqual({ contributors: 0, actions: 0, inProgress: 0 });
   });
 
   it("links each number to the page that shows the same number", () => {
-    // The tasks done open the board at its "agent tasks done" line, which gives the same sum and its parts.
-    expect(RUN_LINKS).toEqual({ contributors: "/people/", tasksDone: "/board/#work-done", inProgress: "/status/live/" });
+    // The agent actions open the board at its "agent actions" line, which gives the same sum and its parts.
+    expect(RUN_LINKS).toEqual({ contributors: "/people/", actions: "/board/#work-done", inProgress: "/status/live/" });
   });
 
   it("gives the time as hours and minutes in UTC, with the full instant for the time element", () => {
