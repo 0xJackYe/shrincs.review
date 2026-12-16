@@ -167,7 +167,8 @@ fn reviews_by_subject(rows: &[ReviewInputRow], links: Option<&LinkedAccounts>) -
 }
 
 /// The project record behind T2 to T5, stored in `tier_inputs`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
 pub struct ProjectInputs {
     pub accepted_outputs: f64,
     pub accepted_distinct_days: f64,
@@ -182,7 +183,7 @@ pub struct ProjectInputs {
 }
 
 impl ProjectInputs {
-    fn to_object(&self) -> Object {
+    pub fn to_object(&self) -> Object {
         let n = js::num;
         match json!({
             "accepted_outputs": n(self.accepted_outputs), "accepted_distinct_days": n(self.accepted_distinct_days), "reversal_last_30d": self.reversal_last_30d,
@@ -474,9 +475,10 @@ pub fn limits_key(ctx: &Ctx, p: &PersonRow) -> String {
 }
 
 /// Probation guard (01 §2.3): finding-producing leases pause for 7 days or until 4 matched reviews. Can write the start.
-pub fn probation(ctx: &Ctx, p: &PersonRow) -> Res<bool> {
+/// Returns when it ends, or None when it is not on.
+pub fn probation(ctx: &Ctx, p: &PersonRow) -> Res<Option<String>> {
     if p.tier != "T1" {
-        return Ok(false);
+        return Ok(None);
     }
     let pol = |k: &str| js::number_of(ctx.policy.at(&["tiers", "probation", k]));
     let now = ctx.now();
@@ -489,18 +491,19 @@ pub fn probation(ctx: &Ctx, p: &PersonRow) -> Res<bool> {
         let until = js::parse_date(started).unwrap_or(0) + pause;
         let matched = ctx.db.count("SELECT COUNT(DISTINCT subject) AS n FROM review_history WHERE reviewer = ? AND matched = 1 AND at >= ?", params![p.id, started])?;
         if now < until && (matched as f64) < pol("or_matched_reviews") {
-            return Ok(true);
+            return Ok(Some(iso(until)));
         }
         // Period over: a new trigger needs a new refutation after the period ended.
         let newer = ctx.db.count("SELECT COUNT(*) AS n FROM ledger WHERE person = ? AND event = 'finding-refuted' AND at > ?", params![p.id, iso(until)])?;
         if !(condition && newer > 0) {
-            return Ok(false);
+            return Ok(None);
         }
     }
-    if condition {
-        ctx.db.run("UPDATE people SET probation_started = ? WHERE id = ?", params![iso(now), p.id])?;
+    if !condition {
+        return Ok(None);
     }
-    Ok(condition)
+    ctx.db.run("UPDATE people SET probation_started = ? WHERE id = ?", params![iso(now), p.id])?;
+    Ok(Some(iso(now + pause)))
 }
 
 pub struct Limits {
@@ -627,7 +630,7 @@ pub fn public_exception(ctx: &Ctx, id: i64) -> Value {
 pub fn public_person(ctx: &Ctx, p: &PersonRow) -> Res<Value> {
     Ok(json!({
         "id": p.id, "login": p.login, "tier": p.tier, "tier_inputs": Value::Object(parse_object(&p.tier_inputs)), "badge": is_badge(ctx, p.id), "maintainer": is_maintainer(ctx, p.id),
-        "probation": p.probation_started.is_some() && probation(ctx, p)?, "throughput": public_throughput(ctx, p)?, "tier_source": tier_source(ctx, p),
+        "probation": p.probation_started.is_some() && probation(ctx, p)?.is_some(), "throughput": public_throughput(ctx, p)?, "tier_source": tier_source(ctx, p),
         "exception": public_exception(ctx, p.id), "implementer": public_implementer(ctx, p.id)?,
     }))
 }

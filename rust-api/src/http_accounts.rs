@@ -20,7 +20,7 @@ fn me(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
 
 fn my_attention(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
     let a = app::require_auth(ctx, c)?;
-    Ok(Reply::json_reply(&attention(ctx, a.person)?))
+    Ok(Reply::json_reply(&attention(ctx, a.person, true)?))
 }
 
 fn ledger(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {

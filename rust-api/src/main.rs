@@ -9,7 +9,7 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use axum::{Router, body::{Body, to_bytes}, extract::{Request, State}, http::{HeaderMap, Method}, response::Response};
 use serde_json::Value;
 use shrincs_api::{
-    app::{self, Lane}, checker::{frontmatter::parse_yaml, loader}, context::{ApiConfig, ApiSecrets, App, CallError, Content, Flags, Host, Outbound}, db::{Db, Shared, open_db, open_reader},
+    app::{self, Lane}, checker::{frontmatter::parse_yaml, loader}, context::{ApiConfig, ApiSecrets, App, CallError, Content, DiskLoader, Flags, Host, Outbound}, db::{Db, Shared, open_db, open_reader},
     http_boundary::{INTERNAL_BODY_LIMIT, RawRequest, Reply}, js,
 };
 use std::{path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicUsize, Ordering}}, time::{Instant, SystemTime, UNIX_EPOCH}};
@@ -140,7 +140,7 @@ fn start() -> Result<(Server, u16), String> {
     let writer = open_db(Some(&db)).map_err(|e| format!("{e:?}"))?;
     let threads = std::thread::available_parallelism().map_or(4, usize::from);
     let readers = (0..threads).map(|_| open_reader(&db)).collect::<Result<_, _>>().map_err(|e| format!("{e:?}"))?;
-    let app = Arc::new(App::new(Box::new(host), Box::new(NoClients), project(&root)?, secrets, flags, content));
+    let app = Arc::new(App::new(Box::new(host), Box::new(NoClients), Box::new(DiskLoader), project(&root)?, secrets, flags, content));
     eprintln!("content and database ready after {:.1?}", t.elapsed());
     Ok((Server { app, writer, readers, next: AtomicUsize::new(0) }, port))
 }

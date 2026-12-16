@@ -1,6 +1,6 @@
 //! Tasks: import, synthesis, live state, answered questions, the public catalog. Mirrors api/src/tasks.ts.
-//! Ported so far: the reads that ranking tasks for a person needs (sign-in, /me, next-task). The rest belongs to
-//! parts 5 (import, synthesis, settlement of answers) and 9 (catalog).
+//! Ported so far: the reads that ranking tasks for a person needs (sign-in, /me, next-task). Import, synthesis and settlement
+//! of answers belong to part 5. The public catalog goes into task_catalog.rs (part 9).
 use crate::{
     checker::{follow_ups::{derive_follow_ups, follow_up_policy}, model::{RecordFile, RepoContent}, schema::is_lead_auto_id},
     context::Ctx, db::Args, dedup::TitleIndex, graveyard_mission::is_misalignment_task, js, util::Res,
@@ -80,6 +80,46 @@ pub fn all_slot_counts(ctx: &Ctx) -> Res<HashMap<String, SlotCounts>> {
         FROM leases WHERE state IN ('active','fulfilled') GROUP BY task", [],
     )?;
     Ok(rows.into_iter().map(|(task, active, fulfilled)| (task, SlotCounts { active, fulfilled })).collect())
+}
+
+pub fn slot_counts(ctx: &Ctx, task: &str) -> Res<SlotCounts> {
+    let r = ctx.db.get::<(Option<i64>, Option<i64>)>(
+        "SELECT SUM(CASE WHEN state = 'active' THEN 1 ELSE 0 END) AS a, SUM(CASE WHEN state = 'fulfilled' THEN 1 ELSE 0 END) AS f FROM leases WHERE task = ?", [task],
+    )?;
+    let (active, fulfilled) = r.unwrap_or_default();
+    Ok(SlotCounts { active: active.unwrap_or(0), fulfilled: fulfilled.unwrap_or(0) })
+}
+
+/// Shared by the board and single-task queries; `l` is the lease being counted.
+pub const MERGED_LEASE_SQL: &str = "l.state = 'fulfilled'
+  AND EXISTS (SELECT 1 FROM submissions s JOIN prs p ON p.pr = s.pr WHERE s.lease = l.id AND s.closing = 1 AND p.state = 'merged')
+  AND NOT EXISTS (SELECT 1 FROM submissions s JOIN prs p ON p.pr = s.pr WHERE s.lease = l.id AND p.state = 'open')";
+
+/// Fulfilled leases of a task whose work is merged: a closing submission's pull request is recorded as merged (the
+/// `pr.merged` webhook event sets `prs.state`) and no pull request linked to the lease is still open (an area review
+/// or lead research may link finding pull requests beside its closing one).
+pub fn merged_slots(ctx: &Ctx, task: &str) -> Res<i64> {
+    ctx.db.count(&format!("SELECT COUNT(*) AS n FROM leases l WHERE l.task = ? AND {MERGED_LEASE_SQL}"), [task])
+}
+
+/// Live task state (§4.1): stored base state plus the automatic open/full/awaiting-outcome/done moves (REQ-402).
+/// A task whose slots are all fulfilled is `awaiting-outcome` while a submitted pull request is still open, and
+/// `done` once every slot's work is merged (REQ-403). A slot whose only pull request was closed unmerged keeps the
+/// task in `awaiting-outcome`: no policy says when such a slot is offered again.
+/// `slots` is the number, or NaN for legacy text; `counts` are read when not given, and `merged` with them.
+pub fn live_state(ctx: &Ctx, id: &str, base_state: &str, slots: f64, counts: Option<SlotCounts>, merged: Option<i64>) -> Res<String> {
+    if base_state != "open" || slots == UNBOUNDED {
+        return Ok(base_state.to_owned());
+    }
+    let counts = match counts { Some(c) => c, None => slot_counts(ctx, id)? };
+    Ok(if counts.fulfilled as f64 >= slots {
+        let merged = match merged { Some(n) => n, None => merged_slots(ctx, id)? };
+        if merged as f64 >= slots { "done" } else { "awaiting-outcome" }
+    } else if (counts.active + counts.fulfilled) as f64 >= slots {
+        "full"
+    } else {
+        "open"
+    }.to_owned())
 }
 
 /// An active lease that neither deadline has ended yet; `l` is the lease and `clock.now` the time of the read.

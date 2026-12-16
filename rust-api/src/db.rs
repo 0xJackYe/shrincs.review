@@ -153,12 +153,14 @@ pub fn cell(v: ValueRef) -> Value {
 }
 
 /// Declares a struct read from the columns of the same names. A column that can hold a fraction or text needs `f64` or
-/// `AnyCell`; a nullable one needs `Option`.
+/// `AnyCell`; a nullable one needs `Option`. A row that the traces pass or return whole needs every column, in the order of
+/// the table: as JSON it must equal what `SELECT *` gives in TypeScript.
 #[macro_export]
 macro_rules! row {
     ($($(#[$m:meta])* $v:vis struct $name:ident { $($(#[$fm:meta])* $fv:vis $f:ident: $t:ty),* $(,)? })*) => { $(
         $(#[$m])*
-        #[derive(Clone, Debug)]
+        #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+        #[serde(default)]
         $v struct $name { $($(#[$fm])* $fv $f: $t),* }
         impl $crate::db::FromRow for $name {
             fn from_row(r: &rusqlite::Row) -> rusqlite::Result<Self> {
@@ -169,12 +171,17 @@ macro_rules! row {
 }
 
 /// A column of any type, as JSON.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AnyCell(pub Value);
 impl FromSql for AnyCell {
     fn column_result(v: ValueRef) -> rusqlite::types::FromSqlResult<Self> {
         Ok(AnyCell(cell(v)))
     }
+}
+
+/// A JavaScript number as a parameter: an integer while it is exact, else a REAL.
+pub fn number(n: f64) -> Sql {
+    if n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_991.0 { Sql::Integer(n as i64) } else { Sql::Real(n) }
 }
 
 /// Collects parameters for SQL built in parts. `sql.in([...])` is `IN {list}`.

@@ -17,7 +17,7 @@ path = "src/main.rs"
 # Runs the recorded traces against the handlers. See PORTING.md.
 [[bin]]
 name = "replay"
-path = "src/bin/replay.rs"
+path = "src/bin/replay/main.rs"
 
 # The first experiment: six read routes and MCP search, kept until parts 9 and 10 replace it.
 [[bin]]

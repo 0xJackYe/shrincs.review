@@ -11,6 +11,7 @@ use crate::{
 };
 use parking_lot::Mutex;
 use rusqlite::params;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::{BTreeMap, HashMap, HashSet}, sync::LazyLock};
 
@@ -26,6 +27,7 @@ crate::row! {
         pub access_expires: String,
         pub refresh_hash: Option<String>,
         pub refresh_expires: Option<String>,
+        pub prev_refresh_hash: Option<String>,
         pub csrf_hash: Option<String>,
         pub run_id: Option<String>,
         pub created_at: String,
@@ -34,6 +36,8 @@ crate::row! {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Auth {
     pub session: SessionRow,
     pub person: i64,
@@ -68,9 +72,11 @@ impl IssuedTokens {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct SessionOptions {
     pub run_id: Option<String>,
+    #[serde(rename = "ttlMs")]
     pub ttl: Option<Ms>,
 }
 

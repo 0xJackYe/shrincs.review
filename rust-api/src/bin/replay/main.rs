@@ -1,13 +1,17 @@
-//! Runs the recorded traces against the Rust handlers and compares every byte. See "The replay tool" in PORTING.md.
+//! Runs the recorded traces against the Rust code and compares every byte. See "The replay tool" in PORTING.md.
+//! A step is an HTTP request, or a direct call of an API function by a test: calls/ maps those to Rust functions.
 //!
 //! One app and one in-memory database per trace file, files in parallel. A step that fails is counted once: the recorded
 //! database is loaded after it, so the next step starts from the right state.
+mod calls;
+mod parts;
+
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, value::RawValue};
 use shrincs_api::{
-    app::{Lane, lane}, checker::{model::{GovernanceRoster, RepoContent}, policy::Policy}, context::{ApiConfig, ApiSecrets, App, CallError, Content, Flags, Host, Outbound},
-    db::{Db, Shared, open_db, open_image}, http_boundary::{RawRequest, Reply}, js, util::{ApiError, Category},
+    app::{Lane, lane}, checker::{model::{GovernanceRoster, RepoContent}, policy::Policy}, context::{ApiConfig, ApiSecrets, App, CallError, Content, Flags, Host, Loader, Outbound},
+    db::{Db, Shared, open_db, open_image}, http_boundary::{RawRequest, Reply}, js, util::{ApiError, Category, Error, Object, Res},
 };
 use parking_lot::Mutex;
 use rusqlite::types::ValueRef;
@@ -18,7 +22,9 @@ use std::{
 };
 
 const USAGE: &str = "usage: replay [options]
-  -r, --route TEXT   only steps whose route contains TEXT, such as 'leases/claim' or 'GET /api/v1/me' (repeat for several)
+  -r, --route TEXT   only steps whose route contains TEXT, such as 'leases/claim', 'GET /api/v1/me', 'call:settle.' or
+                     'call:settle.settleLedger' (repeat for several)
+  -p, --part N       only steps that count for part N of the plan
   -t, --test TEXT    only traces whose test name contains TEXT
       --trace ID     only this trace file, or one step of it: ID or ID/3
   -n, --show N       failing steps to print (default 10)
@@ -32,6 +38,7 @@ exit code: 0 when every selected step passes";
 #[derive(Default)]
 struct Options {
     routes: Vec<String>,
+    part: Option<u8>,
     test: Option<String>,
     trace: Option<String>,
     step: Option<usize>,
@@ -41,6 +48,13 @@ struct Options {
     summary: bool,
     failing: bool,
     dir: PathBuf,
+}
+
+impl Options {
+    /// Whether steps of this route or function are wanted.
+    fn wants(&self, name: &str) -> bool {
+        (self.routes.is_empty() || self.routes.iter().any(|r| name.contains(r.as_str()))) && self.part.is_none_or(|p| parts::part_of(name) == p)
+    }
 }
 
 // ---- the trace format ------------------------------------------------------------------------------------------------
@@ -57,8 +71,13 @@ struct Step<'a> {
     calls: Vec<Value>,
     randoms: Vec<f64>,
     drawn: usize,
-    req: Request,
-    res: Response,
+    req: Option<Request>,
+    res: Option<Response>,
+    call: Option<DirectCall>,
+    out: Option<Object>,
+    /// Content the step itself replaced.
+    #[serde(default)]
+    loaded: Loaded,
     #[serde(borrow)]
     post: HashMap<String, &'a RawValue>,
 }
@@ -76,6 +95,23 @@ struct Pre<'a> {
     secrets: Option<ApiSecrets>,
     repo_root: Option<String>,
     flags: Option<Flags>,
+    /// Every table, index and trigger, when a test changed one.
+    schema: Option<Vec<SchemaObject>>,
+}
+
+/// `fn(ctx, ...args)`: `function` is "file.name".
+#[derive(Deserialize)]
+struct DirectCall {
+    #[serde(rename = "fn")]
+    function: String,
+    args: Vec<Value>,
+}
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Loaded {
+    policy: Option<Value>,
+    governance: Option<Value>,
+    repo: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -106,26 +142,23 @@ impl Body {
     }
 }
 
-/// Draws the test's own stand-in for a dependency makes inside a call. They come from the step's stream, so the replay
-/// must make them too. `startDeviceFlow` in api/test/helpers.ts makes a device code of 6 random bytes.
-fn draws_of_call(dep: &str, function: &str) -> &'static [usize] {
-    match (dep, function) { ("github", "startDeviceFlow") => &[6], _ => &[] }
-}
-
-/// Traces, or steps, that cannot give the recorded answer, and why. They still count as failing.
+/// Steps that cannot give the recorded answer, and why. They still count as failing.
 const UNPLAYABLE: &[(&str, &str)] = &[
     ("xBuwgPkIaLXDjPtt/0", "the test aborts the request; the trace does not record that (499 without headers)"),
+    ("p0Nv7-CKnIrCd8lr/1", "the test shuts the app down before the request; that is not recorded"),
     ("jVRbuN5eZkb8mtSG/2", "three requests overlap during one GitHub call; the trace holds one request and not the call"),
     ("CeSe3u0mn2hinaB5/2", "as jVRbuN5eZkb8mtSG/2, with a shutdown during the call"),
-    ("p0Nv7-CKnIrCd8lr/1", "the test shuts the app down before the request; that is not recorded"),
-    ("MEU3CzWcIEJNvNWQ/0", "uses the real HttpGitHubClient over a fake fetch; its answers are not in `calls`"),
-    ("MEU3CzWcIEJNvNWQ/1", "as step 0"),
-    ("MEU3CzWcIEJNvNWQ/2", "as step 0"),
-    ("MEU3CzWcIEJNvNWQ/3", "as step 0"),
-    ("MEU3CzWcIEJNvNWQ/4", "as step 0"),
-    ("MEU3CzWcIEJNvNWQ/5", "as step 0"),
     ("o-kbcN8bGGoIIOyl/0", "the test starts a poll outside the recorder and repeats it meanwhile"),
     ("9b79GGehD8A0Sxk7/0", "the test starts a poll outside the recorder and repeats it meanwhile"),
+    ("vhUtAPqxR1ZiHsvH/3", "the test drops the table first; recorded without the changed schema"),
+    ("GNoRGL3FoqUV4tmv/0", "reads signed releases from a temporary directory that is gone"),
+    ("IBtpTOhmZYQ3xYxN/0", "as GNoRGL3FoqUV4tmv/0"),
+    ("WmOZhFhmqnsI39YW/0", "as GNoRGL3FoqUV4tmv/0"),
+    ("WmOZhFhmqnsI39YW/1", "as GNoRGL3FoqUV4tmv/0"),
+    ("WmOZhFhmqnsI39YW/2", "as GNoRGL3FoqUV4tmv/0"),
+    ("WmOZhFhmqnsI39YW/3", "as GNoRGL3FoqUV4tmv/0"),
+    ("6pR8EvjbTp8z0fx6/2", "reads evidence files from a temporary directory that is gone"),
+    ("6pR8EvjbTp8z0fx6/3", "as 6pR8EvjbTp8z0fx6/2"),
 ];
 
 // ---- the host of one step --------------------------------------------------------------------------------------------
@@ -142,7 +175,7 @@ struct Script {
     call_used: usize,
     /// The first call that does not match the trace.
     mismatch: Option<String>,
-    /// The step called a dependency the recorder did not wrap, so its answer is nowhere.
+    /// An answer was recorded as an Effect that had not run: its value is nowhere.
     unrecorded: bool,
 }
 #[derive(Clone, Default)]
@@ -176,32 +209,83 @@ impl Outbound for Player {
         let mut s = self.0.lock();
         let made = format!("{dep}.{function}({})", args.iter().map(js::stringify).collect::<Vec<_>>().join(", "));
         let Some(want) = s.calls.get(s.call_used).cloned() else {
-            s.unrecorded |= matches!(dep, "issueFiler" | "contentSync" | "autoReview");
             let text = format!("call {}: not in the trace: {made}", s.call_used);
             s.mismatch.get_or_insert(text);
-            return Err(CallError::Other("not in the trace".into()));
+            return Err(CallError::Other(serde_json::json!({ "message": "not in the trace" })));
         };
         s.call_used += 1;
         let same = want["dep"] == dep && want["fn"] == function && want["args"].as_array().is_some_and(|a| a.iter().map(js::stringify).eq(args.iter().map(js::stringify)));
         if !same {
             let text = format!("call {}: {made}\n      trace: {}.{}({})", s.call_used - 1, want["dep"].as_str().unwrap_or(""), want["fn"].as_str().unwrap_or(""), js::stringify(&want["args"]));
             s.mismatch.get_or_insert(text);
-            return Err(CallError::Other("differs from the trace".into()));
+            return Err(CallError::Other(serde_json::json!({ "message": "differs from the trace" })));
         }
         if let Some(e) = want.get("err") {
             return Err(recorded_error(e));
         }
-        for n in draws_of_call(dep, function) {
-            s.draw(*n);
+        // The call was made, and the step ended without an answer.
+        if want.get("ok").is_none() {
+            return Err(CallError::Pending);
+        }
+        // The tests' stand-in for GitHub (api/test/helpers.ts) makes a device code from 6 random bytes of the step's stream, so the
+        // replay must make that draw too. Another client gives a code of its own.
+        if function == "startDeviceFlow" {
+            let i = s.draws;
+            let code = format!("dc_{}", shrincs_api::util::hex(&s.draw(6)));
+            if want["ok"]["device_code"] != code.as_str() {
+                s.draws = i;
+            }
         }
         // A dependency that returns an Effect is recorded as its Exit.
         let ok = &want["ok"];
         match (ok["_id"].as_str(), ok["_tag"].as_str()) {
             (Some("Exit"), Some("Success")) => Ok(ok["value"].clone()),
-            (Some("Exit"), _) => Err(CallError::Other(js::stringify(&ok["cause"]))),
+            (Some("Effect"), _) => {
+                s.unrecorded = true;
+                Err(CallError::Other(serde_json::json!({ "message": "recorded before it ran" })))
+            }
+            (Some("Exit"), _) => Err(CallError::Other(ok["cause"]["reasons"][0]["error"].clone())),
             _ => Ok(ok.clone()),
         }
     }
+}
+
+/// Serves what the recorded step loaded. Content that came out the same as before is not in the trace: that is `current`.
+#[derive(Clone, Default)]
+struct Served(Arc<Mutex<Option<Content>>>);
+impl Served {
+    fn content(&self) -> Content {
+        self.0.lock().clone().expect("content of the step")
+    }
+}
+impl Loader for Served {
+    fn repo(&self, _: &str) -> Res<Arc<RepoContent>> {
+        self.content().repo.ok_or(Error::Internal("the trace has no content".into()))
+    }
+    fn governance(&self, _: &str) -> Res<Arc<GovernanceRoster>> {
+        Ok(self.content().governance)
+    }
+    fn policy(&self, _: &str) -> Res<Arc<Policy>> {
+        Ok(self.content().policy)
+    }
+}
+
+pub fn read_repo(v: Value) -> Option<Arc<RepoContent>> {
+    Option::<RepoContent>::deserialize(v).expect("repo").map(|r| Arc::new(RepoContent { root: local_root(&r.root), ..r }))
+}
+
+/// Parts of the content that are not what the step should have left in force.
+fn content_difference(ours: &Content, want: &Content) -> Option<String> {
+    let text = |v: serde_json::Result<Value>| js::stringify(&v.unwrap());
+    let part = |name: &str, same: bool, a: &dyn Fn() -> String, b: &dyn Fn() -> String| {
+        if same { return None }
+        let (a, b) = (a(), b());
+        (a != b).then(|| text_difference(&format!("content: {name} "), &a, &b, false))
+    };
+    let same_repo = match (&ours.repo, &want.repo) { (Some(a), Some(b)) => Arc::ptr_eq(a, b), (a, b) => a.is_none() && b.is_none() };
+    part("policy", Arc::ptr_eq(&ours.policy, &want.policy), &|| js::stringify(&ours.policy.0), &|| js::stringify(&want.policy.0))
+        .or_else(|| part("governance", Arc::ptr_eq(&ours.governance, &want.governance), &|| text(serde_json::to_value(&ours.governance)), &|| text(serde_json::to_value(&want.governance))))
+        .or_else(|| part("repo", same_repo, &|| text(serde_json::to_value(&ours.repo)), &|| text(serde_json::to_value(&want.repo))))
 }
 
 fn recorded_error(e: &Value) -> CallError {
@@ -210,7 +294,7 @@ fn recorded_error(e: &Value) -> CallError {
         Some(category) => CallError::Api(ApiError {
             reason: text("reason"), retry_after: e["retryAfter"].as_f64(), status: e["httpStatus"].as_u64().map_or(category.status(), |s| s as u16), ..ApiError::bare(category)
         }),
-        None => CallError::Other(text("message").unwrap_or_default()),
+        None => CallError::Other(e.clone()),
     }
 }
 
@@ -227,8 +311,6 @@ struct Tables {
     db: Shared,
     /// Rows of every table as the trace has them now, as JSON text.
     expected: HashMap<String, String>,
-    /// Triggers that stop us from loading `audit` and `ledger`: (name, table, SQL).
-    triggers: Vec<(String, String, String)>,
     /// AUTOINCREMENT counters before the step.
     sequences: Vec<(String, i64)>,
     touched: Arc<Mutex<BTreeSet<String>>>,
@@ -239,7 +321,7 @@ impl Tables {
         let db = open_image(&TEMPLATE).expect("database");
         let touched = Arc::new(Mutex::new(BTreeSet::new()));
         let mut expected = HashMap::new();
-        let triggers = {
+        {
             let mut c = db.lock();
             let names: Vec<String> = query(&c, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'", |r| r.get(0));
             for n in names {
@@ -253,9 +335,27 @@ impl Tables {
                     t.insert(table.to_owned());
                 }
             })).expect("hook");
-            query(&c, "SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger'", |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        };
-        Tables { db, expected, triggers, sequences: vec![], touched }
+        }
+        Tables { db, expected, sequences: vec![], touched }
+    }
+
+    /// Gives the database the tables, indexes and triggers of the trace.
+    fn set_schema(&mut self, want: &[SchemaObject]) {
+        let c = self.db.lock();
+        for o in schema(&c).iter().filter(|o| !want.contains(o)) {
+            // Dropping a table takes its indexes and triggers with it.
+            c.execute_batch(&o.drop_sql()).unwrap();
+            if o.kind == "table" {
+                self.expected.remove(&o.name);
+            }
+        }
+        let have = schema(&c);
+        for o in want.iter().filter(|o| !have.contains(o)) {
+            c.execute_batch(&o.create_sql()).unwrap();
+            if o.kind == "table" {
+                self.expected.insert(o.name.clone(), "[]".into());
+            }
+        }
     }
 
     /// Replaces the rows of a table.
@@ -266,9 +366,10 @@ impl Tables {
 
     fn write(&self, table: &str, rows: &str) {
         let c = self.db.lock();
-        let triggers: Vec<_> = self.triggers.iter().filter(|t| t.1 == table).collect();
+        // `audit` and `ledger` have triggers against changes, and a test may have added one.
+        let triggers: Vec<SchemaObject> = schema(&c).into_iter().filter(|o| o.kind == "trigger" && o.table == table).collect();
         c.execute_batch("BEGIN").unwrap();
-        triggers.iter().for_each(|t| c.execute_batch(&format!("DROP TRIGGER {}", t.0)).unwrap());
+        triggers.iter().for_each(|t| c.execute_batch(&t.drop_sql()).unwrap());
         c.execute(&format!("DELETE FROM \"{table}\""), []).unwrap();
         let rows: Vec<Vec<Value>> = serde_json::from_str(rows).expect("rows");
         // SQLite can hold an infinity, JSON cannot: the recorder wrote null. A null where none is allowed was one.
@@ -280,7 +381,7 @@ impl Tables {
                 insert.execute(rusqlite::params_from_iter(row.iter().zip(&required).map(value))).unwrap_or_else(|e| panic!("{table}: {e}"));
             }
         }
-        triggers.iter().for_each(|t| c.execute_batch(&t.2).unwrap());
+        triggers.iter().for_each(|t| c.execute_batch(&t.create_sql()).unwrap());
         c.execute_batch("COMMIT").unwrap();
     }
 
@@ -318,6 +419,32 @@ impl Tables {
         tables.iter().for_each(|(t, _, rows)| self.write(t, rows));
         self.touched.lock().clear();
     }
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+struct SchemaObject {
+    #[serde(rename = "type")]
+    kind: String,
+    name: String,
+    table: String,
+    sql: String,
+    /// 1 for an object of the connection only.
+    temp: i64,
+}
+impl SchemaObject {
+    fn drop_sql(&self) -> String {
+        format!("DROP {} IF EXISTS \"{}\"", self.kind, self.name)
+    }
+    fn create_sql(&self) -> String {
+        if self.temp == 1 { self.sql.replacen("CREATE ", "CREATE TEMP ", 1) } else { self.sql.clone() }
+    }
+}
+fn schema(c: &rusqlite::Connection) -> Vec<SchemaObject> {
+    ["sqlite_master", "sqlite_temp_master"].iter().enumerate().flat_map(|(temp, m)| {
+        query(c, &format!("SELECT type, name, tbl_name, sql FROM {m} WHERE sql IS NOT NULL ORDER BY name"), |r| {
+            Ok(SchemaObject { kind: r.get(0)?, name: r.get(1)?, table: r.get(2)?, sql: r.get(3)?, temp: temp as i64 })
+        })
+    }).collect()
 }
 
 fn sql_value(v: &Value) -> rusqlite::types::Value {
@@ -437,36 +564,102 @@ fn table_difference(table: &str, ours: &str, theirs: &str, full: bool) -> String
     }
 }
 
+fn show(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+/// What a step gave back.
+enum Given {
+    Reply(Reply),
+    Out(Res<Value>),
+}
+
+/// The first difference between two replies, the body before the headers.
+fn status_difference(ours: &Reply, want: &Response, full: bool) -> Option<String> {
+    (ours.status != want.status).then(|| {
+        format!("status: rust {}, trace {}\n      rust:  {}\n      trace: {}", ours.status, want.status, short(&show(&ours.body), full), short(&show(&want.body.bytes()), full))
+    })
+}
+fn body_difference(ours: &Reply, want: &Response, full: bool) -> Option<String> {
+    let theirs = want.body.bytes();
+    (ours.body[..] != theirs[..]).then(|| text_difference("body ", &show(&ours.body), &show(&theirs), full))
+}
+fn header_difference(ours: &Reply, want: &Response, full: bool) -> Option<String> {
+    // Web `Headers` list names in order, with every Set-Cookie on its own at the end of its name's group.
+    let sorted = |h: &[(String, String)]| { let mut h = h.to_vec(); h.sort_by(|a, b| a.0.cmp(&b.0)); h };
+    let (ours, want) = (sorted(&ours.headers), sorted(&want.headers));
+    (ours != want).then(|| {
+        let only = |a: &[(String, String)], b: &[(String, String)]| a.iter().filter(|h| !b.contains(h)).map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join(" | ");
+        format!("headers\n      rust:  {}\n      trace: {}", short(&only(&ours, &want), full), short(&only(&want, &ours), full))
+    })
+}
+
+/// The first difference between the result of a direct call and its recorded `ok` or `err`.
+fn result_difference(ours: &Res<Value>, want: &Object, full: bool) -> Option<String> {
+    match (ours, want.get("ok"), want.get("err")) {
+        (_, None, None) => Some("the trace has neither `ok` nor `err`".into()),
+        (Ok(a), Some(b), _) => {
+            let (a, b) = (js::stringify(a), js::stringify(b));
+            (a != b).then(|| text_difference("result ", &a, &b, full))
+        }
+        (Err(e), _, Some(b)) => {
+            let a = error_value(e);
+            // SQLite and others add fields of their own; only an ApiError has to match in every field.
+            if b.get("category").is_none() {
+                return (a["message"] != b["message"]).then(|| format!("error\n      rust:  {}\n      trace: {}", a["message"], b["message"]));
+            }
+            json_difference(&a, b, String::new()).filter(|d| !d.0.ends_with(" key order")).map(|(path, a, b)| format!("error {path}\n      rust:  {a}\n      trace: {b}"))
+        }
+        (Ok(a), _, Some(b)) => Some(format!("result: rust returned, trace threw\n      rust:  {}\n      trace: {}", short(&js::stringify(a), full), short(&js::stringify(b), full))),
+        (Err(e), b, _) => {
+            Some(format!("result: rust failed, trace returned\n      rust:  {}\n      trace: {}", js::stringify(&error_value(e)), short(&b.map_or_else(String::new, js::stringify), full)))
+        }
+    }
+}
+
+/// An error as the recorder writes it: the fields of `ApiError`, or the message of anything else.
+fn error_value(e: &Error) -> Value {
+    let mut out = Object::new();
+    out.insert("name".into(), "Error".into());
+    match e {
+        Error::Api(e) => {
+            out.insert("message".into(), e.message().into());
+            out.insert("category".into(), e.category.text().into());
+            if let Some(r) = &e.reason { out.insert("reason".into(), r.as_str().into()); }
+            if let Some(s) = e.retry_after { out.insert("retryAfter".into(), js::num(s)); }
+            out.insert("httpStatus".into(), e.status.into());
+            if !e.alternatives.is_empty() { out.insert("alternatives".into(), e.alternatives.clone().into()); }
+        }
+        Error::Internal(text) => drop(out.insert("message".into(), text.strip_prefix("sqlite: ").unwrap_or(text).into())),
+        Error::NotPorted(what) => drop(out.insert("message".into(), format!("not ported: {what}").into())),
+    }
+    out.into()
+}
+
 /// The first difference between what a step did and what it should have done.
-fn difference(reply: &Reply, step: &Step, script: &Script, tables: &[(String, String, String)], full: bool) -> Option<String> {
-    let (theirs, ours) = (step.res.body.bytes(), &reply.body[..]);
-    let show = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-    if reply.status != step.res.status {
-        return Some(format!("status: rust {}, trace {}\n      rust:  {}\n      trace: {}", reply.status, step.res.status, short(&show(ours), full), short(&show(&theirs), full)));
+fn difference(given: &Given, step: &Step, script: &Script, content: Option<String>, tables: &[(String, String, String)], full: bool) -> Option<String> {
+    let first = match given { Given::Reply(r) => status_difference(r, step.res.as_ref()?, full), Given::Out(_) => None };
+    if first.is_some() || script.mismatch.is_some() {
+        return first.or(script.mismatch.clone());
     }
-    if let Some(m) = &script.mismatch {
-        return Some(m.clone());
-    }
-    if ours != theirs {
-        return Some(text_difference("body ", &show(ours), &show(&theirs), full));
+    let d = match given { Given::Reply(r) => body_difference(r, step.res.as_ref()?, full), Given::Out(r) => result_difference(r, step.out.as_ref()?, full) };
+    if d.is_some() {
+        return d;
     }
     if script.call_used != script.calls.len() {
         return Some(format!("calls: rust made {}, trace {}: next is {}", script.call_used, script.calls.len(), short(&js::stringify(&script.calls[script.call_used]), full)));
     }
-    let mut headers = reply.headers.clone();
-    headers.sort_by(|a, b| a.0.cmp(&b.0));
-    // Web `Headers` list names in order, with every Set-Cookie on its own at the end of its name's group.
-    let mut want = step.res.headers.clone();
-    want.sort_by(|a, b| a.0.cmp(&b.0));
-    if headers != want {
-        let only = |a: &[(String, String)], b: &[(String, String)]| a.iter().filter(|h| !b.contains(h)).map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join(" | ");
-        return Some(format!("headers\n      rust:  {}\n      trace: {}", short(&only(&headers, &want), full), short(&only(&want, &headers), full)));
+    if let Given::Reply(r) = given && let Some(d) = header_difference(r, step.res.as_ref()?, full) {
+        return Some(d);
     }
     if script.draws != step.drawn {
         return Some(format!("random draws: rust {}, trace {}", script.draws, step.drawn));
     }
     if script.random_used != step.randoms.len() {
         return Some(format!("ctx.random() calls: rust {}, trace {}", script.random_used, step.randoms.len()));
+    }
+    if content.is_some() {
+        return content;
     }
     let (t, ours, theirs) = tables.first()?;
     let others: Vec<&str> = tables[1..].iter().map(|t| t.0.as_str()).collect();
@@ -490,10 +683,11 @@ struct Done {
     outcome: Outcome,
 }
 
-/// Traces name the worktree they were recorded in.
+/// Traces name the worktree they were recorded in. Other directories, the tests' temporary ones, stay as they are.
+const RECORDED_ROOT: &str = "/tmp/claude-1000/s/724532092841/scratchpad/rsapi";
 fn local_root(recorded: &str) -> String {
     let here = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_string_lossy().into_owned();
-    match recorded.find("/api/test/").or_else(|| recorded.find("/tests/fixtures/")) { Some(i) => format!("{here}{}", &recorded[i..]), None => here }
+    recorded.strip_prefix(RECORDED_ROOT).map_or_else(|| recorded.to_owned(), |rest| here + rest)
 }
 
 /// The route a step belongs to, as named in the table.
@@ -501,10 +695,31 @@ fn route_name(app: &App, method: &str, path: &str) -> String {
     app.route(method, path.split('?').next().unwrap()).map_or_else(|| "(no route: 404)".into(), |m| format!("{} {}", m.route.method, m.route.path))
 }
 
+/// The name a step is counted under: its route, or `call:file.name`.
+fn step_name(app: &App, req: Option<&Request>, call: Option<&DirectCall>) -> String {
+    match (req, call) { (Some(r), _) => route_name(app, &r.method, &r.path), (_, Some(c)) => format!("call:{}", c.function), _ => panic!("a step without request or call") }
+}
+
+/// Answers a request on the lane of its route. The read lane cannot write, as on the server.
+fn request(app: &Arc<App>, tables: &Tables, req: &Request) -> Reply {
+    let (path, query) = req.path.split_once('?').unwrap_or((&req.path, ""));
+    let raw = RawRequest {
+        method: req.method.clone(), path: path.to_owned(), query: query.to_owned(), headers: req.headers.clone(), body: req.body.as_ref().map(Body::bytes).unwrap_or_default(),
+    };
+    let matched = app.route(&raw.method, path);
+    if lane(&matched) == Lane::Read {
+        tables.db.lock().execute_batch("PRAGMA query_only = ON").unwrap();
+    }
+    app.run(matched, raw, Db::hold(&tables.db))
+}
+
 fn run_trace(text: &str, o: &Options) -> Vec<Done> {
     let player = Player::default();
+    let served = Served::default();
     let mut tables = Tables::new();
     let mut app: Option<Arc<App>> = None;
+    // The recorder loses `pre` when it drops the call it belongs to.
+    let mut stateless = false;
     let mut out = vec![];
     let lines: Vec<&str> = text.split('\n').filter(|l| !l.is_empty()).collect();
     for (i, line) in lines.iter().enumerate() {
@@ -513,6 +728,10 @@ fn run_trace(text: &str, o: &Options) -> Vec<Done> {
         }
         let step: Step = serde_json::from_str(line).unwrap_or_else(|e| panic!("step {i}: {e}"));
         let pre = step.pre;
+        stateless |= i == 0 && pre.config.is_none();
+        if let Some(objects) = &pre.schema {
+            tables.set_schema(objects);
+        }
         for (t, rows) in &pre.db {
             tables.load(t, rows.get());
         }
@@ -522,7 +741,7 @@ fn run_trace(text: &str, o: &Options) -> Vec<Done> {
             None => {
                 let content = Content { policy: Arc::default(), governance: Arc::default(), repo: None, repo_root: "".into() };
                 app.insert(Arc::new(App::new(
-                    Box::new(player.clone()), Box::new(player.clone()), ApiConfig::default(), ApiSecrets::default(), Flags::default(), content,
+                    Box::new(player.clone()), Box::new(player.clone()), Box::new(served.clone()), ApiConfig::default(), ApiSecrets::default(), Flags::default(), content,
                 )))
             }
         };
@@ -530,59 +749,69 @@ fn run_trace(text: &str, o: &Options) -> Vec<Done> {
             let mut c = app.content.write();
             if let Some(v) = pre.policy { c.policy = Arc::new(Policy(v)) }
             if let Some(v) = pre.governance { c.governance = Arc::new(GovernanceRoster::deserialize(v).expect("governance")) }
-            if let Some(v) = pre.repo {
-                c.repo = Option::<RepoContent>::deserialize(v).expect("repo").map(|r| Arc::new(RepoContent { root: local_root(&r.root), ..r }));
-            }
+            if let Some(v) = pre.repo { c.repo = read_repo(v) }
             if let Some(v) = pre.repo_root { c.repo_root = local_root(&v).into() }
         }
         if let Some(v) = pre.config { *app.config.write() = v.into() }
         if let Some(v) = pre.secrets { *app.secrets.write() = v.into() }
         if let Some(v) = pre.flags { *app.flags.write() = v.into() }
-        let step = Step { pre: Pre { db: HashMap::new(), policy: None, governance: None, repo: None, config: None, secrets: None, repo_root: None, flags: None }, ..step };
+        let mut step = Step { pre: Pre { db: HashMap::new(), policy: None, governance: None, repo: None, config: None, secrets: None, repo_root: None, flags: None, schema: None }, ..step };
         *player.0.lock() = Script { at: step.at, step: step.step.to_string(), randoms: step.randoms.clone(), calls: step.calls.clone(), ..Default::default() };
 
-        let (path, query) = step.req.path.split_once('?').unwrap_or((&step.req.path, ""));
-        let raw = RawRequest {
-            method: step.req.method.clone(), path: path.to_owned(), query: query.to_owned(), headers: step.req.headers.clone(),
-            body: step.req.body.as_ref().map(Body::bytes).unwrap_or_default(),
-        };
-        let matched = app.route(&raw.method, path);
-        let read_only = lane(&matched) == Lane::Read;
-        if read_only {
-            tables.db.lock().execute_batch("PRAGMA query_only = ON").unwrap();
-        }
-        let db = Db::hold(&tables.db);
-        let reply = catch_unwind(AssertUnwindSafe(|| app.run(matched, raw, db)));
-        if read_only {
-            tables.db.lock().execute_batch("PRAGMA query_only = OFF").unwrap();
-        }
+        // The content that must be in force after the step, and that a load during the step gives.
+        let mut want = app.content.read().clone();
+        let loaded = std::mem::take(&mut step.loaded);
+        if let Some(v) = loaded.policy { want.policy = Arc::new(Policy(v)) }
+        if let Some(v) = loaded.governance { want.governance = Arc::new(GovernanceRoster::deserialize(v).expect("governance")) }
+        if let Some(v) = loaded.repo { want.repo = read_repo(v) }
+        *served.0.lock() = Some(want.clone());
+
+        let given = catch_unwind(AssertUnwindSafe(|| match (&step.req, &step.call) {
+            (Some(r), _) => Given::Reply(request(app, &tables, r)),
+            (_, Some(c)) => Given::Out(calls::run(&app.ctx(Db::hold(&tables.db)), &c.function, &c.args)),
+            _ => panic!("a step without request or call"),
+        }));
+        tables.db.lock().execute_batch("PRAGMA query_only = OFF").unwrap();
+        let content = content_difference(&app.content.read(), &want);
+        *app.content.write() = want;
         let changed = tables.check(&step.post, i + 1 == lines.len());
-        let route = route_name(app, &step.req.method, &step.req.path);
-        let selected = o.step.is_none_or(|s| s == i) && (o.routes.is_empty() || o.routes.iter().any(|r| route.contains(r.as_str())));
+        let route = step_name(app, step.req.as_ref(), step.call.as_ref());
+        let selected = o.step.is_none_or(|s| s == i) && o.wants(&route);
         if selected {
-            // These three were set on `ctx` after the app was made, where the recorder does not see them.
-            let unrecorded = player.0.lock().unrecorded.then_some("the recorder did not wrap this dependency; its answer is not in `calls`");
+            let unrecorded = player.0.lock().unrecorded.then_some("an outbound answer was recorded as an Effect that had not run, without its value");
+            let unrecorded = unrecorded.or(stateless.then_some("the trace lacks the state the test began with (recorder)"));
             let unplayable = UNPLAYABLE.iter().find(|u| u.0 == step.step).map(|u| u.1).or(unrecorded);
-            let outcome = match &reply {
+            let not_ported = |g: &Given| match g {
+                Given::Reply(r) if r.status == 501 => Some(r.headers.iter().find(|h| h.0 == "x-not-ported").map(|h| h.1.clone()).unwrap_or_default()),
+                Given::Out(Err(Error::NotPorted(what))) => Some((*what).to_owned()),
+                _ => None,
+            };
+            let outcome = match &given {
                 Err(p) => Outcome::Fail(format!("panic: {}", p.downcast_ref::<String>().map(String::as_str).or(p.downcast_ref::<&str>().copied()).unwrap_or("?"))),
-                Ok(r) => match difference(r, &step, &player.0.lock(), &changed, o.full) {
-                    None => Outcome::Pass,
-                    Some(_) if r.status == 501 => {
-                        Outcome::NotPorted(r.headers.iter().find(|h| h.0 == "x-not-ported").map(|h| h.1.clone()).unwrap_or_default())
-                    }
-                    Some(d) => unplayable.map_or(Outcome::Fail(d), Outcome::Unplayable),
+                Ok(g) => match (not_ported(g), difference(g, &step, &player.0.lock(), content, &changed, o.full)) {
+                    (_, None) => Outcome::Pass,
+                    (Some(what), _) => Outcome::NotPorted(what),
+                    (None, Some(d)) => unplayable.map_or(Outcome::Fail(d), Outcome::Unplayable),
                 },
             };
+            let what = match (&step.req, &step.call) {
+                (Some(r), _) => format!("{} {}", r.method, r.path),
+                (_, Some(c)) => format!("{}({})", c.function, c.args.iter().map(js::stringify).collect::<Vec<_>>().join(", ")),
+                _ => String::new(),
+            };
             if o.full && o.trace.is_some() {
-                let body = step.req.body.as_ref().map(|b| String::from_utf8_lossy(&b.bytes()).into_owned()).unwrap_or_default();
                 let calls: Vec<String> = step.calls.iter().map(js::stringify).collect();
-                println!(
-                    "{} at {}\n  {} {}\n  headers {:?}\n  body    {body}\n  calls   {}\n  expects {} {}\n  changes {:?}\n",
-                    step.step, js::iso(step.at), step.req.method, step.req.path, step.req.headers, calls.join("\n          "), step.res.status,
-                    String::from_utf8_lossy(&step.res.body.bytes()), step.post.keys().collect::<BTreeSet<_>>(),
-                );
+                println!("{} at {}\n  {what}", step.step, js::iso(step.at));
+                if let (Some(q), Some(r)) = (&step.req, &step.res) {
+                    let body = q.body.as_ref().map(|b| show(&b.bytes())).unwrap_or_default();
+                    println!("  headers {:?}\n  body    {body}\n  expects {} {}", q.headers, r.status, show(&r.body.bytes()));
+                }
+                if let Some(v) = &step.out {
+                    println!("  expects {}", js::stringify(&v.clone().into()));
+                }
+                println!("  calls   {}\n  changes {:?}\n", calls.join("\n          "), step.post.keys().collect::<BTreeSet<_>>());
             }
-            out.push(Done { route, step: step.step.to_string(), test: step.test.to_string(), request: format!("{} {}", step.req.method, step.req.path), outcome });
+            out.push(Done { route, step: step.step.to_string(), test: step.test.to_string(), request: what, outcome });
         }
         tables.restore(&changed);
     }
@@ -620,7 +849,13 @@ fn index(dir: &Path) -> Vec<IndexEntry> {
     #[derive(Deserialize)]
     struct Head {
         test: String,
-        req: HeadRequest,
+        req: Option<HeadRequest>,
+        call: Option<HeadCall>,
+    }
+    #[derive(Deserialize)]
+    struct HeadCall {
+        #[serde(rename = "fn")]
+        function: String,
     }
     #[derive(Deserialize)]
     struct HeadRequest {
@@ -629,11 +864,15 @@ fn index(dir: &Path) -> Vec<IndexEntry> {
     }
     let content = Content { policy: Arc::default(), governance: Arc::default(), repo: None, repo_root: "".into() };
     let config = ApiConfig { admin_http_controls: true, ..Default::default() };
-    let app = App::new(Box::new(Player::default()), Box::new(Player::default()), config, ApiSecrets::default(), Flags::default(), content);
+    let app = App::new(Box::new(Player::default()), Box::new(Player::default()), Box::new(Served::default()), config, ApiSecrets::default(), Flags::default(), content);
     let entries: Vec<IndexEntry> = files.into_par_iter().map(|(file, bytes)| {
         let text = read_trace(&dir.join(&file));
         let heads: Vec<Head> = text.split('\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_str(l).unwrap()).collect();
-        let routes = heads.iter().map(|h| route_name(&app, &h.req.method, &h.req.path)).collect();
+        let routes = heads.iter().map(|h| match (&h.req, &h.call) {
+            (Some(r), _) => route_name(&app, &r.method, &r.path),
+            (_, Some(c)) => format!("call:{}", c.function),
+            _ => panic!("{file}: a step without request or call"),
+        }).collect();
         IndexEntry { file, bytes, test: heads[0].test.clone(), routes }
     }).collect();
     let _ = std::fs::write(&path, serde_json::to_vec(&(key, &entries)).unwrap());
@@ -648,6 +887,7 @@ fn options() -> Result<Options, String> {
         let mut value = || args.next().ok_or(format!("{a}: needs a value"));
         match a.as_str() {
             "-r" | "--route" => o.routes.push(value()?),
+            "-p" | "--part" => o.part = Some(value()?.parse().map_err(|_| "--part: needs a number")?),
             "-t" | "--test" => o.test = Some(value()?),
             "--trace" => {
                 let v = value()?;
@@ -683,7 +923,7 @@ fn main() -> ExitCode {
     std::panic::set_hook(Box::new(|_| {}));
     let mut files: Vec<IndexEntry> = index(&o.dir).into_iter().filter(|e| {
         o.trace.as_ref().is_none_or(|t| e.file.trim_end_matches(".jsonl.gz") == t) && o.test.as_ref().is_none_or(|t| e.test.contains(t.as_str()))
-            && (o.routes.is_empty() || e.routes.iter().any(|r| o.routes.iter().any(|w| r.contains(w.as_str()))))
+            && e.routes.iter().any(|r| o.wants(r))
     }).collect();
     if files.is_empty() {
         eprintln!("no trace matches");
@@ -759,6 +999,15 @@ fn main() -> ExitCode {
         if !missing.is_empty() {
             println!("\nnot ported: {}", missing.iter().map(|(w, n)| format!("{w} {n}")).collect::<Vec<_>>().join(", "));
         }
+    }
+    let mut by_part = BTreeMap::<u8, [(usize, usize); 2]>::new();
+    for (route, c) in &routes {
+        let n = &mut by_part.entry(parts::part_of(route)).or_default()[usize::from(route.starts_with("call:"))];
+        (n.0, n.1) = (n.0 + c.pass, n.1 + c.total);
+    }
+    println!("\n  part       requests          calls");
+    for (part, [requests, calls]) in by_part {
+        println!("{part:>6} {:>6} / {:<6} {:>6} / {:<6}", requests.0, requests.1, calls.0, calls.1);
     }
     let wrong = total.total - total.pass - total.not_ported - total.unplayable;
     println!(

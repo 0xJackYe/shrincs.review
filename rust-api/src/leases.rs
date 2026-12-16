@@ -10,7 +10,7 @@ use crate::{
     replenish::{is_sourcing, sourcing_progress, sourcing_refusal},
     tasks::{
         AnsweredDuplicates, LIVE_LEASE_SQL, SlotCounts, TaskRow, UNBOUNDED, UNSOLICITED, Withheld, WithheldSets, all_slot_counts, answer_of, answer_record_authors,
-        answer_record_lease, answered_duplicate_index, answered_or_pending_task_ids, single_answer_kinds, task_duplicate_texts, task_row, withheld_sets,
+        answer_record_lease, answered_duplicate_index, answered_or_pending_task_ids, has_pending_answer, single_answer_kinds, task_duplicate_texts, task_row, withheld_sets,
     },
     throughput::is_schnitzel,
     util::{ApiError, Category, DAY, Error, GUARDRAIL_REASON, HOUR, MIN, Ms, Res, fail, iso, numbers, parse_json, parse_object, sev_rank, string_array, strings, tier_rank},
@@ -164,11 +164,12 @@ pub fn blocking_obligations(ctx: &Ctx, person: i64) -> Res<Vec<AttentionItem>> {
 }
 
 /// GET /me/attention: the blocking list, and shared suggestions for everyone (protocol: optional, never blocking),
-/// newest first per kind, capped.
-pub fn attention(ctx: &Ctx, person: i64) -> Res<Value> {
+/// newest first per kind, capped. The suggestions are left out when `advisory` is false.
+pub fn attention(ctx: &Ctx, person: i64, advisory: bool) -> Res<Value> {
     let items: Vec<Value> = blocking_obligations(ctx, person)?.iter().map(AttentionItem::to_json).collect();
     let mut queues = vec![];
-    for (kind, total) in ctx.db.all::<(String, i64)>("SELECT kind, COUNT(*) AS n FROM advisory GROUP BY kind ORDER BY kind", [])? {
+    let kinds = if advisory { ctx.db.all::<(String, i64)>("SELECT kind, COUNT(*) AS n FROM advisory GROUP BY kind ORDER BY kind", [])? } else { vec![] };
+    for (kind, total) in kinds {
         let list = ctx.db.all::<String>("SELECT object FROM advisory WHERE kind = ? ORDER BY at DESC, object LIMIT ?", params![kind, ADVISORY_ITEMS_PER_KIND])?;
         queues.push(json!({ "kind": kind, "items": list, "total": total }));
     }
@@ -184,6 +185,20 @@ pub struct TaskWarning {
     pub answers: Option<Vec<String>>,
     pub prs: Vec<i64>,
     pub since: Option<String>,
+}
+
+impl TaskWarning {
+    pub fn to_json(&self) -> Value {
+        let mut v = json!({ "kind": self.kind, "detail": self.detail });
+        if let Some(a) = &self.answers {
+            v["answers"] = json!(a);
+        }
+        v["prs"] = json!(self.prs);
+        if let Some(s) = &self.since {
+            v["since"] = s.as_str().into();
+        }
+        v
+    }
 }
 
 pub fn other_answer_warning(ctx: &Ctx, t: &TaskRow, l: &LeaseRow) -> Res<Option<TaskWarning>> {
@@ -311,7 +326,8 @@ pub fn tool_key(name: &str) -> String {
 }
 
 /// What a person can work on.
-#[derive(Default)]
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
 pub struct Capability {
     pub tracks: Vec<String>,
     pub tools: Vec<String>,
@@ -542,6 +558,28 @@ pub fn review_debt_withholds(ctx: &Ctx, p: &PersonRow, open_review_slots: impl F
     Ok(open_review_slots()? as i64 >= callers)
 }
 
+/// A directed question (ADR 0037 amendment of 2026-12-12, `dispatch-2`): while the launch switch `launch_open_tiers`
+/// is on, a task of a `dispatch.directed_kinds` kind (any kind when the key is absent) whose priority is at least
+/// `dispatch.directed_priority_min`. Next-task offers its free slots before ordinary reviews (only high/critical
+/// finding reviews come first), and review debt (REQ-546) does not withhold it. Without the key, or with the launch
+/// switch off, no task is directed and the ADR 4005 order applies unchanged.
+/// A question already answered by a merged deliverable (`answer_of`, ADR 0037 amendment, dispatch-3) is not directed:
+/// it ranks as ordinary work, so the directed slots go to unanswered questions first. Without `id` that is not checked.
+pub fn is_directed(ctx: &Ctx, id: Option<&str>, kind: &str, priority: f64) -> Res<bool> {
+    let Some(min) = directed_min(ctx) else { return Ok(false) };
+    if priority < min || directed_kinds(ctx).is_some_and(|k| !k.iter().any(|k| k == kind)) {
+        return Ok(false);
+    }
+    let Some(id) = id else { return Ok(true) };
+    Ok(answer_of(ctx, id, kind)?.is_none() && !has_pending_answer(ctx, id, kind)?)
+}
+fn directed_min(ctx: &Ctx) -> Option<f64> {
+    ctx.policy.num(&["dispatch", "directed_priority_min"]).filter(|_| ctx.policy.on(&["tiers", "launch_open_tiers"]))
+}
+fn directed_kinds(ctx: &Ctx) -> Option<Vec<String>> {
+    ctx.policy.at(&["dispatch", "directed_kinds"]).filter(|v| v.is_array()).map(|v| strings(Some(v)))
+}
+
 /// Tasks next-task does not offer `person` again (ADR 0037 amendment, dispatch-3; issues 1139, 1155): those on which
 /// they released a lease with a reason in `dispatch.no_reoffer_release_reasons`. They found the work done, the premise
 /// doubtful or the scope wrong; offering the same task again only costs another release. A claim by name still works.
@@ -609,7 +647,7 @@ pub struct Ranked {
 pub fn rank_candidates(ctx: &Ctx, p: &PersonRow, cap: &Capability, fams: &[String], guardrail_held: Option<&HashSet<String>>) -> Res<Ranked> {
     let mut out = Ranked::default();
     let degraded = mode(ctx)? == "degraded-no-leases";
-    let on_probation = probation(ctx, p)?;
+    let on_probation = probation(ctx, p)?.is_some();
     let newcomer = !ctx.db.exists("SELECT 1 FROM leases WHERE holder = ? AND state = 'fulfilled'", [p.id])?;
     let newcomer_track = ctx.policy.str(&["dispatch", "newcomer_first_track"]).unwrap_or("general");
     let mut agents: HashMap<String, Vec<Value>> = HashMap::new();
@@ -627,8 +665,7 @@ pub fn rank_candidates(ctx: &Ctx, p: &PersonRow, cap: &Capability, fams: &[Strin
     let preload = preload_eligibility(ctx, p.id)?;
     let strict_kinds = single_answer_kinds(ctx);
     let strict = withheld_sets(ctx, answered_or_pending_task_ids(ctx)?)?;
-    let directed_min = ctx.policy.num(&["dispatch", "directed_priority_min"]).filter(|_| ctx.policy.on(&["tiers", "launch_open_tiers"]));
-    let directed_kinds = ctx.policy.at(&["dispatch", "directed_kinds"]).filter(|v| v.is_array()).map(|v| strings(Some(v)));
+    let (directed_min, directed_kinds) = (directed_min(ctx), directed_kinds(ctx));
     let tasks = dispatchable_tasks(ctx)?;
 
     // Duplicates are looked up only when a task that could be offered has a title long enough to compare.

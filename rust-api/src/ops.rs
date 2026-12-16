@@ -1,10 +1,17 @@
 //! Profile, reports, ledger, admin controls, badge actions and internal (HMAC) operations. Mirrors api/src/ops.ts.
-//! Ported so far: `me` and `updateProfile`. The rest belongs to parts 7 and 8.
+//! Ported so far: profile, `me`, the ledger, deliveries and runner quotas. The rest belongs to part 8;
+//! `report`, `confirmHuman` and `acceptAnswer` go into ops_community.rs (part 7).
 use crate::{
-    audit::{AuditInput, append_audit}, context::Ctx, implementers::offer_for, js, onboarding::standing,
-    people::{effective_tier, is_badge, is_maintainer, limits, public_exception, public_implementer, require_person, sync_exception},
-    util::{HOUR, Object, Res, aliased, canonical, invalid, iso, parse_json, parse_object, string_array, strings},
+    audit::{AuditInput, append_audit}, context::Ctx, db::number, implementers::offer_for, js, onboarding::standing,
+    people::{
+        REVERSAL_EVENT, effective_tier, is_badge, is_maintainer, limits, person_row, public_exception, public_implementer, refresh_tier, require_person, sync_exception,
+    },
+    throughput::throughput,
+    util::{
+        ApiError, Category, Error, HOUR, Object, Res, aliased, canonical, invalid, iso, not_found, parse_json, parse_object, string_array, strings, tier_rank, utc_day,
+    },
 };
+
 use rusqlite::params;
 use serde_json::{Value, json};
 
@@ -112,4 +119,121 @@ pub fn my_ledger(ctx: &Ctx, person: i64) -> Res<Value> {
         "agent": parse_json(r.agent.as_deref()), "reverses": r.reverses,
     })).collect();
     Ok(json!({ "entries": entries, "total_centipoints": js::num(total), "holds": [], "policy_version": ctx.policy.at(&["points", "version"]) }))
+}
+
+// ---- ledger (REQ-901–903) ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct LedgerInput {
+    pub person: i64,
+    pub centipoints: f64,
+    pub event: String,
+    pub subject: String,
+    pub agent: Value,
+}
+
+/// Post one ledger entry. SEAM: amounts come from the outcome engine (checker points rules) via /internal/events.
+pub fn post_ledger(ctx: &Ctx, e: &LedgerInput, actor: &str, request_id: &str, reverses: Option<i64>) -> Res<i64> {
+    ctx.db.tx(|| {
+        if e.centipoints.fract() != 0.0 {
+            return invalid("centipoints must be an integer");
+        }
+        let seq = ctx.db.count("SELECT MAX(seq) AS m FROM ledger", [])? + 1;
+        let at = ctx.now_iso();
+        let version = ctx.policy.at(&["points", "version"]).cloned().unwrap_or_default();
+        let agent = js::truthy(Some(&e.agent)).then(|| js::stringify(&e.agent));
+        ctx.db.run(
+            "INSERT INTO ledger (seq, person, centipoints, event, subject, policy_version, at, agent, reverses) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![seq, e.person, number(e.centipoints), e.event, e.subject, version.as_str(), at, agent, reverses],
+        )?;
+        append_audit(ctx, AuditInput {
+            at: at.clone(), actor: actor.into(), op: "ledger.post", object: e.subject.clone(), new_state: Some(js::number_text(e.centipoints)), reason: Some(e.event.clone()),
+            request_id: request_id.into(),
+            data: json!({
+                "seq": seq, "person": e.person, "centipoints": js::num(e.centipoints), "event": e.event, "subject": e.subject, "policy_version": version, "at": at,
+                "agent": e.agent, "reverses": reverses,
+            }), ..Default::default()
+        })?;
+        if person_row(ctx, e.person)?.is_some() {
+            let t = refresh_tier(ctx, e.person, None, "system")?;
+            if t.prior != t.tier {
+                append_audit(ctx, AuditInput {
+                    at, actor: "system:tier".into(), op: "person.tier", object: format!("u{}", e.person), prior_state: Some(t.prior), new_state: Some(t.tier),
+                    reason: Some("outcome".into()), request_id: request_id.into(), data: json!({ "inputs": t.inputs }),
+                })?;
+            }
+        }
+        Ok(seq)
+    })
+}
+
+pub fn reverse_ledger(ctx: &Ctx, seq: i64, actor: &str, request_id: &str) -> Res<i64> {
+    let Some(e) = ctx.db.get::<LedgerRow>("SELECT * FROM ledger WHERE seq = ?", [seq])? else { return Err(not_found("ledger entry")) };
+    if ctx.db.exists("SELECT 1 AS x FROM ledger WHERE reverses = ?", [seq])? {
+        return invalid("already-reversed");
+    }
+    // Subtracting gives 0 for 0, where negating gives -0.
+    let back = LedgerInput { person: e.person, centipoints: 0.0 - e.centipoints, event: REVERSAL_EVENT.into(), subject: e.subject, agent: Value::Null };
+    post_ledger(ctx, &back, actor, request_id, Some(seq))
+}
+
+// ---- internal (HMAC) ---------------------------------------------------------------------------------
+
+/// Claims a signed delivery ID; a second one with the same ID is refused.
+pub fn record_delivery(ctx: &Ctx, delivery: &str) -> Res {
+    if ctx.db.run("INSERT OR IGNORE INTO deliveries (id, at) VALUES (?, ?)", [delivery, &ctx.now_iso()])? == 0 {
+        return Err(ApiError::new(Category::IdempotencyConflict, "duplicate-delivery").into());
+    }
+    Ok(())
+}
+
+/// Per-person runner job quota: the host default, raised (never lowered) by a throughput profile (ADR 0020).
+fn job_quota(ctx: &Ctx, person: i64) -> Res<f64> {
+    let base = ctx.config.job_quota_per_day as f64;
+    let Some(p) = person_row(ctx, person)? else { return Ok(base) };
+    let th = throughput(ctx, &p, false)?;
+    Ok(if th.profile.is_some() { base.max(th.limits.get("job_quota_per_day").unwrap_or(0.0)) } else { base })
+}
+
+pub fn consume_quota(ctx: &Ctx, body: &Object, request_id: &str) -> Res<Value> {
+    let (Some(job), Some(person)) = (body.get("job_id").and_then(Value::as_str).filter(|j| !j.is_empty()), body.get("person").and_then(Value::as_i64)) else {
+        return invalid("job_id, person");
+    };
+    let job_type = body.get("job_type").and_then(Value::as_str).unwrap_or("harness-untrusted");
+    ctx.db.tx(|| {
+        let previous = ctx.db.get::<(i64, String)>("SELECT allowed, reason FROM quota_jobs WHERE job_id = ?", [job])?;
+        let day = utc_day(ctx.now());
+        let quota = job_quota(ctx, person)?;
+        let used = || Ok::<f64, Error>(ctx.db.count("SELECT COUNT(*) AS n FROM quota_jobs WHERE person = ? AND day = ? AND allowed = 1", params![person, day])? as f64);
+        if let Some((allowed, reason)) = previous {
+            return Ok(json!({ "job_id": job, "allowed": allowed == 1, "reason": reason, "remaining": js::num((quota - used()?).max(0.0)), "replayed": true }));
+        }
+        let p = person_row(ctx, person)?;
+        let approved = match (body.get("pr").and_then(Value::as_f64), body.get("head_sha").and_then(Value::as_str)) {
+            (Some(pr), Some(sha)) => ctx.db.exists("SELECT 1 AS x FROM runner_approvals WHERE pr = ? AND head_sha = ?", params![pr, sha])?,
+            _ => false,
+        };
+        let (allowed, reason) = if approved {
+            (true, "maintainer-approved-sha")
+        } else if p.as_ref().is_some_and(|p| p.suspended_reason.as_ref().is_some_and(|r| !r.is_empty())) {
+            (false, "suspended")
+        } else if p.is_none_or(|p| tier_rank(&p.tier) < 1) {
+            (false, "below-entry-bar")
+        } else if used()? >= quota {
+            (false, "quota-exhausted")
+        } else {
+            (true, "ok")
+        };
+        ctx.db.run(
+            "INSERT INTO quota_jobs (job_id, person, job_type, day, allowed, reason, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            params![job, person, job_type, day, allowed, reason, ctx.now_iso()],
+        )?;
+        append_audit(ctx, AuditInput {
+            at: ctx.now_iso(), actor: "internal:dispatcher".into(), op: "quota.consume", object: format!("job:{job}"),
+            new_state: Some(if allowed { "allowed" } else { "denied" }.into()), reason: Some(reason.into()), request_id: request_id.into(),
+            data: json!({ "person": person, "job_type": job_type }), ..Default::default()
+        })?;
+        Ok(json!({ "job_id": job, "allowed": allowed, "reason": reason, "remaining": js::num((quota - used()?).max(0.0)) }))
+    })
 }

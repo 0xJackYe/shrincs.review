@@ -280,7 +280,12 @@ fn earned_throughput_of(ctx: &Ctx, p: &PersonRow, limits_key: &str) -> Res<Earne
 /// `throughput(ctx, p)` of people.ts: the person's profile (if any, unexpired) and resolved limits for their limits key.
 /// It can write one audit entry per grant and expiry.
 pub fn throughput(ctx: &Ctx, p: &PersonRow, suppress_earned: bool) -> Res<PersonThroughput> {
-    let (id, limits_key) = (p.id, limits_key(ctx, p));
+    throughput_of(ctx, p, &limits_key(ctx, p), suppress_earned)
+}
+
+/// `throughputOf`: the same for a given limits key.
+pub fn throughput_of(ctx: &Ctx, p: &PersonRow, limits_key: &str, suppress_earned: bool) -> Res<PersonThroughput> {
+    let id = p.id;
     let now = ctx.now();
     let mut manual: Option<ThroughputProfile> = None;
     if let Some(g) = emergency_grant(ctx, id)? {
@@ -304,14 +309,14 @@ pub fn throughput(ctx: &Ctx, p: &PersonRow, suppress_earned: bool) -> Res<Person
     }
     // At T0 a profile has no effect (it never grants eligibility); report it as not in force.
     if limits_key == "T0" {
-        return Ok(PersonThroughput { profile: None, limits: resolve_throughput(&ctx.policy, &limits_key, None) });
+        return Ok(PersonThroughput { profile: None, limits: resolve_throughput(&ctx.policy, limits_key, None) });
     }
-    let limits = resolve_throughput(&ctx.policy, &limits_key, manual.as_ref().map(|p| p.name.as_str()));
-    let earned = if suppress_earned { Earned::default() } else { earned_throughput_of(ctx, p, &limits_key)? };
+    let limits = resolve_throughput(&ctx.policy, limits_key, manual.as_ref().map(|p| p.name.as_str()));
+    let earned = if suppress_earned { Earned::default() } else { earned_throughput_of(ctx, p, limits_key)? };
     if earned.profile.is_none() && earned.overrides.is_empty() {
         return Ok(PersonThroughput { profile: manual, limits });
     }
-    let mut more = resolve_throughput(&ctx.policy, &limits_key, earned.profile.as_deref());
+    let mut more = resolve_throughput(&ctx.policy, limits_key, earned.profile.as_deref());
     for (k, v) in earned.overrides {
         more.raise(k, v);
     }

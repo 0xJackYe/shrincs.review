@@ -27,6 +27,7 @@ Gzipped JSON lines, one file per app, in order. In-memory state (rate limits, 15
 | `pre` | State to set before the step: `db` (whole tables as value arrays in column order), `policy`, `governance`, `repo`, `config`, `secrets`, `repoRoot`, `flags`. Absent = unchanged. |
 | `calls` | Outbound calls the step made, in order: `dep`, `fn`, `args`, and `ok` or `err`. Replay answers from this list and fails if the calls differ. |
 | `randoms` | Values `ctx.random()` returned, in order. |
+| `pre.schema` | Every table, index and trigger, when a test changed one. Not in the current traces: see below. |
 | `drawn` | Number of random-byte draws. |
 | `call`, `out` | Instead of `req` and `res`: a direct call `fn(ctx, ...args)` by the test, as `{fn: "file.name", args}`, and its `ok` or `err`. `{"$": ...}` marks what JSON cannot hold: `undefined`, `date`, `map`, `set`, `number`, and `ctx.repo` for the app's own content. |
 | `loaded` | State the step itself replaced, such as the content and governance an import read from a directory that no longer exists. Replay serves these when the code loads that directory. |
@@ -35,31 +36,32 @@ Gzipped JSON lines, one file per app, in order. In-memory state (rate limits, 15
 
 Random bytes: draw `i` of a step, block `b`, is `SHA-256("<step>:<i>:<b>")`, cut to length. `randomUUID` is one 16-byte draw with the version and variant bits set. Draws must happen in the same order as in TypeScript, or tokens, IDs and audit hashes will differ. The request ID is draw 0.
 
-The test's stand-in for GitHub draws too: `startDeviceFlow` makes its device code from 6 random bytes. The replay makes that draw when it answers the call (`draws_of_call` in `src/bin/replay.rs`).
+The test's stand-in for GitHub draws too: `startDeviceFlow` makes its device code from 6 random bytes. The replay makes that draw when it answers the call, if the recorded code is the one the draw gives.
 
-## Traces that cannot be replayed
+## Steps that cannot be replayed
 
-They count as failing.
+They count as failing. The replay names the reason when you select the trace with `--trace`.
 
-- **12 sign-in steps,** listed with their reasons in `UNPLAYABLE` in `src/bin/replay.rs`: the test aborts a request, shuts the app down, overlaps requests, or replaces the GitHub client with one the recorder does not see.
-- **Steps that call a dependency the recorder did not wrap.** The recorder wraps what `createApp` is given. Some tests set the dependency on `ctx` afterwards, so its answers are missing from `calls`. The replay reports such a step as "cannot be replayed" once the Rust handler makes the call.
+**They stay that way** (14 steps, listed in `UNPLAYABLE` in `src/bin/replay/main.rs`):
 
-| Dependency | Tests | Steps |
-|---|---|---|
-| `issueFiler` | `bugreport`, `bugreport-effect`, `issuefiler` | up to 109 of the 115 `POST /api/v1/reports/bug`, and 12 `report_bug` calls through MCP |
-| `contentSync` | `contentsync` | 1 `POST /internal/events` |
-| `github` | `github` | 6, among the 12 above |
-| `autoReview` | `auto-review`, `autoreview-sql`, `round4-api` | none: no recorded request runs with automatic review on, so the traces do not test it |
+- 6 sign-in steps: the test aborts a request, shuts the app down, overlaps requests, or starts a poll outside the recorder.
+- 8 steps read signed releases or evidence files from a temporary directory that is gone.
 
-To fix this, make `recorder.ts` wrap dependencies that are set on `ctx` later too, and record again. Do that before part 7, and before counting on part 8's `auto-review.result` events.
+**The recorder loses something.** A fix for these three has been tried on a copy of the recorder, but the traces are not recorded again yet:
 
-JSON cannot hold an infinity: the recorder wrote `null`. The replay loads a `null` in a NOT NULL column as infinity (`tasks.slots` in one test).
+- **Lost state.** When a direct call returns something that is not plain data (`deriveCtx`), the recorder drops the step, and with it the changes the test had made before. 25 steps lack state. In 14 traces (172 steps) it is the whole first state: the replay reports their failures as "cannot be replayed". In the others a failure can look like a fault of the port: `OArpqKpMXuNtyPWh/8` is one.
+- **Effects.** An `issueFiler` `*Effect` answer is recorded before it runs, without its value: 7 bug reports.
+- **Schema.** A dropped table or an added trigger is not recorded: about 9 steps. The replay already reads `pre.schema`.
+
+**Not compared:** the files `snapshot.exportData` writes. JSON cannot hold an infinity: the recorder wrote `null`, and the replay loads a `null` in a NOT NULL column as infinity.
+
+Seven tests fail while recording, because they count database reads or milliseconds and the recorder adds its own. Their traces end at the failure.
 
 ## Rules
 
 - **Read the TypeScript, then write it.** Keep its names, so that both can be read side by side. Keep the comments that explain a rule.
 - **Never change a trace, a test or the TypeScript to make a step pass.** If TypeScript looks wrong, copy what it does and add a line under "Oddities".
-- **Never hide a gap.** A route or branch that is not ported answers 501 and is counted as failing.
+- **Never hide a gap.** A route or branch that is not ported answers 501 and is counted as failing. So is a direct call without an entry in `calls/`.
 - **Strings:** `.length`, `.slice` and caps count UTF-16 units. Some results are hashed.
 - **Regular expressions:** policy files supply JavaScript patterns. Use `regress` for those, and for literals with lookaround. `\b`, `\w`, `\d` and `i` are ASCII in JavaScript without the `u` flag.
 - **Sorting:** `localeCompare` is not byte order. `text::locale_cmp` covers ASCII; check what each call sorts.
@@ -84,13 +86,15 @@ One Rust module per TypeScript file of `api/src`, with the same name; functions 
 | `util` | `ApiError`, `Error`, `Res`, `canonical`, `sha256`, `aliased` |
 | `checker/*` | The parts of `checker/src` the API uses |
 | `src/main.rs` | The server. It runs the same `App::run` as the replay |
+| `src/bin/replay/` | The replay tool. `calls/` maps direct calls to Rust functions, `parts.rs` steps to parts |
 | `src/bin/first_slice/` | The first experiment. Delete it when parts 9 and 10 are done |
 
 **Choices that affect every part**
 
 - **Handlers are plain synchronous functions.** `Ctx` holds the connection. There is one writer; a request of `Lane::Write` holds it from start to end, so everything between two outbound calls is atomic, as between two `await`s in TypeScript.
 - **Choose the lane by what the code can write.** Authenticating can apply an exception; `throughput` and `probation` can write too. In the replay a `Lane::Read` route runs with `query_only`, so a wrong choice fails with "attempt to write a readonly database".
-- **Outbound calls go through `ctx.call(dep, function, args)`,** with the names the trace uses. The writer is released during the call. A call inside `tx` is an error.
+- **Outbound calls go through `ctx.call(dep, function, args)`,** with the names the trace uses. The writer is released during the call. A call inside `tx` is an error. `ctx.tell` is for `autoReview.log`, which is allowed there. `CallError::Pending` means that no answer came.
+- **Content is replaced, not changed.** Load it through `ctx.app.loader`, and put it in force with `ctx.replace_content(...)`, which returns a context with the new content. Shadow `ctx` with it. A caller that goes on after an import takes `ctx.current()`.
 - **Three kinds of error.** `Error::Api` is an `ApiError`. `Error::Internal` is any other exception. `Error::NotPorted` is 501. Where TypeScript has `if (e instanceof ApiError)`, match `Error::Api` only, or a gap will look like an answer.
 - **`json_reply` or `json`.** `Reply::json_reply` is `jsonReply`. `Reply::json` is for values that an `HttpApi` handler returns, `jsonUnsafe` and `publicProjectionJson`: only those are stored by the 15 s cache.
 - **Policy, governance extras and front matter stay JSON.** Read them with `ctx.policy.num(&["leases", "grace_minutes"])` and the like. Absent and wrongly typed values must do what TypeScript does.
@@ -101,45 +105,33 @@ One Rust module per TypeScript file of `api/src`, with the same name; functions 
 ## The replay tool
 
     cd rust-api && cargo build
-    target/debug/replay                          # everything, about 4 s
-    target/debug/replay -r leases/claim -n 3     # one route, three failing steps
-    target/debug/replay -t "answered questions"  # by test name
-    target/debug/replay --trace GAMu2kaG7pdYDhth/4 -f   # one step in full, with its request and calls
-    target/debug/replay -s                       # totals only
+    target/debug/replay                               # everything, about 6 s
+    target/debug/replay -p 6                          # what counts for part 6
+    target/debug/replay -r leases/claim -n 3          # one route, three failing steps
+    target/debug/replay -r call:settle.settleLedger   # one function that tests call directly
+    target/debug/replay -t "answered questions"       # by test name
+    target/debug/replay --trace GAMu2kaG7pdYDhth/4 -f # one step in full, with its input and calls
+    target/debug/replay -s                            # totals per part
 
-It prints the first difference of each failing step, then a table per route. It exits with 0 only when every selected step passes. `--help` lists the options.
+It prints the first difference of each failing step, then a table per route and function. It exits with 0 only when every selected step passes. `--help` lists the options.
 
-Each trace file runs on one app and one database in memory. All its steps run, also those a filter leaves out, because rate limits and caches carry over. After a failing step the recorded rows are loaded, so the next step starts from the right state. Only rows can be restored: a limit or cache that your route should have changed stays wrong until it passes.
+Each trace file runs on one app and one database in memory. All its steps run, also those a filter leaves out, because rate limits and caches carry over. After a failing step the recorded rows, `AUTOINCREMENT` counters and content are loaded, so the next step starts from the right state. A limit or cache in memory cannot be restored: it stays wrong until the step that should change it passes.
 
-Status, headers, body, outbound calls, number of random draws and changed tables are compared. A table that changes without being in `post` is a difference.
+Compared for a request: status, headers and body. For a direct call: the result with its key order, or the error. For both: outbound calls, number of random draws, changed tables, and the content in force. A table that changes without being in `post` is a difference.
 
-| Part | Routes to replay |
-|---|---|
-| 6 | `-r "POST /api/v1/leases" -r ids/reserve -r claimability -r tasks/map -r tasks/search -r guardrails` |
-| 7 | `-r question -r implementer -r reports -r mis -r confirm-human` |
-| 8 | `-r admin -r internal` |
-| 9 | `-r board -r "GET /api/v1/tasks" -r queue -r protocol -r status -r designations -r "GET /api/v1/leases" -r snapshot -r follow-ups -r /findings` |
-| 10 | `-r mcp` |
-
-Parts 3, 4 and 5 have no routes of their own. `POST /internal/events` and `POST /api/v1/admin/control` (`reimport`) run them, and so does settling a lease.
-
-The database counters of `AUTOINCREMENT` tables are restored with the rows.
+Parts 3 and 4 have no steps of their own: the functions of parts 5 to 10 run their code.
 
 ## Working in parallel
 
-Give each agent its own worktree. The replay finds the test fixtures from its own checkout. Every TypeScript file that is still to be ported already has an empty module, so `lib.rs` and `checker/mod.rs` should not need edits. These files are shared:
+Give each agent its own worktree. The replay finds the test fixtures from its own checkout. Every TypeScript file that is still to be ported has an empty module, and an empty table in `src/bin/replay/calls/`, so the module lists need no edits. Files that two parts would share are split:
 
-| File | Parts |
+| TypeScript | Rust |
 |---|---|
-| `src/tasks.rs` | 5, 6, 9 |
-| `src/leases.rs` | 6, 9 |
-| `src/ops.rs` | 7, 8 |
-| `src/http_public.rs` | 6, 7, 9, 10 |
-| `src/http_community.rs` | 7, 9 |
-| `src/bin/replay.rs`: `draws_of_call`, `UNPLAYABLE` | any |
-| `Cargo.toml`, the tables in this file | any |
+| `tasks.ts` | `tasks.rs` (part 5), `task_catalog.rs` (part 9) |
+| `ops.ts` | `ops.rs` (part 8), `ops_community.rs` (part 7) |
+| routes in `app.ts` | `http_issue_map.rs` (6), `http_community.rs` (7), `http_public.rs` (9), `http_mcp.rs` (10) |
 
-Keep edits there small, and merge often.
+`calls/ops_community.rs` and `calls/task_catalog.rs` belong to the same parts. Still shared: `Cargo.toml`, `UNPLAYABLE`, and the tables in this file.
 
 ## Adding a route
 
@@ -173,25 +165,38 @@ Every route is already in a table and answers 501. As an example, this is `GET /
 
 A route with an `Idempotency-Key` is a `mutation(...)`. Its function only returns the body of the 200: `profile` in `src/http_community_writes.rs` is the shortest example. A branch you leave out returns `not_ported("name")`.
 
+## Adding a direct call
+
+4,048 steps call a TypeScript function straight from a test, as `people.limits(ctx, person)`. They need an entry in `src/bin/replay/calls/<file>.rs`: the name in the trace, and a closure that decodes the arguments and encodes the result.
+
+    ("people.limits", |ctx, a| Ok(people::limits(ctx, &a.get(0)?)?.to_json())),
+    ("people.projectInputs", |ctx, a| Ok(people::project_inputs(ctx, a.get(0)?, a.date(1).unwrap())?.to_object().into())),
+
+- **Arguments:** `a.get(0)?` is the first one after `ctx`, as any type that reads from JSON. A struct made with `row!` takes a whole or partial row. `a.date(i)` and `a.repo(ctx, i)` read a `Date` and a `RepoContent`; `a.at(i)` is the raw value.
+- **Results:** `undefined(..)` for a function that returns nothing, `or_undefined(..)` for `T | undefined`, `json!(option)` for `T | null`, `set(..)` and `map(..)` for a `Set` and a `Map`.
+- **No logic here.** If the Rust function returns less than the TypeScript one, change the Rust function.
+
+Then `cargo build && target/debug/replay -r call:people.limits`. A function without an entry counts as not ported, and `-p N` lists those that are missing.
+
 ## Order
 
-Status is `steps passing / steps`, from the replay. Update it with every merge. A step of an unported route can pass when a check before the handler answers it (401, 403, 429).
+Status is `steps passing / steps`, from `replay -s`, for requests and for direct calls. Update it with every merge. A request of an unported route can pass when a check before the handler answers it (401, 403, 429).
 
-| # | Part | TypeScript | Status |
-|---|---|---|---|
-| 1 | Foundation: replay tool, state, clock, random, outbound calls, migrations, `tx`, canonical JSON, audit log, errors, HTTP boundary, idempotency, rate limits | `context` `db` `audit` `util` `http-boundary` `mutation-boundary` `ratelimit` `controls` | **done**, 62 / 62 (audit history and unknown routes) |
-| 2 | Sign-in, sessions, people, tiers, throughput | `auth` `http-session-writes` `people` `throughput`, checker `governance` `throughput` | **done**, 2,459 / 2,471; the other 12 cannot be replayed |
-| 3 | Content: loader, policy, governance, schema | checker `loader` `frontmatter` `policy` `schema` | loads, and equals the recorded fixture; refusals and validation are missing; compare on five commits |
-| 4 | Decisions and points | checker `derive` `points` `follow-ups` `auto-review` | `deriveFollowUps`, `similar` done |
-| 5 | Import and settlement | `tasks` `settle` `window` `replenish` `dedup` `graveyard-mission` `linked-accounts` | `refreshAllTiers`, `TitleIndex`, `linkedAccounts`, answered-question reads done |
-| 6 | Leases and dispatch | `leases` `http-lease-writes` `guardrail` `issue-map` | 21 / 1,707; ranking, eligibility, attention and stuck leases done |
-| 7 | Questions, implementers, reports, missions | `implementers` `questions` `bugreport` `http-community*` `http-graveyard-mission` | 8 / 524; up to 109 bug reports cannot be replayed as recorded |
-| 8 | Events, admin, auto-review | `ops` `autoreview` `pr-reconcile` `http-admin*` `http-internal` | 31 / 958 |
-| 9 | Reads: snapshot, board, live status, catalog, history | `snapshot` `live-status` `http-catalog` `http-accounts` `http-leases` | 22 / 364; 6 read routes exist in the first experiment |
-| 10 | Atlas and MCP | checker `knowledge-web`, `mcp/*` | 0 / 246; search exists in the first experiment, without derived states |
-| 11 | Runtime: content sync, GitHub client, workers, shutdown | `contentsync` `github` `api-workers` `server` | the server runs and answers; everything named here is missing |
+| # | Part | TypeScript | Requests | Calls | Ported |
+|---|---|---|---|---|---|
+| 1 | Foundation: replay tool, state, clock, random, outbound calls, migrations, `tx`, canonical JSON, audit log, errors, HTTP boundary, idempotency, rate limits | `context` `db` `audit` `util` `http-boundary` `mutation-boundary` `ratelimit` `controls` | 62 / 62 | 31 / 31 | **done** |
+| 2 | Sign-in, sessions, people, tiers, throughput | `auth` `http-session-writes` `people` `throughput` `onboarding`, checker `governance` `throughput` | 2,465 / 2,471 | 922 / 954 | **done**; the rest is recorded wrongly |
+| 3 | Content: loader, policy, governance, schema | checker `loader` `frontmatter` `policy` `schema` | none | none | loads, and equals the recorded fixture; refusals and validation are missing; compare on five commits |
+| 4 | Decisions and points | checker `derive` `points` `follow-ups` `auto-review` | none | none | `deriveFollowUps`, `similar` |
+| 5 | Import and settlement | `tasks` `settle` `window` `replenish` `dedup` `linked-accounts` | none | 394 / 919 | live state, answered-question reads, `TitleIndex`, `linkedAccounts` |
+| 6 | Leases and dispatch | `leases` `http-lease-writes` `guardrail` `issue-map` `lint` | 21 / 1,707 | 142 / 758 | ranking, eligibility, attention, stuck leases |
+| 7 | Questions, implementers, reports, missions | `implementers` `questions` `bugreport` `issuefiler` `http-community*` `graveyard-mission` | 8 / 535 | 1 / 112 | `offerFor` |
+| 8 | Events, admin, auto-review | `ops` `autoreview` `internal` `pr-reconcile` `http-admin*` `http-internal` | 31 / 958 | 116 / 526 | ledger posts, deliveries, runner quotas |
+| 9 | Reads: snapshot, board, live status, catalog, history | `snapshot` `live-status` `board` `http-catalog` `http-leases` | 22 / 353 | 0 / 702 | 6 read routes exist in the first experiment |
+| 10 | Atlas and MCP | checker `knowledge-web`, `mcp/*` | 0 / 246 | 0 / 46 | search exists in the first experiment, without derived states |
+| 11 | Runtime: content sync, GitHub client, workers, shutdown | `contentsync` `github` `api-workers` `server` | none | none | the server runs and answers; everything named here is missing |
 
-All: 2,603 / 6,332.
+All: 4,215 / 10,380.
 
 Part 2 reaches into parts 5 and 6: signing in and `GET /me` name a first task, so they run the whole ranking of next-task without taking a lease. `next_task` can start from `rank_candidates`.
 

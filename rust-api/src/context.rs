@@ -5,7 +5,7 @@
 //! - `Ctx` lives as long as one request (or one background job): the content as it was when the request began, and the
 //!   database connection it holds. Handlers take `&Ctx` where TypeScript takes `ctx`.
 use crate::{
-    app::SnapshotCache, checker::{model::{GovernanceRoster, RepoContent}, policy::Policy}, db::Db, js, ratelimit::{RateLimiter, WorkBudget},
+    app::SnapshotCache, checker::{loader, model::{GovernanceRoster, RepoContent}, policy::Policy}, db::Db, js, ratelimit::{RateLimiter, WorkBudget},
     util::{ApiError, Category, Error, Ms, Res, base64url, hex},
 };
 use parking_lot::{Mutex, RwLock};
@@ -103,8 +103,10 @@ pub trait Host: Send + Sync {
 pub enum CallError {
     /// The dependency threw an `ApiError`.
     Api(ApiError),
-    /// The message of any other error.
-    Other(String),
+    /// Any other error, with its own fields: `{ name, message, code, $metadata, ... }`.
+    Other(Value),
+    /// No answer came while the caller was willing to wait.
+    Pending,
     /// The server has no client for this dependency yet.
     NotPorted(&'static str),
 }
@@ -114,6 +116,26 @@ pub enum CallError {
 /// code that uses them (github.rs).
 pub trait Outbound: Send + Sync {
     fn call(&self, dep: &str, function: &str, args: &[Value]) -> Result<Value, CallError>;
+}
+
+/// Reads a content checkout. The server reads the disk (`DiskLoader`); the replay serves what the recorded step loaded.
+pub trait Loader: Send + Sync {
+    fn repo(&self, root: &str) -> Res<Arc<RepoContent>>;
+    fn governance(&self, root: &str) -> Res<Arc<GovernanceRoster>>;
+    fn policy(&self, root: &str) -> Res<Arc<Policy>>;
+}
+
+pub struct DiskLoader;
+impl Loader for DiskLoader {
+    fn repo(&self, root: &str) -> Res<Arc<RepoContent>> {
+        loader::load_repo(root.as_ref()).map(Arc::new).map_err(Error::Internal)
+    }
+    fn governance(&self, root: &str) -> Res<Arc<GovernanceRoster>> {
+        loader::load_governance(root.as_ref()).map(Arc::new).map_err(Error::Internal)
+    }
+    fn policy(&self, root: &str) -> Res<Arc<Policy>> {
+        loader::load_policy(root.as_ref()).map(Arc::new).map_err(Error::Internal)
+    }
 }
 
 /// Values kept per type: the counterpart of the `WeakMap` caches. Wrap `T` in a type of your module, so that two modules
@@ -142,6 +164,7 @@ impl Memo {
 pub struct App {
     pub host: Box<dyn Host>,
     pub outbound: Box<dyn Outbound>,
+    pub loader: Box<dyn Loader>,
     pub config: RwLock<Arc<ApiConfig>>,
     pub secrets: RwLock<Arc<ApiSecrets>>,
     pub flags: RwLock<Arc<Flags>>,
@@ -157,9 +180,9 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(host: Box<dyn Host>, outbound: Box<dyn Outbound>, config: ApiConfig, secrets: ApiSecrets, flags: Flags, content: Content) -> App {
+    pub fn new(host: Box<dyn Host>, outbound: Box<dyn Outbound>, loader: Box<dyn Loader>, config: ApiConfig, secrets: ApiSecrets, flags: Flags, content: Content) -> App {
         App {
-            host, outbound, config: RwLock::new(config.into()), secrets: RwLock::new(secrets.into()), flags: RwLock::new(flags.into()), content: RwLock::new(content),
+            host, outbound, loader, config: RwLock::new(config.into()), secrets: RwLock::new(secrets.into()), flags: RwLock::new(flags.into()), content: RwLock::new(content),
             limiter: Default::default(), ip_limiter: Default::default(), mcp_work: Default::default(), cache: Default::default(), state: Memo::default(),
         }
     }
@@ -222,12 +245,28 @@ impl Ctx {
         let h = hex(&b);
         format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
     }
+    /// `ctx.governance = ...; ctx.repo = ...` (and `ctx.policy`): puts new content in force for every later request, and returns
+    /// this request's context with it. The old `ctx` keeps the old content, so shadow it: `let ctx = &ctx.replace_content(...)`.
+    /// A caller further up that goes on after an import takes a fresh one with `ctx.current()`.
+    pub fn replace_content(&self, change: impl FnOnce(&mut Content)) -> Ctx {
+        change(&mut self.app.content.write());
+        self.current()
+    }
+    /// This context with the content that is in force now.
+    pub fn current(&self) -> Ctx {
+        let c = self.app.content.read().clone();
+        Ctx { policy: c.policy, governance: c.governance, repo: c.repo, repo_root: c.repo_root, ..self.clone() }
+    }
+    /// Tells a dependency something without waiting: `ctx.autoReview.log(line)`. Allowed inside a transaction.
+    pub fn tell(&self, dep: &str, function: &str, args: &[Value]) {
+        let _ = self.app.outbound.call(dep, function, args);
+    }
     /// An outbound call, made without holding the database. An `ApiError` from the dependency passes through; any other
     /// failure is `unavailable: internal-error`, as `authError` makes it. Use `try_call` to look at the failure itself.
     pub fn call(&self, dep: &str, function: &str, args: &[Value]) -> Res<Value> {
         self.try_call(dep, function, args)?.map_err(|e| match e {
             CallError::Api(e) => e.into(),
-            CallError::Other(_) => ApiError::new(Category::Unavailable, "internal-error").into(),
+            CallError::Other(_) | CallError::Pending => ApiError::new(Category::Unavailable, "internal-error").into(),
             CallError::NotPorted(what) => Error::NotPorted(what),
         })
     }

@@ -22,7 +22,7 @@ fn fixture_checkout() {
         let mut line = String::new();
         BufReader::new(GzDecoder::new(std::fs::File::open(f.path()).unwrap())).read_line(&mut line).unwrap();
         let v: Value = serde_json::from_str(&line).unwrap();
-        v["pre"]["repoRoot"].as_str().unwrap().ends_with("/api/test/fixtures/repo").then(|| v["pre"].clone())
+        v["pre"]["repoRoot"].as_str().is_some_and(|r| r.ends_with("/api/test/fixtures/repo")).then(|| v["pre"].clone())
     }).collect();
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     // The tests use the repository's own policy with a small set of records.
