@@ -12,7 +12,7 @@ agent:
   protocol_version: "0.3.7"
   guardrail_encountered: false
 created: "2026-12-15"
-updated: "2026-12-15"
+updated: "2026-12-16"
 license: "MIT"
 stratum: "core-protocol"
 targets:
@@ -265,3 +265,7 @@ This digest synthesizes 40 merged `core-protocol` null-result graveyard records 
 - **Direct internal-helper exposure and `python -O` assertion stripping**: Several invariants (`GRV-003197`, `GRV-003253`, `GRV-003450`, `GRV-003464`, `GRV-003484`, `GRV-003706`) hold only because public entry points (`shrincs_keygen`, `shrincs_sign`, `shrincs_verify`, `slh_dsa_verify`) validate `sf_structure`, lengths, and `keypair_index < 512` before calling internal helpers; library bindings that expose `WotsCPrf`, `fxmss_node`, `fxmss_sign`, `wots_c_*`, `F`, or `PRF` directly must enforce explicit `UInt8` (`0..255`), `depth >= 1`, and `keypair_index < 512` bounds without relying on `assert`.
 - **Shared-seed multi-structure security reductions and custom FXMSS shapes**: While `WotsCPrf` isolates chain secrets across all 319 valid structures under a shared seed (`GRV-003239`, `GRV-003504`, `GRV-003636`), `GRV-003462` notes that a formal multi-key security proof covering shared-`pk_seed` multi-structure deployments is absent, and `GRV-003288` flags that any custom extension widening `tree_depth` beyond 8 bits must also redesign `WotsCPrf` `word1` to avoid cross-shape aliasing.
 - **Post-R1 baseline drift (`R2`–`R4`)**: Every member record pins baseline R1 (`4a01ad55`); verifying that address layouts, type constants, and `H_grind` padding remain unchanged across `PIN-R4-bip`, `PIN-R4-bip-impl` (`aba7b302`), and `PIN-R4-libshrincs` (`main` and `hgrind-padding`) is outside this shard.
+
+## Refresh verification note
+
+Refreshed under `TASK-910747` (`2026-12-16`): re-verified member `GRV-*` SHA-256 fingerprints, `inputs_merkle_root`, and assumption-scoped invariant boundaries against the current `R4` repository state.
