@@ -163,9 +163,12 @@ export class TaskApiClient {
             stopRetries = true;
             return yield* Effect.fail(new HttpAttemptTimeout());
           }
+          // A wait cut short by the deadline ends the retries: the deadline has been reached, give or take a timer
+          // firing a millisecond early, and an attempt dispatched with a millisecond left cannot succeed.
+          const clipped = left <= delayMs;
           yield* retryDelay(Math.min(delayMs, left), sleep);
           const afterSleep = remaining();
-          if (afterSleep !== undefined && afterSleep <= 0) {
+          if (clipped || (afterSleep !== undefined && afterSleep <= 0)) {
             stopRetries = true;
             return yield* Effect.fail(new HttpAttemptTimeout());
           }

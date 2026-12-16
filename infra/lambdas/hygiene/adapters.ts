@@ -1096,9 +1096,11 @@ export function verifyLeasePatientlyEffect<T>(
             const left = yield* remainingMs;
             if (left !== undefined) {
               if (left <= 0) return yield* Effect.fail(error);
+              // A wait cut short by the deadline ends the retries (the deadline is reached, give or take timer rounding).
+              const clipped = left <= wait;
               yield* retryDelay(Math.min(wait, left), sleep);
               const after = yield* remainingMs;
-              if (after !== undefined && after <= 0) return yield* Effect.fail(error);
+              if (clipped || (after !== undefined && after <= 0)) return yield* Effect.fail(error);
               return yield* loop(index + 1, error);
             }
             yield* retryDelay(wait, sleep);

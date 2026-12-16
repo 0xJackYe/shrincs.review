@@ -56,6 +56,37 @@ describe("hygiene lookup and write budgets", () => {
     expect(Date.now() - started).toBeLessThan(700);
   });
 
+  it("does not retry after a wait the deadline cut short, even if the timer fires early", async () => {
+    // A sleep that returns at once stands in for a timer firing before the clock reaches the deadline.
+    const early = async () => {};
+    const fetch = fakeFetch(() => jsonResponse({ error: "unavailable" }, 503));
+    const deadlineAt = Date.now() + 5_000;
+    const api = new TaskApiClient({
+      base: "https://api.shrincs.test", secret: async () => "internal-test-key", fetch, now: () => NOW,
+      sleep: early, retries: 2, deadline: () => deadlineAt,
+    });
+    // 5 s is longer than the first 250 ms backoff, so the first retry is not cut short and goes out.
+    await expect(api.verifyLease({ lease: "LSE-000001", holder: 1 })).rejects.toBeDefined();
+    expect(fetch.requests.length).toBeGreaterThan(1);
+
+    const fetch2 = fakeFetch(() => jsonResponse({ error: "unavailable" }, 503));
+    const near = Date.now() + 100;
+    const api2 = new TaskApiClient({
+      base: "https://api.shrincs.test", secret: async () => "internal-test-key", fetch: fetch2, now: () => NOW,
+      sleep: early, retries: 2, deadline: () => near,
+    });
+    await expect(api2.verifyLease({ lease: "LSE-000001", holder: 1 })).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(fetch2.requests).toHaveLength(1);
+
+    const failure = new TaskApiError(504, "/internal/leases/verify", "http", "");
+    let calls = 0;
+    await expect(Effect.runPromise(verifyLeasePatientlyEffect(async () => {
+      calls++;
+      throw failure;
+    }, early, [60_000, 60_000], () => Date.now() + 100))).rejects.toBe(failure);
+    expect(calls).toBe(1);
+  });
+
   it("PeopleCache does not dispatch a lookup once the shared deadline has passed", async () => {
     let calls = 0;
     const api = {
