@@ -1,0 +1,154 @@
+====================================================================================================
+MIS-001017 / GRV-036412 / GRV-032811 — unchecked SHRINCS secret-key import
+bdk-hashcover @ 30a15c6995f0318682f0fbda78baf60ad2d5305c  vs  SHRINCS/bips @ 7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de
+Normative rule (bip-XXXX.md L2961-2963): an implementation that imports a secret key MUST check that it equals the output of shrincs_keygen for that seed and sf_structure.
+====================================================================================================
+
+seed (48B)            = c2688231463c3ca52bd5ac6973a3baa61a644744754b509b582bd5216a03cfe4d276e54b240371dcea3d331ba868eba7
+message (32B sighash) = bd84cf1a632fac6cdc8cfea4654a7778bb0c853046e7eac98736344b75f1cb40
+ctx                   = b'bitcoin/tapscript'
+
+----------------------------------------------------------------------------------------------------
+SETUP: honest keygen, unbalanced(8) — 9 stateful slots, counters 0..8
+----------------------------------------------------------------------------------------------------
+honest sf_structure bytes sk[64:66] = 0008 (unbalanced, depth 8)
+honest sk_seed   sk[0:16]   = c2688231463c3ca52bd5ac6973a3baa6
+honest sk_prf    sk[16:32]  = 1a644744754b509b582bd5216a03cfe4
+honest pk_seed   sk[32:48]  = d276e54b240371dcea3d331ba868eba7
+honest sl_root   sk[48:64]  = db168be4c4d840723f0d62bc4f04e97e
+honest sf_root   sk[66:82]  = 11b5ba36be290b8157166be117309180
+honest PublicKey (48B)      = d276e54b240371dcea3d331ba868eba7db168be4c4d840723f0d62bc4f04e97e11b5ba36be290b8157166be117309180
+honest capacity = 9 slots; leaf_position(0..8) = (1, 254), (1, 253), (1, 252), (1, 251), (1, 250), (1, 249), (1, 248), (1, 247), (0, 247)
+
+----------------------------------------------------------------------------------------------------
+CONTROL: honest unbalanced(8), registered Next(0), sign + unchanged PSBT retry
+----------------------------------------------------------------------------------------------------
+after register: store state = ('next', 0)
+PSBT sighash (surrogate for p2mr_sighash, input 0 / leaf / key) = 7cc4349991a6d2ad00c84fb7ea335e68e650098133e400ea8712aef41b364015
+call 1: signed=1 entry; counter burned=0; leaf_position(0)=(1, 254); store state -> ('next', 1)
+  sig: len=548 sha256=7f52b71494b63e639fa6a93b48f99d05fda1e665efb0fd6676ca402e2f36d056 kind=('stateful', 254, 1) head32=fee4a80db2362946f75bed45e63e8c7cd3010005d4fb7f7a29002d75828257ba tail32=0aa9ff590d602eb83182c32d22cd59ec98aeb8de1563f2a5dc061225a7820344
+  indicator=254 (stateful, leaf_height 254, leaf_depth 1)
+  verify(sighash_msg, sig0, ctx, pk_h) = True
+call 2 (EXACT same unchanged PSBT): signed=0 entries (existing valid signature kept, L297-305); store state = ('next', 1)
+  extra counters burned = 0; Next(1) retained. CONTROL PASS: True
+
+----------------------------------------------------------------------------------------------------
+MODE A: honest unbalanced(8) @ Next(0); import sk with bytes 64..66 mutated
+        to balanced(2) ([0x01, 0x02]); five sign_shrincs calls on the SAME PSBT
+----------------------------------------------------------------------------------------------------
+shared store after register(pk_honest) = ('next', 0) (honest key has 9 slots 0..8, none used)
+altered sk[64:66] = 0102 -> Structure.from_bytes = Structure.balanced(2)
+altered public_key == honest public_key: True  (SecretKey::public_key ignores sf_structure; lib.rs L451-456)
+signer_a.public_key = d276e54b240371dcea3d331ba868eba7db168be4c4d840723f0d62bc4f04e97e11b5ba36be290b8157166be117309180 — matches the honest PSBT leaf, so sign_shrincs (p2mr/mod.rs L402-405) signs it and reserve() hits the SHARED StateStore entry for pk_h (state.rs L197-211 keys by PublicKey only).
+true balanced(2) FXMSS root for this sk_seed = 7ca077b67b8d04722de742c683b14385
+honest unbalanced(8) sf_root (pk[32:48])      = 11b5ba36be290b8157166be117309180
+roots differ: True
+
+call 1: reserve(pk_h, balanced(2)) burned counter 0 (leaf (0, 253)); state ('next', 0) -> ('next', 1)
+  signed entries this call = 1; sig: len=564 sha256=512eaaa47d5e99af528d10e61c3be7e9422dd45de45da3fbafc303e3acb8ec04 kind=('stateful', 253, 0) head32=fdb1d8a6759d3e781fcf379ede9e7b3c4900004646b6728ab8f74fc4c9b913b4 tail32=8c56149dfbd234d3cee6b2016cf451e930506e9dfdd54a2007c31f198922f720
+  stateful indicator 253 (leaf_height), leaf_index 0, leaf_depth 2; WOTS+C chain secrets derived with (balanced=true, depth=2) in wots_c_prf word1 (hash.rs L77-80)
+  verify against honest pk (sf_root = unbalanced(8) root) = False
+call 2: reserve(pk_h, balanced(2)) burned counter 1 (leaf (1, 253)); state ('next', 1) -> ('next', 2)
+  signed entries this call = 1; sig: len=564 sha256=1ff2a3fd9b27630a7269eb612016d2674516c5c86cb1d40339783123f24bb76c kind=('stateful', 253, 1) head32=fdbcbcd08af26fa6677c4f4b869e0b8765010085a3d1fe66689506a6f07e1caa tail32=1ff5e0e1e9766434561df4185b96f3dc30506e9dfdd54a2007c31f198922f720
+  stateful indicator 253 (leaf_height), leaf_index 1, leaf_depth 2; WOTS+C chain secrets derived with (balanced=true, depth=2) in wots_c_prf word1 (hash.rs L77-80)
+  verify against honest pk (sf_root = unbalanced(8) root) = False
+call 3: reserve(pk_h, balanced(2)) burned counter 2 (leaf (2, 253)); state ('next', 2) -> ('next', 3)
+  signed entries this call = 1; sig: len=564 sha256=999688ffe04fe0ca8fc14d0232bd1e6133d27e81fd82cb5989c6fd9214ada582 kind=('stateful', 253, 2) head32=fd174a10c7046998e87e906692b3adf93b0200026944dd9a8604b85065400e05 tail32=b1818283a978680151fa44389bac86c6fed35738e8161d2e6eb5e8f174607079
+  stateful indicator 253 (leaf_height), leaf_index 2, leaf_depth 2; WOTS+C chain secrets derived with (balanced=true, depth=2) in wots_c_prf word1 (hash.rs L77-80)
+  verify against honest pk (sf_root = unbalanced(8) root) = False
+call 4: reserve(pk_h, balanced(2)) burned counter 3 (leaf (3, 253)); state ('next', 3) -> ('exhausted',)
+  signed entries this call = 1; sig: len=564 sha256=960a0d2d0ecb81d067edf49ccca5ed829fd75abd467922e6a009cae12f66e329 kind=('stateful', 253, 3) head32=fd99eca7bfba36b802b33dcfbc10ae0904030003d967f841535a0a1d8f9a268a tail32=68bdd0a33c99b23af235b8bf8b079ac5fed35738e8161d2e6eb5e8f174607079
+  stateful indicator 253 (leaf_height), leaf_index 3, leaf_depth 2; WOTS+C chain secrets derived with (balanced=true, depth=2) in wots_c_prf word1 (hash.rs L77-80)
+  verify against honest pk (sf_root = unbalanced(8) root) = False
+call 5: reserve(pk_h, balanced(2)): usable_counter(balanced(2)) on ('exhausted',) -> None -> stateless fallback; state stays ('exhausted',)
+  signed entries this call = 1; sig: len=5777 sha256=43ef4cff26ff2453febcdeed0b64289781cd1c58d1a5c81781004fe9de8ac3b0 kind=('stateless',) head32=ff27ba982589f0c1f224aaf6e4e618d6b257f52676c072a10a214ef492263968 tail32=82c1db45c634fa990fc7f0357887c48b707e0e00a67d9bc52327f27916d2aa71
+  verify against honest pk (sf_root = unbalanced(8) root) = True
+
+MODE A RESULT: retries on the unchanged PSBT burned counters 0,1,2,3 of the shared entry; each produced a stateful signature that FAILS verify because the reconstructed root is the balanced(2) root 7ca077b67b8d04722de742c683b14385 while the honest pk carries the unbalanced(8) sf_root 11b5ba36be290b8157166be117309180 (check_signature -> bdk_shrincs::verify, p2mr/mod.rs L470-477).
+  After consuming counter 3, KeyState::after(3, balanced(2)) (state.rs L44-49): leaf_position(4) for balanced(2) = None -> None -> KeyState::Exhausted. Shared store state = ('exhausted',).
+  The honest key had 9 slots (counters 0..8); counters 4,5,6,7,8 (5 slots) are now PERMANENTLY dead — the store never resets (register fails, L185-191; resume only raises).
+  Call 5 fell back to a valid 5777-byte stateless signature: verify = True
+
+----------------------------------------------------------------------------------------------------
+MODE B: honest unbalanced(8) legitimately signs 5 txs (Next(5), slots 5..8 left);
+        ONE altered balanced(2) import call kills the remaining stateful slots
+----------------------------------------------------------------------------------------------------
+honest sign #1: counter 0 burned, indicator 254 (leaf (1, 254)), len 548, verify=True, store -> ('next', 1)
+honest sign #2: counter 1 burned, indicator 253 (leaf (1, 253)), len 564, verify=True, store -> ('next', 2)
+honest sign #3: counter 2 burned, indicator 252 (leaf (1, 252)), len 580, verify=True, store -> ('next', 3)
+honest sign #4: counter 3 burned, indicator 251 (leaf (1, 251)), len 596, verify=True, store -> ('next', 4)
+honest sign #5: counter 4 burned, indicator 250 (leaf (1, 250)), len 612, verify=True, store -> ('next', 5)
+store state after 5 honest signatures: ('next', 5) (4 stateful slots remain: counters 5,6,7,8)
+usable_counter(Next(5), balanced(2)): leaf_position(5) for balanced(2) = None -> None (state.rs L65-70)
+single altered call: signed=1; reserve returned None and IMMEDIATELY persisted KeyState::Exhausted (MemoryStateStore::reserve L205-208; FileStateStore::reserve L392-412 writes the same transition durably)
+  store state now: ('exhausted',)
+  fallback sig: len=5777 sha256=43ef4cff26ff2453febcdeed0b64289781cd1c58d1a5c81781004fe9de8ac3b0 kind=('stateless',) head32=ff27ba982589f0c1f224aaf6e4e618d6b257f52676c072a10a214ef492263968 tail32=82c1db45c634fa990fc7f0357887c48b707e0e00a67d9bc52327f27916d2aa71
+  indicator 255 = 255 -> stateless, len 5777, verify=True (identical deterministic stateless signature to Mode A call 5: sha256 43ef4cff26ff2453...)
+subsequent honest sign #6: counter=None (store Exhausted) -> forced stateless, len 5777, verify=True
+MODE B RESULT: one balanced(2) import call permanently killed the honest key's 4 remaining stateful slots (5,6,7,8) and forced every later signature onto the 5777-byte stateless path. No signature was ever needed from the stateful path; the exhaustion came purely from usable_counter(Next(5), balanced(2)) = None.
+
+----------------------------------------------------------------------------------------------------
+MODE C: depth-0 unbalanced structure [0x00, 0x00] imported via SecretKey::from_bytes
+----------------------------------------------------------------------------------------------------
+Structure::from_bytes([0x00, 0x00]) = Structure.unbalanced(0) -> ACCEPTED (lib.rs L169-175: shape byte 0 -> unbalanced(depth) for EVERY depth; unbalanced() itself has no depth check, L150-155)
+capacity(unbalanced(0)) = 0 (lib.rs L203-206); leaf_count(unbalanced(0)) = 1 (L216-222); leaf_position(0) = None (L227-231)
+SecretKey::from_bytes with sk[64:66] = 00 00 -> ACCEPTED (only Structure::from_bytes is validated, lib.rs L440-443; roots trusted)
+keygen(seed, unbalanced(0)) would raise InvalidFxmssStructure (lib.rs L511-514) and shrincs_keygen rejects depth 0 (shrincs.py L1716-1717) — the import path skips both checks.
+shared store state before any signing: ('next', 0)
+sign_message raised InvalidFxmssStructure AFTER reserve already ran:
+  trace: reserve: structure=Structure.unbalanced(0), key=d276e54b240371dc..., counter=None, store state AFTER reserve = ('exhausted',)
+  reserve(pk_h, unbalanced(0)): usable_counter(Next(0), unbalanced(0)) -> leaf_position(0) = None -> MemoryStateStore::reserve L205-207 persisted KeyState::Exhausted and returned None BEFORE sign_with_limit ran.
+  store state now: ('exhausted',)
+  sign_with_limit then hit lib.rs L582-585 (structure.depth == 0 -> InvalidFxmssStructure on BOTH paths, even with state_ctr=None).
+  second attempt: still InvalidFxmssStructure; store stays ('exhausted',)
+  unregistered store: reserve -> None without writing (state.rs L202-204), sign_with_limit still raises InvalidFxmssStructure (depth-0 check precedes leaf selection). No signature is ever producible with this key.
+MODE C RESULT: [0x00, 0x00] passes SecretKey::from_bytes; the first signing attempt permanently marks the shared PublicKey's store entry Exhausted (when registered) and then fails outright with InvalidFxmssStructure — the honest key gets NO signature at all and its stateful path is destroyed.
+
+----------------------------------------------------------------------------------------------------
+BOUNDARY 1: sf_structure mutation does NOT cause WOTS+C one-time key reuse
+----------------------------------------------------------------------------------------------------
+honest unbalanced(8) counter 1 -> leaf (1, 253)
+altered balanced(2)  counter 1 -> leaf (1, 253)  (same (height, index)!)
+chain secrets at leaf (253,1), unbalanced(8) word1=0x00080000: ['3126a478d42a6054dc19262236224e42', '8551f70f311222a837ae7b3d9500b01d', 'ba8718adf5fd5297e66ec0d03b75ecca', '072e8ce7033ae17dc5146406ef1acd92'] ...
+chain secrets at leaf (253,1), balanced(2)   word1=0x01020000: ['87180a0ec5a55027a2257900b3fefa0b', '88e728d35ee1f99d36895e6fdef8bbdb', '5feb640d5ad077e02f8dc39913192d91', '627df8680f7f1e69023ed0bbeed59d71'] ...
+all 32 chain secrets differ: True
+WOTS+C pubkey at (253,1): unbalanced(8) f5d170d1b6aae7813b26c4392a5a0c92 vs balanced(2) 8c56149dfbd234d3cee6b2016cf451e9 -> differ: True
+Because Adrs::wots_c_prf binds (balanced, depth) into word1 (hash.rs L77-80), the two structures derive entirely different one-time keys even at a shared (leaf_height, leaf_index). NO leaf reuse / forgery from structure mutation. The concrete damage is counter burn + premature Exhausted (Modes A/B), not key reuse.
+
+----------------------------------------------------------------------------------------------------
+BOUNDARY 2: sl_root / sf_root mutation -> different PublicKey, no leaf match,
+            store miss -> stateless fallback (no shared-entry damage)
+----------------------------------------------------------------------------------------------------
+sl_root flip sk[48] ^= 0x01: pk[16:32] db168be4c4d840723f0d62bc4f04e97e -> da168be4c4d840723f0d62bc4f04e97e
+public_key changed: True; sf_structure bytes untouched: 0008
+store.state(pk_slflip) = None (None: keyed by sha256/PublicKey, state.rs L193-195) -> reserve -> None -> stateless fallback (signer.rs L46-49)
+  fallback sig len 5777, verify under pk_slflip = False — FALSE BY DESIGN: the flipped sl_root is no longer the SLH-DSA root of sk_seed, so even the flipped key's own stateless signatures fail verification against its own public key (lib.rs L436-439: 'a key with roots that do not match its seeds produces signatures that fail verification'). The honest store entry is untouched: ('next', 0)
+  sign_shrincs on the honest PSBT: target MrKey::Shrincs(d276e54b240371dc...) does NOT match the honest leaf key -> signed entries = 0 (p2mr/mod.rs L402-405, L283-285)
+sf_root flip sk[66] ^= 0x01: pk[32:48] 11b5ba36be290b8157166be117309180 -> 10b5ba36be290b8157166be117309180
+public_key changed: True; store.state(pk_sfflip) = None -> same stateless fallback; no shared-entry damage.
+  sf_root-flipped key stateless sig len 5777, verify under its own pk_sf = True — TRUE: on the stateless path sf_root is only hashed into the message (slh_dsa_sign(sf_root || message), lib.rs L588-604) and sl_root is intact, so the flipped key is self-consistent statelessly; on the honest PSBT it matches no leaf and burns no honest state.
+WOTS+C leaf reuse from root flips would require a caller to violate StateStore::register's documented fresh-key contract (state.rs L78-81) or to register the flipped key against a store entry already drained — the default path finds no state and signs statelessly.
+
+----------------------------------------------------------------------------------------------------
+FileStateStore keying: honest and altered keys share ONE record file
+----------------------------------------------------------------------------------------------------
+record file after register: b79a07c9da15632986981ea4cfc24dd23ce64ba2cd9d2f9bd930c7f68e1023cf.state
+content:
+shrincs-state 1
+key b79a07c9da15632986981ea4cfc24dd23ce64ba2cd9d2f9bd930c7f68e1023cf
+state next 0
+check 4f4b43b555c85815052c3540dd6f6f56025253bca7fe318c0786a87df28a6bf0
+
+altered balanced(2) reserve via FileStateStore: counter 0; state file now:
+shrincs-state 1
+key b79a07c9da15632986981ea4cfc24dd23ce64ba2cd9d2f9bd930c7f68e1023cf
+state next 1
+check 3c3e139e5ddabeeed9dc99ddcf23ac45968fc57e362307c91dd6a5970591ef1a
+format_record (state.rs L454-463) binds ONLY sha256(public_key): no sf_structure, no sl_root/sf_root, no keygen re-derivation. The honest and altered keys are literally the same file.
+
+----------------------------------------------------------------------------------------------------
+VERDICT
+----------------------------------------------------------------------------------------------------
+bdk-hashcover's import path (SecretKey::from_bytes L440-443 + ShrincsSigner::new L80-87 + StateStore::register L81) performs NO shrincs_keygen re-derivation check anywhere in the crate or wallet layer (exhaustive grep: keygen is called only by ShrincsSigner::generate, signer.rs L99). A secret key whose sf_structure bytes 64..66 were mutated after keygen imports cleanly, matches the honest PSBT leaf by public key, shares the honest key's StateStore entry, burns stateful counters 0..3 producing signatures that fail check_signature, transitions the shared entry to KeyState::Exhausted (killing all 9 honest slots), and — when the honest key is mid-life at Next(5) — kills the remaining slots in a single call. Depth-0 [0x00, 0x00] imports too, poisons the entry, then fails every sign with InvalidFxmssStructure. This violates bip-XXXX.md L2961-2963 (normative MUST). Concrete impact: retry counter burn + premature permanent Exhausted DoS through the normal ShrincsSigner::new + sign_shrincs pipeline. NO one-time key reuse, NO forgeability (wots_c_prf binds (balanced, depth); root flips change the PublicKey).
+
+ALL SCENARIOS EXECUTED. seed=c2688231463c3ca52bd5ac6973a3baa61a644744754b509b582bd5216a03cfe4d276e54b240371dcea3d331ba868eba7
