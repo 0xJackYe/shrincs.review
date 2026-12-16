@@ -17,11 +17,11 @@ import {
   rmSync,
   statSync,
   symlinkSync,
-  writeFileSync,
 } from "node:fs";
 import { availableParallelism, tmpdir, totalmem } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { loadRepo } from "../../checker/src/loader.ts";
+import { writePreloadedRepo } from "../../site/src/lib/preload.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 const SITE_DIR = join(REPO_ROOT, "site");
@@ -126,12 +126,12 @@ const t0 = performance.now();
 const { outDir, passthrough } = parseOutDirArg(process.argv.slice(2));
 const contentRoot = resolveFromCwd(process.env.CONTENT_ROOT, REPO_ROOT);
 const tmpDir = mkdtempSync(join(tmpdir(), "shrincs-site-preload-"));
-const preloadedJson = join(tmpDir, "repo.json");
+const preloadedJson = join(tmpDir, "repo.jsonl");
 const shardRoots: string[] = [];
 
 try {
   const repo = loadRepo(contentRoot);
-  writeFileSync(preloadedJson, JSON.stringify(repo));
+  writePreloadedRepo(preloadedJson, repo);
   const preloadSec = ((performance.now() - t0) / 1000).toFixed(2);
 
   const totalRecords =

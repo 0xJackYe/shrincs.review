@@ -11,6 +11,7 @@ import {
   type TaskState, type Tier,
 } from "@shrincs/checker";
 import { API_SNAPSHOT, CONTENT_ROOT, REPO_ROOT, config } from "./config.ts";
+import { readPreloadedRepo } from "./preload.ts";
 import { findingGroup } from "./atlas-view.ts";
 import { liveTaskRow } from "./board.ts";
 import { loadProtocolBuild } from "./protocol-build.ts";
@@ -46,7 +47,7 @@ export const snapshotMissing = !API_SNAPSHOT;
 export const snapshotTime = snapshot.generated_at;
 export const repo: RepoContent =
   process.env.SHRINCS_PRELOADED_REPO_JSON && existsSync(process.env.SHRINCS_PRELOADED_REPO_JSON)
-    ? (JSON.parse(readFileSync(process.env.SHRINCS_PRELOADED_REPO_JSON, "utf8")) as RepoContent)
+    ? readPreloadedRepo<RepoContent>(process.env.SHRINCS_PRELOADED_REPO_JSON)
     : loadRepo(CONTENT_ROOT);
 export const policy: Policy = loadPolicy(REPO_ROOT);
 const NOW = new Date(snapshotMissing ? Date.now() : Date.parse(snapshot.generated_at) || Date.now());
