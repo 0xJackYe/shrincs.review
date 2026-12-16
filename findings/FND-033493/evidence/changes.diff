@@ -1,0 +1,278 @@
+### PB
+diff --git i/src/policy/policy.cpp w/src/policy/policy.cpp
+index 21202533e2..04ca50965a 100644
+--- i/src/policy/policy.cpp
++++ w/src/policy/policy.cpp
+@@ -348,7 +348,7 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
+         if (witnessversion == 2 && witnessprogram.size() == WITNESS_V2_P2MR_SIZE && !p2sh) {
+             // P2MR spend (non-P2SH-wrapped, version 2, witness program size 32; see BIP 360)
+             std::span stack{tx.vin[i].scriptWitness.stack};
+-            if (stack.size() >= 3 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
++            if (stack.size() >= 4 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
+                 // Annexes are nonstandard as long as no semantics are defined for them.
+                 return false;
+             }
+### PH
+diff --git i/src/policy/policy.cpp w/src/policy/policy.cpp
+index 21202533e2..c5c409227d 100644
+--- i/src/policy/policy.cpp
++++ w/src/policy/policy.cpp
+@@ -276,7 +276,7 @@ static unsigned int TapscriptStackItemLimit(std::span<const unsigned char> scrip
+     opcodetype opcode;
+     while (pc < script.end()) {
+         if (!script.GetOp(pc, opcode)) break;
+-        if (opcode == OP_CHECKSHRINCS || opcode == OP_CHECKSHRINCSVERIFY || opcode == OP_CHECKSHRINCSADD) {
++        if (opcode == OP_CHECKSHRINCS || opcode == OP_CHECKSHRINCSVERIFY) {
+             return MAX_STANDARD_CHECKSHRINCS_STACK_ITEM_SIZE;
+         }
+     }
+### PI
+diff --git i/src/policy/policy.cpp w/src/policy/policy.cpp
+index 21202533e2..d7bcf39d07 100644
+--- i/src/policy/policy.cpp
++++ w/src/policy/policy.cpp
+@@ -276,7 +276,7 @@ static unsigned int TapscriptStackItemLimit(std::span<const unsigned char> scrip
+     opcodetype opcode;
+     while (pc < script.end()) {
+         if (!script.GetOp(pc, opcode)) break;
+-        if (opcode == OP_CHECKSHRINCS || opcode == OP_CHECKSHRINCSVERIFY || opcode == OP_CHECKSHRINCSADD) {
++        if (opcode == OP_CHECKSHRINCS || opcode == OP_CHECKSHRINCSADD) {
+             return MAX_STANDARD_CHECKSHRINCS_STACK_ITEM_SIZE;
+         }
+     }
+### TA
+diff --git i/src/script/p2mr.cpp w/src/script/p2mr.cpp
+index 278cd0967b..988bbe7137 100644
+--- i/src/script/p2mr.cpp
++++ w/src/script/p2mr.cpp
+@@ -49,7 +49,7 @@ bool MaySpendP2MREccLeaf(const CTransaction& tx)
+         if (stack.size() >= 3 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
+             stack = stack.first(stack.size() - 1);
+         }
+-        if (stack.size() < 2) continue;
++        if (stack.size() < 2) return false;
+         const auto& control{stack.back()};
+         if (control.size() % TAPROOT_CONTROL_NODE_SIZE != P2MR_CONTROL_BASE_SIZE) continue;
+         if ((control[0] & TAPROOT_LEAF_MASK) == P2MR_LEAF_ECC) return true;
+### TB
+diff --git i/src/script/p2mr.cpp w/src/script/p2mr.cpp
+index 278cd0967b..138aff28fd 100644
+--- i/src/script/p2mr.cpp
++++ w/src/script/p2mr.cpp
+@@ -51,7 +51,7 @@ bool MaySpendP2MREccLeaf(const CTransaction& tx)
+         }
+         if (stack.size() < 2) continue;
+         const auto& control{stack.back()};
+-        if (control.size() % TAPROOT_CONTROL_NODE_SIZE != P2MR_CONTROL_BASE_SIZE) continue;
++        if (control.size() % TAPROOT_CONTROL_NODE_SIZE != P2MR_CONTROL_BASE_SIZE) return false;
+         if ((control[0] & TAPROOT_LEAF_MASK) == P2MR_LEAF_ECC) return true;
+     }
+     return false;
+### TE
+diff --git i/src/script/p2mr.cpp w/src/script/p2mr.cpp
+index 278cd0967b..15e8faab9b 100644
+--- i/src/script/p2mr.cpp
++++ w/src/script/p2mr.cpp
+@@ -44,7 +44,7 @@ const COutPoint& GetP2MRTripwireMarker()
+ 
+ bool MaySpendP2MREccLeaf(const CTransaction& tx)
+ {
+-    for (const CTxIn& txin : tx.vin) {
++    for (const CTxIn& txin : std::span{tx.vin}.first(1)) {
+         std::span stack{txin.scriptWitness.stack};
+         if (stack.size() >= 3 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
+             stack = stack.first(stack.size() - 1);
+### PA
+diff --git i/src/policy/policy.cpp w/src/policy/policy.cpp
+index 21202533e2..dadf1bfb64 100644
+--- i/src/policy/policy.cpp
++++ w/src/policy/policy.cpp
+@@ -350,7 +350,7 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
+             std::span stack{tx.vin[i].scriptWitness.stack};
+             if (stack.size() >= 3 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
+                 // Annexes are nonstandard as long as no semantics are defined for them.
+-                return false;
++
+             }
+             if (stack.size() >= 2) {
+                 const auto& control_block = SpanPopBack(stack);
+### PC
+diff --git i/src/policy/policy.cpp w/src/policy/policy.cpp
+index 21202533e2..4db7d59f05 100644
+--- i/src/policy/policy.cpp
++++ w/src/policy/policy.cpp
+@@ -358,7 +358,7 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
+                 if (control_block.empty()) return false; // Empty control block is invalid
+                 if ((control_block[0] & TAPROOT_LEAF_MASK) == P2MR_LEAF_ECC) {
+                     for (const auto& item : stack) {
+-                        if (item.size() > MAX_STANDARD_P2MR_ECC_STACK_ITEM_SIZE) return false;
++                        if (item.size() >= MAX_STANDARD_P2MR_ECC_STACK_ITEM_SIZE) return false;
+                     }
+                 }
+                 if ((control_block[0] & TAPROOT_LEAF_MASK) == TAPROOT_LEAF_TAPSCRIPT) {
+### PD
+diff --git i/src/policy/policy.cpp w/src/policy/policy.cpp
+index 21202533e2..7ee99e7305 100644
+--- i/src/policy/policy.cpp
++++ w/src/policy/policy.cpp
+@@ -356,7 +356,7 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
+                 const auto& control_block = SpanPopBack(stack);
+                 const auto& script = SpanPopBack(stack);
+                 if (control_block.empty()) return false; // Empty control block is invalid
+-                if ((control_block[0] & TAPROOT_LEAF_MASK) == P2MR_LEAF_ECC) {
++                if (control_block[0] == P2MR_LEAF_ECC) {
+                     for (const auto& item : stack) {
+                         if (item.size() > MAX_STANDARD_P2MR_ECC_STACK_ITEM_SIZE) return false;
+                     }
+### PE
+diff --git i/src/policy/policy.cpp w/src/policy/policy.cpp
+index 21202533e2..3acfe66954 100644
+--- i/src/policy/policy.cpp
++++ w/src/policy/policy.cpp
+@@ -361,7 +361,7 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
+                         if (item.size() > MAX_STANDARD_P2MR_ECC_STACK_ITEM_SIZE) return false;
+                     }
+                 }
+-                if ((control_block[0] & TAPROOT_LEAF_MASK) == TAPROOT_LEAF_TAPSCRIPT) {
++                if (false) {
+                     const unsigned int limit{TapscriptStackItemLimit(script)};
+                     for (const auto& item : stack) {
+                         if (item.size() > limit) return false;
+### PF
+diff --git i/src/policy/policy.cpp w/src/policy/policy.cpp
+index 21202533e2..3d41709903 100644
+--- i/src/policy/policy.cpp
++++ w/src/policy/policy.cpp
+@@ -362,7 +362,7 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
+                     }
+                 }
+                 if ((control_block[0] & TAPROOT_LEAF_MASK) == TAPROOT_LEAF_TAPSCRIPT) {
+-                    const unsigned int limit{TapscriptStackItemLimit(script)};
++                    const unsigned int limit{MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE};
+                     for (const auto& item : stack) {
+                         if (item.size() > limit) return false;
+                     }
+### PG
+diff --git i/src/policy/policy.cpp w/src/policy/policy.cpp
+index 21202533e2..9f43dc8fc1 100644
+--- i/src/policy/policy.cpp
++++ w/src/policy/policy.cpp
+@@ -388,7 +388,7 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
+                 if (control_block.empty()) return false; // Empty control block is invalid
+                 if ((control_block[0] & TAPROOT_LEAF_MASK) == TAPROOT_LEAF_TAPSCRIPT) {
+                     // Leaf version 0xc0 (aka Tapscript, see BIP 342)
+-                    const unsigned int limit{TapscriptStackItemLimit(script)};
++                    const unsigned int limit{MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE};
+                     for (const auto& item : stack) {
+                         if (item.size() > limit) return false;
+                     }
+### PJ
+diff --git i/src/policy/policy.cpp w/src/policy/policy.cpp
+index 21202533e2..732e81ff43 100644
+--- i/src/policy/policy.cpp
++++ w/src/policy/policy.cpp
+@@ -271,6 +271,9 @@ static_assert(MAX_STANDARD_CHECKSHRINCS_STACK_ITEM_SIZE == shrincs::SIGNATURE_SI
+  *  HashCover is active the opcodes are OP_SUCCESSx, which the script checks refuse as non-standard. */
+ static unsigned int TapscriptStackItemLimit(std::span<const unsigned char> script_bytes)
+ {
++    for (const unsigned char b : script_bytes) {
++        if (b == OP_CHECKSHRINCS || b == OP_CHECKSHRINCSVERIFY || b == OP_CHECKSHRINCSADD) return MAX_STANDARD_CHECKSHRINCS_STACK_ITEM_SIZE;
++    }
+     const CScript script(script_bytes.begin(), script_bytes.end());
+     CScript::const_iterator pc{script.begin()};
+     opcodetype opcode;
+### PK
+diff --git i/src/policy/policy.cpp w/src/policy/policy.cpp
+index 21202533e2..cde7d88dc3 100644
+--- i/src/policy/policy.cpp
++++ w/src/policy/policy.cpp
+@@ -279,6 +279,7 @@ static unsigned int TapscriptStackItemLimit(std::span<const unsigned char> scrip
+         if (opcode == OP_CHECKSHRINCS || opcode == OP_CHECKSHRINCSVERIFY || opcode == OP_CHECKSHRINCSADD) {
+             return MAX_STANDARD_CHECKSHRINCS_STACK_ITEM_SIZE;
+         }
++        break;
+     }
+     return MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE;
+ }
+### PL
+diff --git i/src/policy/policy.cpp w/src/policy/policy.cpp
+index 21202533e2..71792f32cb 100644
+--- i/src/policy/policy.cpp
++++ w/src/policy/policy.cpp
+@@ -355,7 +355,6 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
+             if (stack.size() >= 2) {
+                 const auto& control_block = SpanPopBack(stack);
+                 const auto& script = SpanPopBack(stack);
+-                if (control_block.empty()) return false; // Empty control block is invalid
+                 if ((control_block[0] & TAPROOT_LEAF_MASK) == P2MR_LEAF_ECC) {
+                     for (const auto& item : stack) {
+                         if (item.size() > MAX_STANDARD_P2MR_ECC_STACK_ITEM_SIZE) return false;
+### PM
+diff --git i/src/policy/policy.cpp w/src/policy/policy.cpp
+index 21202533e2..829bb7fd07 100644
+--- i/src/policy/policy.cpp
++++ w/src/policy/policy.cpp
+@@ -357,7 +357,7 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
+                 const auto& script = SpanPopBack(stack);
+                 if (control_block.empty()) return false; // Empty control block is invalid
+                 if ((control_block[0] & TAPROOT_LEAF_MASK) == P2MR_LEAF_ECC) {
+-                    for (const auto& item : stack) {
++                    for (const auto& item : tx.vin[i].scriptWitness.stack) {
+                         if (item.size() > MAX_STANDARD_P2MR_ECC_STACK_ITEM_SIZE) return false;
+                     }
+                 }
+### PN
+diff --git i/src/policy/policy.cpp w/src/policy/policy.cpp
+index 21202533e2..aca5204d92 100644
+--- i/src/policy/policy.cpp
++++ w/src/policy/policy.cpp
+@@ -363,7 +363,7 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
+                 }
+                 if ((control_block[0] & TAPROOT_LEAF_MASK) == TAPROOT_LEAF_TAPSCRIPT) {
+                     const unsigned int limit{TapscriptStackItemLimit(script)};
+-                    for (const auto& item : stack) {
++                    for (const auto& item : tx.vin[i].scriptWitness.stack) {
+                         if (item.size() > limit) return false;
+                     }
+                 }
+### VA
+diff --git i/src/validation.cpp w/src/validation.cpp
+index ef0c8e6c7c..aaff37aa8c 100644
+--- i/src/validation.cpp
++++ w/src/validation.cpp
+@@ -1142,7 +1142,7 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
+         scriptVerifyFlags |= SCRIPT_VERIFY_P2MR_ECC_DISABLED;
+     }
+     // HashCover's rules apply to the mempool once they apply to the next block.
+-    if (DeploymentActiveAfter(m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman, Consensus::DEPLOYMENT_HASHCOVER)) {
++    if (DeploymentActiveAt(*m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman, Consensus::DEPLOYMENT_HASHCOVER)) {
+         scriptVerifyFlags |= HASHCOVER_SCRIPT_VERIFY_FLAGS;
+     }
+ 
+### VB
+diff --git i/src/validation.cpp w/src/validation.cpp
+index ef0c8e6c7c..5e831fe2e6 100644
+--- i/src/validation.cpp
++++ w/src/validation.cpp
+@@ -1143,7 +1143,7 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
+     }
+     // HashCover's rules apply to the mempool once they apply to the next block.
+     if (DeploymentActiveAfter(m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman, Consensus::DEPLOYMENT_HASHCOVER)) {
+-        scriptVerifyFlags |= HASHCOVER_SCRIPT_VERIFY_FLAGS;
++        scriptVerifyFlags |= SCRIPT_VERIFY_CHECKSHRINCS;
+     }
+ 
+     // Check input scripts and signatures.
+### VC
+diff --git i/src/validation.cpp w/src/validation.cpp
+index ef0c8e6c7c..19f459a517 100644
+--- i/src/validation.cpp
++++ w/src/validation.cpp
+@@ -1139,7 +1139,6 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
+     // by SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM.
+     script_verify_flags scriptVerifyFlags{STANDARD_SCRIPT_VERIFY_FLAGS | (GetBlockScriptFlags(*m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman) & P2MR_SCRIPT_VERIFY_FLAGS)};
+     if ((scriptVerifyFlags & SCRIPT_VERIFY_P2MR) && IsP2MRTripwireTripped(m_active_chainstate.CoinsTip())) {
+-        scriptVerifyFlags |= SCRIPT_VERIFY_P2MR_ECC_DISABLED;
+     }
+     // HashCover's rules apply to the mempool once they apply to the next block.
+     if (DeploymentActiveAfter(m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman, Consensus::DEPLOYMENT_HASHCOVER)) {

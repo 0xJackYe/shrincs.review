@@ -1,0 +1,24 @@
+# One line per planted change (plant.py ids), without the added test. 'unit' = ctest -E secp256k1 (159 entries).
+# 'func' = the eight functional tests (10 runs); its 'N passed' count also counts test_runner's ALL summary row,
+# so '11 passed; no failures' means all 10 runs passed. Produced by run_one.sh before its NOFUNC option and test-name column were added.
+base | unit: 100% tests passed out of 159  | func: 11 passed; no failures
+PA | unit: 100% tests passed out of 159  | func: 8 passed; feature_hashcover_p2mr.py:Failed feature_p2mr.py:Failed
+PB | unit: 100% tests passed out of 159  | func: 11 passed; no failures
+PC | unit: 100% tests passed out of 159  | func: 9 passed; feature_p2mr.py:Failed
+PD | unit: 100% tests passed out of 159  | func: 9 passed; feature_p2mr.py:Failed
+PE | unit: 100% tests passed out of 159  | func: 9 passed; feature_hashcover_p2mr.py:Failed
+PF | unit: 100% tests passed out of 159  | func: 9 passed; feature_hashcover_p2mr.py:Failed
+PG | unit: 100% tests passed out of 159  | func: 9 passed; feature_hashcover.py:Failed
+PH | unit: 100% tests passed out of 159  | func: 11 passed; no failures
+PI | unit: 100% tests passed out of 159  | func: 11 passed; no failures
+PJ | unit: 100% tests passed out of 159  | func: 9 passed; feature_taproot.py:Failed
+PK | unit: 100% tests passed out of 159  | func: 8 passed; feature_hashcover.py:Failed feature_hashcover_p2mr.py:Failed
+PL | unit: 100% tests passed out of 159  | func: 9 passed; feature_p2mr.py:Failed
+VA | unit: 100% tests passed out of 159  | func: 8 passed; feature_hashcover.py:Failed feature_hashcover_p2mr.py:Failed
+VB | unit: 100% tests passed out of 159  | func: 9 passed; feature_hashcover_p2mr.py:Failed
+VC | unit: 100% tests passed out of 159  | func: 9 passed; feature_p2mr.py:Failed
+TA | unit: 100% tests passed out of 159  | func: 11 passed; no failures
+TB | unit: 100% tests passed out of 159  | func: 11 passed; no failures
+TE | unit: 100% tests passed out of 159  | func: 11 passed; no failures
+PM | unit: 100% tests passed out of 159  | func: 9 passed; feature_p2mr.py:Failed
+PN | unit: 100% tests passed out of 159  | func: 9 passed; feature_p2mr.py:Failed

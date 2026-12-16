@@ -1,0 +1,40 @@
+# The six missed changes planted together (all-six.diff), on #66's tree (52785a92 + fuzz targets)
+## ctest -E secp256k1
+158/159 Test  #95: script_assets_tests ..................***Skipped   0.11 sec
+100% tests passed out of 159
+	 95 - script_assets_tests (Skipped)
+## test/functional/test_runner.py (default list)
+feature_bind_port_discover.py | ○ Skipped | 1 s
+feature_bind_port_externalip.py | ○ Skipped | 0 s
+feature_coinstatsindex_compatibility.py | ○ Skipped | 0 s
+feature_txindex_compatibility.py | ○ Skipped | 0 s
+feature_unsupported_utxo_db.py | ○ Skipped | 0 s
+interface_gui.py | ○ Skipped | 0 s
+interface_ipc.py | ○ Skipped | 0 s
+interface_ipc_cli.py | ○ Skipped | 0 s
+interface_ipc_mining.py | ○ Skipped | 0 s
+interface_usdt_coinselection.py | ○ Skipped | 0 s
+interface_usdt_mempool.py | ○ Skipped | 0 s
+interface_usdt_net.py | ○ Skipped | 0 s
+interface_usdt_utxocache.py | ○ Skipped | 0 s
+interface_usdt_validation.py | ○ Skipped | 0 s
+interface_zmq.py | ○ Skipped | 0 s
+mempool_compatibility.py | ○ Skipped | 0 s
+tool_bench_sanity_check.py | ○ Skipped | 0 s
+tool_bitcoin_chainstate.py | ○ Skipped | 0 s
+wallet_ancient_migration.py | ○ Skipped | 0 s
+wallet_backwards_compatibility.py | ○ Skipped | 0 s
+wallet_migration.py | ○ Skipped | 0 s
+passed: 283, skipped: 21, failed: 0
+ALL | ✓ Passed | 1993 s (accumulated) 
+Runtime: 310 s
+## skip reasons
+      7 (previous releases not available or disabled)
+      5 (bitcoind has not been built with USDT tracepoints enabled.)
+      3 (ipc has not been compiled.)
+      1 (To run this test, set BIND_TEST_ROUTABLE_IPV4 to an address assigned to a non-loopback interface on this machine (currently 1.1.1.5).)
+      1 (To run this test, set BIND_TEST_ROUTABLE_IPV4 and BIND_TEST_ROUTABLE_IPV6 to addresses assigned to non-loopback interfaces on this machine (currently 1.1.1.5 and 1111:1111::5).)
+      1 (python3-zmq module not available.)
+      1 (GUI has not been compiled.)
+      1 (bitcoin-chainstate has not been compiled)
+      1 (bench_bitcoin has not been compiled)
