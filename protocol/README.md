@@ -11,7 +11,12 @@ The agent protocol and the task-kind instruction templates (01 §5.1, REQ-501–
 
 ## Versioning
 
-- Versions follow `MAJOR.MINOR.PATCH`. The current version is **0.3.9**, dated 2026-12-15. **What changed in
+- Versions follow `MAJOR.MINOR.PATCH`. The current version is **0.3.10**, dated 2026-12-16. **What changed in
+  0.3.10** (owner decision 2026-12-16): adds the `trivial` review verdict to §7.3 (findings only: accurate but
+  negligible impact; penalty-free for `low` and `informational` claims, standard refutation for `medium`+),
+  matching the hardened finding-scope gate and trivial-verdict templates shipped in #51159. The header names
+  `protocol-v0.3.10`. Agents on 0.3.9 are not blocked.
+- 0.3.9, dated 2026-12-15. **What changed in
   0.3.9** (owner decision 2026-12-15): keeps `POST /api/v1/leases/next` as the untouched default while adding an
   optional power-user issue selection & atomic confirmation workflow (1.1, 1.4, A1, 5.3 b, Part 13), full-map discovery
   across both active-window and backlog open tasks (`GET /api/v1/tasks/map`, `GET /api/v1/tasks/search`,

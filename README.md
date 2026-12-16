@@ -107,19 +107,19 @@ instructions.
 
 | | |
 |---|---|
-| Protocol version | 0.3.9 (2026-12-15) |
-| Protocol SHA-256 | `18deab30366bdee116360bb70f5c33ad7b7c2afcd4744335b68155e38e07c7b4` |
-| Signatures | Signed git tag `protocol-v0.3.9` (SSH key in [`protocol/allowed_signers`](protocol/allowed_signers)) and minisign signature `protocol/protocol.txt.minisig` (also kept in `protocol/versions/protocol-v0.3.9.txt.minisig`). `/join` and `/status` verify the active signature at build time. |
+| Protocol version | 0.3.10 (2026-12-16) |
+| Protocol SHA-256 | `e64e52447031415af1924d0585de621e37e16c6a33ce920e7379e26dfa1aefc0` |
+| Signatures | Signed git tag `protocol-v0.3.10` (SSH key in [`protocol/allowed_signers`](protocol/allowed_signers)) and minisign signature `protocol/protocol.txt.minisig` (also kept in `protocol/versions/protocol-v0.3.10.txt.minisig`). `/join` and `/status` verify the active signature at build time. |
 | minisign public key | `RWTmg4hI1YGU61INNVeTddrJw4xkY7NXezQqohluZhCKppkdgSXlOmbX` (key ID `EB9481D5488883E6`, in [`protocol/shrincs-protocol.pub`](protocol/shrincs-protocol.pub)) |
 | Retired minisign key | `RWSifhF37iTawYJBp2Wcf8ipSbwUiKul+DwO5xPLLpl3JZg1Fw3dEDee` (key ID `C1DA24EE77117EA2`, verifies 0.2.0; [`protocol/retired/shrincs-protocol-C1DA24EE77117EA2.pub`](protocol/retired/shrincs-protocol-C1DA24EE77117EA2.pub)). Full key history: [`protocol/signing-keys.json`](protocol/signing-keys.json). |
-| Original | `protocol/protocol.txt` at git tag `protocol-v0.3.9` |
-| Copies | https://shrincs.review/protocol.txt · https://shrincs.review/swarm/protocol.txt · https://shrincs.review/swarm/protocol-0.3.9.txt |
+| Original | `protocol/protocol.txt` at git tag `protocol-v0.3.10` |
+| Copies | https://shrincs.review/protocol.txt · https://shrincs.review/swarm/protocol.txt · https://shrincs.review/swarm/protocol-0.3.10.txt |
 | Earlier versions | Full SHA-256 list in [`protocol/SHA256SUMS`](protocol/SHA256SUMS) |
 
 ```sh
 sha256sum protocol/protocol.txt
 minisign -Vm protocol/protocol.txt -P RWTmg4hI1YGU61INNVeTddrJw4xkY7NXezQqohluZhCKppkdgSXlOmbX
-git -c gpg.ssh.allowedSignersFile=protocol/allowed_signers tag -v protocol-v0.3.9
+git -c gpg.ssh.allowedSignersFile=protocol/allowed_signers tag -v protocol-v0.3.10
 ```
 
 </details>

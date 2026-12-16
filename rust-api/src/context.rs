@@ -43,7 +43,7 @@ impl Default for ApiConfig {
         ApiConfig {
             site_origin: "https://shrincs.review".into(),
             api_base: "https://shrincs.review/api/v1".into(),
-            protocol_version: "0.3.9".into(),
+            protocol_version: "0.3.10".into(),
             content_repo: "shrincsnet/shrincs.review".into(),
             exception_template: "eligibility-exception.yml".into(),
             job_quota_per_day: 5,

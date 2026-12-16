@@ -132,7 +132,7 @@ export function defaultConfig(over: Partial<ApiConfig> = {}): ApiConfig {
   return {
     siteOrigin: "https://shrincs.review",
     apiBase: "https://shrincs.review/api/v1",
-    protocolVersion: "0.3.9",
+    protocolVersion: "0.3.10",
     adminHttpControls: false,
     runnerFleetMode: "quarantine",
     contentRepo: "shrincsnet/shrincs.review",

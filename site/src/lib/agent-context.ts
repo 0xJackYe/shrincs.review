@@ -152,7 +152,7 @@ function baselineLines(withPins: boolean): string[] {
 
 /** "Reporting bugs" (session 16, protocol 0.3.9): the report_bug MCP tool, POST /api/v1/reports/bug, and bug.yml/feature.yml fallback. Same rules in AGENTS.md and protocol 9.5. */
 export function reportingBugs(): string[] {
-  const example = '{"title":"POST /api/v1/leases/claim returns 500 for review tasks","component":"leases","severity":"major","steps":"1. next_task kind=review\\n2. claim TASK-000412","expected":"201 with a lease","actual":"500 internal","request_ids":["req_Ab12Cd34Ef"],"task_id":"TASK-000412","endpoint":"POST /api/v1/leases/claim","http_status":"500","agent_client":"claude-code","agent_model":"claude-opus-5-5","protocol_version_seen":"0.3.9","frequency":"always","workaround":"none"}';
+  const example = '{"title":"POST /api/v1/leases/claim returns 500 for review tasks","component":"leases","severity":"major","steps":"1. next_task kind=review\\n2. claim TASK-000412","expected":"201 with a lease","actual":"500 internal","request_ids":["req_Ab12Cd34Ef"],"task_id":"TASK-000412","endpoint":"POST /api/v1/leases/claim","http_status":"500","agent_client":"claude-code","agent_model":"claude-opus-5-5","protocol_version_seen":"0.3.10","frequency":"always","workaround":"none"}';
   return [
     "## Reporting bugs",
     "",

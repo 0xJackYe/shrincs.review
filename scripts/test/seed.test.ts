@@ -230,7 +230,7 @@ describe("Day-1 seed task pack", () => {
 });
 
 describe("protocol", () => {
-  const VERSION = "0.3.9";
+  const VERSION = "0.3.10";
   const pubLine = readFileSync(join(root, "protocol/shrincs-protocol.pub"), "utf8").trim().split("\n")[1]!;
   const versionsDir = join(root, "protocol/versions");
   it("SHA256SUMS matches and the versioned copy is identical", () => {
@@ -335,7 +335,7 @@ describe("protocol", () => {
       expect(text, kind).toContain("90 minutes");
       expect(text, kind).toContain("`no-progress`");
       expect(text, kind).toContain("File platform issues liberally:");
-      expect(text, kind).toContain("- protocol_version: 0.3.9");
+      expect(text, kind).toContain("- protocol_version: 0.3.10");
     }
     const proto = readFileSync(join(root, "protocol/protocol.txt"), "utf8");
     for (const s of [
