@@ -92,7 +92,7 @@ fn verify(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
     attempt(verify_request(ctx, c, ""))?;
     // The gate checks one lease per PR: settle that lease only (as a sweep would), not every active lease.
     if let Some(lease) = c.query("lease").filter(|l| !l.is_empty()) {
-        attempt(settle_lease(ctx, lease))?;
+        attempt(settle_lease(ctx, lease, ctx.now(), None))?;
     }
     Ok(Reply::json_reply(&attempt(verify_lease(ctx, c.query("lease"), c.query("holder"), c.query("finding")))?))
 }

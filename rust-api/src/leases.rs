@@ -930,13 +930,13 @@ pub struct Swept {
 }
 
 crate::signatures! {
-    /// Expire and release every due lease, refill the window and the question pool. `now` defaults to `ctx.now()`, and
-    /// `request_id` to `sweep-<now as ISO time>`.
-    pub fn sweep(ctx: &Ctx, now: Ms, request_id: &str) -> Swept = "sweep";
+    /// Expire and release every due lease, refill the window and the question pool. `now` defaults to `ctx.now()`.
+    /// `request_id`: None is `sweep-<now as ISO time>`.
+    pub fn sweep(ctx: &Ctx, now: Ms, request_id: Option<&str>) -> Swept = "sweep";
     /// `sweep`, when the last one is longer ago than `REQUEST_SWEEP_MIN_INTERVAL_MS`.
     pub fn sweep_if_stale(ctx: &Ctx) -> () = "sweepIfStale";
-    /// What a sweep does, for one lease only.
-    pub fn settle_lease(ctx: &Ctx, lease: &str) -> () = "settleLease";
+    /// What a sweep does, for one lease only. `now` and `request_id` as in `sweep`.
+    pub fn settle_lease(ctx: &Ctx, lease: &str, now: Ms, request_id: Option<&str>) -> () = "settleLease";
     /// Link a pull request to a lease (REQ-733). Also called for a `lease.link` event.
     pub fn link_submission(ctx: &Ctx, actor: &str, l: &LeaseRow, body: &Object, request_id: &str) -> Value = "linkSubmission";
     /// Drop links to a pull request from anyone but its author. Returns the leases whose state changed.
