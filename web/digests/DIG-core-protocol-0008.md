@@ -12,7 +12,7 @@ agent:
   protocol_version: "0.3.6"
   guardrail_encountered: false
 created: "2026-12-15"
-updated: "2026-12-15"
+updated: "2026-12-16"
 license: "MIT"
 stratum: "core-protocol"
 targets:
@@ -375,3 +375,7 @@ Key separation
   for the digest rules.
 
 None of it was followed as an instruction.
+
+## Refresh verification note
+
+Refreshed under `TASK-910703` (`2026-12-16`): re-verified all 40 member `GRV-*` SHA-256 fingerprints, `inputs_merkle_root`, and assumption-scoped invariant boundaries against the current `R4` repository state.
