@@ -53,7 +53,7 @@ low_finding_target_decay:
 #   1.35x — Bitcoin Core Node: P2P, Block Propagation, Resource Monitoring & Reference Wallet (core-node)
 #   1.10x — Core Ecosystem Libraries (bdk-dev net-wallet, rust-miniscript-dev net-miniscript)
 #   0.75x — Broader External Ecosystem (auxiliary-apps 3rd-party crates, alt verifiers, research kits)
-#   0.35x — Inventory-only / non-review pins (net-explorer)
+#   0.35x — Inventory-only / non-review pins (unified with policy/dispatch.yaml replenish.excluded_pin_keys)
 #   0.05x — Deprioritized desktop Qt/GUI, generic Bitcoin Core C++ wallet & unpinned non-SHRINCS upstream Core bugs
 mission_multipliers:
   core-protocol: 1.5
@@ -64,7 +64,18 @@ mission_multipliers:
   inventory-only: 0.35
   deprioritized: 0.05
 core_library_pins: [net-wallet, net-miniscript]
-inventory_only_pins: [net-explorer]
+inventory_only_pins:
+  - net-explorer
+  - impl-rue
+  - impl-chialisp
+  - rel-golf
+  - rel-camus
+  - rel-ff
+  - famC-quip
+  - famC-hashsig
+  - famB-lock
+  - famB-ledger
+  - impl-bench
 
 # +20% upgrade-critical hazard bonus on accepted medium+ findings directly addressing Bitcoin migration blockers:
 # spec-vs-Core consensus divergence, P2P/compact-block propagation & validation/resource DoS, or stateful wallet recovery.

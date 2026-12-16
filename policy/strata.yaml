@@ -55,12 +55,24 @@ strata:
       - "rel-camus"
       - "rel-ff"
 
-# Ecosystem pin sub-tiers used by mission-aligned points weighting (points-8).
+# Ecosystem pin sub-tiers used by mission-aligned points weighting (points-8+).
 core_library_pin_keys:
   - "net-wallet"
   - "net-miniscript"
+# Unified with policy/dispatch.yaml replenish.excluded_pin_keys: inventory-only,
+# related-work-only, and non-Bitcoin-SHRINCS pins outside active security review scope.
 inventory_only_pin_keys:
   - "net-explorer"
+  - "impl-rue"
+  - "impl-chialisp"
+  - "rel-golf"
+  - "rel-camus"
+  - "rel-ff"
+  - "famC-quip"
+  - "famC-hashsig"
+  - "famB-lock"
+  - "famB-ledger"
+  - "impl-bench"
 
 # Code-location and path overrides inside multi-role Core repositories (PIN-R1-net-node / shrincsnet/bitcoin-dev).
 overrides:
