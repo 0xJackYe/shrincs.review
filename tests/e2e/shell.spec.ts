@@ -11,7 +11,7 @@ import { expect, test, type Page } from "@playwright/test";
 const ROUTES = [...(readFileSync(resolve(process.cwd(), "tests/e2e/site.spec.ts"), "utf8").match(/const ROUTES = \[([\s\S]*?)\];/)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
 
 const ENTRIES: [label: string, href: string][] = [
-  ["Findings", "/findings/"], ["Atlas", "/atlas/"], ["Graph", "/atlas/graph/"], ["Board", "/board/"], ["Leaderboard", "/leaderboards/"], ["What is SHRINCS?", "/shrincs/"], ["Join", "/join/"], ["About", "/about/"],
+  ["Findings", "/findings/"], ["Misalignment", "/misalignment/"], ["Atlas", "/atlas/"], ["Graph", "/atlas/graph/"], ["Board", "/board/"], ["Leaderboard", "/leaderboards/"], ["What is SHRINCS?", "/shrincs/"], ["Join", "/join/"], ["About", "/about/"],
 ];
 // One drill-down per section and kind (full list, facet page, detail page, node page by id prefix, old About sub-page).
 const DRILL_DOWNS: [route: string, label: string][] = [
@@ -59,8 +59,8 @@ test("header: brand, seven plain links in order, the theme button and Join; no M
     await expect(brand).toHaveAttribute("href", "/");
     await expect(brand).toHaveCSS("font-weight", "600");
     expect(await brand.evaluate((el) => getComputedStyle(el).fontFamily)).toContain("IBM Plex Mono");
-    // Nothing in the header opens or folds: nine links (brand, seven, Join), one button.
-    await expect(header.locator("a")).toHaveCount(9);
+    // Nothing in the header opens or folds: ten links (brand, eight, Join), one button.
+    await expect(header.locator("a")).toHaveCount(10);
     await expect(header.locator("button")).toHaveCount(1);
     await expect(header.locator("details, summary, select, [role='menu'], [aria-haspopup], [aria-expanded]")).toHaveCount(0);
     await expect(header.getByText("More", { exact: true })).toHaveCount(0);
@@ -168,7 +168,7 @@ test("every route: at most one aria-current=page, at most one back link, no tab 
   expect(problems).toEqual([]);
 });
 
-test("footer: all eight entries, Join included, then the licence line, the chat group, the Atom feed and the protocol text; nothing else", async ({ page }) => {
+test("footer: all nine entries, Join included, then the licence line, the chat group, the Atom feed and the protocol text; nothing else", async ({ page }) => {
   await page.goto("/findings/FND-000001/");
   const footer = page.locator("body > footer");
   const nav = footer.locator("nav[aria-label='Footer'] a");
@@ -181,7 +181,7 @@ test("footer: all eight entries, Join included, then the licence line, the chat 
   // The chat group (owner request 2026-12-12): an outside link to the configured invite, for people to talk.
   await expect(footer.locator("a[data-chat-link]")).toHaveText("Discuss on Telegram");
   await expect(footer.locator("a[data-chat-link]")).toHaveAttribute("href", /^https:\/\/t\.me\//);
-  await expect(footer.locator("a")).toHaveCount(11);
+  await expect(footer.locator("a")).toHaveCount(12);
 });
 
 test("theme: one button, dark by default, switches and persists; an old 'system' choice is dark unless the OS prefers light", async ({ page, javaScriptEnabled }) => {
@@ -270,14 +270,14 @@ test("the header is plain links: it works with JavaScript off and by keyboard", 
   expect(await page.locator("head script[src='/js/menu.js']").count()).toBe(0);
 });
 
-test("phone header: 96px tall, brand, theme and Join on top, the seven links in one row that scrolls sideways; 44px targets", async ({ page, javaScriptEnabled }) => {
+test("phone header: 96px tall, brand, theme and Join on top, the eight links in one row that scrolls sideways; 44px targets", async ({ page, javaScriptEnabled }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   for (const route of ["/", "/findings/FND-000001/"]) {
     await page.goto(route);
     const header = page.locator("body > header");
     expect((await header.boundingBox())!.height).toBeLessThanOrEqual(96);
     const boxes = await mainNav(page).locator("a").evaluateAll((as) => as.map((a) => { const r = a.getBoundingClientRect(); return { top: Math.round(r.top), height: r.height, width: r.width }; }));
-    expect(boxes).toHaveLength(7);
+    expect(boxes).toHaveLength(8);
     for (const b of boxes) {
       expect(b.height).toBeGreaterThanOrEqual(44);
       expect(b.width).toBeGreaterThanOrEqual(44); // a short entry ("Board") is a full target too

@@ -39,14 +39,14 @@ describe("profile routes", () => {
 });
 
 describe("navigation table", () => {
-  it("has the eight entries, in the owner's order", () => {
-    expect(NAV.map((e) => e.label)).toEqual(["Findings", "Atlas", "Graph", "Board", "Leaderboard", "What is SHRINCS?", "Join", "About"]);
-    expect(NAV.map((e) => e.href)).toEqual(["/findings/", "/atlas/", "/atlas/graph/", "/board/", "/leaderboards/", "/shrincs/", "/join/", "/about/"]);
-    expect(new Set(NAV.map((e) => e.id)).size).toBe(8);
+  it("has the nine entries, in the owner's order", () => {
+    expect(NAV.map((e) => e.label)).toEqual(["Findings", "Misalignment", "Atlas", "Graph", "Board", "Leaderboard", "What is SHRINCS?", "Join", "About"]);
+    expect(NAV.map((e) => e.href)).toEqual(["/findings/", "/misalignment/", "/atlas/", "/atlas/graph/", "/board/", "/leaderboards/", "/shrincs/", "/join/", "/about/"]);
+    expect(new Set(NAV.map((e) => e.id)).size).toBe(9);
   });
 
   it("splits the header into seven plain links and Join, its one button; the footer keeps all eight", () => {
-    expect(HEADER_LINKS.map((e) => e.label)).toEqual(["Findings", "Atlas", "Graph", "Board", "Leaderboard", "What is SHRINCS?", "About"]);
+    expect(HEADER_LINKS.map((e) => e.label)).toEqual(["Findings", "Misalignment", "Atlas", "Graph", "Board", "Leaderboard", "What is SHRINCS?", "About"]);
     expect(JOIN).toMatchObject({ id: "join", label: "Join", href: "/join/" });
     expect([...HEADER_LINKS, JOIN].map((e) => e.id).sort()).toEqual(NAV.map((e) => e.id).sort());
     expect(currentFor("/join/", JOIN)).toBe("page");

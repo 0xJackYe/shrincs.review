@@ -5,7 +5,7 @@
 // The header shows seven of the entries as plain links (HEADER_LINKS) and Join as the one amber button at its right
 // (JOIN); the footer lists all eight in order.
 
-export type NavId = "findings" | "atlas" | "graph" | "board" | "leaderboard" | "shrincs" | "join" | "about";
+export type NavId = "findings" | "misalignment" | "atlas" | "graph" | "board" | "leaderboard" | "shrincs" | "join" | "about";
 
 export interface NavEntry {
   id: NavId;
@@ -17,6 +17,7 @@ export interface NavEntry {
 /** The eight entries, in header order. */
 export const NAV: readonly NavEntry[] = [
   { id: "findings", label: "Findings", href: "/findings/" },
+  { id: "misalignment", label: "Misalignment", href: "/misalignment/" },
   { id: "atlas", label: "Atlas", href: "/atlas/" },
   { id: "graph", label: "Graph", href: "/atlas/graph/" },
   { id: "board", label: "Board", href: "/board/" },
@@ -29,6 +30,7 @@ export const NAV: readonly NavEntry[] = [
 /** First path segment -> entry. A segment that is missing here belongs to no entry (the home page, the 404 page). */
 const SECTION_OF: Readonly<Record<string, NavId>> = {
   findings: "findings",
+  misalignment: "misalignment",
   atlas: "atlas",
   questions: "findings",
   whiteboard: "atlas",
