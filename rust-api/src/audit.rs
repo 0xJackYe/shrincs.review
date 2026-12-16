@@ -46,6 +46,23 @@ crate::row! {
     }
 }
 
+/// `AuditEntry` as a rebuild replays it: `data` is parsed.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct AuditEntry {
+    pub seq: i64,
+    pub at: String,
+    pub actor: String,
+    pub op: String,
+    pub object: String,
+    pub prior_state: Option<String>,
+    pub new_state: Option<String>,
+    pub reason: Option<String>,
+    pub request_id: String,
+    /// An object or Null.
+    pub data: Value,
+}
+
 impl AuditRow {
     /// `entryHash`.
     pub fn entry_hash(&self) -> String {
@@ -64,7 +81,11 @@ impl AuditRow {
 }
 
 /// Append one entry. Call inside the mutation's transaction so state and log commit together.
+/// Writes nothing while `ctx.db.suppressed` is set.
 pub fn append_audit(ctx: &Ctx, e: AuditInput) -> Res<AuditRow> {
+    if ctx.db.suppressed.get() {
+        return Ok(AuditRow { at: e.at, actor: e.actor, op: e.op.to_owned(), object: e.object, request_id: e.request_id, prev_hash: GENESIS.into(), hash: GENESIS.into(), ..Default::default() });
+    }
     let last = ctx.db.get::<(i64, String)>("SELECT seq, hash FROM audit ORDER BY seq DESC LIMIT 1", [])?;
     let (seq, prev_hash) = last.unwrap_or((0, GENESIS.into()));
     let mut row = AuditRow {

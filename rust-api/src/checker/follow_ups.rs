@@ -1,10 +1,13 @@
 //! Follow-up questions raised to the swarm (ADR 0016). Mirrors checker/src/follow-ups.ts.
-//! Not ported: `autoTaskFollowUps`, `validateFollowUps` and the gate's checks (parts 3 and 5).
-use super::{model::{RecordFile, RepoContent}, policy::Policy, text::{locale_cmp, tokens}};
-use crate::util::{numbers, strings};
-use serde_json::Value;
-use std::{collections::HashMap, sync::{Arc, LazyLock}};
+//! Not ported: `autoTaskFollowUps` (part 5), `validateFollowUps` and the gate's checks (part 3).
+use super::{envelope::envelope, model::{RecordFile, RepoContent}, policy::Policy, text::{locale_cmp, tokens}};
+use crate::{context::Ctx, util::{numbers, strings}};
+use serde_json::{Value, json};
+use std::{collections::{HashMap, HashSet}, sync::{Arc, LazyLock}};
 use unicode_normalization::UnicodeNormalization;
+
+/// Subjects of the tasks made from follow-ups start with this (the derived lead ID).
+pub const FOLLOW_UP_SUBJECT_PREFIX: &str = "LEAD-auto-";
 
 /// `policy.rates.follow_ups` over the defaults.
 #[derive(Clone, Copy, Debug)]
@@ -101,6 +104,25 @@ pub fn derive_follow_ups(repo: &RepoContent) -> Vec<DerivedLead> {
         }
     }
     out
+}
+
+crate::signatures! {
+    /// ADR 0033: which open follow-ups become tasks on import. `bypass_daily_cap`: derived lead IDs that bypass
+    /// `auto_tasks_per_person_per_day`; `exclude`: those that get no task.
+    pub fn auto_task_follow_ups(leads: &[DerivedLead], p: &FollowUpPolicy, bypass_daily_cap: &HashSet<String>, exclude: &HashSet<String>) -> Vec<DerivedLead> = "autoTaskFollowUps";
+}
+
+/// The public form of derived leads, with contributor text enveloped. `boundary`: None draws one, also when there is no lead.
+pub fn follow_up_views(ctx: &Ctx, leads: &[DerivedLead], boundary: Option<&str>) -> Vec<Value> {
+    let boundary = boundary.map_or_else(|| super::envelope::new_boundary(ctx), str::to_owned);
+    leads.iter().map(|d| {
+        let wrap = |text: &str| envelope(ctx, text, &d.id, d.credited.first().copied(), Some(&boundary));
+        json!({
+            "id": d.id, "source": d.source, "state": d.state, "promoted_to": d.promoted_to, "suggested_kind": d.suggested_kind, "severity_guess": d.severity_guess,
+            "targets": d.targets, "credited": d.credited, "created": d.created, "points": 0,
+            "title": wrap(&d.title), "question": wrap(&d.question), "why": wrap(&d.why),
+        })
+    }).collect()
 }
 
 /// Lowercase, Unicode-normalised, punctuation to spaces, collapsed.

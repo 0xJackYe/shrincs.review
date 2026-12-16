@@ -8,6 +8,11 @@ use serde_json::Value;
 use std::sync::Arc;
 
 pub const TIERS: [&str; 6] = ["T0", "T1", "T2", "T3", "T4", "T5"];
+/// One of `STRATA`.
+pub type Stratum = &'static str;
+pub const STRATA: [Stratum; 4] = ["core-protocol", "core-consensus", "core-node", "auxiliary-apps"];
+pub const AUTONOMY: [&str; 3] = ["autopilot", "supervised", "manual"];
+pub const MAX_SUBAGENTS: usize = 8;
 pub const SEVERITIES: [&str; 5] = ["informational", "low", "medium", "high", "critical"];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

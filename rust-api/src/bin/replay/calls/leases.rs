@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 use shrincs_api::{js, leases, tasks::{self, TaskRow}};
 
 pub const CALLS: &[Call] = &[
+    ("leases.leasePublic", |ctx, a| Ok(leases::lease_public(ctx, &a.get(0)?, a.get::<Option<String>>(1)?.as_deref())?.into())),
+    ("leases.hasActiveLeaseRoom", |ctx, a| Ok(leases::has_active_lease_room(ctx, a.get(0)?)?.into())),
     ("leases.attention", |ctx, a| {
         let advisory = a.at(1).and_then(|o| o.get("advisory")) != Some(&Value::Bool(false));
         leases::attention(ctx, a.get(0)?, advisory)

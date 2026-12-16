@@ -186,6 +186,10 @@ pub fn canonical(v: &Value) -> String {
 pub fn parse_json(s: Option<&str>) -> Value {
     s.filter(|s| !s.is_empty()).and_then(js::parse).unwrap_or(Value::Null)
 }
+/// `parseJson(s, fallback)` where a stored `null` is not the fallback.
+pub fn parse_json_or(s: &str, fallback: Value) -> Value {
+    Some(s).filter(|s| !s.is_empty()).and_then(js::parse).unwrap_or(fallback)
+}
 /// `parseJson(s, {})`, for callers that only look keys up.
 pub fn parse_object(s: &str) -> Object {
     match parse_json(Some(s)) { Value::Object(o) => o, _ => Object::new() }

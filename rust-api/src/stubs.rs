@@ -18,3 +18,26 @@ macro_rules! stubs {
         }
     };
 }
+
+/// Functions that other parts call and nobody has ported yet: each returns the not-ported error.
+///
+/// ```ignore
+/// crate::signatures! {
+///     /// What the caller must know.
+///     pub fn settle_ledger(ctx: &Ctx, repo: &RepoContent, request_id: &str) -> i64 = "settleLedger";
+/// }
+/// ```
+///
+/// The real type is `Res<i64>`, and stays so when the function is ported: the callers already use `?`. To port one, delete
+/// its lines here and write the function with the same signature in the same file. Port it whole: a caller can not tell a
+/// half from the whole.
+#[macro_export]
+macro_rules! signatures {
+    ($($(#[$m:meta])* pub fn $name:ident($($arg:ident: $t:ty),* $(,)?) -> $ok:ty = $what:literal;)*) => { $(
+        $(#[$m])*
+        pub fn $name($($arg: $t),*) -> $crate::util::Res<$ok> {
+            let _ = ($(&$arg,)*);
+            $crate::util::not_ported($what)
+        }
+    )* };
+}

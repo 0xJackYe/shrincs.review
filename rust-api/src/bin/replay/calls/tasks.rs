@@ -1,5 +1,5 @@
 //! Direct calls of api/src/tasks.ts.
-use super::{Call, map, or_undefined, set};
+use super::{Call, map, or_undefined, set, undefined};
 use serde_json::{Value, json};
 use shrincs_api::{tasks::{self, SlotCounts, TaskRow}, util::Object};
 
@@ -8,6 +8,19 @@ fn counts(c: SlotCounts) -> Value {
 }
 
 pub const CALLS: &[Call] = &[
+    ("tasks.nextId", |ctx, a| Ok(tasks::next_id(ctx, &a.get::<String>(0)?)?.into())),
+    ("tasks.bumpCounter", |ctx, a| tasks::bump_counter(ctx, &a.get::<String>(0)?, a.get(1)?).map(undefined)),
+    ("tasks.repairTaskCounters", |ctx, _| tasks::repair_task_counters(ctx).map(undefined)),
+    ("tasks.ensureSynthetic", |ctx, a| Ok(tasks::ensure_synthetic(ctx, &a.get(0)?, &a.get::<String>(1)?, &a.get::<String>(2)?)?.into())),
+    ("tasks.closedEscalations", |ctx, _| Ok(tasks::closed_escalations(ctx)?.into_iter().map(|(finding, round)| json!({ "finding": finding, "round": round })).collect())),
+    ("tasks.recordReviewHistory", |ctx, a| {
+        tasks::record_review_history(ctx, a.get(0)?, &a.get::<Vec<i64>>(1)?, &a.get::<String>(2)?, &a.get::<String>(3)?, &a.get::<String>(4)?, a.get(5)?).map(undefined)
+    }),
+    ("tasks.markMatched", |ctx, a| {
+        let reviews = a.get::<Vec<Object>>(2)?;
+        let reviews: Vec<_> = reviews.iter().map(|r| (r["reviewer"].as_i64().unwrap(), r.get("verdict").and_then(Value::as_str).map(str::to_owned))).collect();
+        tasks::mark_matched(ctx, &a.get::<String>(0)?, a.get::<Option<String>>(1)?.as_deref(), &reviews).map(undefined)
+    }),
     ("tasks.taskRow", |ctx, a| Ok(or_undefined(tasks::task_row(ctx, &a.get::<String>(0)?)?))),
     ("tasks.slotCounts", |ctx, a| Ok(counts(tasks::slot_counts(ctx, &a.get::<String>(0)?)?))),
     ("tasks.allSlotCounts", |ctx, _| Ok(map(tasks::all_slot_counts(ctx)?.into_iter().map(|(t, c)| (t, counts(c)))))),

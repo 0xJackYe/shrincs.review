@@ -41,6 +41,7 @@ pub fn mode(ctx: &Ctx) -> Res<String> {
     Ok(m.and_then(|m| m.value.get("mode")?.as_str().map(str::to_owned)).unwrap_or_else(|| "normal".into()))
 }
 
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Pause {
     pub scope: String,
     pub reason: String,

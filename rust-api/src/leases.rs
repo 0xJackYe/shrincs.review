@@ -1,19 +1,19 @@
 //! Leasing lifecycle (01 §3.2, §4.5, §5.4–5.7, §5.10, §6.2): eligibility, dispatch, heartbeat, extend, notes,
 //! release, expiry sweep, submissions and ID reservation. Mirrors api/src/leases.ts.
 //! Ported so far: everything that ranks tasks for a person without taking a lease (`peekFirstTask`, for sign-in and /me)
-//! and the attention list. Issuing, claims, heartbeats and the rest belong to part 6; `next_task` starts from
+//! the attention list, agent declarations and the public form of a lease. Issuing, claims, heartbeats and the rest belong to part 6; `next_task` starts from
 //! `rank_candidates`.
 use crate::{
-    checker::{follow_ups::follow_up_policy, model::Member, text::{locale_cmp, tokens}}, context::Ctx, controls::{clusters, mode, paused_scopes}, db::Args,
+    checker::{envelope::envelope, follow_ups::follow_up_policy, model::{AUTONOMY, MAX_SUBAGENTS, Member}, text::{locale_cmp, tokens}}, context::Ctx, controls::{clusters, mode, paused_scopes}, db::Args,
     dedup::TitleIndex, graveyard_mission::is_misalignment_task, js,
-    people::{PersonRow, effective_tier, is_badge, is_conflicted, limits, new_account_allowance, probation},
+    people::{PersonRow, effective_tier, is_badge, is_conflicted, limits, new_account_allowance, person_row, probation},
     replenish::{is_sourcing, sourcing_progress, sourcing_refusal},
     tasks::{
         AnsweredDuplicates, LIVE_LEASE_SQL, SlotCounts, TaskRow, UNBOUNDED, UNSOLICITED, Withheld, WithheldSets, all_slot_counts, answer_of, answer_record_authors,
         answer_record_lease, answered_duplicate_index, answered_or_pending_task_ids, has_pending_answer, single_answer_kinds, task_duplicate_texts, task_row, withheld_sets,
     },
     throughput::is_schnitzel,
-    util::{ApiError, Category, DAY, Error, GUARDRAIL_REASON, HOUR, MIN, Ms, Res, fail, iso, numbers, parse_json, parse_object, sev_rank, string_array, strings, tier_rank},
+    util::{ApiError, Category, DAY, Error, GUARDRAIL_REASON, HOUR, MIN, Ms, Object, Res, fail, iso, numbers, parse_json, parse_json_or, parse_object, sev_rank, string_array, strings, tier_rank},
     window::task_window,
 };
 use indexmap::IndexMap;
@@ -789,3 +789,156 @@ pub fn peek_first_task(ctx: &Ctx, p: &PersonRow) -> Res<Option<TaskRow>> {
     }
 }
 
+
+// ---- agent declaration ------------------------------------------------------------------------------------------------
+
+const AGENT_FIELDS: &str = "agent needs tool, model, autonomy, operator_reviewed, protocol_version";
+
+fn bad_input<T>(reason: String) -> Res<T> {
+    fail(Category::InvalidInput, reason)
+}
+
+/// "yes" and "no" are accepted too (protocol.txt 6.5). None when it is neither and no boolean.
+fn yes_no(v: &Value) -> Option<bool> {
+    match v.as_str() { Some("yes") => Some(true), Some("no") => Some(false), _ => v.as_bool() }
+}
+
+/// `guardrail_encountered`. `at` is put before the name of the field in the refusal: "agent." or "", and `end` after it:
+/// "; agent needs ..." or "".
+pub fn parse_guardrail_flag(v: Option<&Value>, at: &str, end: &str) -> Res<Option<bool>> {
+    let Some(v) = v else { return Ok(None) };
+    match yes_no(v) { Some(b) => Ok(Some(b)), None => bad_input(format!("{at}guardrail_encountered: true | false (or \"yes\" | \"no\"){end}")) }
+}
+
+/// `guardrail_note`, trimmed. Required when a guardrail was encountered. `at` and `end` as in `parse_guardrail_flag`.
+pub fn parse_guardrail_note(v: Option<&Value>, encountered: Option<bool>, at: &str, end: &str) -> Res<Option<String>> {
+    let required = encountered == Some(true);
+    let want = if required { "required string of 1-500 characters when guardrail_encountered is true" } else { "a string of 1-500 characters" };
+    let bad = |want: &str| bad_input(format!("{at}guardrail_note: {want}{end}"));
+    match v {
+        None | Some(Value::Null) => if required { bad(want) } else { Ok(None) },
+        Some(Value::String(s)) if s.is_empty() && !required => Ok(None),
+        Some(Value::String(s)) => {
+            let note = js::trim(s);
+            if note.is_empty() || note.chars().count() > 500 { bad(want) } else { Ok(Some(note.to_owned())) }
+        }
+        Some(_) => bad("a string of 1-500 characters"),
+    }
+}
+
+/// Optional `agent.subagents` (protocol 6.5, ADR 0024): closed entries, same limits as the checker's schema.
+fn parse_subagents(v: Option<&Value>) -> Res<Vec<Value>> {
+    let list = match v {
+        None | Some(Value::Null) => return Ok(vec![]),
+        Some(Value::Array(a)) if a.len() <= MAX_SUBAGENTS => a,
+        Some(_) => return bad_input(format!("agent.subagents: a list of at most {MAX_SUBAGENTS}")),
+    };
+    // Code points, like the checker's maxLen.
+    let short = |v: &Value| v.as_str().is_some_and(|s| !js::trim(s).is_empty() && s.chars().count() <= 100);
+    list.iter().enumerate().map(|(i, s)| {
+        let Some(e) = s.as_object() else { return bad_input(format!("agent.subagents[{i}]")) };
+        if e.keys().any(|k| !matches!(k.as_str(), "model" | "tool" | "role")) {
+            return bad_input(format!("agent.subagents[{i}]: only model, tool, role"));
+        }
+        let mut out = Object::new();
+        for k in ["model", "tool", "role"] {
+            match e.get(k) {
+                Some(v) if short(v) => { out.insert(k.into(), v.clone()); }
+                None if k != "model" => {}
+                _ => return bad_input(format!("agent.subagents[{i}].{k}")),
+            }
+        }
+        Ok(out.into())
+    }).collect()
+}
+
+/// The declaration a request sends, checked: `{ tool, model, autonomy, operator_reviewed, protocol_version,
+/// guardrail_encountered?, guardrail_note?, subagents? }`.
+pub fn parse_agent(v: Option<&Value>) -> Res<Object> {
+    let Some(a) = v.and_then(Value::as_object) else { return bad_input(format!("agent declaration required: {AGENT_FIELDS}")) };
+    let end = format!("; {AGENT_FIELDS}");
+    let text = |field: &str, ok: &dyn Fn(&str) -> bool, want: &str| -> Res<Value> {
+        match a.get(field) { Some(Value::String(s)) if ok(s) => Ok(s.as_str().into()), _ => bad_input(format!("agent.{field}: {want}{end}")) }
+    };
+    let name = |s: &str| !s.is_empty() && js::len(s) <= 100;
+    let mut out = Object::new();
+    out.insert("tool".into(), text("tool", &name, "a string of 1-100 characters")?);
+    out.insert("model".into(), text("model", &name, "a string of 1-100 characters")?);
+    out.insert("autonomy".into(), text("autonomy", &|s| AUTONOMY.contains(&s), "autopilot | supervised | manual")?);
+    let Some(reviewed) = a.get("operator_reviewed").and_then(yes_no) else { return bad_input(format!("agent.operator_reviewed: true | false (or \"yes\" | \"no\"){end}")) };
+    out.insert("operator_reviewed".into(), reviewed.into());
+    out.insert("protocol_version".into(), text("protocol_version", &|s| !s.is_empty(), "a string such as the version of the protocol you fetched")?);
+    let encountered = parse_guardrail_flag(a.get("guardrail_encountered"), "agent.", &end)?;
+    let note = parse_guardrail_note(a.get("guardrail_note"), encountered, "agent.", &end)?;
+    if let Some(b) = encountered {
+        out.insert("guardrail_encountered".into(), b.into());
+    }
+    if let Some(n) = note {
+        out.insert("guardrail_note".into(), n.into());
+    }
+    let subagents = parse_subagents(a.get("subagents"))?;
+    if !subagents.is_empty() {
+        out.insert("subagents".into(), subagents.into());
+    }
+    Ok(out)
+}
+
+// ---- public form --------------------------------------------------------------------------------------------------------
+
+/// Shared detail and listing fields; list-only notes precede the optional public reason.
+pub fn lease_fields(l: &LeaseRow, login: &str, reserved: &[String], submissions: &[String]) -> Object {
+    let fields = json!({
+        "id": l.id, "task": l.task, "slot": l.slot, "holder": l.holder, "holder_login": login, "kind": l.kind,
+        "agent_declared": parse_json_or(&l.agent, json!({})), "issued_at": l.issued_at, "last_heartbeat_at": l.last_heartbeat_at,
+        "expires_at": l.expires_at, "hard_deadline": l.hard_deadline, "extensions_used": l.extensions_used, "points_locked": l.points_locked.map(js::num),
+        "state": l.state, "release_reason": l.release_reason, "reserved_ids": reserved, "submissions": submissions,
+    });
+    match fields { Value::Object(o) => o, _ => unreachable!() }
+}
+
+/// `boundary`: None leaves the public reason as it is, without an envelope.
+pub fn lease_public(ctx: &Ctx, l: &LeaseRow, boundary: Option<&str>) -> Res<Object> {
+    let reserved = ctx.db.all::<String>("SELECT id FROM lease_ids WHERE lease = ? ORDER BY id", [&l.id])?;
+    let submissions = ctx.db.all::<String>("SELECT pr_url FROM submissions WHERE lease = ? ORDER BY at", [&l.id])?;
+    let login = ctx.db.get::<String>("SELECT login FROM people WHERE id = ?", [l.holder])?.unwrap_or_default();
+    let mut out = lease_fields(l, &login, &reserved, &submissions);
+    if let Some(reason) = l.public_reason.as_deref().filter(|r| !r.is_empty()) {
+        out.insert("public_reason".into(), match boundary { Some(b) => envelope(ctx, reason, &l.id, None, Some(b)), None => reason.into() });
+    }
+    Ok(out)
+}
+
+pub fn in_grace(ctx: &Ctx, l: &LeaseRow, now: Ms) -> bool {
+    let grace = js::number_of(ctx.policy.at(&["leases", "grace_minutes"])) * MIN as f64;
+    l.ended_at.as_deref().and_then(js::parse_date).is_some_and(|ended| now as f64 <= ended as f64 + grace)
+}
+
+/// Whether `holder` may hold one more active lease: the claim-time limit, for a lease that is put back to active.
+pub fn has_active_lease_room(ctx: &Ctx, holder: i64) -> Res<bool> {
+    let Some(p) = person_row(ctx, holder)? else { return Ok(false) };
+    let active = ctx.db.count("SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'active'", [holder])?;
+    Ok((active as f64) < limits(ctx, &p)?.leases)
+}
+
+// ---- called by other parts, not ported ------------------------------------------------------------------------------------
+
+/// What a sweep changed: lease IDs.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct Swept {
+    pub expired: Vec<String>,
+    pub released: Vec<String>,
+}
+
+crate::signatures! {
+    /// Expire and release every due lease, refill the window and the question pool. `now` defaults to `ctx.now()`, and
+    /// `request_id` to `sweep-<now as ISO time>`.
+    pub fn sweep(ctx: &Ctx, now: Ms, request_id: &str) -> Swept = "sweep";
+    /// `sweep`, when the last one is longer ago than `REQUEST_SWEEP_MIN_INTERVAL_MS`.
+    pub fn sweep_if_stale(ctx: &Ctx) -> () = "sweepIfStale";
+    /// What a sweep does, for one lease only.
+    pub fn settle_lease(ctx: &Ctx, lease: &str) -> () = "settleLease";
+    /// Link a pull request to a lease (REQ-733). Also called for a `lease.link` event.
+    pub fn link_submission(ctx: &Ctx, actor: &str, l: &LeaseRow, body: &Object, request_id: &str) -> Value = "linkSubmission";
+    /// Drop links to a pull request from anyone but its author. Returns the leases whose state changed.
+    pub fn void_foreign_submissions(ctx: &Ctx, pr: i64, author: i64, request_id: &str, actor: &str) -> Vec<String> = "voidForeignSubmissions";
+}

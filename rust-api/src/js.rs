@@ -49,6 +49,11 @@ pub fn to_number(s: &str) -> f64 {
     }
 }
 
+/// `#[serde(serialize_with = "js::serialize_num")]`: an `f64` field as `num` writes it.
+pub fn serialize_num<S: serde::Serializer>(n: &f64, s: S) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(&num(*n), s)
+}
+
 /// `Number(v)` of a JSON value; a missing key (`undefined`) is NaN.
 pub fn number_of(v: Option<&Value>) -> f64 {
     match v {
@@ -367,6 +372,37 @@ pub fn decode_uri(s: &str) -> Option<String> {
 }
 pub fn decode_uri_component(s: &str) -> Option<String> {
     decode(s, b"")
+}
+
+/// `RegExp.source` of a pattern: a `/` outside a class is escaped.
+pub fn regex_source(pattern: &str) -> String {
+    let (mut out, mut escaped, mut class) = (String::with_capacity(pattern.len()), false, false);
+    for c in pattern.chars() {
+        match c {
+            '/' if !escaped && !class => out.push('\\'),
+            '[' if !escaped => class = true,
+            ']' if !escaped => class = false,
+            _ => {}
+        }
+        escaped = c == '\\' && !escaped;
+        out.push(c);
+    }
+    out
+}
+
+/// `Buffer.from(s, "base64")`: both alphabets, characters outside them skipped, the end at `=`, padding not needed.
+pub fn base64_decode(s: &str) -> Vec<u8> {
+    let text: String = s.chars().take_while(|c| *c != '=').filter_map(|c| match c {
+        'A'..='Z' | 'a'..='z' | '0'..='9' | '+' | '/' => Some(c),
+        '-' => Some('+'),
+        '_' => Some('/'),
+        _ => None,
+    }).collect();
+    let config = base64::engine::general_purpose::GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true).with_decode_padding_mode(base64::engine::DecodePaddingMode::RequireNone);
+    let engine = base64::engine::GeneralPurpose::new(&base64::alphabet::STANDARD, config);
+    // One character left over holds no byte.
+    let whole = if text.len() % 4 == 1 { &text[..text.len() - 1] } else { &text };
+    base64::Engine::decode(&engine, whole).unwrap_or_default()
 }
 
 /// `encodeURIComponent(s)`.

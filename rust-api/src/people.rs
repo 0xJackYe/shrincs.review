@@ -29,8 +29,7 @@ pub const ACCEPTED_EVENTS: [&str; 14] = [
     "finding-accepted", "review-matched", "refutation-correct", "failed-refutation-accepted", "proof-accepted", "proof-recheck-accepted", "vectors-accepted",
     "adapter-accepted", "model-accepted", "explainer-approved", "graph-accepted", "answer-accepted", "web-digest-accepted", "web-topic-accepted",
 ];
-/// `REVERSAL_EVENT` of checker/src/points.ts.
-pub const REVERSAL_EVENT: &str = "reversal";
+pub use crate::checker::points::REVERSAL_EVENT;
 
 pub fn person_row(ctx: &Ctx, id: i64) -> Res<Option<PersonRow>> {
     ctx.db.get("SELECT * FROM people WHERE id = ?", [id])

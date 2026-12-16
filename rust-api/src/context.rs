@@ -5,7 +5,7 @@
 //! - `Ctx` lives as long as one request (or one background job): the content as it was when the request began, and the
 //!   database connection it holds. Handlers take `&Ctx` where TypeScript takes `ctx`.
 use crate::{
-    app::SnapshotCache, checker::{loader, model::{GovernanceRoster, RepoContent}, policy::Policy}, db::Db, js, ratelimit::{RateLimiter, WorkBudget},
+    app::SnapshotCache, checker::{loader, minisign::MinisignKey, model::{GovernanceRoster, RepoContent}, policy::Policy}, db::Db, js, ratelimit::{RateLimiter, WorkBudget},
     util::{ApiError, Category, Error, Ms, Res, base64url, hex},
 };
 use parking_lot::{Mutex, RwLock};
@@ -30,7 +30,7 @@ pub struct ApiConfig {
     pub orchestrator_run_minutes: i64,
     pub minisign_pubkey: Option<String>,
     /// Protocol signing keys from protocol/signing-keys.json (ADR 0028); minisign_pubkey is added if missing.
-    pub minisign_keys: Vec<Value>,
+    pub minisign_keys: Vec<MinisignKey>,
     /// Serve POST /api/v1/admin/control and GET /api/v1/admin/controls over HTTP (ADR 0030).
     pub admin_http_controls: bool,
 }

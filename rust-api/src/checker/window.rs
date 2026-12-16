@@ -1,5 +1,5 @@
 //! Policy of the active task window (ADR 0041). Mirrors checker/src/window.ts.
-//! Not ported: `stratum_weights`, `pickPromotions`, `windowArea` (part 5).
+//! Not ported: `stratum_weights`, `pickPromotions` (part 5).
 use super::policy::Policy;
 use crate::js;
 
@@ -29,4 +29,9 @@ pub fn window_policy(policy: &Policy) -> WindowPolicy {
         enabled: policy.on(&key("enabled")) && !kinds.is_empty(), size, refill_below: size.min(at_least("refill_below", 0, size.min(300))), kinds,
         check_interval_seconds: at_least("check_interval_seconds", 0, 15),
     }
+}
+
+/// The area of a task: the first entry of its `targets`.
+pub fn window_area(targets: &serde_json::Value) -> String {
+    targets.get(0).and_then(|t| t.as_str()).unwrap_or("").to_owned()
 }

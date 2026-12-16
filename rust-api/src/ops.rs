@@ -1,8 +1,8 @@
 //! Profile, reports, ledger, admin controls, badge actions and internal (HMAC) operations. Mirrors api/src/ops.ts.
-//! Ported so far: profile, `me`, the ledger, deliveries and runner quotas. The rest belongs to part 8;
+//! Ported so far: profile, `me`, the ledger, signed deliveries and runner quotas. The rest belongs to part 8;
 //! `report`, `confirmHuman` and `acceptAnswer` go into ops_community.rs (part 7).
 use crate::{
-    audit::{AuditInput, append_audit}, context::Ctx, db::number, implementers::offer_for, js, onboarding::standing,
+    audit::{AuditInput, append_audit}, checker::internal_hmac::{HmacHeaders, RequestBinding, verify_internal}, context::Ctx, db::number, implementers::offer_for, js, onboarding::standing,
     people::{
         REVERSAL_EVENT, effective_tier, is_badge, is_maintainer, limits, person_row, public_exception, public_implementer, refresh_tier, require_person, sync_exception,
     },
@@ -110,14 +110,26 @@ crate::row! {
     }
 }
 
+impl LedgerRow {
+    /// `LedgerEntry` of api/src/ledger-reads.ts.
+    fn to_json(&self) -> Value {
+        json!({
+            "seq": self.seq, "person": self.person, "centipoints": js::num(self.centipoints), "event": self.event, "subject": self.subject, "policy_version": self.policy_version,
+            "at": self.at, "agent": parse_json(self.agent.as_deref()), "reverses": self.reverses,
+        })
+    }
+}
+
+/// `readLedgerEntries("snapshot")`: the whole ledger in sequence order, including reversals. Only the public snapshot asks for it.
+pub fn ledger_entries(ctx: &Ctx) -> Res<Vec<Value>> {
+    Ok(ctx.db.all::<LedgerRow>("SELECT * FROM ledger ORDER BY seq", [])?.iter().map(LedgerRow::to_json).collect())
+}
+
 /// GET /me/ledger: entries in sequence order, including reversals.
 pub fn my_ledger(ctx: &Ctx, person: i64) -> Res<Value> {
     let rows = ctx.db.all::<LedgerRow>("SELECT * FROM ledger WHERE person = ? ORDER BY seq", [person])?;
     let total: f64 = rows.iter().map(|r| r.centipoints).sum();
-    let entries: Vec<Value> = rows.into_iter().map(|r| json!({
-        "seq": r.seq, "person": r.person, "centipoints": js::num(r.centipoints), "event": r.event, "subject": r.subject, "policy_version": r.policy_version, "at": r.at,
-        "agent": parse_json(r.agent.as_deref()), "reverses": r.reverses,
-    })).collect();
+    let entries: Vec<Value> = rows.iter().map(LedgerRow::to_json).collect();
     Ok(json!({ "entries": entries, "total_centipoints": js::num(total), "holds": [], "policy_version": ctx.policy.at(&["points", "version"]) }))
 }
 
@@ -186,6 +198,25 @@ pub fn record_delivery(ctx: &Ctx, delivery: &str) -> Res {
         return Err(ApiError::new(Category::IdempotencyConflict, "duplicate-delivery").into());
     }
     Ok(())
+}
+
+/// Verify the internal HMAC headers (ADR 0007/4002). Returns the delivery ID; `dedupe` also claims it. Every caller binds the
+/// request: pass `req` with the method and the raw path and query.
+pub fn verify_hmac(ctx: &Ctx, h: &HmacHeaders, body: &str, dedupe: bool, req: Option<RequestBinding>) -> Res<String> {
+    let delivery = verify_internal(&ctx.secrets.internal_hmac_key, h, body, ctx.now(), req).map_err(|reason| ApiError::new(Category::Unauthenticated, reason))?;
+    if dedupe {
+        record_delivery(ctx, delivery)?;
+    }
+    Ok(delivery.to_owned())
+}
+
+crate::signatures! {
+    /// POST /internal/events: one webhook or Lambda event.
+    pub fn handle_event(ctx: &Ctx, event: &Object, request_id: &str) -> Value = "handleEvent";
+    /// GET /internal/leases/verify. The three are the query fields as sent.
+    pub fn verify_lease(ctx: &Ctx, lease: Option<&str>, holder: Option<&str>, finding: Option<&str>) -> Value = "verifyLease";
+    /// GET /internal/ids/held.
+    pub fn held_ids(ctx: &Ctx, holder: Option<&str>) -> Value = "heldIds";
 }
 
 /// Per-person runner job quota: the host default, raised (never lowered) by a throughput profile (ADR 0020).

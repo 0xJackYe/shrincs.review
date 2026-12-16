@@ -27,7 +27,7 @@ Gzipped JSON lines, one file per app, in order. In-memory state (rate limits, 15
 | `pre` | State to set before the step: `db` (whole tables as value arrays in column order), `policy`, `governance`, `repo`, `config`, `secrets`, `repoRoot`, `flags`. Absent = unchanged. |
 | `calls` | Outbound calls the step made, in order: `dep`, `fn`, `args`, and `ok` or `err`. Replay answers from this list and fails if the calls differ. |
 | `randoms` | Values `ctx.random()` returned, in order. |
-| `pre.schema` | Every table, index and trigger, when a test changed one. Not in the current traces: see below. |
+| `pre.schema` | Every table, index and trigger, when a test changed one. |
 | `drawn` | Number of random-byte draws. |
 | `call`, `out` | Instead of `req` and `res`: a direct call `fn(ctx, ...args)` by the test, as `{fn: "file.name", args}`, and its `ok` or `err`. `{"$": ...}` marks what JSON cannot hold: `undefined`, `date`, `map`, `set`, `number`, and `ctx.repo` for the app's own content. |
 | `loaded` | State the step itself replaced, such as the content and governance an import read from a directory that no longer exists. Replay serves these when the code loads that directory. |
@@ -42,16 +42,10 @@ The test's stand-in for GitHub draws too: `startDeviceFlow` makes its device cod
 
 They count as failing. The replay names the reason when you select the trace with `--trace`.
 
-**They stay that way** (14 steps, listed in `UNPLAYABLE` in `src/bin/replay/main.rs`):
+17 steps are listed in `UNPLAYABLE` in `src/bin/replay/main.rs`:
 
 - 6 sign-in steps: the test aborts a request, shuts the app down, overlaps requests, or starts a poll outside the recorder.
-- 8 steps read signed releases or evidence files from a temporary directory that is gone.
-
-**The recorder loses something.** A fix for these three has been tried on a copy of the recorder, but the traces are not recorded again yet:
-
-- **Lost state.** When a direct call returns something that is not plain data (`deriveCtx`), the recorder drops the step, and with it the changes the test had made before. 25 steps lack state. In 14 traces (172 steps) it is the whole first state: the replay reports their failures as "cannot be replayed". In the others a failure can look like a fault of the port: `OArpqKpMXuNtyPWh/8` is one.
-- **Effects.** An `issueFiler` `*Effect` answer is recorded before it runs, without its value: 7 bug reports.
-- **Schema.** A dropped table or an added trigger is not recorded: about 9 steps. The replay already reads `pre.schema`.
+- 6 steps read signed protocol releases, 3 a copy of `protocol/protocol.txt` and 2 evidence files from a temporary directory that is gone. The recorder does not store files that a step reads outside an import. About 30 traces run in such a directory: a step of parts 7, 9 or 10 that needs `protocol/` there will fail too. Check the trace's `pre.repoRoot` before you look for a fault, and add the step to the list with its reason.
 
 **Not compared:** the files `snapshot.exportData` writes. JSON cannot hold an infinity: the recorder wrote `null`, and the replay loads a `null` in a NOT NULL column as infinity.
 
@@ -129,9 +123,61 @@ Give each agent its own worktree. The replay finds the test fixtures from its ow
 |---|---|
 | `tasks.ts` | `tasks.rs` (part 5), `task_catalog.rs` (part 9) |
 | `ops.ts` | `ops.rs` (part 8), `ops_community.rs` (part 7) |
+| checker `knowledge-web.ts` | `locus.rs` (its section 1: strata, sublayers, mission tiers; part 4), `knowledge_web.rs` (the atlas; part 10) |
 | routes in `app.ts` | `http_issue_map.rs` (6), `http_community.rs` (7), `http_public.rs` (9), `http_mcp.rs` (10) |
 
 `calls/ops_community.rs` and `calls/task_catalog.rs` belong to the same parts. Still shared: `Cargo.toml`, `UNPLAYABLE`, and the tables in this file.
+
+### Shared functions
+
+These are ported. Call them; do not write a second version.
+
+| Module | Functions |
+|---|---|
+| `tasks` | `task_row`, `next_id`, `bump_counter`, `repair_task_counters`, `ensure_synthetic` with `SynthSpec`, `slot_counts`, `all_slot_counts`, `live_slot_counts`, `merged_slots`, `all_merged_slots`, `live_state`, `answer_of`, `withheld`, `withheld_sets`, `closed_as_decided`, `retired_as_answered`, `question_pick_embargo`, `record_review_history`, `mark_matched`, `escalation_closed`, `closed_escalations`, `derive_ctx`, `derive_ctx_without_designations`, `memoized_reads`, `require_final_auto_review`, the reasons of `task.state` |
+| `window` | `task_window`, `windowed`, `place_new_task`, `with_placement`, `window_on_offer`, `backlog_count`, `window_status`, `replay_window`, `replay_placement` |
+| `leases` | `lease_row`, `parse_agent`, `parse_guardrail_flag`, `parse_guardrail_note`, `lease_fields`, `lease_public`, `in_grace`, `has_active_lease_room`, `stuck_state` |
+| `guardrail` | all |
+| `lint` | all |
+| `implementers` | `is_implementer`, `offer_for`, `operator_audit`, `operator_audit_entries`, `reservations`, `pending_roster`, the subject suffixes |
+| `questions` | `queue_policy`, the length limits |
+| `graveyard_mission` | `is_misalignment_task`, `promoted_misalignment_designations` |
+| `autoreview` | `designation_row`, `designation_lookup`, `effective_designations`, `designations_fingerprint`, `claimed_severity_of`, `public_designation`, `all_designations`, `hash_record`, `finding_content_hash` |
+| `ops` | `post_ledger`, `reverse_ledger`, `ledger_entries` (the whole ledger, for the snapshot), `record_delivery`, `verify_hmac` |
+| `http_internal` | every route; `verify_request` for a signed GET elsewhere (`GET /leases?include_grace=1`, part 9) |
+| `release` | `release_version` |
+| `snapshot` | `protocol_info`, `last_signed_protocol_version`, `status_object`, `follow_up_items` |
+| `checker` | `envelope`, `lint_content`, `internal_hmac`, `minisign`, `campaigns` (lookups), `auto_review` (what a designation decides), `derive::{current_round, by_created, is_amnesty_promoted_graveyard}`, `points::{round_half_even, split_half_even, reconcile_ledger, is_reversal_event}`, `follow_ups::{derive_follow_ups, follow_up_views, similar}`, `knowledge_web::{record_content_sha256, compute_inputs_merkle_root}`, `text::neutralize` (= `neutralizeForContext`) |
+
+### Functions that another part will port
+
+They exist with their final signature and return the not-ported error, so you can write the calls now. `grep -n -A40 'signatures!' -r src` lists them. Each is in the file of the part that owns it; that part deletes the line and writes the function there.
+
+| Owner | Signatures |
+|---|---|
+| 4 | `derive::{classify_reviews, derive_finding, derive_node_status, derive_graveyard, derive_all}`, `points::{points_for_outcomes, object_points}`, `locus::{build_locus_index, classify_record_mission, classify_target_id_stratum}`, `auto_review::parse_auto_review_output` |
+| 5 | `tasks::{import_repo, settle_answered}`, `settle::settle_ledger`, `window::refill_window`, `follow_ups::auto_task_follow_ups`, `replenish::{replenish, sourcing_lease_for, check_sourced_question, require_sourcing_room, sourced_duplicate_of, after_sourced_question, sourcing_done, restore_sourcing_task, restore_digest_task}` |
+| 6 | `leases::{sweep, sweep_if_stale, settle_lease, link_submission, void_foreign_submissions}`, `issue_map::{build_open_tasks_map, check_task_claimability, search_open_tasks}` |
+| 7 | `graveyard_mission::{enroll_graveyard_mission, settle_misalignment_repo_deliverables, misalignment_finding_origin_credit, misalignment_origin_bonus_drafts, record_misalignment_guardrail_release, replay_graveyard_mission_audit, restore_misalignment_task}`, `implementers::{reserve, verify_fixed, subject_view, snapshot_section, restore_ask_task, restore_second_look}`, `questions::{ask_question, how_to_ask, queue_view, question_views, review_questions}`, `bugreport::{bug_json_schema, preview_bug, file_bug}` |
+| 8 | `autoreview::{enqueue_from_import, replay_auto_review}`, `ops::{handle_event, verify_lease, held_ids}`, `internal::{queue_snapshot, approver_involvement, reassignable_leases}` |
+| 9 | `task_catalog::{task_public, all_tasks_public}` |
+| 10 | `knowledge_web::{build_knowledge_atlas, build_lease_knowledge_context, plan_digest_shards}` |
+
+**Rules for signatures**
+
+- **Change one only if it is wrong, in a commit of its own,** and tell the others. The result stays `Res<T>`, also when the function cannot fail.
+- **Port such a function whole.** Until then its callers stop with 501, and that is right. A half of it that returns would look like an answer.
+- **A missing one** that two parts need: add it to the owner's file with `signatures!` and push that first.
+
+**How default arguments are written**
+
+- **`boundary = newBoundary()`:** the parameter is `Option<&str>`. Pass None, and the function draws it where TypeScript would. `envelope` takes the `ctx` because it may have to draw again.
+- **`now = ctx.now()` and `repo = ctx.repo`:** the caller passes them: `ctx.now()`, `ctx.repo.as_ref()`. None means null.
+- **Other defaults:** the comment of the function names the value.
+
+**`DeriveContext`** holds closures that own a clone of the `Ctx`, and with it the database connection. Drop it before the request ends: never put it in `ctx.memo` or `ctx.app.state`. Override a field with `DeriveContext { field: .., ..dctx.clone() }`.
+
+**A rebuild** (part 9) sets `ctx.db.suppressed`; then `append_audit` writes nothing and new tasks start active. `AuditEntry` is the parsed form that the `replay_*` functions take.
 
 ## Adding a route
 
@@ -185,18 +231,18 @@ Status is `steps passing / steps`, from `replay -s`, for requests and for direct
 | # | Part | TypeScript | Requests | Calls | Ported |
 |---|---|---|---|---|---|
 | 1 | Foundation: replay tool, state, clock, random, outbound calls, migrations, `tx`, canonical JSON, audit log, errors, HTTP boundary, idempotency, rate limits | `context` `db` `audit` `util` `http-boundary` `mutation-boundary` `ratelimit` `controls` | 62 / 62 | 31 / 31 | **done** |
-| 2 | Sign-in, sessions, people, tiers, throughput | `auth` `http-session-writes` `people` `throughput` `onboarding`, checker `governance` `throughput` | 2,465 / 2,471 | 922 / 954 | **done**; the rest is recorded wrongly |
+| 2 | Sign-in, sessions, people, tiers, throughput | `auth` `http-session-writes` `people` `throughput` `onboarding`, checker `governance` `throughput` | 2,465 / 2,471 | 954 / 954 | **done**; the other 6 cannot be replayed |
 | 3 | Content: loader, policy, governance, schema | checker `loader` `frontmatter` `policy` `schema` | none | none | loads, and equals the recorded fixture; refusals and validation are missing; compare on five commits |
-| 4 | Decisions and points | checker `derive` `points` `follow-ups` `auto-review` | none | none | `deriveFollowUps`, `similar` |
-| 5 | Import and settlement | `tasks` `settle` `window` `replenish` `dedup` `linked-accounts` | none | 394 / 919 | live state, answered-question reads, `TitleIndex`, `linkedAccounts` |
-| 6 | Leases and dispatch | `leases` `http-lease-writes` `guardrail` `issue-map` `lint` | 21 / 1,707 | 142 / 758 | ranking, eligibility, attention, stuck leases |
-| 7 | Questions, implementers, reports, missions | `implementers` `questions` `bugreport` `issuefiler` `http-community*` `graveyard-mission` | 8 / 535 | 1 / 112 | `offerFor` |
-| 8 | Events, admin, auto-review | `ops` `autoreview` `internal` `pr-reconcile` `http-admin*` `http-internal` | 31 / 958 | 116 / 526 | ledger posts, deliveries, runner quotas |
-| 9 | Reads: snapshot, board, live status, catalog, history | `snapshot` `live-status` `board` `http-catalog` `http-leases` | 22 / 353 | 0 / 702 | 6 read routes exist in the first experiment |
+| 4 | Decisions and points | checker `derive` `points` `follow-ups` `auto-review` | none | none | `deriveFollowUps`, `similar`, what a designation decides, `currentRound`, splitting and reconciling the ledger |
+| 5 | Import and settlement | `tasks` `settle` `window` `replenish` `dedup` `linked-accounts` | none | 444 / 919 | live state, answered-question reads, `TitleIndex`, linked accounts, IDs, generated tasks, the derivation context, the window except `refillWindow` |
+| 6 | Leases and dispatch | `leases` `http-lease-writes` `guardrail` `issue-map` `lint` | 21 / 1,707 | 152 / 758 | ranking, eligibility, attention, stuck leases, agent declarations, guardrail holds and pay, lint |
+| 7 | Questions, implementers, reports, missions | `implementers` `questions` `bugreport` `issuefiler` `http-community*` `graveyard-mission` | 8 / 535 | 6 / 112 | `offerFor`, operator audit, reservations |
+| 8 | Events, admin, auto-review | `ops` `autoreview` `internal` `pr-reconcile` `http-admin*` `http-internal` | 705 / 958 | 123 / 526 | ledger posts, signed requests, runner quotas, reading designations, the `/internal` routes without what they call |
+| 9 | Reads: snapshot, board, live status, catalog, history | `snapshot` `live-status` `board` `http-catalog` `http-leases` | 125 / 353 | 615 / 702 | protocol, status, designations; 6 read routes exist in the first experiment |
 | 10 | Atlas and MCP | checker `knowledge-web`, `mcp/*` | 0 / 246 | 0 / 46 | search exists in the first experiment, without derived states |
 | 11 | Runtime: content sync, GitHub client, workers, shutdown | `contentsync` `github` `api-workers` `server` | none | none | the server runs and answers; everything named here is missing |
 
-All: 4,215 / 10,380.
+All: 5,711 / 10,380, on the traces recorded on 2026-12-15 with the repaired recorder.
 
 Part 2 reaches into parts 5 and 6: signing in and `GET /me` name a first task, so they run the whole ranking of next-task without taking a lease. `next_task` can start from `rank_candidates`.
 
@@ -215,6 +261,7 @@ Behavior that is not copied. Only some of the steps that cannot be replayed show
 - **Output checks:** TypeScript checks some answers against a schema and turns a mismatch into a 503 (`checkedOutput`, `AuditPage`). Rust does not.
 - **JSON:** nesting deeper than 2,000 levels and lone surrogates (`"\ud800"`) are refused. JavaScript accepts both.
 - **Row types:** a column read as a number fails with a 503 when it holds text. `tasks.slots` can, in some tests of the board and catalog: read it there as `AnyCell`.
+- **Policy patterns:** with the `i` flag, `regress` takes `ſ` for `s` and the Kelvin sign for `k`. JavaScript does not without the `u` flag. It shows only in text that holds these two characters.
 - **Slow and failed query warnings** (`sqlite.read_slow` and others) are not written.
 
 ## API changes on `main` since the ported commit

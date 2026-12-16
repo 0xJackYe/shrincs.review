@@ -56,6 +56,7 @@ pub mod people;
 pub mod pr_reconcile;
 pub mod questions;
 pub mod ratelimit;
+pub mod release;
 pub mod replenish;
 pub mod settle;
 pub mod snapshot;

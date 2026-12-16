@@ -1,11 +1,10 @@
 //! Linked accounts (REQ-593 rings/clusters, REQ-596 independence violations, REQ-204 conflicts register). One source for
 //! settlement (a linked reviewer's own review payout is withheld) and derivation (a linked reviewer's review does not
 //! count toward quorum, `DeriveContext.notCounted`). Mirrors api/src/linked-accounts.ts.
-//! Not ported: `linkedAccountNotCounted` (part 4).
-use crate::{checker::model::RepoContent, context::Ctx, controls::clusters, util::Res};
+use crate::{checker::{derive::ById, model::{Records, RepoContent}}, context::Ctx, controls::clusters, util::Res};
 use regex::Regex;
 use serde_json::Value;
-use std::{collections::{HashMap, HashSet}, sync::LazyLock};
+use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc, sync::{Arc, LazyLock}};
 
 static SECOND_ACCOUNT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i-u:\b)(?i:second account of)\s+@?([A-Za-z0-9-]+)(?-u:\b)").unwrap());
 
@@ -63,4 +62,47 @@ pub fn linked_accounts(ctx: &Ctx, repo: Option<&RepoContent>) -> Res<LinkedAccou
         }
     }
     Ok(LinkedAccounts(pairs))
+}
+
+/// Review ID -> (reviewer, authors of the record it reviews), over the finding bundles and the non-finding reviews of
+/// graph nodes, graveyard records and leads.
+struct ReviewSubjects(HashMap<String, (i64, Vec<i64>)>);
+
+impl ReviewSubjects {
+    fn build(repo: &RepoContent) -> ReviewSubjects {
+        let reviewer = |authors: Vec<i64>| authors.first().copied().unwrap_or(0);
+        let mut index = HashMap::new();
+        for b in &repo.findings {
+            for r in &b.reviews {
+                index.insert(r.id().to_owned(), (reviewer(r.authors()), b.finding.authors()));
+            }
+        }
+        let lists: [&Records; 3] = [&repo.nodes, &repo.graveyard, &repo.leads];
+        let authors_by_id: HashMap<&str, Vec<i64>> = lists.into_iter().flatten().filter_map(|r| Some((r.str("id")?, r.authors()))).collect();
+        for r in &repo.reviews {
+            index.entry(r.id().to_owned()).or_insert_with(|| {
+                (reviewer(r.authors()), r.str("subject").and_then(|s| authors_by_id.get(s)).cloned().unwrap_or_default())
+            });
+        }
+        ReviewSubjects(index)
+    }
+}
+
+/// `DeriveContext::not_counted` for linked accounts: a review is not counted ("linked-account") when its reviewer is
+/// linked to any author of the record it reviews. The link set is read once, on first use; with no links the review
+/// index is never built and every review keeps its classification. `repo` defaults to `ctx.repo`.
+pub fn linked_account_not_counted(ctx: &Ctx, repo: Option<&Arc<RepoContent>>) -> ById<Option<String>> {
+    let (ctx, repo) = (ctx.clone(), repo.cloned());
+    let links: RefCell<Option<LinkedAccounts>> = RefCell::default();
+    Rc::new(move |review| {
+        if links.borrow().is_none() {
+            let read = linked_accounts(&ctx, repo.as_deref())?;
+            *links.borrow_mut() = Some(read);
+        }
+        let links = links.borrow();
+        let (Some(links), Some(repo)) = (links.as_ref().filter(|l| !l.is_empty()), &repo) else { return Ok(None) };
+        let subjects = repo.memo.get(|| ReviewSubjects::build(repo));
+        let Some((reviewer, authors)) = subjects.0.get(review) else { return Ok(None) };
+        Ok(authors.iter().any(|a| links.linked(*reviewer, *a)).then(|| "linked-account".to_owned()))
+    })
 }

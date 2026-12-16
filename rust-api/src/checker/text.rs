@@ -59,7 +59,7 @@ pub fn neutralize(text: &str) -> String {
             ("attackers", "arbitrary-input callers"), ("attacker", "arbitrary-input caller"), ("adversaries", "arbitrary-input callers"),
             ("adversary", "arbitrary-input caller"), ("steal(?:ing)? funds", "cause an unauthorized spend"),
             ("remote code execution", "unintended code-path execution"), ("denial[- ]of[- ]service", "resource exhaustion"), ("DoS", "resource-bound"),
-        ].iter().map(|(p, r)| (Regex::new(&format!(r"(?-u:\b){}{p}(?-u:\b)", if *p == "DoS" { "" } else { "(?i)" })).unwrap(), *r)).collect()
+        ].iter().map(|(p, r)| (Regex::new(&format!(r"(?-u)\b{}{p}\b", if *p == "DoS" { "" } else { "(?i)" })).unwrap(), *r)).collect()
     });
     let mut out = text.to_owned();
     for (re, rep) in RULES.iter() {

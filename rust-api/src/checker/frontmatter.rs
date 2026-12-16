@@ -3,6 +3,13 @@
 use crate::js;
 use serde_json::Value;
 
+/// `FORBIDDEN_CHARS`: control, invisible and bidirectional characters.
+pub fn has_forbidden_chars(text: &str) -> bool {
+    text.chars().any(|c| matches!(c,
+        '\u{0}'..='\u{8}' | '\u{B}' | '\u{C}' | '\u{E}'..='\u{1F}' | '\u{7F}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}' | '\u{FFFE}' | '\u{FFFF}'))
+}
+
 /// A YAML document as JSON, with JavaScript's numbers.
 pub fn parse_yaml(text: &str) -> Result<Value, String> {
     let mut v: Value = serde_yaml::from_str(text).map_err(|e| format!("invalid YAML: {e}"))?;

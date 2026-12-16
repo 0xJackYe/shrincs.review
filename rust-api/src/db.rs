@@ -16,12 +16,14 @@ pub struct Db {
     source: Shared,
     held: RefCell<Option<ArcMutexGuard<RawMutex, Connection>>>,
     depth: Cell<u32>,
+    /// Set while the database is being rebuilt from an audit export: state replays must not write new entries.
+    pub suppressed: Cell<bool>,
 }
 
 impl Db {
     /// Waits for the connection.
     pub fn hold(source: &Shared) -> Db {
-        Db { source: source.clone(), held: RefCell::new(Some(source.lock_arc())), depth: Cell::new(0) }
+        Db { source: source.clone(), held: RefCell::new(Some(source.lock_arc())), depth: Cell::new(0), suppressed: Cell::new(false) }
     }
 
     fn with<T>(&self, f: impl FnOnce(&Connection) -> T) -> T {
