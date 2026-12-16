@@ -7,7 +7,7 @@
 
 ## What "done" means
 
-1. **Recorded tests.** `oracle/` runs the TypeScript API's own tests and records 551 traces, 6,332 requests, 4,631 of which write. Each step holds the request, clock, outbound calls, state the test changed itself, the response, and every table that changed. A step passes when status, body, headers and tables are all equal, byte for byte.
+1. **Recorded tests.** `oracle/` runs the TypeScript API's own tests and records 842 traces with 10,380 steps: 6,332 HTTP requests and 4,048 direct calls of 201 API functions. 5,979 steps write. Each step holds the request, clock, outbound calls, state the test changed itself, the response, and every table that changed. A step passes when status, body, headers and tables are all equal, byte for byte.
 2. **Real content.** Import five real commits in turn with both versions and compare every table. The test fixtures are small and miss scale and odd records.
 3. **Mock traffic with writes.** Sign-in, next, claim, heartbeat, submissions, events, a sync and a sweep against both, then compare the database. Then speed.
 
@@ -28,6 +28,8 @@ Gzipped JSON lines, one file per app, in order. In-memory state (rate limits, 15
 | `calls` | Outbound calls the step made, in order: `dep`, `fn`, `args`, and `ok` or `err`. Replay answers from this list and fails if the calls differ. |
 | `randoms` | Values `ctx.random()` returned, in order. |
 | `drawn` | Number of random-byte draws. |
+| `call`, `out` | Instead of `req` and `res`: a direct call `fn(ctx, ...args)` by the test, as `{fn: "file.name", args}`, and its `ok` or `err`. `{"$": ...}` marks what JSON cannot hold: `undefined`, `date`, `map`, `set`, `number`, and `ctx.repo` for the app's own content. |
+| `loaded` | State the step itself replaced, such as the content and governance an import read from a directory that no longer exists. Replay serves these when the code loads that directory. |
 | `req`, `res` | Method, path, headers, body as `text` or `base64`. |
 | `post` | Every table the step changed, whole. |
 
