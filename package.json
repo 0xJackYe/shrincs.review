@@ -24,6 +24,7 @@
     "smoke": "bun scripts/smoke/cli.ts",
     "sign-protocol": "bun scripts/sign-protocol/cli.ts",
     "drift": "bun scripts/ops/upstream-drift.ts",
+    "recheck-stale-gate": "bun scripts/ops/recheck-stale-gate.ts",
     "campaign:init": "bun scripts/campaigns/init.ts",
     "campaign:seed": "bun scripts/campaigns/seed.ts"
   },
