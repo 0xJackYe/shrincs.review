@@ -39,6 +39,9 @@ const FINDING_HEADER = [
   "claim: Under a specific input, the specification text disagrees with the code.",
   "targets: [SPC-example]",
   "baseline: R0",
+  "pins:",
+  "  - pin: PIN-R0-bip",
+  "    path: SHRINCS.md",
   "claimed_severity: informational",
   "severity_argument: Clarity discrepancy only.",
   "assumptions: [none]",
@@ -175,6 +178,40 @@ describe("MCP draft parity fixes", () => {
     const r = (await tool(env, "validate_draft", { path: "graveyard/GRV-030747.md", content: graveyardDraft(["task: TASK-044612"]) })).data!;
     expect(r.issues.some((i: any) => i.rule === "schema.unknown-field" && i.message.includes("task:"))).toBe(false);
     expect(r.ok).toBe(true);
+  });
+
+  it("validate_draft enforces finding scope gate parity (pins required, Qt/RPC rejection, no net-node prose bypass)", async () => {
+    const env = makeEnv({ root: FIXTURE });
+    const path = "findings/FND-099901/finding.md";
+    const stripPins = (md: string) => md.replace("pins:\n  - pin: PIN-R0-bip\n    path: SHRINCS.md\n", "pins: []\n");
+
+    const noPins = (await tool(env, "validate_draft", { path, content: stripPins(findingDraft("type: about\n    target: SPC-example")) })).data!;
+    expect(noPins.ok).toBe(false);
+    expect(noPins.issues).toContainEqual(expect.objectContaining({ level: "error", rule: "finding.pin-required" }));
+
+    const qtDraft = findingDraft("type: about\n    target: SPC-example")
+      .replace("title: Example finding title", "title: Crash in WalletModel QDialog")
+      .replace("path: SHRINCS.md", "path: src/qt/walletmodel.cpp");
+    const qtRes = (await tool(env, "validate_draft", { path, content: qtDraft })).data!;
+    expect(qtRes.ok).toBe(false);
+    expect(qtRes.issues).toContainEqual(expect.objectContaining({ level: "error", rule: "finding.out-of-scope-qt" }));
+
+    const badRpcDraft = findingDraft("type: about\n    target: SPC-example")
+      .replace("targets: [SPC-example]", "targets: [IMP-net-node]")
+      .replace("pin: PIN-R0-bip", "pin: PIN-R4-net-node")
+      .replace("path: SHRINCS.md", "path: src/rpc/wallet.cpp");
+    const badRpcRes = (await tool(env, "validate_draft", { path, content: badRpcDraft })).data!;
+    expect(badRpcRes.ok).toBe(false);
+    expect(badRpcRes.issues).toContainEqual(expect.objectContaining({ level: "error", rule: "finding.out-of-scope-rpc" }));
+
+    const proseBypassDraft = findingDraft("type: about\n    target: SPC-example")
+      .replace("title: Example finding title", "title: SHRINCS P2MR witness handling in wallet spend")
+      .replace("targets: [SPC-example]", "targets: [IMP-net-node]")
+      .replace("pin: PIN-R0-bip", "pin: PIN-R4-net-node")
+      .replace("path: SHRINCS.md", "path: src/wallet/spend.cpp");
+    const proseBypassRes = (await tool(env, "validate_draft", { path, content: proseBypassDraft })).data!;
+    expect(proseBypassRes.ok).toBe(false);
+    expect(proseBypassRes.issues).toContainEqual(expect.objectContaining({ level: "error", rule: "finding.out-of-scope-generic-node" }));
   });
 });
 

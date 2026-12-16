@@ -42,6 +42,13 @@ impl Policy {
     }
 }
 
+/// Canonical inventory-only / related-work-only / out-of-review-scope pin keys,
+/// synchronized with `policy/dispatch.yaml` `replenish.excluded_pin_keys`.
+pub const DEFAULT_EXCLUDED_PIN_KEYS: [&str; 11] = [
+    "net-explorer", "impl-rue", "impl-chialisp", "rel-golf", "rel-camus", "rel-ff",
+    "famC-quip", "famC-hashsig", "famB-lock", "famB-ledger", "impl-bench",
+];
+
 /// The strata policy of a checkout without policy/strata.yaml (`DEFAULT_STRATA_POLICY`).
 pub static DEFAULT_STRATA_POLICY: LazyLock<Value> = LazyLock::new(|| json!({
     "version": "strata-3",

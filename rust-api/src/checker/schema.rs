@@ -12,7 +12,7 @@ const TASK_KINDS: &[&str] = &[
     "statement-check", "lead-research", "explainer-module", "graph-curation", "triage", "baseline-update", "unsolicited-finding",
 ];
 const SKILL_TRACKS: &[&str] = &["general", "engineering", "cryptography", "formal-methods", "writing"];
-const VERDICTS: &[&str] = &["valid", "valid-narrower", "invalid", "not-reproducible", "out-of-scope", "duplicate-of"];
+const VERDICTS: &[&str] = &["valid", "valid-narrower", "invalid", "not-reproducible", "out-of-scope", "duplicate-of", "trivial"];
 const REPRODUCTION: &[&str] = &["reproduced", "not-reproduced", "not-attempted", "not-applicable"];
 const EVIDENCE_RESULTS: &[&str] = &["supports", "contradicts", "inconclusive"];
 const GRAVEYARD_KINDS: &[&str] = &["refuted-finding", "abandoned-approach", "null-result", "failed-refutation", "withdrawn"];
@@ -624,6 +624,9 @@ fn semantic_checks(kind: &str, d: &Object, path: &str, non_finite: &HashMap<*con
                 error("review.narrower-claim", "narrower_claim: is required when verdict is valid-narrower".into());
             }
             let on_finding = text("subject").is_some_and(|s| s.starts_with("FND-"));
+            if text("verdict") == Some("trivial") && !on_finding {
+                error("review.trivial-subject", "verdict: trivial is only allowed on finding (FND-) reviews".into());
+            }
             if on_finding && !d.contains_key("severity_assessment") {
                 error("review.severity-assessment", "severity_assessment: is required for finding reviews (REQ-322)".into());
             }

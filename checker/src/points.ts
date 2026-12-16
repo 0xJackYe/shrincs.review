@@ -270,7 +270,22 @@ export function findingPoints(bundle: FindingBundle, outcome: FindingOutcome, pp
   };
   const counted = outcome.reviews.filter((r) => r.counted);
   const supporters = counted.filter((x) => x.verdict === "valid" || x.verdict === "valid-narrower");
-  const refuters = counted.filter((r) => r.verdict === "invalid" || r.verdict === "not-reproducible" || r.verdict === "out-of-scope");
+  const refuters = counted.filter((r) => r.verdict === "invalid" || r.verdict === "not-reproducible" || r.verdict === "out-of-scope" || r.verdict === "trivial");
+
+  // Only low and informational claims close without a penalty: a trivial observation claimed at medium or above is an
+  // overclaim and settles like any other refutation.
+  const trivialIsFree = outcome.refutation_kind === "trivial" && (f.claimed_severity === "informational" || f.claimed_severity === "low");
+
+  const trivialRefutation = () => {
+    // Non-punitive closure for non-actionable nits: 0 finder penalty, flat pair-capped review-matched pay for trivial voters.
+    const pay = pp.review_matched_trivial ?? 50;
+    if (pay <= 0) return;
+    for (const r of counted.filter((x) => x.verdict === "trivial")) {
+      if (!mayPay(r.reviewer, r.id)) {
+        out.push({ person: r.reviewer, centipoints: pay, event: "review-matched", subject: f.id, policy_version: v, note: r.id });
+      }
+    }
+  };
 
   const refutation = (claimed: Severity) => {
     const refScale = pp.scale_refutation_penalty_by_mission ? Math.max(1, mMult) : 1;
@@ -369,10 +384,14 @@ export function findingPoints(bundle: FindingBundle, outcome: FindingOutcome, pp
       break;
     }
     case "refuted":
-      refutation(f.claimed_severity);
+      if (trivialIsFree) trivialRefutation();
+      else refutation(f.claimed_severity);
       break;
     case "withdrawn":
-      if (outcome.withdrawn_after_refutation) refutation(f.claimed_severity);
+      if (outcome.withdrawn_after_refutation) {
+        if (trivialIsFree) trivialRefutation();
+        else refutation(f.claimed_severity);
+      }
       break;
     case "duplicate": {
       for (const r of counted.filter((x) => x.verdict === "duplicate-of" && x.duplicate_of === outcome.duplicate_of)) {
@@ -496,7 +515,7 @@ export const OBJECT_POINT_EVENTS: readonly string[] = [
 const HIGH_EFFORT_DELIVERABLE_RE = /^(TVS|ADP|EXP|DIG|TOP)-/;
 
 const OBJECT_SUPPORT = new Set(["valid", "valid-narrower"]);
-const OBJECT_REFUTE = new Set(["invalid", "not-reproducible", "out-of-scope"]);
+const OBJECT_REFUTE = new Set(["invalid", "not-reproducible", "out-of-scope", "trivial"]);
 
 export interface MatchedObjectReview {
   subject: string;

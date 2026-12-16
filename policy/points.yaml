@@ -22,6 +22,9 @@ corroboration_window_hours: 24
 review_matched_accept: { informational: 75, low: 125, medium: 300, high: 600, critical: 1000 }
 accept_review_pool_max_multiples: 3
 review_matched_duplicate: 100
+# Findings claimed low or informational and closed as `trivial`: no finder penalty, and this flat credit per counted
+# `trivial` review. A finding claimed medium or above settles as an ordinary refutation.
+review_matched_trivial: 50
 base_refute_rate: { informational: 100, low: 200, medium: 450, high: 1200, critical: 2400 }
 
 # Fact-checking & accuracy incentives on findings:

@@ -41,7 +41,7 @@ interface PrShape { branch: string; title: string; task: string; trailer: string
 function deps(env: TestEnv, s: PrShape) {
   const calls: { checks: { conclusion: string; output: { summary: string } }[]; closed: [number, string][]; events: Record<string, unknown>[] } = { checks: [], closed: [], events: [] };
   const path = `findings/${s.fnd}/finding.md`;
-  const finding = `---\nid: ${s.fnd}\ntask: ${s.task}\nlease: ${s.lease}\ntitle: A short claim\nclaim: The bound is loose.\nfinding_type: sec\nclaimed_severity: low\n---\nDetails.\n`;
+  const finding = `---\nid: ${s.fnd}\ntask: ${s.task}\nlease: ${s.lease}\ntitle: A short claim\nclaim: The bound is loose.\nfinding_type: sec\nclaimed_severity: low\npins:\n  - {pin: PIN-R4-bip, path: SHRINCS.md}\n---\nDetails.\n`;
   const body = "## Record\n\n```\ntask: " + s.task + "\nlease: " + s.lease + "\nfinding: " + s.fnd + "\nreview: none\nsubject: none\n```\n\n" + TICK;
   const pr: PrDetails = { number: 77, head_sha: "b".repeat(40), head_ref: s.branch, title: s.title, body, author_id: AUTHOR, author_login: "finder", changed_files: 1, state: "open" };
   const github: GithubPort = {

@@ -24,7 +24,7 @@ export const TIER_RANK: Record<string, number> = { T0: 0, T1: 1, T2: 2, T3: 3, T
 export const AUTONOMY = ["autopilot", "supervised", "manual"] as const;
 export type Autonomy = (typeof AUTONOMY)[number];
 
-export const VERDICTS = ["valid", "valid-narrower", "invalid", "not-reproducible", "out-of-scope", "duplicate-of"] as const;
+export const VERDICTS = ["valid", "valid-narrower", "invalid", "not-reproducible", "out-of-scope", "duplicate-of", "trivial"] as const;
 export type VerdictKind = (typeof VERDICTS)[number];
 
 export const REPRODUCTION = ["reproduced", "not-reproduced", "not-attempted", "not-applicable"] as const;
@@ -546,6 +546,8 @@ export interface PointsPolicy {
   /** Maximum multiples of base matching-review award pooled across counted supporting reviewers on an accepted finding (points-9). Optional. */
   accept_review_pool_max_multiples?: number;
   review_matched_duplicate: number;
+  /** Flat matched-review credit for counted reviewers who voted "trivial" on a low or informational finding closed as trivial (non-punitive; pair-capped). */
+  review_matched_trivial?: number;
   /** Penalty on counted reviewers who voted "valid" on a finding that is ultimately refuted (points-8). Optional. */
   review_mismatched_accept?: Record<Severity, number>;
   /** Penalty on counted reviewers who voted "invalid" on a finding that is ultimately accepted (points-8). Optional. */

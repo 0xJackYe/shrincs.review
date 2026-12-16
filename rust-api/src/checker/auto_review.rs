@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{borrow::Cow, collections::HashMap, sync::LazyLock};
 
-pub const AUTO_REVIEW_VERDICTS: [&str; 5] = ["valid", "invalid", "duplicate", "needs-info", "out-of-scope"];
+pub const AUTO_REVIEW_VERDICTS: [&str; 6] = ["valid", "invalid", "duplicate", "needs-info", "out-of-scope", "trivial"];
 
 /// A validated answer of the panel, or of one of its members.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -80,6 +80,9 @@ fn check_output(text: &str, kind: &str, citations: &[Value], panel_size: usize) 
     }
     if kind == "finding" && verdict == "valid" && severity.is_none() {
         return refuse("severity required for a valid finding");
+    }
+    if kind == "object" && verdict == "trivial" {
+        return refuse("trivial verdict is only valid for findings");
     }
     if kind == "object" {
         severity = None;
@@ -171,17 +174,25 @@ fn needs_confirmation_at(severity: Option<&str>) -> bool {
     matches!(severity, Some("high" | "critical"))
 }
 
+fn is_high_confirm_verdict(verdict: &str) -> bool {
+    matches!(verdict, "valid" | "invalid" | "out-of-scope" | "trivial")
+}
+
 /// "decides" or "provisional". `opts` of TypeScript: `object`, `claimed_severity`, `confidence`, `reasoning`.
 pub fn designation_effect(
     kind: &str, severity: Option<&str>, verdict: &str, object: Option<&str>, claimed_severity: Option<&str>, confidence: Option<f64>, reasoning: Option<&str>,
 ) -> &'static str {
-    let provisional = verdict == "valid" && if kind == "object" {
-        object.is_some_and(is_execution_deliverable)
-            && (reasoning.is_some_and(has_unverified_execution_caveat) || confidence.is_some_and(|c| c < DELIVERABLE_CONFIRM_MIN_CONFIDENCE))
+    if kind == "object" {
+        let provisional = verdict == "valid"
+            && object.is_some_and(is_execution_deliverable)
+            && (reasoning.is_some_and(has_unverified_execution_caveat) || confidence.is_some_and(|c| c < DELIVERABLE_CONFIRM_MIN_CONFIDENCE));
+        return if provisional { "provisional" } else { "decides" };
+    }
+    if is_high_confirm_verdict(verdict) && needs_confirmation_at(severity.or(claimed_severity)) {
+        "provisional"
     } else {
-        needs_confirmation_at(severity.or(claimed_severity))
-    };
-    if provisional { "provisional" } else { "decides" }
+        "decides"
+    }
 }
 
 /// Prover rule detection from the record alone: any target or link to a proof node (PRF-*), any reference to a
@@ -233,13 +244,20 @@ pub fn designation_advisory(d: &Designation) -> bool {
     d.proof_related && !d.prover_verified
 }
 
-/// Whether a designation requires maintainer confirmation (`d.confirmed`) before deciding an accepted outcome:
+/// Whether a designation requires maintainer confirmation (`d.confirmed`) before deciding an outcome:
 /// 1. Any designation explicitly marked `effect == "provisional"`;
-/// 2. Any `valid` designation whose designated (or fallback claimed) severity is `high` or `critical`;
+/// 2. Any `valid`, `invalid`, `out-of-scope`, or `trivial` designation whose designated (or fallback claimed) severity is `high` or `critical`;
 /// 3. Any `valid` designation on a `TVS-*` or `ADP-*` deliverable with confidence < 0.75 or an unverified-execution caveat.
 pub fn designation_requires_confirmation(d: &Designation, claimed_severity: Option<&str>) -> bool {
-    d.effect == "provisional" || (d.verdict == "valid" && (needs_confirmation_at(d.severity.as_deref().or(claimed_severity))
-        || (is_execution_deliverable(&d.object) && (d.unverified_execution == Some(true) || d.confidence.is_some_and(|c| c < DELIVERABLE_CONFIRM_MIN_CONFIDENCE)))))
+    if d.effect == "provisional" {
+        return true;
+    }
+    if is_high_confirm_verdict(&d.verdict) && needs_confirmation_at(d.severity.as_deref().or(claimed_severity)) {
+        return true;
+    }
+    d.verdict == "valid"
+        && is_execution_deliverable(&d.object)
+        && (d.unverified_execution == Some(true) || d.confidence.is_some_and(|c| c < DELIVERABLE_CONFIRM_MIN_CONFIDENCE))
 }
 
 /// The finding state a designation sets ("accepted", "refuted", "duplicate"), or None when it sets none.
@@ -249,7 +267,7 @@ pub fn designation_state(d: &Designation, claimed_severity: Option<&str>) -> Opt
     }
     match d.verdict.as_str() {
         "valid" => Some("accepted"),
-        "invalid" | "out-of-scope" => Some("refuted"),
+        "invalid" | "out-of-scope" | "trivial" => Some("refuted"),
         "duplicate" if d.duplicate_of.as_ref().is_some_and(|o| !o.is_empty()) => Some("duplicate"),
         _ => None, // needs-info
     }

@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   compareSourcePin, isCurrentTopic, researchSourcePreview,
-  ALL_SUBLAYER_IDS, NODE_TYPES, STRATA, buildFindingWeb, buildPinMap, checkFollowUpTaskBounds, checkGraveyardTaskRequired, checkNodePinCitations, checkPlainWriting, checkRecordTaskBinding, envelope, extractMentionedPriorIds, followUpPolicy, followUpTaskBounds, isUrl, jaccard, lineageTree as buildLineageTree, linkAllowed, lintContent, lintQuotes, neutralizeForContext, newBoundary, nodeKindOf, normaliseText, parseBranch, parseFrontMatter, prefixOfRecordId, recordTargetAnchors, requiresGuardrailDisclosure, requiresPriorWorkCitation, seqOfRecordId, tokens, typeOfId, validateRecord,
+  ALL_SUBLAYER_IDS, NODE_TYPES, STRATA, buildFindingWeb, buildPinMap, checkFindingRecordScope, checkFollowUpTaskBounds, checkGraveyardTaskRequired, checkNodePinCitations, checkPlainWriting, checkRecordTaskBinding, envelope, extractMentionedPriorIds, followUpPolicy, followUpTaskBounds, isUrl, jaccard, lineageTree as buildLineageTree, linkAllowed, lintContent, lintQuotes, neutralizeForContext, newBoundary, nodeKindOf, normaliseText, parseBranch, parseFrontMatter, prefixOfRecordId, recordTargetAnchors, requiresGuardrailDisclosure, requiresPriorWorkCitation, seqOfRecordId, tokens, typeOfId, validateRecord,
   type BranchInfo, type Issue, type LineageTreeNode, type NodeType, type PinFrontMatter, type PinRef, type PrFile, type QuotesPolicy, type RecordKind, type Severity, type Stratum, type TopicCluster,
 } from "@shrincs/checker";
 import { Effect } from "effect";
@@ -944,6 +944,11 @@ function validateDraft(ctx: Ctx, a: Record<string, unknown>) {
           : String(parsed.data.created ?? "");
       const title = typeof parsed.data.title === "string" ? parsed.data.title : "";
       issues.push(...checkPlainWriting(path, created, title, parsed.body));
+      issues.push(...checkFindingRecordScope(path, parsed.data, {
+        branch, body: parsed.body, policy: ctx.policy,
+        // As in the gate: a finding already on main is an amendment.
+        amendment: ctx.repo?.findings.some((b) => b.finding.path === path) ?? false,
+      }));
     }
     issues.push(...lintContent(parsed.body, path, ctx.policy.contentLint));
     const taskBounds = followUpTaskBounds(ctx.repo?.tasks ?? []);

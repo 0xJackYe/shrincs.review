@@ -55,11 +55,11 @@ it("uses review submission/completion timestamp instead of lease claim time for 
   const endedAt = "2026-12-15T15:00:00Z";
   const day = "2026-12-15";
 
-  // Pre-existing invalid designation on FND-000004 at 12:00 UTC.
+  // Pre-existing confirmed invalid designation on FND-000004 (claimed high) at 12:00 UTC.
   db.prepare(
     `INSERT INTO designations(object,kind,job,content_hash,verdict,severity,confidence,duplicate_of,citations,reasoning,model,cost_micros,effect,confirmed_by,confirmed_at,at)
-     VALUES ('FND-000004','finding','job-1','hash-1','invalid',NULL,0.8,NULL,'[]','refuted','test-model',100,'decides',NULL,NULL,?)`,
-  ).run(desAt);
+     VALUES ('FND-000004','finding','job-1','hash-1','invalid',NULL,0.8,NULL,'[]','refuted','test-model',100,'provisional','operator:test',?,?)`,
+  ).run(desAt, desAt);
 
   // Give badge to three independent appeal reviewers so 3 valid appeal reviews overturn the invalid designation.
   for (const [id, login] of [[9000001, "rev1"], [9000003, "rev3"], [9000004, "rev4"]] as const) {

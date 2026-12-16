@@ -587,6 +587,9 @@ function semanticChecks(kind: RecordKind, d: Record<string, unknown>, path: stri
     if (d.verdict === "duplicate-of" && typeof d.duplicate_of !== "string") out.push(err(path, "review.duplicate-of", "duplicate_of: is required when verdict is duplicate-of"));
     if (d.verdict !== "duplicate-of" && d.duplicate_of !== undefined) out.push(err(path, "review.duplicate-of", "duplicate_of: only allowed when verdict is duplicate-of"));
     if (d.verdict === "valid-narrower" && typeof d.narrower_claim !== "string") out.push(err(path, "review.narrower-claim", "narrower_claim: is required when verdict is valid-narrower"));
+    if (d.verdict === "trivial" && (typeof d.subject !== "string" || !d.subject.startsWith("FND-"))) {
+      out.push(err(path, "review.trivial-subject", "verdict: trivial is only allowed on finding (FND-) reviews"));
+    }
     if (typeof d.subject === "string" && d.subject.startsWith("FND-") && d.severity_assessment === undefined) {
       out.push(err(path, "review.severity-assessment", "severity_assessment: is required for finding reviews (REQ-322)"));
     }

@@ -4,6 +4,7 @@ pub mod auto_review;
 pub mod campaigns;
 pub mod derive;
 pub mod envelope;
+pub mod finding_scope;
 pub mod finding_web;
 pub mod follow_ups;
 pub mod frontmatter;

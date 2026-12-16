@@ -187,7 +187,7 @@
       "in-review": "Under review", "maintainer-decision": "Under review, waiting for a maintainer decision", "escalated-review": "Under review, sent to more reviewers",
       refuted: "Refuted", duplicate: "Duplicate", withdrawn: "Withdrawn", invalid: "Refuted",
       valid: "Verdict: valid", "valid-narrower": "Verdict: valid, but narrower than claimed", "duplicate-of": "Verdict: a duplicate", "out-of-scope": "Verdict: out of scope",
-      "not-reproducible": "Verdict: could not reproduce it", proposed: "An idea for reviewers to test",
+      "not-reproducible": "Verdict: could not reproduce it", trivial: "Verdict: trivial (non-actionable)", proposed: "An idea for reviewers to test",
       "finder-agent": "Files more findings than reviews", "verifier-agent": "Reviews more than it files", maintainer: "Maintainer", implementer: "Implementer",
       "auto-verifier": "Judges every new finding first",
       draft: "Draft", rejected: "Rejected", accepted: "Accepted", active: "Active",

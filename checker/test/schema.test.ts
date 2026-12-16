@@ -147,6 +147,18 @@ describe("review schema", () => {
     expect(validateRecord("review", rec(r.path, { ...r.data, task: "TASK-000042" }))).toEqual([]);
     expect(rules("review", r.path, { ...r.data, task: "FND-000001" })).toContain("schema.format");
   });
+  it("accepts verdict: trivial on finding reviews and rejects it on non-finding object reviews", () => {
+    const fndRev = reviewRec("FND-000001", 2, "trivial", "informational");
+    expect(rules("review", fndRev.path, fndRev.data)).toEqual([]);
+
+    const objRev = {
+      ...fndRev.data,
+      subject: "CON-example",
+      severity_assessment: undefined,
+    };
+    expect(rules("review", "reviews/REV-000001.md", objRev)).toContain("review.trivial-subject");
+    expect(rules("review", "reviews/REV-000002.md", { ...objRev, subject: "GRV-000001" })).toContain("review.trivial-subject");
+  });
 });
 
 describe("decision, withdrawal, task, lead, graveyard", () => {

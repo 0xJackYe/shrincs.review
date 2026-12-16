@@ -72,7 +72,7 @@ Title: `<REV-id> review of <subject-id>: <verdict>` · Branch: `r/<REV-id>` · T
 - task: {{task_id}}
 - lease: {{lease_id}}
 - authors: [your numeric ID]
-- verdict: valid | valid-narrower | invalid | not-reproducible | out-of-scope | duplicate-of <FND-id>
+- verdict: valid | valid-narrower | invalid | not-reproducible | out-of-scope | trivial (findings only) | duplicate-of <FND-id>
 - narrower claim (valid-narrower only):
 - severity_assessment: level + the definition row relied on (findings only)
 - reasoning: what you checked and how

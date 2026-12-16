@@ -1,4 +1,4 @@
-import { envelope, hasUnverifiedExecutionCaveat, mergePanelVotes, parseAutoReviewOutput, REASONING_MAX_WORDS, RETRY_NOTE, shortModelName, type AutoReviewJob } from "@shrincs/checker";
+import { designationEffect, envelope, hasUnverifiedExecutionCaveat, mergePanelVotes, parseAutoReviewOutput, REASONING_MAX_WORDS, RETRY_NOTE, shortModelName, type AutoReviewJob } from "@shrincs/checker";
 import { describe, expect, it, vi } from "vitest";
 import { handle, MODEL_CALL_REJECTED, type PanelMember } from "../auto-reviewer/handler.ts";
 import { DEFAULT_PANEL, panelModels } from "../auto-reviewer/main.ts";
@@ -423,5 +423,29 @@ describe("cheapest-first review panel", () => {
       { provider: { name: "bedrock", model: "test", complete }, price, maxOutputTokens: 10, fetchText: async () => "code", report: async () => {}, log: () => {} },
     );
     expect(ev).toMatchObject({ ok: false, error: "model output failed validation twice: citation PIN-1 a.ts not judged" });
+  });
+
+  it("accepts verdict: trivial on findings in panel consensus, rejects trivial on objects, and gates high/critical rejections as provisional", async () => {
+    const trivOut = { ...baseOut, verdict: "trivial", severity: null, reasoning: "Factually true comment nit with zero impact." };
+    expect(parseAutoReviewOutput(JSON.stringify(trivOut), "finding", findingJob.citations).ok).toBe(true);
+    expect(parseAutoReviewOutput(JSON.stringify({ ...trivOut, citations: [] }), "object", [])).toEqual({
+      ok: false,
+      error: "trivial verdict is only valid for findings",
+    });
+
+    const m1 = member("global.amazon.ergo-1.0", trivOut);
+    const m2 = member("global.xai.grok-4.7", { ...trivOut, confidence: 0.8 });
+    const m3 = member("global.moonshotai.kimi-k3.1", baseOut);
+    const ev = await handle(findingJob, { panel: [m1, m2, m3], fetchText: async () => "code", report: async () => {}, log: () => {} });
+    expect(m3.complete).not.toHaveBeenCalled();
+    expect(ev).toMatchObject({ ok: true, result: { verdict: "trivial", severity: null, confidence: 0.85 } });
+
+    // High/critical findings require maintainer confirmation for invalid, out-of-scope, and trivial as well as valid.
+    for (const v of ["valid", "invalid", "out-of-scope", "trivial"] as const) {
+      const sev = v === "valid" ? "high" : null;
+      expect(designationEffect("finding", sev, v, { claimedSeverity: "high" }), `${v} high`).toBe("provisional");
+      expect(designationEffect("finding", v === "valid" ? "critical" : null, v, { claimedSeverity: "critical" }), `${v} critical`).toBe("provisional");
+      expect(designationEffect("finding", v === "valid" ? "medium" : null, v, { claimedSeverity: "medium" }), `${v} medium`).toBe("decides");
+    }
   });
 });

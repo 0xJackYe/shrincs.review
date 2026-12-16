@@ -97,6 +97,8 @@ export interface FindingOutcome {
   escalated?: boolean;
   /** ADR 0035: the automatic designation and whether it set the state (additive). */
   designation?: { verdict: string; severity: Severity | null; effect: string; confirmed: boolean; at: string; applied: boolean; overturned: boolean; advisory: boolean; proof_related: boolean; prover_verified: boolean };
+  /** When state is "refuted" (or withdrawn after refutation), distinguishes non-punitive "trivial" closures from standard refutations. */
+  refutation_kind?: "trivial" | "standard";
 }
 
 export interface DerivedGraveyardEntry {
@@ -125,7 +127,19 @@ export function severityRank(s: Severity): number {
 }
 
 const SUPPORT = new Set(["valid", "valid-narrower"]);
-const REFUTE = new Set(["invalid", "not-reproducible", "out-of-scope"]);
+const REFUTE = new Set(["invalid", "not-reproducible", "out-of-scope", "trivial"]);
+
+function refutationKindFromReviews(refutingReviews: CountedReview[]): "trivial" | "standard" {
+  if (refutingReviews.length === 0) return "standard";
+  const counts = new Map<string, number>();
+  for (const r of refutingReviews) counts.set(r.verdict, (counts.get(r.verdict) ?? 0) + 1);
+  const trivialCount = counts.get("trivial") ?? 0;
+  let maxOther = 0;
+  for (const [verdict, count] of counts) {
+    if (verdict !== "trivial" && count > maxOther) maxOther = count;
+  }
+  return trivialCount > 0 && trivialCount > maxOther ? "trivial" : "standard";
+}
 const tierAtLeast = (t: Tier, min: string) => (TIER_RANK[t] ?? 0) >= (TIER_RANK[min] ?? 99);
 
 const byCreated = <T extends { data: { created?: string; id?: string } }>(a: T, b: T) =>
@@ -322,6 +336,7 @@ export function deriveFinding(bundle: FindingBundle, ctx: DeriveContext): Findin
   const t = tally(reviews);
   let decided = evaluateRound(f.id, f.claimed_severity, round, reviews, ctx);
   let decidedBy: string | undefined;
+  let refutationReviews: CountedReview[] = t.R;
 
   if (lastRoundDecision >= 0 && t.total === 0) {
     const dec = decisions[lastRoundDecision];
@@ -377,6 +392,7 @@ export function deriveFinding(bundle: FindingBundle, ctx: DeriveContext): Findin
     let applied = false;
     if (reviewsDecided) {
       decided = byReviews;
+      refutationReviews = inWindow.filter((r) => r.counted && REFUTE.has(r.verdict));
     } else if (dstate) {
       decided = {
         state: dstate,
@@ -424,7 +440,9 @@ export function deriveFinding(bundle: FindingBundle, ctx: DeriveContext): Findin
     const desAt = String(des?.at ?? "");
     const priorDesignation = Boolean(des && designationInfo?.applied && terminal.includes(decided.state) && desAt && isBefore(desAt));
     if (!terminal.includes(prior.state) && !priorDecision && !priorDesignation) {
-      withdrawnAfterRefutation = before.some((r) => r.counted && REFUTE.has(r.verdict));
+      const beforeRefuting = before.filter((r) => r.counted && REFUTE.has(r.verdict));
+      withdrawnAfterRefutation = beforeRefuting.length > 0;
+      if (withdrawnAfterRefutation) refutationReviews = beforeRefuting;
       decided = { state: "withdrawn", explanation: `withdrawn by the finder on ${at}${withdrawnAfterRefutation ? " after a refuting review was submitted" : ""}` };
       decidedBy = undefined;
     }
@@ -442,6 +460,18 @@ export function deriveFinding(bundle: FindingBundle, ctx: DeriveContext): Findin
   const dup: Record<string, number> = {};
   for (const [k, v] of t.D) dup[k] = v.length;
   const narrower = t.S.filter((r) => r.verdict === "valid-narrower").length;
+  let refutationKind: "trivial" | "standard" | undefined;
+  if (decided.state === "refuted") {
+    if (designationInfo?.applied && !decidedBy) {
+      refutationKind = designationInfo.verdict === "trivial" ? "trivial" : "standard";
+    } else if (decidedBy && refutationReviews.length === 0 && des?.verdict === "trivial") {
+      refutationKind = "trivial";
+    } else {
+      refutationKind = refutationKindFromReviews(refutationReviews);
+    }
+  } else if (decided.state === "withdrawn" && withdrawnAfterRefutation) {
+    refutationKind = refutationKindFromReviews(refutationReviews);
+  }
   return {
     id: f.id,
     state: decided.state,
@@ -463,6 +493,7 @@ export function deriveFinding(bundle: FindingBundle, ctx: DeriveContext): Findin
     withdrawn_after_refutation: withdrawnAfterRefutation,
     escalated: decided.escalated,
     ...(designationInfo ? { designation: designationInfo } : {}),
+    ...(refutationKind ? { refutation_kind: refutationKind } : {}),
   };
 }
 
@@ -651,7 +682,7 @@ function designationNodeStatus(d: Designation): NodeStatus | null {
   if (designationAdvisory(d)) return null;
   if (designationRequiresConfirmation(d) && !d.confirmed) return null;
   if (d.verdict === "valid") return "accepted";
-  if (d.verdict === "invalid" || d.verdict === "out-of-scope" || d.verdict === "duplicate") return "rejected";
+  if (d.verdict === "invalid" || d.verdict === "out-of-scope" || d.verdict === "duplicate" || d.verdict === "trivial") return "rejected";
   return null;
 }
 

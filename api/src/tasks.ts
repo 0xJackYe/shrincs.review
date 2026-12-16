@@ -2258,7 +2258,7 @@ function settleAnsweredTasks(ctx: Ctx, requestId: string, actor: string): void {
 }
 
 const SUPPORT_V = new Set(["valid", "valid-narrower"]);
-const REFUTE_V = new Set(["invalid", "not-reproducible", "out-of-scope"]);
+const REFUTE_V = new Set(["invalid", "not-reproducible", "out-of-scope", "trivial"]);
 
 /**
  * Matched reviews from the decided outcome, on every import (ADR 0032). Before this, matched was only ever set by a

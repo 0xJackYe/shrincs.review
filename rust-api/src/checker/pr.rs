@@ -6,23 +6,30 @@ use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
 
-/// What a PR head branch says (§7.2). Only the task is used here.
+/// What a PR head branch says (§7.2). Only `kind` and `task` are used here.
 pub struct BranchInfo {
+    pub kind: &'static str,
     pub task: Option<String>,
 }
 
 /// Parse a PR head branch per the §7.2 naming table. None when it matches no row.
 pub fn parse_branch(branch: &str) -> Option<BranchInfo> {
-    static WITH_TASK: LazyLock<[Regex; 2]> = LazyLock::new(|| [
-        r"^t/(TASK-[0-9]{6,}|unsolicited-finding)/(?:LSE-)?[0-9]+/FND-[0-9]{6,}$", r"^t/(TASK-[0-9]{6,})/(?:LSE-)?[0-9]+$",
-    ].map(|p| Regex::new(p).unwrap()));
-    static OTHERS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:r/REV-[0-9]{6,}|w/FND-[0-9]{6,}|a/FND-[0-9]{6,}|[pm]/[a-z0-9]+(?:-[a-z0-9]+)*|orchestrator/[A-Za-z0-9._-]+/[0-9]+)$").unwrap()
-    });
-    if let Some(m) = WITH_TASK.iter().find_map(|p| p.captures(branch)) {
-        return Some(BranchInfo { task: Some(m[1].to_owned()) });
+    static WITH_TASK: LazyLock<[(&str, Regex); 2]> = LazyLock::new(|| [
+        ("finding", r"^t/(TASK-[0-9]{6,}|unsolicited-finding)/(?:LSE-)?[0-9]+/FND-[0-9]{6,}$"),
+        ("deliverable", r"^t/(TASK-[0-9]{6,})/(?:LSE-)?[0-9]+$"),
+    ].map(|(k, p)| (k, Regex::new(p).unwrap())));
+    static OTHERS: LazyLock<[(&str, Regex); 6]> = LazyLock::new(|| [
+        ("review", r"^r/REV-[0-9]{6,}$"),
+        ("withdrawal", r"^w/FND-[0-9]{6,}$"),
+        ("amendment", r"^a/FND-[0-9]{6,}$"),
+        ("proposal", r"^p/[a-z0-9]+(?:-[a-z0-9]+)*$"),
+        ("orchestrator", r"^orchestrator/[A-Za-z0-9._-]+/[0-9]+$"),
+        ("maintainer", r"^m/[a-z0-9]+(?:-[a-z0-9]+)*$"),
+    ].map(|(k, p)| (k, Regex::new(p).unwrap())));
+    if let Some((kind, m)) = WITH_TASK.iter().find_map(|(k, p)| p.captures(branch).map(|m| (*k, m))) {
+        return Some(BranchInfo { kind, task: Some(m[1].to_owned()) });
     }
-    OTHERS.is_match(branch).then_some(BranchInfo { task: None })
+    OTHERS.iter().find(|(_, p)| p.is_match(branch)).map(|(kind, _)| BranchInfo { kind, task: None })
 }
 
 /// A task that the API made (cross-checks, re-asks, follow-ups).

@@ -23,7 +23,7 @@ import { askedQuestions, followUps, outcomes, policy, repo, taskById } from "./d
 import { readingNotes } from "./reading-notes.ts";
 
 const SUPPORT = new Set(["valid", "valid-narrower"]);
-const REFUTE = new Set(["invalid", "not-reproducible", "out-of-scope"]);
+const REFUTE = new Set(["invalid", "not-reproducible", "out-of-scope", "trivial"]);
 const sevIndex = (s: string | null | undefined) => Math.max(0, SEVERITIES.indexOf((s ?? "informational") as (typeof SEVERITIES)[number]));
 
 // ---------------------------------------------------------------- topics of the Atlas list

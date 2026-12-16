@@ -10,7 +10,7 @@ import { KIND, KIND_COUNT, encodeGraph, fnv, layoutGraph, renderStill, type Grap
 
 /** Verdicts that agree with a finding, and verdicts that do not (checker/src/derive.ts, support and refute sets). */
 const AGREE = new Set(["valid", "valid-narrower"]);
-const DISAGREE = new Set(["invalid", "not-reproducible", "out-of-scope", "duplicate-of"]);
+const DISAGREE = new Set(["invalid", "not-reproducible", "out-of-scope", "duplicate-of", "trivial"]);
 
 const CONTRADICTION_RELATIONS = new Set(["contradicts", "refutes", "duplicate-of", "supersedes", "amnesty-upgraded-to"]);
 const CITE_RELATIONS = new Set(["cites-ticket", "related-ticket"]);

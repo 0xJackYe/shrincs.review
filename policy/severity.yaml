@@ -1,11 +1,15 @@
-version: severity-2
+version: severity-3
 levels: [informational, low, medium, high, critical]
 definitions:
   critical: "A core security property (unforgeability or key secrecy) fails under the stated model with conditions an adversary can meet in a realistic Bitcoin deployment."
   high: "A core property fails, but only under significant conditions that the spec nevertheless permits; or a claimed security level is wrong by a large margin; or a referenced implementation fails a core property in its normal use."
   medium: "A measurable loss of security margin that keeps the property intact; a spec ambiguity or discrepancy that can plausibly make independent implementations disagree on validity; a misuse hazard the spec does not guard against."
   low: "A deviation with no plausible path to a broken property; defence-in-depth suggestions; edge-case non-interoperability with no security effect."
-  informational: "Clarity, documentation, test coverage or style. No known effect on any property."
+  informational: "A concrete, actionable clarity, documentation, or test-coverage defect that can plausibly confuse an implementer or leave a specified requirement untested. Factually true observations with no plausible implementation, security, interoperability, or reader-confusion consequence belong under review verdict `trivial`, not `informational`."
+non_actionable_trivial:
+  - "Undocumented obvious encodings or conventions (e.g., base-10 integer CSV columns, standard hex/JSON formatting) where no reasonable implementer would be confused."
+  - "Redundant test-vector field slicing or unused auxiliary output indices already exercised by existing vectors with no coverage gap."
+  - "Purely stylistic comment, docstring, or example-script wording nits with zero safety, interoperability, or reader-misdirection consequence."
 # Priority launch focus areas (non-exhaustive: valid findings of any finding_type and level informational..critical on
 # pinned SHRINCS specifications, proofs and in-scope baseline implementations are in scope unless excluded by out_of_scope).
 in_launch_scope:

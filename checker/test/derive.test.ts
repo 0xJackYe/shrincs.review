@@ -62,7 +62,73 @@ describe("initial consensus (§5.11 step 2)", () => {
   });
   it("refutes with Q(claimed) refutations and no support", () => {
     const b = bundle(findingData(F), [reviewRec(F, 2, "invalid"), reviewRec(F, 3, "not-reproducible"), reviewRec(F, 4, "out-of-scope")]);
-    expect(deriveFinding(b, ctx()).state).toBe("refuted");
+    const o = deriveFinding(b, ctx());
+    expect(o.state).toBe("refuted");
+    expect(o.refutation_kind).toBe("standard");
+  });
+  it("counts trivial in the refute bucket and sets refutation_kind based on trivial plurality or designation", () => {
+    const bTriv = bundle(findingData(F, { claimed_severity: "informational" }), [
+      reviewRec(F, 2, "trivial", "informational"),
+      reviewRec(F, 3, "trivial", "informational"),
+    ]);
+    const oTriv = deriveFinding(bTriv, ctx());
+    expect(oTriv.state).toBe("refuted");
+    expect(oTriv.refutation_kind).toBe("trivial");
+
+    // Plurality: 2 trivial vs 1 invalid -> trivial; tie (1 trivial vs 1 invalid) -> standard.
+    const bPlural = bundle(findingData(F, { claimed_severity: "informational" }), [
+      reviewRec(F, 2, "trivial", "informational"),
+      reviewRec(F, 3, "trivial", "informational"),
+      reviewRec(F, 4, "invalid", "informational"),
+    ]);
+    expect(deriveFinding(bPlural, ctx()).refutation_kind).toBe("trivial");
+
+    const bTie = bundle(findingData(F, { claimed_severity: "informational" }), [
+      reviewRec(F, 2, "trivial", "informational"),
+      reviewRec(F, 3, "invalid", "informational"),
+    ]);
+    expect(deriveFinding(bTie, ctx())).toMatchObject({ state: "refuted", refutation_kind: "standard" });
+
+    // Auto-review trivial designation on medium decides refuted with refutation_kind: "trivial".
+    const bDes = bundle(findingData(F, { claimed_severity: "medium" }), []);
+    const oDes = deriveFinding(bDes, ctx({}, {
+      designation: () => ({
+        object: F, verdict: "trivial", severity: null, duplicate_of: null,
+        effect: "decides", confirmed: false, at: "2026-12-16T00:00:00Z",
+      }),
+    }));
+    expect(oDes).toMatchObject({ state: "refuted", refutation_kind: "trivial" });
+
+    // Asymmetric high/critical rejection loophole closed: invalid, out-of-scope, trivial on high/critical stay provisional until confirmed.
+    for (const v of ["invalid", "out-of-scope", "trivial"] as const) {
+      const bHigh = bundle(findingData(F, { claimed_severity: "high" }), []);
+      const unconfirmed = deriveFinding(bHigh, ctx({}, {
+        designation: () => ({
+          object: F, verdict: v, severity: null, duplicate_of: null,
+          effect: "decides", confirmed: false, at: "2026-12-16T00:00:00Z",
+        }),
+      }));
+      expect(unconfirmed.state, `${v} unconfirmed`).toBe("in-review");
+      expect(unconfirmed.designation?.effect, `${v} effect`).toBe("provisional");
+
+      const confirmed = deriveFinding(bHigh, ctx({}, {
+        designation: () => ({
+          object: F, verdict: v, severity: null, duplicate_of: null,
+          effect: "provisional", confirmed: true, at: "2026-12-16T00:00:00Z",
+        }),
+      }));
+      expect(confirmed.state, `${v} confirmed`).toBe("refuted");
+      expect(confirmed.refutation_kind, `${v} refutation_kind`).toBe(v === "trivial" ? "trivial" : "standard");
+    }
+
+    // Object designation with trivial maps to rejected defensively.
+    const n = conRec("a") as unknown as RecordFile<CommonFrontMatter>;
+    expect(deriveNodeStatus(n, [], ctx({}, {
+      designation: () => ({
+        object: "CON-a", verdict: "trivial", severity: null, duplicate_of: null,
+        effect: "decides", confirmed: false, at: "2026-12-16T00:00:00Z",
+      }),
+    }))).toBe("rejected");
   });
   it("unanimous 3x T2+ refutation refutes high claims without a badge holder", () => {
     const f = findingData(F, { claimed_severity: "critical" });

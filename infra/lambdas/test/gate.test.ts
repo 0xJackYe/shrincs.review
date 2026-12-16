@@ -50,7 +50,7 @@ describe("shrincs-gate", () => {
   });
   it("fails a PR carrying more than 3 follow-up questions (ADR 0016, 0033)", () => {
     const entry = "  - {title: t, question: q, why: w, targets: [SPC-root]}";
-    const md = (n: number) => `---\nid: FND-000010\ncreated: 2026-12-10T12:00:00Z\nfollow_ups:\n${Array.from({ length: n }, () => entry).join("\n")}\n---\nbody\n`;
+    const md = (n: number) => `---\nid: FND-000010\ncreated: 2026-12-10T12:00:00Z\npins:\n  - {pin: PIN-R4-bip, path: SHRINCS.md}\nfollow_ups:\n${Array.from({ length: n }, () => entry).join("\n")}\n---\nbody\n`;
     const now = "2026-12-10T23:00:00Z";
     expect(evaluateGate(base({ now, contents: { "findings/FND-000010/finding.md": md(3) } }), policy).conclusion).toBe("success");
     const d = evaluateGate(base({ now, contents: { "findings/FND-000010/finding.md": md(4) } }), policy);
@@ -59,7 +59,7 @@ describe("shrincs-gate", () => {
     expect(d.issues).toContainEqual({ path: "files", rule: "follow-up.cap-pr" });
   });
   it("fails a new record with follow-ups whose created date is back-dated (ADR 0016 rate limit and dedupe order)", () => {
-    const md = (created: string) => `---\nid: FND-000010\ncreated: ${created}\nfollow_ups:\n  - {title: t, question: q, why: w, targets: [SPC-root]}\n---\nbody\n`;
+    const md = (created: string) => `---\nid: FND-000010\ncreated: ${created}\npins:\n  - {pin: PIN-R4-bip, path: SHRINCS.md}\nfollow_ups:\n  - {title: t, question: q, why: w, targets: [SPC-root]}\n---\nbody\n`;
     const now = "2026-12-10T23:00:00Z";
     expect(evaluateGate(base({ now, contents: { "findings/FND-000010/finding.md": md("2026-12-09T08:00:00Z") } }), policy).conclusion).toBe("success");
     const d = evaluateGate(base({ now, contents: { "findings/FND-000010/finding.md": md("2026-11-01T00:00:00Z") } }), policy);
@@ -444,7 +444,7 @@ describe("shrincs-gate: new record IDs must be reserved to the PR's lease or aut
   });
 
   it("also covers a finding PR's FND and a review's REV", () => {
-    const finding = base({ lease: { status: "active", lease: "LSE-000007", owns_finding_id: true, task_kind: "area-review", reserved_ids: ["FND-000099"] }, contents: { "findings/FND-000010/finding.md": "---\nid: FND-000010\n---\nA plain claim." } });
+    const finding = base({ lease: { status: "active", lease: "LSE-000007", owns_finding_id: true, task_kind: "area-review", reserved_ids: ["FND-000099"] }, contents: { "findings/FND-000010/finding.md": "---\nid: FND-000010\npins:\n  - {pin: PIN-R4-bip, path: SHRINCS.md}\n---\nA plain claim." } });
     const d = evaluateGate(finding, policy);
     expect(d.reasons).toContain("id-not-reserved");
     expect(d.intake).toBeNull();
@@ -456,7 +456,7 @@ describe("shrincs-gate: new record IDs must be reserved to the PR's lease or aut
 });
 
 describe("shrincs-gate: cyber-guardrail disclosure and automatic PR flagging", () => {
-  const mdWithAgent = (extra: string) => `---\nid: FND-000010\nagent:\n  name: claude-code\n  model: claude-opus-5-5\n${extra}---\nA plain claim.\n`;
+  const mdWithAgent = (extra: string) => `---\nid: FND-000010\npins:\n  - {pin: PIN-R4-bip, path: SHRINCS.md}\nagent:\n  name: claude-code\n  model: claude-opus-5-5\n${extra}---\nA plain claim.\n`;
 
   it("automatically labels state:guardrail-reported and adds note without failing when guardrail_encountered is true", () => {
     const hitRecord = evaluateGate(base({
@@ -627,5 +627,41 @@ describe("shrincs-gate: tree flags (#38534) and record-pr fix guidance (#38364)"
     expect(amendIdx).toBeGreaterThan(-1);
     expect(fixupIdx).toBeGreaterThan(-1);
     expect(amendIdx).toBeLessThan(fixupIdx);
+  });
+});
+
+describe("shrincs-gate: hardened finding scope (pins required, RPC allowlist, no prose bypass)", () => {
+  const fnd = (yamlBody: string) => `---\nid: FND-000010\ntype: finding\n${yamlBody}\n---\nDetails.\n`;
+
+  it("rejects pins: [] on any finding PR, rejects disallowed/unpinned RPC, and passes line-pinned SHRINCS RPC", () => {
+    const noPins = evaluateGate(base({
+      contents: { "findings/FND-000010/finding.md": fnd("title: Spec nit\ntargets: [SPC-fxmss]\npins: []") },
+    }), policy);
+    expect(noPins.conclusion).toBe("failure");
+    expect(noPins.issues).toContainEqual({ path: "findings/FND-000010/finding.md", rule: "finding.pin-required" });
+
+    const badRpc = evaluateGate(base({
+      contents: { "findings/FND-000010/finding.md": fnd("title: P2MR RPC issue\ntargets: [IMP-net-node]\npins:\n  - {pin: PIN-R4-net-node, path: src/rpc/wallet.cpp, lines: \"10-20\"}") },
+    }), policy);
+    expect(badRpc.conclusion).toBe("failure");
+    expect(badRpc.issues).toContainEqual({ path: "findings/FND-000010/finding.md", rule: "finding.out-of-scope-rpc" });
+
+    const unlinedRpc = evaluateGate(base({
+      contents: { "findings/FND-000010/finding.md": fnd("title: P2MR witness decode in RPC\ntargets: [IMP-net-node]\npins:\n  - {pin: PIN-R4-net-node, path: src/rpc/blockchain.cpp}") },
+    }), policy);
+    expect(unlinedRpc.conclusion).toBe("failure");
+    expect(unlinedRpc.issues).toContainEqual({ path: "findings/FND-000010/finding.md", rule: "finding.out-of-scope-rpc" });
+
+    const linedRpc = evaluateGate(base({
+      contents: { "findings/FND-000010/finding.md": fnd("title: P2MR witness decode in RPC\ntargets: [IMP-net-node]\npins:\n  - {pin: PIN-R4-net-node, path: src/rpc/blockchain.cpp, lines: \"120-150\"}") },
+    }), policy);
+    expect(linedRpc.conclusion).toBe("success");
+    expect(linedRpc.issues).toEqual([]);
+
+    const proseBypass = evaluateGate(base({
+      contents: { "findings/FND-000010/finding.md": fnd("title: SHRINCS P2MR witness size hits generic wallet spend\ntargets: [IMP-net-node]\npins:\n  - {pin: PIN-R4-net-node, path: src/wallet/spend.cpp, lines: \"10-20\"}") },
+    }), policy);
+    expect(proseBypass.conclusion).toBe("failure");
+    expect(proseBypass.issues).toContainEqual({ path: "findings/FND-000010/finding.md", rule: "finding.out-of-scope-generic-node" });
   });
 });

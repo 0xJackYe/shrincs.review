@@ -187,7 +187,7 @@ describe("Rule A: finding.out-of-scope-qt", () => {
   });
 });
 
-describe("Rule B: finding.net-node-pin-required and finding.out-of-scope-generic-node", () => {
+describe("Rule 0 & Rule B: finding.pin-required, finding.out-of-scope-rpc, and finding.out-of-scope-generic-node", () => {
   it("rejects IMP-net-node unsolicited findings with pins: [] even when SHRINCS is mentioned", () => {
     const issues = runScope({
       title: "GETBLOCKTXN for depth 1..10 enables synchronous ReadBlock amplification on SHRINCS blocks",
@@ -197,11 +197,11 @@ describe("Rule B: finding.net-node-pin-required and finding.out-of-scope-generic
       pins: [],
       links: [{ type: "about", target: "IMP-net-node" }, { type: "cites", target: "PIN-R4-net-node" }],
     });
-    expect(issues.map((i) => i.rule)).toEqual(["finding.net-node-pin-required"]);
+    expect(issues.map((i) => i.rule)).toEqual(["finding.pin-required"]);
   });
 
-  it("allows pure spec findings with pins: [] that do not target net-node", () => {
-    const issues = runScope({
+  it("rejects pins: [] (and incomplete pin entries) on ALL new findings including pure spec and wallet findings", () => {
+    const specNoPins = runScope({
       title: "SHRINCS.md hybrid concatenation guidance permits witness-stuffing feerate pinning",
       summary: "In SHRINCS.md lines 242-264, naive signature concatenation lets an observer swap stateful for stateless SHRINCS signatures.",
       claim: "SHRINCS.md recommends sig_other || sig_shrincs without binding witness weight.",
@@ -209,7 +209,127 @@ describe("Rule B: finding.net-node-pin-required and finding.out-of-scope-generic
       pins: [],
       links: [{ type: "cites", target: "PIN-R4-bip" }],
     });
-    expect(issues).toEqual([]);
+    expect(specNoPins.map((i) => i.rule)).toEqual(["finding.pin-required"]);
+
+    const missingPath = runScope({
+      title: "SHRINCS.md hybrid concatenation guidance permits witness-stuffing feerate pinning",
+      summary: "Summary.",
+      claim: "Claim.",
+      targets: ["SPC-rationale"],
+      pins: [{ pin: "PIN-R4-bip", path: "   " }],
+    });
+    expect(missingPath.map((i) => i.rule)).toEqual(["finding.pin-required"]);
+
+    const specPinned = runScope({
+      title: "SHRINCS.md hybrid concatenation guidance permits witness-stuffing feerate pinning",
+      summary: "In SHRINCS.md lines 242-264, naive signature concatenation lets an observer swap stateful for stateless SHRINCS signatures.",
+      claim: "SHRINCS.md recommends sig_other || sig_shrincs without binding witness weight.",
+      targets: ["SPC-rationale", "SPC-shrincs-md"],
+      pins: [{ pin: "PIN-R4-bip", path: "SHRINCS.md", lines: "242-264" }],
+      links: [{ type: "cites", target: "PIN-R4-bip" }],
+    });
+    expect(specPinned).toEqual([]);
+  });
+
+  it("lets merged findings with no pins or an RPC pin be amended, while new and renamed files are rejected", () => {
+    const rules = (data: Record<string, unknown>, status: "added" | "modified" | "renamed") => {
+      const md = findingMd(data);
+      return checkFindingMissionScope({ [FND_PATH]: md }, [{ path: FND_PATH, status, bytes: md.length }], policy, {
+        branch: parseBranch("a/FND-090001"),
+      }).map((i) => i.rule);
+    };
+    const noPins = { title: "SHRINCS.md wording", summary: "Corrected summary.", claim: "Claim.", targets: ["SPC-rationale"], pins: [] };
+    expect(rules(noPins, "modified")).toEqual([]);
+    expect(rules(noPins, "added")).toEqual(["finding.pin-required"]);
+    expect(rules(noPins, "renamed")).toEqual(["finding.pin-required"]);
+
+    const rpc = {
+      title: "P2MR field in src/rpc/blockchain.cpp", summary: "P2MR output.", claim: "P2MR type is misreported.",
+      targets: ["IMP-net-node"], pins: [{ pin: "PIN-R4-net-node", path: "src/script/p2mr.cpp", lines: "10-20" }],
+    };
+    expect(rules(rpc, "modified")).toEqual([]);
+    expect(rules(rpc, "added")).toEqual(["finding.out-of-scope-rpc"]);
+  });
+
+  it("accepts files under contrib/p2mr/ as dedicated upgrade paths", () => {
+    expect(runScope({
+      title: "Vector generator drops a case", summary: "The generator skips the last key.", claim: "The last key is never written.",
+      targets: ["IMP-net-node"], pins: [{ pin: "PIN-R4-net-node", path: "contrib/p2mr/gen_hybrid_secp256k1_vectors.py", lines: "10-20" }],
+    })).toEqual([]);
+  });
+
+  it("removes prose keyword bypass on net-node: rejects unmodified Core paths even when prose mentions SHRINCS/P2MR", () => {
+    for (const [path, symbol] of [
+      ["src/wallet/spend.cpp", "CreateTransactionInternal"],
+      ["src/wallet/wallet.cpp", "CWallet::AbandonTransaction"],
+      ["src/net_processing.cpp", "PeerManagerImpl::ProcessMessage"],
+      ["src/init.cpp", "CalculateCacheSizes"],
+      ["src/node/blockstorage.cpp", "CheckDiskSpace"],
+      ["src/index/txindex.cpp", "TxIndex"],
+    ]) {
+      const issues = runScope({
+        title: `${symbol} degrades SHRINCS P2MR 0xc2 relay and fee handling`,
+        summary: `In shrincsnet/bitcoin-dev (${path}), SHRINCS stateless witnesses hit a generic limit.`,
+        claim: `In shrincsnet/bitcoin-dev, ${symbol} handles P2MR WOTS+C SHRINCS transactions suboptimally.`,
+        targets: ["IMP-net-node"],
+        pins: [{ pin: "PIN-R4-net-node", path, symbol }],
+      });
+      expect(issues.map((i) => i.rule), path).toEqual(["finding.out-of-scope-generic-node"]);
+    }
+  });
+
+  it("enforces strict src/rpc/** allowlist: only line-pinned blockchain.cpp, rawtransaction.cpp, mempool.cpp with SHRINCS nexus pass", () => {
+    // Disallowed src/rpc/** paths rejected unconditionally even with lines and SHRINCS prose
+    for (const badRpc of ["src/rpc/wallet.cpp", "src/rpc/mining.cpp", "src/rpc/net.cpp", "src/rpc/server.cpp"]) {
+      const pinned = runScope({
+        title: "P2MR descriptor display nit in RPC",
+        summary: `In ${badRpc}, P2MR SHRINCS fields are omitted.`,
+        claim: `In shrincsnet/bitcoin-dev, ${badRpc} omits P2MR metadata.`,
+        targets: ["IMP-net-node"],
+        pins: [{ pin: "PIN-R4-net-node", path: badRpc, lines: "10-20" }],
+      });
+      expect(pinned.map((i) => i.rule), badRpc).toContain("finding.out-of-scope-rpc");
+    }
+
+    // The 3 SHRINCS-touched RPC files pass ONLY when explicitly line-pinned AND SHRINCS-related
+    for (const allowedRpc of ["src/rpc/blockchain.cpp", "src/rpc/rawtransaction.cpp", "src/rpc/mempool.cpp"]) {
+      const unlined = runScope({
+        title: "P2MR witness v2 decoding edge case in RPC",
+        summary: `In ${allowedRpc}, P2MR witness decoding skips leaf version check.`,
+        claim: `In shrincsnet/bitcoin-dev, ${allowedRpc} misreports 0xc2 SHRINCS script type.`,
+        targets: ["IMP-net-node"],
+        pins: [{ pin: "PIN-R4-net-node", path: allowedRpc }],
+      });
+      expect(unlined.map((i) => i.rule), `${allowedRpc} without lines`).toEqual(["finding.out-of-scope-rpc"]);
+
+      const linedWithNexus = runScope({
+        title: "P2MR witness v2 decoding edge case in RPC",
+        summary: `In ${allowedRpc}, P2MR witness decoding skips leaf version check.`,
+        claim: `In shrincsnet/bitcoin-dev, ${allowedRpc} misreports 0xc2 SHRINCS script type.`,
+        targets: ["IMP-net-node"],
+        pins: [{ pin: "PIN-R4-net-node", path: allowedRpc, lines: "120-150" }],
+      });
+      expect(linedWithNexus, `${allowedRpc} with lines + nexus`).toEqual([]);
+
+      const linedWithoutNexus = runScope({
+        title: "Generic JSON formatting typo in getblockheader",
+        summary: "Unrelated legacy RPC response field order.",
+        claim: `In shrincsnet/bitcoin-dev, ${allowedRpc} formats legacy hex field inconsistently.`,
+        targets: ["IMP-net-node"],
+        pins: [{ pin: "PIN-R4-net-node", path: allowedRpc, lines: "120-150" }],
+      });
+      expect(linedWithoutNexus.map((i) => i.rule), `${allowedRpc} without nexus`).toEqual(["finding.out-of-scope-generic-node"]);
+    }
+
+    // Unpinned prose reference to an allowlisted RPC file while pinning another file is rejected
+    const unpinnedRpcProse = runScope({
+      title: "P2MR RPC mismatch in src/rpc/blockchain.cpp",
+      summary: "In src/rpc/blockchain.cpp, getp2mrtripwireinfo disagrees with p2mr.cpp.",
+      claim: "In shrincsnet/bitcoin-dev, src/rpc/blockchain.cpp omits P2MR fields.",
+      targets: ["IMP-net-node"],
+      pins: [{ pin: "PIN-R4-net-node", path: "src/script/p2mr.cpp", lines: "10-20" }],
+    });
+    expect(unpinnedRpcProse.map((i) => i.rule)).toContain("finding.out-of-scope-rpc");
   });
 
   it.each([
@@ -238,7 +358,7 @@ describe("Rule B: finding.net-node-pin-required and finding.out-of-scope-generic
       pins: [],
     });
     expect(unpinned.map((i) => i.rule), `${symbol} unpinned`).toEqual([
-      "finding.net-node-pin-required",
+      "finding.pin-required",
       "finding.out-of-scope-generic-node",
     ]);
 
@@ -253,8 +373,8 @@ describe("Rule B: finding.net-node-pin-required and finding.out-of-scope-generic
     expect(pinned.map((i) => i.rule), `${symbol} pinned`).toEqual(["finding.out-of-scope-generic-node"]);
   });
 
-  it("does not trigger net-node rules on IMP-net-wallet / COD-net-wallet-* (bdk-dev) findings citing PIN-R4-net-node", () => {
-    const issues = runScope({
+  it("does not trigger net-node rules on pinned IMP-net-wallet / COD-net-wallet-* (bdk-dev) findings citing PIN-R4-net-node", () => {
+    const unpinned = runScope({
       title: "FileStateStore counter write lacks fsync before returning signature",
       summary: "In bdk-dev, FileStateStore writes the updated leaf index without syncing the parent directory.",
       claim: "Power loss after FileStateStore::increment reuses the previous stateful index on reboot.",
@@ -262,7 +382,17 @@ describe("Rule B: finding.net-node-pin-required and finding.out-of-scope-generic
       pins: [],
       links: [{ type: "cites", target: "PIN-R4-net-node" }],
     });
-    expect(issues).toEqual([]);
+    expect(unpinned.map((i) => i.rule)).toEqual(["finding.pin-required"]);
+
+    const pinned = runScope({
+      title: "FileStateStore counter write lacks fsync before returning signature",
+      summary: "In bdk-dev, FileStateStore writes the updated leaf index without syncing the parent directory.",
+      claim: "Power loss after FileStateStore::increment reuses the previous stateful index on reboot.",
+      targets: ["IMP-net-wallet", "COD-net-wallet-file-state"],
+      pins: [{ pin: "PIN-R4-net-wallet", path: "crates/shrincs/src/state.rs", lines: "40-65" }],
+      links: [{ type: "cites", target: "PIN-R4-net-node" }],
+    });
+    expect(pinned).toEqual([]);
   });
 
   it.each([
@@ -367,8 +497,8 @@ describe("presubmit and shrincs-gate integration &maintainer bypass", () => {
       policy,
     );
     expect(pre.errors.map((e) => e.rule)).toEqual([
+      "finding.pin-required",
       "finding.out-of-scope-qt",
-      "finding.net-node-pin-required",
       "finding.out-of-scope-generic-node",
     ]);
 
@@ -377,8 +507,8 @@ describe("presubmit and shrincs-gate integration &maintainer bypass", () => {
     expect(gate.reasons).toContain("schema");
     expect(gate.intake).toBeNull();
     expect(gate.issues).toEqual([
+      { path: FND_PATH, rule: "finding.pin-required" },
       { path: FND_PATH, rule: "finding.out-of-scope-qt" },
-      { path: FND_PATH, rule: "finding.net-node-pin-required" },
       { path: FND_PATH, rule: "finding.out-of-scope-generic-node" },
     ]);
   });
@@ -714,7 +844,7 @@ describe("finding mission-scope gate — Rule U1 (unsolicited external informati
         targets: ["IMP-famc-quip"],
         pins: [],
       }).map((i) => i.rule),
-    ).toEqual(["finding.out-of-scope-excluded-pin", "finding.unsolicited-aux-informational"]);
+    ).toEqual(["finding.pin-required", "finding.out-of-scope-excluded-pin", "finding.unsolicited-aux-informational"]);
 
     // Amending a merged finding (e.g. lowering it to informational) is permitted; renamed files are still rejected.
     const auxMd = findingMd(auxInfo);

@@ -1,5 +1,6 @@
 // The live-state snapshot the task API exports (REQ-604, REQ-612, REQ-1303) and the site renders.
 // Contract between api/ (producer: GET /api/v1/snapshot and data/api-manifest.json) and site/ (consumer at build time).
+import type { AutoReviewVerdict } from "./auto-review.ts";
 import type { ResearchBoard, ResearchCouncil } from "./research-whiteboard.ts";
 import type { Envelope } from "./envelope.ts";
 import type { FollowUpView } from "./follow-ups.ts";
@@ -291,7 +292,7 @@ export function requireFinalAutoReviewFromSnapshot(snapshot: { require_final_aut
 export interface SnapshotDesignation {
   object: string;
   kind: "finding" | "object";
-  verdict: "valid" | "invalid" | "duplicate" | "needs-info" | "out-of-scope";
+  verdict: AutoReviewVerdict;
   severity: string | null;
   confidence: number;
   duplicate_of: string | null;

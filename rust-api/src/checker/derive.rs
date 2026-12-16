@@ -124,6 +124,9 @@ pub struct FindingOutcome {
     /// overturned, advisory, proof_related, prover_verified }`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub designation: Option<Value>,
+    /// When state is "refuted" (or withdrawn after refutation), distinguishes non-punitive "trivial" closures from standard refutations.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refutation_kind: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -180,7 +183,20 @@ fn supports(verdict: &str) -> bool {
     matches!(verdict, "valid" | "valid-narrower")
 }
 fn refutes(verdict: &str) -> bool {
-    matches!(verdict, "invalid" | "not-reproducible" | "out-of-scope")
+    matches!(verdict, "invalid" | "not-reproducible" | "out-of-scope" | "trivial")
+}
+
+fn refutation_kind_from_reviews(refuting_reviews: &[&CountedReview]) -> &'static str {
+    if refuting_reviews.is_empty() {
+        return "standard";
+    }
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for r in refuting_reviews {
+        *counts.entry(r.verdict.as_str()).or_default() += 1;
+    }
+    let trivial_count = counts.get("trivial").copied().unwrap_or(0);
+    let max_other = counts.iter().filter(|(v, _)| **v != "trivial").map(|(_, c)| *c).max().unwrap_or(0);
+    if trivial_count > 0 && trivial_count > max_other { "trivial" } else { "standard" }
 }
 fn terminal(state: &str) -> bool {
     matches!(state, "accepted" | "refuted" | "duplicate" | "rescoped")
@@ -478,6 +494,7 @@ pub fn derive_finding(bundle: &FindingBundle, dctx: &DeriveContext) -> Res<Findi
     let all: Vec<&CountedReview> = reviews.iter().collect();
     let mut decided = evaluate_round(f.id(), claimed, round, &all, dctx)?;
     let mut decided_by: Option<String> = None;
+    let mut refutation_reviews: Vec<&CountedReview> = t.r.clone();
 
     if let Some(i) = last_round_decision && t.total() == 0 {
         let id = decisions[i].id();
@@ -541,6 +558,7 @@ pub fn derive_finding(bundle: &FindingBundle, dctx: &DeriveContext) -> Res<Findi
         let severity = des.severity.as_deref().filter(|s| !s.is_empty()).map(|s| format!(" ({s})")).unwrap_or_default();
         if reviews_decided {
             decided = by_reviews;
+            refutation_reviews = in_window.iter().copied().filter(|r| r.counted && refutes(&r.verdict)).collect();
         } else if let Some(state) = dstate {
             decided = Decided {
                 state,
@@ -592,8 +610,12 @@ pub fn derive_finding(bundle: &FindingBundle, dctx: &DeriveContext) -> Res<Findi
         let prior_decision = decisions.iter().any(|d| is_before(text(d, "created")) && terminal(text(d, "outcome")));
         let prior_designation = applied && terminal(decided.state) && des.as_ref().is_some_and(|d| !d.at.is_empty() && is_before(&d.at));
         if !terminal(prior.state) && !prior_decision && !prior_designation {
-            let refuted = before.iter().any(|r| r.counted && refutes(&r.verdict));
+            let before_refuting: Vec<&CountedReview> = before.iter().copied().filter(|r| r.counted && refutes(&r.verdict)).collect();
+            let refuted = !before_refuting.is_empty();
             withdrawn_after_refutation = Some(refuted);
+            if refuted {
+                refutation_reviews = before_refuting;
+            }
             decided = Decided {
                 state: "withdrawn",
                 explanation: format!("withdrawn by the finder on {at}{}", if refuted { " after a refuting review was submitted" } else { "" }),
@@ -612,6 +634,19 @@ pub fn derive_finding(bundle: &FindingBundle, dctx: &DeriveContext) -> Res<Findi
     let sev_for_quorum = verified.as_deref().unwrap_or(claimed);
     let badge_needed = dctx.policy.lists(&["quorum", "badge_required_at"], sev_for_quorum);
     let narrower = t.s.iter().filter(|r| r.verdict == "valid-narrower").count();
+    let refutation_kind = if decided.state == "refuted" {
+        if applied && decided_by.is_none() {
+            Some(if des.as_ref().is_some_and(|d| d.verdict == "trivial") { "trivial" } else { "standard" }.to_owned())
+        } else if decided_by.is_some() && refutation_reviews.is_empty() && des.as_ref().is_some_and(|d| d.verdict == "trivial") {
+            Some("trivial".to_owned())
+        } else {
+            Some(refutation_kind_from_reviews(&refutation_reviews).to_owned())
+        }
+    } else if decided.state == "withdrawn" && withdrawn_after_refutation == Some(true) {
+        Some(refutation_kind_from_reviews(&refutation_reviews).to_owned())
+    } else {
+        None
+    };
     Ok(FindingOutcome {
         id: f.id().into(),
         state: decided.state.into(),
@@ -631,6 +666,7 @@ pub fn derive_finding(bundle: &FindingBundle, dctx: &DeriveContext) -> Res<Findi
         withdrawn_after_refutation,
         escalated: decided.escalated,
         designation: designation_info,
+        refutation_kind,
         verified_severity: verified,
         reviews,
     })
@@ -837,7 +873,7 @@ fn designation_node_status(d: &Designation) -> Option<&'static str> {
     }
     match d.verdict.as_str() {
         "valid" => Some("accepted"),
-        "invalid" | "out-of-scope" | "duplicate" => Some("rejected"),
+        "invalid" | "out-of-scope" | "duplicate" | "trivial" => Some("rejected"),
         _ => None,
     }
 }

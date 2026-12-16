@@ -1329,7 +1329,7 @@ export function velocityBoard(window: WindowKey): RisingRow[] {
 // ---------------------------------------------------------------- review match results
 
 const SUPPORT = new Set(["valid", "valid-narrower"]);
-const REFUTE = new Set(["invalid", "not-reproducible", "out-of-scope"]);
+const REFUTE = new Set(["invalid", "not-reproducible", "out-of-scope", "trivial"]);
 export type MatchResult = "matched" | "mismatched" | "pending" | "not-counted";
 
 const findingById = new Map(repo.findings.map((x) => [x.finding.data.id, x]));
@@ -1471,7 +1471,7 @@ export function objectTypeOf(id: string): string {
   return "other";
 }
 
-const NEGATIVE = /refut|reject|withdraw|expire|revok|release|invalid|not-reproducible|fail|abandon/i;
+const NEGATIVE = /refut|reject|withdraw|expire|revok|release|invalid|not-reproducible|trivial|fail|abandon/i;
 
 function actorText(actor: string): { text: string; id: number | null } {
   const m = /^u(\d+)$/.exec(actor);

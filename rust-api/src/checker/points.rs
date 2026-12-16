@@ -345,7 +345,10 @@ fn finding_points(bundle: &FindingBundle, outcome: &FindingOutcome, pp: &PointsP
     let may_pay = |r: &CountedReview| opts.paid.may_pay(opts.history, r.reviewer, &authors, date_ms(created.get(r.id.as_str()).copied().or(f.str("created"))), pair_cap);
     let counted = || outcome.reviews.iter().filter(|r| r.counted);
     let supporters: Vec<&CountedReview> = counted().filter(|r| matches!(r.verdict.as_str(), "valid" | "valid-narrower")).collect();
-    let refuters: Vec<&CountedReview> = counted().filter(|r| matches!(r.verdict.as_str(), "invalid" | "not-reproducible" | "out-of-scope")).collect();
+    let refuters: Vec<&CountedReview> = counted().filter(|r| matches!(r.verdict.as_str(), "invalid" | "not-reproducible" | "out-of-scope" | "trivial")).collect();
+    // Only low and informational claims close without a penalty: a trivial observation claimed at medium or above is an
+    // overclaim and settles like any other refutation.
+    let trivial_is_free = outcome.refutation_kind.as_deref() == Some("trivial") && matches!(claimed, "informational" | "low");
 
     match outcome.state.as_str() {
         "accepted" => {
@@ -398,34 +401,46 @@ fn finding_points(bundle: &FindingBundle, outcome: &FindingOutcome, pp: &PointsP
             }
         }
         state if state == "refuted" || (state == "withdrawn" && outcome.withdrawn_after_refutation == Some(true)) => {
-            let scale = if js::truthy(pp.get("scale_refutation_penalty_by_mission")) { m_mult.max(1.0) } else { 1.0 };
-            let penalty = round_half_even(rate(pp, "finding_refuted", claimed)? * scale);
-            // The submitter carries the penalty (authors[0], which the gate ties to the PR author). Co-authors are listed by
-            // the submitter without their consent, so splitting by co_finder_shares would let a finder hand the whole
-            // penalty to someone else.
-            if let Some(submitter) = authors.first() && penalty != 0.0 {
-                out.push(draft(*submitter, penalty, "finding-refuted", None));
-            }
-            let wrong_accept_penalty = num(pp, &["review_mismatched_accept", claimed]).unwrap_or(0.0);
-            let mut wrong_accept_total = 0.0;
-            if wrong_accept_penalty < 0.0 {
-                for r in &supporters {
-                    out.push(draft(r.reviewer, wrong_accept_penalty, "review-mismatched", Some(r)));
-                    wrong_accept_total += wrong_accept_penalty;
+            if trivial_is_free {
+                // Non-punitive closure for non-actionable nits: 0 finder penalty, flat pair-capped review-matched pay for trivial voters.
+                let pay = num(pp, &["review_matched_trivial"]).unwrap_or(50.0);
+                if pay > 0.0 {
+                    for r in counted().filter(|r| r.verdict == "trivial") {
+                        if may_pay(r)? {
+                            out.push(draft(r.reviewer, pay, "review-matched", Some(r)));
+                        }
+                    }
                 }
-            }
-            // Q(claimed): for non-accepted outcomes `quorum_needed` is the claimed level's quorum (plus any echo-review extra).
-            // Core-perimeter refutations and overturned false "valid" rubber-stamps boost the refutation bounty pool while
-            // remaining strictly bounded by |finder penalty| + |wrong-reviewer penalties| so total net sum stays <= 0.
-            let per_refuter = round_half_even(rate(pp, "base_refute_rate", claimed)? * m_mult.max(1.0));
-            let overturn_bonus = if supporters.is_empty() { 0.0 } else { round_half_even(num(pp, &["fact_check_overturn_bonus", claimed]).unwrap_or(0.0) * m_mult.max(1.0)) };
-            let max_zero_sum_pool = penalty.abs() + f64::abs(wrong_accept_total);
-            let pool = js::min(max_zero_sum_pool, outcome.quorum_needed * per_refuter + supporters.len() as f64 * overturn_bonus);
-            if !refuters.is_empty() && (pool > 0.0 || pool.is_nan()) {
-                for (r, part) in refuters.iter().zip(split_half_even(pool, &vec![1.0; refuters.len()])) {
-                    // Capped or linked shares are simply not paid: the pool is never redistributed, so the sum stays ≤ 0.
-                    if may_pay(r)? {
-                        out.push(draft(r.reviewer, part, "refutation-correct", Some(r)));
+            } else {
+                let scale = if js::truthy(pp.get("scale_refutation_penalty_by_mission")) { m_mult.max(1.0) } else { 1.0 };
+                let penalty = round_half_even(rate(pp, "finding_refuted", claimed)? * scale);
+                // The submitter carries the penalty (authors[0], which the gate ties to the PR author). Co-authors are listed by
+                // the submitter without their consent, so splitting by co_finder_shares would let a finder hand the whole
+                // penalty to someone else.
+                if let Some(submitter) = authors.first() && penalty != 0.0 {
+                    out.push(draft(*submitter, penalty, "finding-refuted", None));
+                }
+                let wrong_accept_penalty = num(pp, &["review_mismatched_accept", claimed]).unwrap_or(0.0);
+                let mut wrong_accept_total = 0.0;
+                if wrong_accept_penalty < 0.0 {
+                    for r in &supporters {
+                        out.push(draft(r.reviewer, wrong_accept_penalty, "review-mismatched", Some(r)));
+                        wrong_accept_total += wrong_accept_penalty;
+                    }
+                }
+                // Q(claimed): for non-accepted outcomes `quorum_needed` is the claimed level's quorum (plus any echo-review extra).
+                // Core-perimeter refutations and overturned false "valid" rubber-stamps boost the refutation bounty pool while
+                // remaining strictly bounded by |finder penalty| + |wrong-reviewer penalties| so total net sum stays <= 0.
+                let per_refuter = round_half_even(rate(pp, "base_refute_rate", claimed)? * m_mult.max(1.0));
+                let overturn_bonus = if supporters.is_empty() { 0.0 } else { round_half_even(num(pp, &["fact_check_overturn_bonus", claimed]).unwrap_or(0.0) * m_mult.max(1.0)) };
+                let max_zero_sum_pool = penalty.abs() + f64::abs(wrong_accept_total);
+                let pool = js::min(max_zero_sum_pool, outcome.quorum_needed * per_refuter + supporters.len() as f64 * overturn_bonus);
+                if !refuters.is_empty() && (pool > 0.0 || pool.is_nan()) {
+                    for (r, part) in refuters.iter().zip(split_half_even(pool, &vec![1.0; refuters.len()])) {
+                        // Capped or linked shares are simply not paid: the pool is never redistributed, so the sum stays ≤ 0.
+                        if may_pay(r)? {
+                            out.push(draft(r.reviewer, part, "refutation-correct", Some(r)));
+                        }
                     }
                 }
             }
@@ -549,7 +564,7 @@ fn without(n: &RecordFile, keys: &[&str]) -> RecordFile {
 }
 
 fn side(accepted: bool, verdict: &str) -> bool {
-    if accepted { matches!(verdict, "valid" | "valid-narrower") } else { matches!(verdict, "invalid" | "not-reproducible" | "out-of-scope") }
+    if accepted { matches!(verdict, "valid" | "valid-narrower") } else { matches!(verdict, "invalid" | "not-reproducible" | "out-of-scope" | "trivial") }
 }
 
 /// The records and lookups that every object rule reads: computed once for a call of `object_points`.

@@ -127,6 +127,10 @@ describe("auto-review designation", () => {
     const s = setup();
     const [job] = await queueAndDispatch(s, "finding");
     await runJob(s.env, job!, [verdict(job!, { verdict: "invalid", severity: null })]);
+    // FND-000004 is claimed high: invalid designation stays provisional until confirmed by a maintainer.
+    expect(outcome(s.env).state).toBe("in-review");
+    expect(outcome(s.env).designation?.effect).toBe("provisional");
+    confirmDesignation(s.env.ctx, "FND-000004", "operator:test", "confirmed refutation", "c-inv");
     expect(outcome(s.env).state).toBe("refuted");
     const ledger = () => all<{ person: number; centipoints: number }>(s.env.ctx.db, "SELECT person, centipoints FROM ledger WHERE subject = 'FND-000004'")
       .reduce<Record<number, number>>((a, r) => ({ ...a, [r.person]: (a[r.person] ?? 0) + r.centipoints }), {});
@@ -166,11 +170,33 @@ describe("auto-review designation", () => {
     expect(allAudit(s.env.ctx.db).some((e) => e.op === "auto-review.confirm")).toBe(true);
   });
 
+  it("high/critical rejections (invalid, out-of-scope, trivial) stay provisional until confirmed, and a trivial high claim is still penalised", async () => {
+    for (const v of ["invalid", "out-of-scope", "trivial"] as const) {
+      const s = setup();
+      const [job] = await queueAndDispatch(s, "finding");
+      await runJob(s.env, job!, [verdict(job!, { verdict: v, severity: null })]);
+      expect(outcome(s.env).state, `${v} unconfirmed`).toBe("in-review");
+      expect(outcome(s.env).designation?.effect, `${v} effect`).toBe("provisional");
+      confirmDesignation(s.env.ctx, "FND-000004", "operator:test", `confirmed ${v}`, `c-${v}`);
+      const o = outcome(s.env);
+      expect(o.state, `${v} confirmed`).toBe("refuted");
+      expect(o.refutation_kind, `${v} kind`).toBe(v === "trivial" ? "trivial" : "standard");
+      const finderPenalty = all<{ centipoints: number; event: string }>(
+        s.env.ctx.db,
+        "SELECT centipoints, event FROM ledger WHERE subject = 'FND-000004' AND event = 'finding-refuted'",
+      );
+      // FND-000004 is claimed high: only low and informational claims close as trivial without a penalty.
+      expect(finderPenalty.length, `${v} penalty`).toBeGreaterThan(0);
+    }
+  });
+
   it("invalid JSON is retried once; two malformed answers mark the job auto-review-failed and alert", async () => {
     const s = setup();
     const [job] = await queueAndDispatch(s, "finding");
     const ok = await runJob(s.env, job!, ["not json", verdict(job!, { verdict: "invalid", severity: null })]);
     expect(ok.provider.calls).toBe(2);
+    expect(outcome(s.env).designation?.verdict).toBe("invalid");
+    confirmDesignation(s.env.ctx, "FND-000004", "operator:test", "confirmed refutation", "c-retry");
     expect(outcome(s.env).state).toBe("refuted");
 
     const s2 = setup();
@@ -741,6 +767,7 @@ describe("two-stage cumulative swarm + Claude review & scaling guards (2026-12-1
     const job1 = s.jobs.find((j) => j.object === "FND-000004")!;
     expect(job1).toBeDefined();
     await runJob(s.env, job1, [verdict(job1, { verdict: "invalid", severity: null })]);
+    confirmDesignation(s.env.ctx, "FND-000004", "operator:test", "confirmed invalid", "c-freeze");
     expect(outcome(s.env).state).toBe("refuted");
 
     const ledgerRows = () =>
