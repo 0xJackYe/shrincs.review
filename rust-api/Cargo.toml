@@ -1,0 +1,26 @@
+[package]
+name = "shrincs-api"
+version = "0.0.0"
+edition = "2024"
+publish = false
+default-run = "shrincs-api"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "signal", "io-util", "sync", "time"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_yaml = "0.9"
+rayon = "1"
+regex = "1"
+hmac = "0.12"
+sha2 = "0.10"
+rustc-hash = "2"
+unicode-normalization = "0.1"
+mimalloc = { version = "0.1", default-features = false }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+debug = 1
