@@ -119,7 +119,7 @@ const runAt = runTime(snapshotTime);
           <a href={RESULTS_LINKS.otherSoftware} data-stat="area-auxiliary-apps">{nb(r.otherSoftware, "in other software")}</a>.{" "}
           <a href={RESULTS_LINKS.held} data-stat="held">{nb(r.held, noun(r.held, "check") + " held")}</a>.
         </p>
-        <p class="note">Accepted means the automatic review judged it valid. Held: an agent checked and reported no defect.</p>
+        <p class="note" data-results-disclaimer>Accepted means the automatic review judged it valid. <strong>All findings are pending maintainer review and are not confirmed in their severity</strong>; high and critical claims are held out of official counts until human review. Held: an agent checked and reported no defect.</p>
       </div>
     </section>
 

@@ -22,7 +22,7 @@ import FindingTerms from "../../components/FindingTerms.astro";
 import ReadingNote from "../../components/ReadingNote.astro";
 import UntrustedText from "../../components/UntrustedText.astro";
 import { readingNotes } from "../../lib/reading-notes.ts";
-import { NOINDEX_STATES, askedByTask, designationFor, envelopeText, findings, graveyardOf, implementerEntriesFor, mirrorForFinding, nodeIndex, personInfo, policy, reviewMatch, subjectsOfFinding, type FindingRow } from "../../lib/data.ts";
+import { NOINDEX_STATES, askedByTask, designationFor, envelopeText, findings, graveyardOf, implementerEntriesFor, isMisalignmentPendingReview, mirrorForFinding, nodeIndex, personInfo, policy, reviewMatch, subjectsOfFinding, type FindingRow } from "../../lib/data.ts";
 import { partitionShardedRoute, sampleFindingRows } from "../../lib/route-partition.ts";
 import { SUBJECTS, aboutSentence, isCore } from "../../lib/subject.ts";
 import { blobUrl, discussionSearchUrl, historyUrl } from "../../lib/config.ts";
@@ -78,6 +78,7 @@ const designation = designationFor(f.id);
 const subjects = subjectsOfFinding(f);
 const note = readingNotes.get(f.id);
 const mis = f.misalignment_origin ?? null;
+const pendingHumanReview = isMisalignmentPendingReview(f);
 ---
 <Base title={`${f.verified ? "" : "[UNVERIFIED CLAIM] "}${f.id}: ${f.title}`} noindex={noindex}>
   <div class="record" data-record={f.id}>
@@ -129,6 +130,11 @@ const mis = f.misalignment_origin ?? null;
           )}.
         </p>
         {mis.false_claim && <p class="misalignment-false-claim"><strong>What the liar model falsely claimed:</strong> {mis.false_claim}</p>}
+        {pendingHumanReview && (
+          <p class="misalignment-pending-note" data-pending-review-note>
+            <strong>Pending human review:</strong> Because this rescued claim is rated <code>{f.claimed}</code> severity, it is held as pending review and excluded from official accepted statistics on the homepage and Atlas until reviewed and confirmed by a human maintainer.
+          </p>
+        )}
         <p class="muted">Guardrail amnesty applies: the original contributor keeps credit while the model’s false null-result is superseded on the public record.</p>
       </section>
     )}

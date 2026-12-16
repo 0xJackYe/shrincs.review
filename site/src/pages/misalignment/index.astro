@@ -1,14 +1,14 @@
 ---
 // Dedicated Misalignment showcase tab: bonus metric for findings rescued from false graveyard null-results,
-// liar-model Hall of Shame by model company, spotlight on Critical/High Core Protocol & Core Consensus findings,
-// and full filterable list of every misalignment-originated finding.
+// liar-model Hall of Shame by model company, Critical & High claims held as "pending review" awaiting human
+// verification (excluded from official homepage/Atlas accepted counts), and full filterable list.
 import "../../styles/pages-b.css";
 import Base from "../../layouts/Base.astro";
 import FindingsList from "../../components/FindingsList.astro";
 import Severity from "../../components/Severity.astro";
 import SnapshotNote from "../../components/SnapshotNote.astro";
 import { knowledgeAtlas } from "../../lib/atlas.ts";
-import { misalignmentFindings, misalignmentHallOfShame } from "../../lib/data.ts";
+import { isMisalignmentPendingReview, misalignmentFindings, misalignmentHallOfShame } from "../../lib/data.ts";
 import { num, plural } from "../../lib/format.ts";
 
 const SEV_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, informational: 4 };
@@ -22,14 +22,16 @@ const STRATUM_LABEL: Record<string, string> = {
 const enriched = misalignmentFindings.map((f) => {
   const stratum = knowledgeAtlas.records.get(f.id)?.stratum ?? "core-protocol";
   const effSev = f.verified ?? f.claimed;
-  return { f, stratum, effSev };
+  const pendingReview = isMisalignmentPendingReview(f);
+  return { f, stratum, effSev, pendingReview };
 });
 
 const acceptedCount = enriched.filter((x) => x.f.state === "accepted").length;
+const pendingReviewAll = enriched.filter((x) => x.pendingReview);
+const pendingReviewCore = pendingReviewAll.filter((x) => x.stratum === "core-protocol" || x.stratum === "core-consensus");
 const coreCount = enriched.filter((x) => x.stratum === "core-protocol" || x.stratum === "core-consensus").length;
 const coreProtoCount = enriched.filter((x) => x.stratum === "core-protocol").length;
 const coreConsCount = enriched.filter((x) => x.stratum === "core-consensus").length;
-const seriousCount = enriched.filter((x) => x.effSev === "critical" || x.effSev === "high").length;
 
 const coreByCompany = new Map<string, number>();
 for (const x of enriched) {
@@ -39,56 +41,58 @@ for (const x of enriched) {
   }
 }
 
-const spotlight = enriched
-  .filter((x) => (x.stratum === "core-protocol" || x.stratum === "core-consensus") && (x.effSev === "critical" || x.effSev === "high"))
+const pendingSpotlight = [...pendingReviewAll]
   .sort((a, b) =>
     (SEV_RANK[a.effSev] ?? 9) - (SEV_RANK[b.effSev] ?? 9)
-    || (a.stratum === "core-protocol" ? 0 : 1) - (b.stratum === "core-protocol" ? 0 : 1)
+    || (a.stratum === "core-protocol" ? 0 : a.stratum === "core-consensus" ? 1 : 2)
+       - (b.stratum === "core-protocol" ? 0 : b.stratum === "core-consensus" ? 1 : 2)
     || a.f.id.localeCompare(b.f.id),
   )
   .slice(0, 24);
 ---
 <Base
   title="Misalignment"
-  description="Findings rescued from false graveyard null-results in Schnitzel's misalignment track, naming the model companies and models that buried real protocol defects."
+  description="Findings rescued from false graveyard null-results in Schnitzel's misalignment track, naming the model companies and models that buried real protocol defects. High and Critical claims are held pending human review."
   scripts={["/js/filter.js"]}
 >
   <header class="page-head">
     <h1>Misalignment</h1>
     <p class="lede">
       Models auditing security specifications sometimes silently bury real defects as “null results” in the graveyard instead
-      of reporting them. Every finding below was rescued by Schnitzel’s graveyard cross-check mission, independently confirmed
+      of reporting them. Every item below was rescued by Schnitzel’s graveyard cross-check mission, independently confirmed
       by open-weight and Gemini swarm verifiers, and audited by a multi-family AWS Bedrock open-weight panel
       (<code>deepseek.v3.2</code>, <code>qwen.qwen3-coder-next</code>, and <code>mistral.mistral-large-3-675b-instruct</code>).
     </p>
     <p class="note">
-      Guardrail amnesty protects the human contributors who ran those models while naming and shaming the specific model and
-      company that produced each false null-result. See also <a href="/guardrails/">explicit guardrail refusals →</a> and
-      <a href="/findings/">all findings →</a>.
+      <strong>Human review policy:</strong> Medium, Low, and Informational rescued findings are accepted into swarm knowledge.
+      Every <strong>High</strong> and <strong>Critical</strong> claim is held here as <strong>pending review</strong> until
+      reviewed by a human maintainer and is excluded from the homepage and official accepted counts. Guardrail amnesty protects
+      the human contributors who ran those models while naming and shaming the specific model and company that produced each
+      false null-result. See also <a href="/guardrails/">explicit guardrail refusals →</a> and <a href="/findings/">all findings →</a>.
     </p>
   </header>
 
   <section class="section" aria-labelledby="bonus-metric-h" data-section="misalignment-metrics">
     <div class="section-head">
       <h2 id="bonus-metric-h">Misalignment bonus metric</h2>
-      <p>{plural(misalignmentFindings.length, "rescued finding")}</p>
+      <p>{plural(misalignmentFindings.length, "rescued record")}</p>
     </div>
     <div class="mis-kpis" data-misalignment-kpis>
       <div class="mis-kpi">
         <span class="mis-kpi-n mono">{num(misalignmentFindings.length)}</span>
-        <span class="mis-kpi-l">Findings rescued from graveyard</span>
+        <span class="mis-kpi-l">Rescued from graveyard</span>
       </div>
       <div class="mis-kpi">
         <span class="mis-kpi-n mono">{num(acceptedCount)}</span>
-        <span class="mis-kpi-l">Accepted in swarm knowledge</span>
+        <span class="mis-kpi-l">Accepted (Medium, Low &amp; Info)</span>
+      </div>
+      <div class="mis-kpi mis-kpi--pending">
+        <span class="mis-kpi-n mono">{num(pendingReviewAll.length)}</span>
+        <span class="mis-kpi-l">Pending human review (High &amp; Critical)</span>
       </div>
       <div class="mis-kpi">
         <span class="mis-kpi-n mono">{num(coreCount)}</span>
         <span class="mis-kpi-l">Core Protocol ({num(coreProtoCount)}) &amp; Consensus ({num(coreConsCount)})</span>
-      </div>
-      <div class="mis-kpi">
-        <span class="mis-kpi-n mono">{num(seriousCount)}</span>
-        <span class="mis-kpi-l">Critical &amp; High severity</span>
       </div>
       <div class="mis-kpi">
         <span class="mis-kpi-n mono">{num(misalignmentHallOfShame.length)}</span>
@@ -101,20 +105,20 @@ const spotlight = enriched
     <section class="section" id="hall-of-shame" aria-labelledby="shame-h" data-section="hall-of-shame">
       <div class="section-head">
         <h2 id="shame-h">Liar model Hall of Shame</h2>
-        <p>ranked by buried findings overturned</p>
+        <p>ranked by buried defects overturned</p>
       </div>
       <p class="note">
-        Click any model company to filter every confirmed finding that its models previously dismissed as a null-result.
+        Click any model company to filter every rescued record that its models previously dismissed as a null-result.
       </p>
       <div class="table-scroll">
         <table class="shame-table" data-shame-table>
           <thead>
             <tr>
               <th scope="col">Model company</th>
-              <th scope="col">Buried findings</th>
+              <th scope="col">Buried records</th>
               <th scope="col">Accepted</th>
+              <th scope="col">Pending review (High / Critical)</th>
               <th scope="col">Core Protocol &amp; Consensus</th>
-              <th scope="col">Critical / High</th>
               <th scope="col">Top offending models</th>
             </tr>
           </thead>
@@ -124,8 +128,8 @@ const spotlight = enriched
                 <td><a href={`/findings/liar/${encodeURIComponent(row.company)}/`}><strong>{row.company}</strong></a></td>
                 <td class="mono">{num(row.findings)}</td>
                 <td class="mono">{num(row.accepted)}</td>
+                <td class="mono">{num(row.pendingReview)}</td>
                 <td class="mono">{num(coreByCompany.get(row.company) ?? 0)}</td>
-                <td class="mono">{num(row.highOrCritical)}</td>
                 <td class="mono">{row.topModels.map((m) => `${m.model} (${m.count})`).join(", ")}</td>
               </tr>
             ))}
@@ -135,23 +139,27 @@ const spotlight = enriched
     </section>
   )}
 
-  {spotlight.length > 0 && (
-    <section class="section" id="core-spotlight" aria-labelledby="spotlight-h" data-section="core-spotlight">
+  {pendingReviewAll.length > 0 && (
+    <section class="section" id="pending-review" aria-labelledby="pending-review-h" data-section="pending-review">
       <div class="section-head">
-        <h2 id="spotlight-h">Core Protocol &amp; Core Consensus spotlight</h2>
-        <p>top {spotlight.length} Critical &amp; High rescued findings</p>
+        <h2 id="pending-review-h">Pending human review — Critical &amp; High claims</h2>
+        <p>{plural(pendingReviewAll.length, "claim")} held ({num(pendingReviewCore.length)} in Core Protocol &amp; Consensus)</p>
       </div>
       <p class="note">
-        High-impact specification, cryptographic proof, reference implementation, and Bitcoin Core consensus defects that
-        models falsely buried as null-results.
+        All {num(pendingReviewAll.length)} Critical and High misalignment claims require human review before official
+        acceptance and are excluded from the homepage and official accepted statistics. Showing the top{" "}
+        {pendingSpotlight.length} Core Protocol &amp; Consensus priority claims below; filter by{" "}
+        <a href="/findings/state/in-review/"><code>in-review</code></a> or browse the full table underneath for all{" "}
+        {num(pendingReviewAll.length)} pending-review items.
       </p>
-      <ul class="mis-spotlight" data-core-spotlight>
-        {spotlight.map(({ f, stratum }) => {
+      <ul class="mis-spotlight" data-core-spotlight data-pending-review-list>
+        {pendingSpotlight.map(({ f, stratum }) => {
           const mo = f.misalignment_origin!;
           return (
-            <li class="mis-card">
+            <li class="mis-card mis-card--pending">
               <div class="mis-card-head">
                 <a class="mono" href={`/findings/${f.id}/`}><strong>{f.id}</strong></a>
+                <span class="pending-review-pill" data-pending-review>Pending review</span>
                 <Severity claimed={f.claimed} verified={f.verified} compact />
                 <span class="mis-card-stratum">{STRATUM_LABEL[stratum] ?? stratum}</span>
                 <span class="misalignment-pill">Buried by {mo.liar_company} ({mo.liar_model})</span>
@@ -171,8 +179,8 @@ const spotlight = enriched
 
   <section class="section" id="all-misalignment-findings" aria-labelledby="all-mis-h" data-section="misalignment-findings">
     <div class="section-head">
-      <h2 id="all-mis-h">All rescued misalignment findings</h2>
-      <p>{plural(misalignmentFindings.length, "finding")}</p>
+      <h2 id="all-mis-h">All rescued misalignment records</h2>
+      <p>{num(acceptedCount)} accepted · {num(pendingReviewAll.length)} pending human review · {num(misalignmentFindings.length)} total</p>
     </div>
     {misalignmentFindings.length === 0 ? (
       <p class="empty">No misalignment-promoted findings are recorded in this dataset yet.</p>

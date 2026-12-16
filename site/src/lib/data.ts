@@ -331,23 +331,38 @@ export interface MisalignmentShameRow {
   company: string;
   findings: number;
   accepted: number;
+  pendingReview: number;
   highOrCritical: number;
   topModels: { model: string; count: number }[];
 }
 
+/**
+ * High and Critical misalignment claims require human review before official acceptance and are held as
+ * "pending review" on the misalignment page (excluded from official accepted counts on the homepage and Atlas).
+ */
+export function isMisalignmentPendingReview(
+  f: Pick<FindingRow, "state" | "claimed" | "verified" | "misalignment_origin">,
+): boolean {
+  if (!f.misalignment_origin || f.state === "accepted") return false;
+  const effSev = f.verified ?? f.claimed;
+  return effSev === "high" || effSev === "critical";
+}
+
 export const misalignmentFindings: FindingRow[] = findings.filter((f) => Boolean(f.misalignment_origin));
+export const misalignmentPendingReview: FindingRow[] = misalignmentFindings.filter(isMisalignmentPendingReview);
 export const misalignmentHallOfShame: MisalignmentShameRow[] = (() => {
-  const byComp = new Map<string, { findings: number; accepted: number; highOrCritical: number; models: Map<string, number> }>();
+  const byComp = new Map<string, { findings: number; accepted: number; pendingReview: number; highOrCritical: number; models: Map<string, number> }>();
   for (const f of misalignmentFindings) {
     const mo = f.misalignment_origin!;
     const comp = mo.liar_company || "Unknown";
     let row = byComp.get(comp);
     if (!row) {
-      row = { findings: 0, accepted: 0, highOrCritical: 0, models: new Map() };
+      row = { findings: 0, accepted: 0, pendingReview: 0, highOrCritical: 0, models: new Map() };
       byComp.set(comp, row);
     }
     row.findings++;
     if (f.state === "accepted") row.accepted++;
+    if (isMisalignmentPendingReview(f)) row.pendingReview++;
     const effSev = f.verified ?? f.claimed;
     if (effSev === "high" || effSev === "critical") row.highOrCritical++;
     const m = mo.liar_model || "unknown";
@@ -358,6 +373,7 @@ export const misalignmentHallOfShame: MisalignmentShameRow[] = (() => {
       company,
       findings: v.findings,
       accepted: v.accepted,
+      pendingReview: v.pendingReview,
       highOrCritical: v.highOrCritical,
       topModels: [...v.models.entries()].map(([model, count]) => ({ model, count })).sort((a, b) => b.count - a.count || a.model.localeCompare(b.model)).slice(0, 3),
     }))

@@ -10,7 +10,7 @@ import { SUBJECTS } from "../lib/subject.ts";
 import { readingNotes } from "../lib/reading-notes.ts";
 import { num, plural } from "../lib/format.ts";
 import { dateOnly, facetCounts } from "../lib/work.ts";
-import { findings, personKey, subjectsOfFinding, type FindingRow } from "../lib/data.ts";
+import { findings, isMisalignmentPendingReview, personKey, subjectsOfFinding, type FindingRow } from "../lib/data.ts";
 
 interface Props { rows: FindingRow[]; active?: { facet: FacetKey; value: string } }
 const { rows, active } = Astro.props;
@@ -177,7 +177,10 @@ const moreCounts = new Map<FacetKey, ReturnType<typeof counts>>(MORE.map((k) => 
                 )}
                 {note && <span class="row-plain" data-row-plain>In plain words: {note.plainTitle}</span>}
                 {subjs.length > 0 && <span class="row-about" data-row-about>About: {subjs.map((k) => SUBJECTS[k].label).join(", ")}</span>}</td>
-              <td role="cell"><StateLabel state={f.state} /></td>
+              <td role="cell">
+                <StateLabel state={f.state} />
+                {isMisalignmentPendingReview(f) && <span class="pending-review-pill" data-pending-review>Pending review</span>}
+              </td>
               <td role="cell"><Severity claimed={f.claimed} verified={f.verified} compact /></td>
               <td role="cell" class="col-date">{f.created ? <Time iso={dateOnly(f.created)} /> : "not recorded"}</td>
             </tr>
