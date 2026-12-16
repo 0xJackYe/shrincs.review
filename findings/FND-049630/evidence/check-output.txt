@@ -1,0 +1,27 @@
+PASS target blob matches pin
+PASS L52 opt-in claim
+PASS L53 parenthetical claim
+PASS L57 exact opt-in command
+PASS L57 has --lib and unfiltered --ignored
+PASS test_fixtures L430 ignore fixture writer
+PASS test_fixtures L431 fn name
+PASS test_fixtures L460 ignore stateful writer
+PASS test_fixtures L461 fn name
+PASS write_fixture_file calls fs::write L350
+PASS fixture default dir L36
+PASS fors_c measurement_tests module L914
+PASS fors_c L1000 ignore measurement
+PASS fors_c L1001 fn
+PASS fors_c L1003 uses max grind counter
+PASS profiles L81 q18 grind 2^28
+PASS alloc_budget stateless fn L103
+PASS alloc_budget stateful fn L173
+PASS alloc_budget L89-97 128s ignore attribute
+PASS alloc_budget ignore reason L96
+PASS README L505-506 equivalence
+PASS test.yml L30 equivalence
+PASS test.yml L41 full 128s suite
+INFO ignored lib #[ignore] lines at pin: 3
+INFO src/shrincs/test_fixtures.rs:430 128s_gated=False #[ignore = "writes checked-in test fixtures on demand"]
+INFO src/shrincs/test_fixtures.rs:460 128s_gated=False #[ignore = "writes checked-in stateful signer fixtures on demand"]
+INFO src/sphincs_plus_c/fors_c.rs:1000 128s_gated=False #[ignore = "manual 128s FORS-C success/failure measurement"]
