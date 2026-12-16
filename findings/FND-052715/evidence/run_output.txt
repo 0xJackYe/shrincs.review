@@ -1,0 +1,14 @@
+[PASS] git HEAD == 8d3798fe60f03e12ad71669e55e1e993d7737029
+[PASS] All 10 pinned/cited file git blob SHA-1s verified.
+[INFO] proof/spec.v defs=115, transitive sha256 callers=47, kat_to_v.awk sha256 callers=27, harness.v cbv delta count=46
+[PASS] Defect 1 confirmed: shrincs_sf_sign is the SOLE kat_to_v.awk sha256-caller omitted from harness.v cbv delta (26/27 present).
+[PASS] Committed KAT census: fxmss.kat has 3 shrincs_sf_sign (all output=none) and 4 shrincs_sf_consume (all output=none : ...); shrincs.kat has 0 shrincs_keygen.
+[PASS] Defect 1b live gawk: positive shrincs_sf_sign KAT translates cleanly (exit 0) and emits `Proof. run. Qed.` calling `shrincs_sf_sign`, which `Ltac run` never unfolds before `rewrite ?sha256.unlock`.
+[PASS] Defect 2 live gawk (non-final U1 state=0): rejected with exit 1 (`kat_to_v.awk: /tmp/kat_check_dg9kqhkc/probe.kat:4: not a final consumption result: 1 : 1 : 254`).
+[PASS] Defect 2 live gawk (non-final B1 state=0): rejected with exit 1 (`kat_to_v.awk: /tmp/kat_check_icxybvt9/probe.kat:4: not a final consumption result: 1 : 0 : 254`).
+[PASS] Defect 2 live gawk (refusal U1 state=none): rejected with exit 1 (`kat_to_v.awk: /tmp/kat_check_617fpjz4/probe.kat:4: not a final consumption result: none : none`).
+[PASS] Defect 2 control (final-leaf U1 state=1): accepted (exit 0), hardcoded `(None, Some (...))` RHS emitted.
+[PASS] Defect 3 live gawk (shrincs_keygen refusal shape=0x02): rejected with exit 1 (`kat_to_v.awk: /tmp/kat_check_d4q61yto/probe.kat:4: not an 82-byte secret and 48-byte public key pair: none`).
+[PASS] Defect 3 control (positive shrincs_keygen pair): accepted (exit 0), hardcoded `== Some (...)` RHS emitted.
+
+ALL CHECKS PASSED.
