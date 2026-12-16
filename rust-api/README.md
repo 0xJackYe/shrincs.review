@@ -1,6 +1,6 @@
 # Task API in Rust: an experiment
 
-The full port is in progress: see [PORTING.md](PORTING.md). This page describes the first slice.
+The full port is in progress: see [PORTING.md](PORTING.md). This page describes the first slice, now the binary `first-slice`.
 
 The busiest read routes of `api/`, rewritten to see what Rust would change. **Not deployed, and not a replacement:** it cannot write.
 
@@ -40,6 +40,6 @@ Search gains most from its design, not the language: it looks words up in an ind
 ## Run
 
     cargo build --release
-    CONTENT_ROOT=<checkout> DB_PATH=<api.sqlite> INTERNAL_HMAC_KEY=<key> PORT=8080 target/release/shrincs-api
+    CONTENT_ROOT=<checkout> DB_PATH=<api.sqlite> INTERNAL_HMAC_KEY=<key> PORT=8080 target/release/first-slice
 
 `FIXED_NOW` fixes the clock. `target/release/load` is the load generator.

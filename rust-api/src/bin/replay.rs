@@ -511,7 +511,9 @@ fn run_trace(text: &str, o: &Options) -> Vec<Done> {
             let mut c = app.content.write();
             if let Some(v) = pre.policy { c.policy = Arc::new(Policy(v)) }
             if let Some(v) = pre.governance { c.governance = Arc::new(GovernanceRoster::deserialize(v).expect("governance")) }
-            if let Some(v) = pre.repo { c.repo = if v.is_null() { None } else { Some(Arc::new(RepoContent::deserialize(v).expect("repo"))) } }
+            if let Some(v) = pre.repo {
+                c.repo = Option::<RepoContent>::deserialize(v).expect("repo").map(|r| Arc::new(RepoContent { root: local_root(&r.root), ..r }));
+            }
             if let Some(v) = pre.repo_root { c.repo_root = local_root(&v).into() }
         }
         if let Some(v) = pre.config { *app.config.write() = v.into() }

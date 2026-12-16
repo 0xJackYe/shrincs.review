@@ -58,33 +58,8 @@ fn walk(dir: &Path, name: &Regex, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// JavaScript has one number type: `1.0` is written back as `1`.
-fn integers(v: &mut Value) {
-    match v {
-        Value::Number(n) => if let Some(f) = n.as_f64().filter(|f| n.is_f64() && f.fract() == 0.0 && f.abs() < 9e15) { *v = (f as i64).into() },
-        Value::Array(a) => a.iter_mut().for_each(integers),
-        Value::Object(o) => o.values_mut().for_each(integers),
-        _ => {}
-    }
-}
-
 pub fn parse(text: &str, path: String) -> Result<Record, String> {
-    let normal;
-    let text = if text.contains('\r') {
-        normal = text.replace("\r\n", "\n").replace('\r', "\n");
-        &normal
-    } else {
-        text
-    };
-    let rest = text.strip_prefix("---\n").ok_or_else(|| format!("{path}: missing front matter"))?;
-    let end = rest.find("\n---").ok_or_else(|| format!("{path}: unterminated front matter"))?;
-    // With its line end, so that a block scalar on the last line keeps its final newline as in Bun's parser.
-    let mut data: Value = serde_yaml::from_str(&rest[..=end]).map_err(|e| format!("{path}: invalid YAML: {e}"))?;
-    integers(&mut data);
-    if !data.is_object() {
-        return Err(format!("{path}: front matter is not a mapping"));
-    }
-    let body = rest[end + 1..].find('\n').map(|i| rest[end + 1 + i + 1..].to_owned()).unwrap_or_default();
+    let (data, body) = shrincs_api::checker::frontmatter::parse_front_matter(text, &path)?;
     Ok(Record { path, data, body })
 }
 

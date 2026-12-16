@@ -105,6 +105,8 @@ pub enum CallError {
     Api(ApiError),
     /// The message of any other error.
     Other(String),
+    /// The server has no client for this dependency yet.
+    NotPorted(&'static str),
 }
 
 /// Everything outside the process: `dep` and `function` are the names in the TypeScript interfaces (`github`
@@ -226,6 +228,7 @@ impl Ctx {
         self.try_call(dep, function, args)?.map_err(|e| match e {
             CallError::Api(e) => e.into(),
             CallError::Other(_) => ApiError::new(Category::Unavailable, "internal-error").into(),
+            CallError::NotPorted(what) => Error::NotPorted(what),
         })
     }
     /// The outer error is ours (a call inside a transaction, or a replay that does not match its trace).

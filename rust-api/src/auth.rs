@@ -102,8 +102,7 @@ pub fn session_by_access(ctx: &Ctx, token: &str) -> Res<Option<SessionRow>> {
 /// The value of a `__Host-shrincs_*` cookie.
 pub fn cookie(header: Option<&str>, name: &'static str) -> Option<String> {
     static COOKIES: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?:^|;[\s\x{feff}]*)(__Host-shrincs_[a-z]+)=([^;]+)").unwrap());
-    let found = COOKIES.captures_iter(header?).find(|m| &m[1] == name).map(|m| m[2].to_owned());
-    found
+    COOKIES.captures_iter(header?).find(|m| &m[1] == name).map(|m| m[2].to_owned())
 }
 
 pub fn authenticate(ctx: &Ctx, authorization: Option<&str>, cookies: Option<&str>) -> Res<Option<Auth>> {
