@@ -1,0 +1,81 @@
+== Part 1: Pinned commits & blob SHAs ==
+  ok:   bdk-hashcover HEAD == 30a15c6995f0318682f0fbda78baf60ad2d5305c
+  ok:   bdk-hashcover-miniscript HEAD == 6db34cb14f8b40e9a9603f52b5036f554a472d39
+  ok:   master blob src/p2mr/mod.rs == c96086275f1d
+  ok:   master blob src/shrincs/signer.rs == ddd13dd77816
+  ok:   master blob src/shrincs/state.rs == 783e56d97bda
+  ok:   master blob src/wallet/mod.rs == 4f5bac55ad03
+  ok:   master blob crates/shrincs/src/lib.rs == 1a254b489032
+  ok:   master blob crates/shrincs/src/wots.rs == 3b0d213eefd0
+  ok:   master blob crates/shrincs/src/stateless.rs == 54200a8982b0
+  ok:   master blob tests/p2mr.rs == da2663c1c8ab
+  ok:   master blob tests/p2mr_regtest.rs == 8b867d59259b
+  ok:   master blob tests/p2mr_vectors.rs == 1128392cb6ac
+  ok:   master blob examples/signing_checks.rs == 4cef70854cd5
+  ok:   master blob README.md == fd6869e3ad38
+  ok:   master blob SECURITY.md == d6d0ddb498db
+  ok:   master blob Cargo.toml == 09b514c20625
+  ok:   miniscript blob src/descriptor/mr.rs == 26423bdf5039
+  ok:   miniscript blob src/psbt/mod.rs == f6ef8a3ee0c8
+
+== Part 2: Exact line anchors, SignOptions absence, & tests/ coverage ==
+  ok:   src/p2mr/mod.rs:155 declares psbt_sighash_type
+  ok:   src/p2mr/mod.rs:170 declares p2mr_sighash
+  ok:   src/p2mr/mod.rs:264 declares sign_matching_keys
+  ok:   src/p2mr/mod.rs:279 reads psbt_sighash_type with no policy gate
+  ok:   src/p2mr/mod.rs:295 keys proprietary slot on (key, leaf_hash) only
+  ok:   src/p2mr/mod.rs:300 deduplicates strictly on ty == sighash_type
+  ok:   src/p2mr/mod.rs:307 re-signs on sighash_type mismatch
+  ok:   src/p2mr/mod.rs:308 omits trailing byte only for TapSighashType::Default
+  ok:   src/p2mr/mod.rs:320 overwrites prior signature under psbt_key
+  ok:   src/p2mr/mod.rs:332 declares sign_ecc
+  ok:   src/p2mr/mod.rs:361 declares sign_ecc_xpriv
+  ok:   src/p2mr/mod.rs:398 declares sign_shrincs
+  ok:   src/p2mr/mod.rs:423 declares split_sig_and_sighash
+  ok:   src/p2mr/mod.rs:444 declares check_signature
+  ok:   src/shrincs/signer.rs:168 declares ShrincsSigner::sign_message
+  ok:   src/shrincs/signer.rs:185 durably reserves counter before signing
+  ok:   src/shrincs/state.rs:44 defines KeyState::after
+  ok:   src/shrincs/state.rs:197 defines MemoryStateStore::reserve
+  ok:   src/shrincs/state.rs:392 defines FileStateStore::reserve
+  ok:   miniscript src/descriptor/mr.rs:261 defines MrKey::psbt_sig_key
+  ok:   examples/signing_checks.rs:141 has standalone check_sighashes example
+  ok:   zero SignOptions/allow_all_sighashes/check_sighashes references in src/ and crates/
+  ok:   Wallet has no pub fn sign* method
+  ok:   tests/p2mr*.rs never tests TapSighashType::None
+  ok:   tests/p2mr*.rs never tests TapSighashType::Single
+  ok:   tests/p2mr*.rs never tests PlusAnyoneCanPay
+
+== Part 3: Clean-room BIP 342 commitment & sighash-toggle counter drain ==
+  ok:   WOTS_C_SIGNATURE_SIZE == 514
+  ok:   STATELESS_SIGNATURE_SIZE == 5777
+  ok:   unbalanced(16) has 17 stateful leaves (counters 0..=16)
+  ok:   unbalanced(16) exact per-counter bare sizes 548..789 match lib.rs formula
+  ok:   counter 17 -> Exhausted -> 5777-byte stateless fallback
+  ok:   unset input.sighash_type -> Default (0x00)
+  ok:   explicit 0x00 -> Default (0x00)
+  ok:   psbt_sighash_type accepts 0x00 (Default)
+  ok:   psbt_sighash_type accepts 0x01 (All)
+  ok:   psbt_sighash_type accepts 0x02 (None)
+  ok:   psbt_sighash_type accepts 0x03 (Single)
+  ok:   psbt_sighash_type accepts 0x81 (All|ACP)
+  ok:   psbt_sighash_type accepts 0x82 (None|ACP)
+  ok:   psbt_sighash_type accepts 0x83 (Single|ACP)
+  ok:   0x04 rejected as InvalidSighashType
+  ok:   SIGHASH_ALL (0x01) commits outputs (redirected tx changes digest)
+  ok:   SIGHASH_NONE (0x02) leaves digest identical when all outputs are redirected
+  ok:   SIGHASH_NONE|ANYONECANPAY (0x82) leaves digest identical when outputs & other inputs change
+  ok:   SIGHASH_SINGLE (0x03) with input_index >= outputs.len() -> Unsignable
+  ok:   fresh unbalanced(16) counter=0 under SIGHASH_NONE: 548B bare + 0x02 = 549B
+  ok:   SIGHASH_NONE signature verifies cleanly against the redirected-output transaction
+  ok:   17 alternating Default<->All calls on unchanged tx consume counters 0..=16
+  ok:   after 17 calls KeyState is Exhausted; call 18 falls back to stateless (None)
+  ok:   wire sizes progress 548B (c=0, Default) -> 789B (c=16, Default) -> 5778B (stateless + 0x01)
+  ok:   17 valid prior signatures silently overwritten in single (key, leaf_hash) slot
+  ok:   all 17 stateful counters distinct (store-then-sign: no one-time key reuse)
+  ok:   same-type re-run hits dedup cache and consumes 0 additional counters
+  ok:   64-byte ECC sig -> Default (0x00)
+  ok:   65-byte ECC sig with trailing 0x01 -> All (0x01)
+  ok:   65-byte ECC sig with trailing 0x00 rejected (Encoding)
+
+== Summary: 74 checks passed, 0 failed ==
