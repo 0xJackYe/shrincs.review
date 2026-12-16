@@ -28,6 +28,8 @@ export const COV_ID = /^COV-(?:LSE-)?\d{6,}$/;
 export const DIG_ID = /^DIG-(?:\d{6,}|[a-z0-9][a-z0-9-]*)$/;
 /** Knowledge-web Reduce topic syntheses (`TOP-<stratum>-<slug>`). */
 export const TOP_ID = /^TOP-[a-z0-9][a-z0-9-]*$/;
+/** Implementer symposium synthesis dossiers (`DOS-IMN-000001` or `DOS-000001`). */
+export const DOS_ID = /^DOS-(?:IMN-\d{6,}|\d{6,})$/;
 export const PERSON_ID = /^u\d+$/;
 export const HEX_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
@@ -61,6 +63,8 @@ export function isValidId(id: string, type?: NodeType): boolean {
       return DIG_ID.test(id);
     case "web-topic":
       return TOP_ID.test(id);
+    case "implementer-dossier":
+      return DOS_ID.test(id);
     case "spec-section":
     case "code-location":
     case "concept":

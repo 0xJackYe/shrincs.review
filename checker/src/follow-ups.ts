@@ -21,7 +21,7 @@ import { resolveThroughput, throughputGrant } from "./throughput.ts";
 
 /** Record kinds that may carry `follow_ups:` (the deliverables of area-review, lead-research, refute-attempt, review, graph-curation). */
 export const FOLLOW_UP_KINDS: readonly RecordKind[] = [
-  "finding", "review", "coverage", "graveyard", "concept", "spec-section", "code-location", "implementation", "web-digest", "web-topic",
+  "finding", "review", "coverage", "graveyard", "concept", "spec-section", "code-location", "implementation", "web-digest", "web-topic", "implementer-dossier",
 ];
 
 export interface FollowUpPolicy {

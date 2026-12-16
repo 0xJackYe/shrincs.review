@@ -16,11 +16,13 @@ pub const CALLS: &[Call] = &[
         Ok(leases::is_directed(ctx, Some(t.id.as_str()).filter(|i| !i.is_empty()), &t.kind, t.priority)?.into())
     }),
     ("leases.reviewDebt", |ctx, a| Ok(js::num(leases::review_debt(ctx, &a.get(0)?)?))),
-    // eligibleFor(ctx, p, t, cap, { probation, conflicted, preload? })
+    // eligibleFor(ctx, p, t, cap, { probation, conflicted, preload?, agent?, onTaskAgents? })
     ("leases.eligibleFor", |ctx, a| {
         let (p, t): (shrincs_api::people::PersonRow, TaskRow) = (a.get(0)?, a.get(1)?);
         let on = |k: &str| a.at(3).and_then(|o| o.get(k)) == Some(&Value::Bool(true));
-        let why = leases::ineligible(ctx, &p, &t, &a.get(2)?, on("probation"), on("conflicted"), &leases::preload_eligibility(ctx, p.id)?)?;
+        let agent = a.at(3).and_then(|o| o.get("agent")).filter(|v| !v.is_null());
+        let on_task = a.at(3).and_then(|o| o.get("onTaskAgents")).and_then(Value::as_array).map(Vec::as_slice);
+        let why = leases::ineligible_with_agent(ctx, &p, &t, &a.get(2)?, on("probation"), on("conflicted"), &leases::preload_eligibility(ctx, p.id)?, agent, on_task)?;
         Ok(why.map_or_else(|| json!({ "ok": true }), |reason| json!({ "ok": false, "reason": reason })))
     }),
     ("leases.nextTask", |ctx, a| leases::next_task(ctx, a.get(0)?, &a.get(1)?, &a.get::<String>(2)?)),

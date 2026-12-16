@@ -1,7 +1,7 @@
 //! Direct calls of api/src/implementers.ts.
 use super::{Args, Call, undefined};
 use serde_json::{Value, json};
-use shrincs_api::{implementers::{self, EntryFilter}, util::{Error, Res}};
+use shrincs_api::{implementers::{self, EntryFilter, WatchFilter}, util::{Error, Res}};
 
 /// `ImplementerEntryFilter | LegacyEntryFilterLiteral`.
 fn filter<'a>(a: &'a Args) -> Res<EntryFilter<'a>> {
@@ -31,10 +31,18 @@ pub const CALLS: &[Call] = &[
     ("implementers.contextIndex", |ctx, _| implementers::context_index(ctx)),
     ("implementers.snapshotSection", |ctx, _| implementers::snapshot_section(ctx)),
     ("implementers.subjectView", |ctx, a| implementers::subject_view(ctx, &a.get::<String>(0)?, a.get::<Option<String>>(1)?.as_deref())),
-    ("implementers.watchItems", |ctx, a| Ok(json!(implementers::watch_items(ctx, &a.get::<Vec<String>>(0)?)?))),
+    ("implementers.watchItems", |ctx, a| {
+        let filter: WatchFilter = match a.at(1) {
+            Some(v) if !v.is_null() => serde_json::from_value(v.clone()).unwrap_or_default(),
+            _ => WatchFilter::default(),
+        };
+        Ok(json!(implementers::watch_items(ctx, &a.get::<Vec<String>>(0)?, &filter)?))
+    }),
     ("implementers.reserve", |ctx, a| implementers::reserve(ctx, &a.get::<String>(0)?, &a.get(1)?, &a.get::<String>(2)?, &a.get::<String>(3)?)),
     ("implementers.restoreAskTask", |ctx, a| implementers::restore_ask_task(ctx, &a.get::<String>(0)?, &a.get(1)?).map(undefined)),
+    ("implementers.restoreFocusSynthesisTask", |ctx, a| implementers::restore_focus_synthesis_task(ctx, &a.get::<String>(0)?, &a.get(1)?).map(undefined)),
     ("implementers.restoreSecondLook", |ctx, a| implementers::restore_second_look(ctx, &a.get::<String>(0)?, &a.get(1)?).map(undefined)),
+    ("implementers.maybeSpawnFocusSynthesis", |ctx, a| Ok(json!(implementers::maybe_spawn_focus_synthesis(ctx, &a.get(0)?, &a.get::<String>(1)?, &a.get::<String>(2)?)?))),
     ("implementers.offerFor", |ctx, a| implementers::offer_for(ctx, a.get(0)?)),
     ("implementers.operatorAuditEntries", |ctx, _| Ok(implementers::operator_audit_entries(ctx)?.into())),
     ("implementers.reservations", |ctx, _| Ok(implementers::reservations(ctx)?.into())),

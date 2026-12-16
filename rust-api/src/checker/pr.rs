@@ -52,7 +52,7 @@ pub fn check_graveyard_task_required(branch: &BranchInfo, path: &str, data: &Val
 /// graveyard `subject` naming a task) must be that task: settlement pays follow-up credit to the task's asker and marks
 /// single-answer tasks answered from these fields, so pointing them at any other open task would retire it or mint credit for it.
 pub fn check_record_task_binding(branch: &BranchInfo, path: &str, data: &Value) -> Vec<Issue> {
-    static TASK_BOUND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:findings/FND-[^/]+/finding\.md|findings/coverage/COV-[^/]+\.md|graveyard/GRV-[^/]+\.md)$").unwrap());
+    static TASK_BOUND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:findings/FND-[^/]+/finding\.md|findings/coverage/COV-[^/]+\.md|graveyard/GRV-[^/]+\.md|web/dossiers/DOS-[^/]+\.md)$").unwrap());
     let Some(task) = branch.task.as_deref().filter(|_| TASK_BOUND.is_match(path)) else { return vec![] };
     let given = |key: &str| data.get(key).filter(|v| !v.is_null() && v.as_str() != Some("")).map(|v| js::string_of(Some(v)));
     let (own, subject) = (given("task"), given("subject").filter(|s| path.starts_with("graveyard/") && s.starts_with("TASK-")));

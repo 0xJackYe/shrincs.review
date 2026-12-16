@@ -398,18 +398,25 @@ export function allowedGlobs(kind: string, policy: Policy): string[] | undefined
  * REQ-563: a record PR touches only the paths its kind allows. Globs are narrowed to the PR's own
  * FND-/REV- IDs when the branch names them. Deleting files in record/orchestrator PRs is refused (REQ-341, REQ-1105).
  */
-const ADD_ONLY_RECORD_PREFIXES = ["findings/", "reviews/", "decisions/"];
+const ADD_ONLY_RECORD_PREFIXES = ["findings/", "reviews/", "decisions/", "web/dossiers/"];
 
 /** Globs for a finding's own files. Only a branch that names the finding (t/<task>/<lease>/<FND-id>, a/<FND-id>) may write them. */
 const FINDING_CONTENT_GLOBS = new Set(["findings/FND-*/finding.md", "findings/FND-*/evidence/**"]);
 
+/** Subject pattern of a 4th-pass implementer symposium synthesis task (`IMN-NNNNNN#focus-synthesis`). */
+const FOCUS_SYNTHESIS_SUBJECT_RE = /^(IMN-\d{6,})#focus-synthesis$/;
+
 export function checkPaths(
-  kind: string, files: PrFile[], policy: Policy, ids: { finding?: string; review?: string; deliverable?: boolean } = {},
+  kind: string, files: PrFile[], policy: Policy, ids: { finding?: string; review?: string; deliverable?: boolean; taskSubject?: string } = {},
 ): Issue[] {
   const globs = allowedGlobs(kind, policy);
   if (!globs) return [err("files", "paths.kind", `no path rule for kind ${kind}`)];
+  // Only a `#focus-synthesis` lead-research task may write its matching `web/dossiers/DOS-<IMN>.md` dossier;
+  // arbitrary lead-research tasks cannot write under `web/dossiers/`.
+  const synthMatch = kind === "lead-research" && ids.taskSubject ? FOCUS_SYNTHESIS_SUBJECT_RE.exec(ids.taskSubject) : null;
+  const baseGlobs = synthMatch ? [...globs, `web/dossiers/DOS-${synthMatch[1]}.md`] : globs;
   // Without this, a t/<task>/<lease> branch could add files under any other contributor's finding.
-  const scoped = ids.deliverable && !ids.finding ? globs.filter((g) => !FINDING_CONTENT_GLOBS.has(g)) : globs;
+  const scoped = ids.deliverable && !ids.finding ? baseGlobs.filter((g) => !FINDING_CONTENT_GLOBS.has(g)) : baseGlobs;
   const narrowed = scoped.map((g) => {
     let s = g;
     if (ids.finding) s = s.replaceAll("FND-*", ids.finding);
@@ -425,7 +432,7 @@ export function checkPaths(
       kind !== "amendment" &&
       ADD_ONLY_RECORD_PREFIXES.some((p) => f.path.startsWith(p))
     ) {
-      out.push(err(f.path, "paths.immutable", "existing finding, review and decision records are immutable; add a new record or use an a/<FND-id> amendment branch"));
+      out.push(err(f.path, "paths.immutable", "existing finding, review, decision and dossier records are immutable; add a new record or use an a/<FND-id> amendment branch"));
     }
   }
   return out;
@@ -476,6 +483,8 @@ export interface PrInput {
   form?: PrForm;
   /** The task's kind for `t/` branches (looked up from tasks/), or the review lease kind for `r/` branches. */
   taskKind?: TaskKind;
+  /** The task's synthetic subject (e.g. `IMN-000001#focus-synthesis`), when verified via the Task API. */
+  taskSubject?: string;
   /**
    * True when the task kind could not be fetched because lease verification was unavailable (Task API unreachable).
    * Suppresses the `paths.kind` contributor error so the gate reports `lease-unverified` cleanly (issue 3913).
@@ -531,7 +540,7 @@ export function checkGraveyardTaskRequired(
   return out;
 }
 
-const TASK_BOUND_RECORD_RE = /^(?:findings\/FND-[^/]+\/finding\.md|findings\/coverage\/COV-[^/]+\.md|graveyard\/GRV-[^/]+\.md)$/;
+const TASK_BOUND_RECORD_RE = /^(?:findings\/FND-[^/]+\/finding\.md|findings\/coverage\/COV-[^/]+\.md|graveyard\/GRV-[^/]+\.md|web\/dossiers\/DOS-[^/]+\.md)$/;
 
 /**
  * A new finding, coverage or graveyard record answers the task of the branch it comes on. Its front-matter `task`
@@ -642,7 +651,7 @@ export function checkPr(input: PrInput, policy: Policy): PrCheckResult {
   const paths = classifyPaths(files, policy);
   issues.push(...checkFileSizes(files, policy, { platformBrand: branch?.kind === "maintainer" && paths.platform.length > 0 }));
   const kind = branch && pathKind(branch, input.taskKind);
-  if (kind) issues.push(...checkPaths(kind, files, policy, { finding: branch?.finding, review: branch?.review, deliverable: branch?.kind === "deliverable" }));
+  if (kind) issues.push(...checkPaths(kind, files, policy, { finding: branch?.finding, review: branch?.review, deliverable: branch?.kind === "deliverable", taskSubject: input.taskSubject }));
   else if (branch && (branch.kind === "deliverable" || branch.kind === "finding" || branch.kind === "review") && !input.taskKind && !input.taskKindUnverified) {
     issues.push(err("files", "paths.kind", "task kind unknown; cannot apply path rules"));
   }

@@ -21,6 +21,24 @@ pub fn active_implementers(g: &GovernanceRoster, now: Ms) -> impl Iterator<Item 
     g.implementers.iter().filter(move |e| e.granted_at <= today && today < e.expires)
 }
 
+/// Whether `s` is an exact `PIN-R<n>-<key>` or `PIN-EXT-<key>` ID.
+pub fn is_pin_id(s: &str) -> bool {
+    let Some((kind, key)) = s.strip_prefix("PIN-").and_then(|p| p.split_once('-')) else { return false };
+    let release = kind.strip_prefix('R').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    (release || kind == "EXT") && !key.is_empty() && key.split('-').all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// Extract the key portion of a pin ID (`PIN-R4-libshrincs` -> `libshrincs`), or the input unchanged.
+pub fn pin_key_of(pin: &str) -> &str {
+    if let Some((kind, key)) = pin.strip_prefix("PIN-").and_then(|p| p.split_once('-')) {
+        let release = kind.strip_prefix('R').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if (release || kind == "EXT") && !key.is_empty() {
+            return key;
+        }
+    }
+    pin
+}
+
 /// Whether a pin ID (`PIN-R1-net-node`) falls in an implementer scope key (`net-node`). Exact key match.
 pub fn pin_in_scope(pin: &str, scope: &[String]) -> bool {
     let Some((kind, key)) = pin.strip_prefix("PIN-").and_then(|p| p.split_once('-')) else { return false };

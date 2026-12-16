@@ -174,14 +174,15 @@ const verify = Effect.fnUntraced(function* (deps: HygieneDeps, pr: PrDetails, co
   if (Result.isFailure(verified)) return { status: "unreachable" };
   const r = verified.success;
   const kind = r.kind as TaskKind | undefined;
-  if (r.reason === "finding-id-not-reserved") return { status: "active", lease: b.lease, owns_finding_id: false, task_kind: kind, reserved_ids: reservedFor(r) };
-  if (!r.valid) return { status: "none", lease: b.lease, task_kind: kind };
-  if (!branchTaskMatchesLease(b.task, r)) return { status: "none", lease: b.lease, task_kind: kind };
+  const taskSubject = typeof r.subject === "string" ? r.subject : undefined;
+  if (r.reason === "finding-id-not-reserved") return { status: "active", lease: b.lease, owns_finding_id: false, task_kind: kind, task_subject: taskSubject, reserved_ids: reservedFor(r) };
+  if (!r.valid) return { status: "none", lease: b.lease, task_kind: kind, task_subject: taskSubject };
+  if (!branchTaskMatchesLease(b.task, r)) return { status: "none", lease: b.lease, task_kind: kind, task_subject: taskSubject };
   // Review form 1 (protocol 6.4) puts a review on a `t/` branch: it is bound to the lease's subject like an `r/` one.
   for (const review of reviewRecordIds(contents)) {
-    if (!reviewMatchesLeaseSubject(review, contents, r)) return { status: "none", lease: b.lease, task_kind: kind };
+    if (!reviewMatchesLeaseSubject(review, contents, r)) return { status: "none", lease: b.lease, task_kind: kind, task_subject: taskSubject };
   }
-  return { status: r.in_grace ? "grace" : "active", lease: b.lease, owns_finding_id: b.finding ? true : undefined, task_kind: kind, reserved_ids: reservedFor(r) };
+  return { status: r.in_grace ? "grace" : "active", lease: b.lease, owns_finding_id: b.finding ? true : undefined, task_kind: kind, task_subject: taskSubject, reserved_ids: reservedFor(r) };
 });
 
 /** A task ID a `t/` branch can name (checker/src/pr.ts `BRANCHES`). Synthetic tasks (`<MIS-id>#misalignment`) cannot. */

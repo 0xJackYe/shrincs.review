@@ -1,0 +1,169 @@
+/* Styles for /errata/, /errata/[pin]/, and /implementers/ using global theme tokens. */
+.errata-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  margin-top: 1rem;
+}
+
+.errata-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.75rem;
+  margin: 1.25rem 0;
+}
+
+.errata-stat {
+  border: 1px solid var(--color-line);
+  background: var(--color-panel);
+  padding: 0.75rem 0.9rem;
+}
+
+.errata-stat-num {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 1.4rem;
+  font-weight: 600;
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.errata-stat-label {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--color-muted);
+  margin-top: 0.15rem;
+}
+
+.errata-filters {
+  border: 1px solid var(--color-line);
+  background: var(--color-panel);
+  padding: 0.9rem 1rem;
+  margin: 1.25rem 0;
+}
+
+.errata-filter-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.85rem 1.1rem;
+  align-items: flex-end;
+}
+
+.errata-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 10.5rem;
+}
+
+.errata-field label {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--color-muted);
+}
+
+.errata-field select {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  border: 1px solid var(--color-line-strong);
+  padding: 0.45rem 0.6rem;
+  font-size: 0.9rem;
+  min-height: 2.5rem;
+}
+
+.errata-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.5rem;
+  font-size: 0.9rem;
+  color: var(--color-ink);
+  cursor: pointer;
+}
+
+.errata-checkbox input {
+  width: 1.05rem;
+  height: 1.05rem;
+  accent-color: var(--color-accent);
+}
+
+.errata-file {
+  border: 1px solid var(--color-line);
+  background: var(--color-panel);
+  margin: 1rem 0;
+}
+
+.errata-file-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-paper);
+}
+
+.errata-file-path {
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--color-ink);
+  margin: 0;
+  word-break: break-word;
+}
+
+.errata-entry {
+  padding: 0.9rem 1rem;
+  border-top: 1px solid var(--color-line);
+}
+
+.errata-entry:first-of-type {
+  border-top: none;
+}
+
+.errata-entry-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+}
+
+.errata-entry-title {
+  margin: 0.45rem 0 0.25rem;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.errata-entry-summary {
+  margin: 0.25rem 0 0.5rem;
+  color: var(--color-muted);
+  font-size: 0.93rem;
+  max-width: 78ch;
+}
+
+.errata-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.65rem;
+  align-items: center;
+  font-size: 0.85rem;
+}
+
+.errata-dossier-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.errata-dossier-card {
+  border: 1px solid var(--color-line);
+  background: var(--color-panel);
+  padding: 0.9rem 1rem;
+}
+
+.errata-dossier-card h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}

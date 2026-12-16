@@ -5,7 +5,7 @@ import {
   anyOf, array, bool, checkControlChars, checkFields, date, int, line, literal, maxLen, object, oneOf, opt, pattern, prob, record, req, str,
   type FieldSpec, type V, type VCtx,
 } from "./fields.ts";
-import { CAMPAIGN_SLUG, COV_ID, DIG_ID, EXP_ID, HEX_OID, PIN_ID, PIN_KEY_SRC, SLUG_ID, TOP_ID, isUrl, seqId } from "./ids.ts";
+import { CAMPAIGN_SLUG, COV_ID, DIG_ID, DOS_ID, EXP_ID, HEX_OID, PIN_ID, PIN_KEY_SRC, SLUG_ID, TOP_ID, isUrl, seqId } from "./ids.ts";
 import { err, flag, type Issue } from "./issues.ts";
 import {
   AUTONOMY, MAX_SUBAGENTS, type DecisionFrontMatter, FINDING_TYPES, GRAVEYARD_KINDS, GRAVEYARD_REASONS, REPRODUCTION, SEVERITIES, SKILL_TRACKS, STRATA, TASK_KINDS, TIERS,
@@ -16,7 +16,7 @@ import {
 export type RecordKind =
   | "finding" | "review" | "decision" | "withdrawal" | "task" | "lead" | "graveyard" | "baseline-pin"
   | "concept" | "spec-section" | "code-location" | "implementation" | "question" | "explainer" | "proof"
-  | "test-vector-set" | "adapter" | "coverage" | "web-digest" | "web-topic" | "person";
+  | "test-vector-set" | "adapter" | "coverage" | "web-digest" | "web-topic" | "implementer-dossier" | "person";
 
 const SEVERITY = oneOf(SEVERITIES);
 const BASELINE = pattern(/^R\d+$/, "a baseline ID such as R0");
@@ -452,6 +452,17 @@ const WEB_TOPIC: Record<string, FieldSpec> = {
   ...FOLLOW_UPS,
 };
 
+const IMPLEMENTER_DOSSIER: Record<string, FieldSpec> = {
+  ...common("implementer-dossier", pattern(DOS_ID, "DOS-IMN-<6+ digits> or DOS-<6+ digits>"), false, PIN_REF_LOOSE),
+  baseline: req(BASELINE),
+  focus_entry: req(pattern(/^IMN-\d{6,}$/, "an IMN-NNNNNN implementer focus entry ID")),
+  sources: req(array(TARGET_ID, { min: 1, max: 20 })),
+  targets: req(array(TARGET_ID, { min: 1 })),
+  lease: opt(ids("LSE")),
+  task: opt(ids("TASK")),
+  ...FOLLOW_UPS,
+};
+
 const PERSON: Record<string, FieldSpec> = {
   id: req(pattern(/^u\d+$/, "u<numeric id>")),
   login: req(pattern(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/, "a GitHub login")),
@@ -480,6 +491,7 @@ const SCHEMAS: Record<RecordKind, Record<string, FieldSpec>> = {
   coverage: COVERAGE,
   "web-digest": WEB_DIGEST,
   "web-topic": WEB_TOPIC,
+  "implementer-dossier": IMPLEMENTER_DOSSIER,
   person: PERSON,
 };
 
@@ -489,7 +501,7 @@ export function schemaFor(kind: RecordKind): Record<string, FieldSpec> {
 
 const PREFIX_KIND: Record<string, RecordKind> = {
   CON: "concept", SPC: "spec-section", COD: "code-location", IMP: "implementation", QST: "question",
-  EXP: "explainer", PRF: "proof", TVS: "test-vector-set", ADP: "adapter", DIG: "web-digest", TOP: "web-topic",
+  EXP: "explainer", PRF: "proof", TVS: "test-vector-set", ADP: "adapter", DIG: "web-digest", TOP: "web-topic", DOS: "implementer-dossier",
 };
 
 /** Record kind for a curated/deliverable node file, from its file name. */
@@ -639,6 +651,15 @@ function semanticChecks(kind: RecordKind, d: Record<string, unknown>, path: stri
   if (kind === "adapter") {
     const m = /^crosstest\/adapters\/(ADP-\d+)\//.exec(path);
     if (!m || m[1] !== d.id) out.push(err(path, "id.file-name", "adapters live in crosstest/adapters/<ADP-id>/<ADP-id>.md"));
+  }
+  if (kind === "implementer-dossier") {
+    if (!/^web\/dossiers\/DOS-(?:IMN-\d{6,}|\d{6,})\.md$/.test(path)) {
+      out.push(err(path, "dossier.location", "implementer-dossier files live in web/dossiers/DOS-<IMN>.md or web/dossiers/DOS-<nnnnnn>.md"));
+    }
+    const idMatch = /^DOS-(IMN-\d{6,})$/.exec(String(d.id ?? ""));
+    if (idMatch && typeof d.focus_entry === "string" && d.focus_entry !== idMatch[1]) {
+      out.push(err(path, "dossier.focus-entry", `focus_entry ${d.focus_entry} must match ${idMatch[1]} named in ${String(d.id)}`));
+    }
   }
   return out;
 }

@@ -27,6 +27,7 @@ export interface LeaseVerification {
   lease?: string;
   owns_finding_id?: boolean;
   task_kind?: TaskKind;
+  task_subject?: string;
   /**
    * IDs reserved to the lease or its holder (issue 1166). Undefined when the Task API did not report them (an older
    * API): the reservation check is skipped then.
@@ -539,7 +540,7 @@ export function evaluateGate(input: GateInput, policy: Policy): GateDecision {
   const r = checkPr(
     {
       branch: input.pr.branch, title: input.pr.title, body: input.pr.body, commits: input.commits, files: input.files,
-      form: input.form, taskKind: input.lease.task_kind, taskKindUnverified: input.lease.status === "unreachable",
+      form: input.form, taskKind: input.lease.task_kind, taskSubject: input.lease.task_subject, taskKindUnverified: input.lease.status === "unreachable",
       filesIncomplete: input.filesIncomplete, contents: input.contents,
     },
     policy,

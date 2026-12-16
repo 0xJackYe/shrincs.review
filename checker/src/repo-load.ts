@@ -195,6 +195,7 @@ export const loadCheckout = Effect.fn("Checker.loadCheckout")(function* (
     ...(yield* records<CommonFrontMatter>("graph", /^(CON|SPC|COD|IMP|QST)-.+\.md$/, nodeKindOf)),
     ...(yield* records<CommonFrontMatter>("web/digests", /^DIG-.+\.md$/, nodeKindOf)),
     ...(yield* records<CommonFrontMatter>("web/topics", /^TOP-.+\.md$/, nodeKindOf)),
+    ...(yield* records<CommonFrontMatter>("web/dossiers", /^DOS-.+\.md$/, nodeKindOf)),
     ...(yield* records<CommonFrontMatter>("explainer/modules", /^EXP-.+\.md$/, nodeKindOf)),
     ...(yield* records<CommonFrontMatter>("proofs/registry", /^PRF-.+\.md$/, nodeKindOf)),
     ...(yield* records<CommonFrontMatter>("crosstest/vectors", /^TVS-.+\.md$/, nodeKindOf)),

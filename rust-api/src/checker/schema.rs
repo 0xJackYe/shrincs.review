@@ -473,6 +473,10 @@ static SCHEMAS: LazyLock<HashMap<&'static str, Spec>> = LazyLock::new(|| {
         ])),
         ("web-digest", web("web-digest", pattern(r"^DIG-(?:\d{6,}|[a-z0-9][a-z0-9-]*)$", "DIG-<6+ digits or slug>"), 12, None, 100)),
         ("web-topic", web("web-topic", pattern("^TOP-[a-z0-9][a-z0-9-]*$", "TOP-<slug>"), 16, Some(web_inputs(100)), 500)),
+        ("implementer-dossier", extend(common("implementer-dossier", pattern(r"^DOS-(?:IMN-\d{6,}|\d{6,})$", "DOS-IMN-<6+ digits> or DOS-<6+ digits>"), false, loose_pin()), vec![
+            req("baseline", baseline()), req("focus_entry", pattern(r"^IMN-\d{6,}$", "an IMN-NNNNNN implementer focus entry ID")),
+            req("sources", V::Array(Box::new(target_id()), 1, 20)), req("targets", array(target_id(), 1)), opt("lease", ids("LSE")), opt("task", ids("TASK")), follow_ups(),
+        ])),
         ("person", spec(vec![
             req("id", pattern(r"^u\d+$", "u<numeric id>")), req("login", pattern("^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$", "a GitHub login")), opt("bio", V::Str), opt("updated", V::Date),
         ])),
@@ -499,7 +503,7 @@ fn basename(path: &str) -> &str {
 pub fn node_kind_of(path: &str) -> Option<&'static str> {
     Some(match basename(path).split('-').next()? {
         "CON" => "concept", "SPC" => "spec-section", "COD" => "code-location", "IMP" => "implementation", "QST" => "question", "EXP" => "explainer", "PRF" => "proof",
-        "TVS" => "test-vector-set", "ADP" => "adapter", "DIG" => "web-digest", "TOP" => "web-topic", _ => return None,
+        "TVS" => "test-vector-set", "ADP" => "adapter", "DIG" => "web-digest", "TOP" => "web-topic", "DOS" => "implementer-dossier", _ => return None,
     })
 }
 
@@ -655,6 +659,19 @@ fn semantic_checks(kind: &str, d: &Object, path: &str, non_finite: &HashMap<*con
             let dir = dir_id(path, "crosstest/adapters/", "ADP-", "");
             if dir.is_none() || dir != text("id") {
                 error("id.file-name", "adapters live in crosstest/adapters/<ADP-id>/<ADP-id>.md".into());
+            }
+        }
+        "implementer-dossier" => {
+            if !matches(r"^web/dossiers/DOS-(?:IMN-\d{6,}|\d{6,})\.md$", path) {
+                error("dossier.location", "implementer-dossier files live in web/dossiers/DOS-<IMN>.md or web/dossiers/DOS-<nnnnnn>.md".into());
+            }
+            if let Some(id) = text("id")
+                && let Some(imn) = id.strip_prefix("DOS-")
+                && matches(r"^IMN-\d{6,}$", imn)
+                && let Some(focus_entry) = text("focus_entry")
+                && focus_entry != imn
+            {
+                error("dossier.focus-entry", format!("focus_entry {focus_entry} must match {imn} named in {id}"));
             }
         }
         _ => {}

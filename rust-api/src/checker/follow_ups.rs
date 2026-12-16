@@ -70,7 +70,7 @@ fn carriers(repo: &RepoContent) -> Vec<&RecordFile> {
         .chain(&repo.reviews).chain(&repo.coverage).chain(&repo.graveyard)
         .chain(repo.nodes.iter().filter(|n| {
             let name = n.path.rsplit('/').next().unwrap_or("");
-            matches!(name.split('-').next(), Some("CON" | "SPC" | "COD" | "IMP" | "DIG" | "TOP"))
+            matches!(name.split('-').next(), Some("CON" | "SPC" | "COD" | "IMP" | "DIG" | "TOP" | "DOS"))
         }))
         .map(|r| &**r).filter(|r| r.get("follow_ups").is_some_and(|f| !f.is_null())).collect();
     out.sort_by(|a, b| locale_cmp(a.str("created").unwrap_or(""), b.str("created").unwrap_or("")).then_with(|| locale_cmp(a.id(), b.id())));

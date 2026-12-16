@@ -393,6 +393,7 @@ export async function loadValidatedRepoAsync(
   addWalk("graph", /^(CON|SPC|COD|IMP|QST)-.+\.md$/, nodeKindOf);
   addWalk("web/digests", /^DIG-.+\.md$/, nodeKindOf);
   addWalk("web/topics", /^TOP-.+\.md$/, nodeKindOf);
+  addWalk("web/dossiers", /^DOS-.+\.md$/, nodeKindOf);
   addWalk("explainer/modules", /^EXP-.+\.md$/, nodeKindOf);
   addWalk("proofs/registry", /^PRF-.+\.md$/, nodeKindOf);
   addWalk("crosstest/vectors", /^TVS-.+\.md$/, nodeKindOf);

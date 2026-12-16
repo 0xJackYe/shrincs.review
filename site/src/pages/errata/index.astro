@@ -1,0 +1,110 @@
+---
+import "../../styles/pages-info.css";
+import "../../styles/errata.css";
+import Base from "../../layouts/Base.astro";
+import HashText from "../../components/HashText.astro";
+import { errataList, implementerDossiers } from "../../lib/errata-data.ts";
+import { repo } from "../../lib/data.ts";
+import { plural } from "../../lib/format.ts";
+
+const totalAccepted = errataList.reduce((s, p) => s + p.counts.accepted, 0);
+const totalUnaddressed = errataList.reduce((s, p) => s + p.counts.unaddressed, 0);
+const totalInReview = errataList.reduce((s, p) => s + p.counts.in_review, 0);
+const current = repo.baselineCurrent;
+---
+<Base
+  title="Per-Pin Errata"
+  description="Annotated file-by-file errata overlay for every active SHRINCS baseline pin, with commit-pinned source links, fix status, and JSON/Markdown exports."
+>
+  <header class="page-head">
+    <p class="eyebrow">Implementer Cockpit</p>
+    <h1>Per-pin errata (<span class="verbatim">{current}</span>)</h1>
+    <p class="lede">
+      Accepted findings grouped by pinned repository, file path, and ascending line range for baseline
+      <strong class="verbatim">{current}</strong>. Earlier baseline citations are mapped onto their active pin key
+      and tagged as exact-commit or older-commit for quick upstream triage.
+    </p>
+    <div class="errata-actions">
+      <a class="btn" href="/implementers/">Implementer cockpit &amp; dossiers →</a>
+      <a class="btn" href="/baseline/">Baseline {current} pins</a>
+    </div>
+  </header>
+
+  <section class="errata-stats" aria-label="Errata summary">
+    <div class="errata-stat">
+      <span class="errata-stat-num" data-errata-total-pins>{errataList.length}</span>
+      <span class="errata-stat-label">Active {current} pins</span>
+    </div>
+    <div class="errata-stat">
+      <span class="errata-stat-num" data-errata-total-accepted>{totalAccepted}</span>
+      <span class="errata-stat-label">Accepted errata entries</span>
+    </div>
+    <div class="errata-stat">
+      <span class="errata-stat-num" data-errata-total-unaddressed>{totalUnaddressed}</span>
+      <span class="errata-stat-label">Unaddressed accepted</span>
+    </div>
+    <div class="errata-stat">
+      <span class="errata-stat-num" data-errata-total-review>{totalInReview}</span>
+      <span class="errata-stat-label">In-review / provisional</span>
+    </div>
+    <div class="errata-stat">
+      <span class="errata-stat-num" data-errata-total-dossiers>{implementerDossiers.length}</span>
+      <span class="errata-stat-label">Implementer dossiers</span>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="errata-pins-h">
+    <div class="section-head">
+      <h2 id="errata-pins-h">Active baseline pins</h2>
+      <p class="mono">{plural(errataList.length, "pin")}</p>
+    </div>
+    {errataList.length === 0 ? (
+      <p class="empty">No active baseline pins are recorded yet.</p>
+    ) : (
+      <div class="table-scroll" tabindex="0" role="region" aria-label={`Errata by pin for baseline ${current}`}>
+        <table class="pi-dense" data-errata-pin-table>
+          <thead>
+            <tr>
+              <th scope="col">Pin</th>
+              <th scope="col">Repository &amp; commit</th>
+              <th scope="col" class="num">Accepted</th>
+              <th scope="col" class="num">Unaddressed</th>
+              <th scope="col" class="num">In review</th>
+              <th scope="col" class="num">Files</th>
+              <th scope="col">Exports</th>
+            </tr>
+          </thead>
+          <tbody>
+            {errataList.map((item) => {
+              const p = item.pin;
+              return (
+                <tr data-errata-pin={p.id}>
+                  <th scope="row" class="pi-pin">
+                    <a href={`/errata/${p.id}/`} class="mono pi-keep">{p.id}</a>
+                    <span class="pi-sub">{p.title}</span>
+                  </th>
+                  <td>
+                    <span class="mono">{p.repo}</span>
+                    <span class="pi-sub pi-hash"><HashText value={String(p.commit)} /></span>
+                  </td>
+                  <td class="num" data-accepted-count>{item.counts.accepted}</td>
+                  <td class="num" data-unaddressed-count>{item.counts.unaddressed}</td>
+                  <td class="num" data-in-review-count>{item.counts.in_review}</td>
+                  <td class="num">{item.counts.files}</td>
+                  <td class="mono nowrap">
+                    <a href={`/errata/${p.id}/`}>View</a> ·{" "}
+                    <a href={`/errata/${p.id}.json`}>JSON</a> ·{" "}
+                    <a href={`/errata/${p.id}.md`}>MD</a>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    )}
+    <p class="note">
+      Read-only static exports generated from merged records (protocol F4/F5: zero external writes or cross-repo notifications).
+    </p>
+  </section>
+</Base>

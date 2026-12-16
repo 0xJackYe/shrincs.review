@@ -47,7 +47,7 @@ follow_ups: { per_pr: 3, per_person_window: 500, window_days: 7, similarity: 0.8
 # rates-11 (owner direction 2026-12-13, ADR 0041): auto_tasks_per_person_per_day 25 -> 100000: no daily cap in
 # practice; an implementer may ask as many questions as they have. From the API release that carries ADR 0041, null
 # also means no cap; a number is used here because the release before it reads null as a cap of zero.
-implementer_focus: { auto_task: true, auto_tasks_per_person_per_day: 100000, auto_task_slots: 2, priority: 95 }
+implementer_focus: { auto_task: true, auto_tasks_per_person_per_day: 100000, auto_task_slots: 3, priority: 95 }
 # Read-only MCP server at POST /api/v1/mcp (ADR 0029). Each call also takes a token from the public-read bucket above.
 mcp_calls_per_minute_per_address: 60
 mcp_burst: 20

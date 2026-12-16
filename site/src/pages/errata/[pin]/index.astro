@@ -1,0 +1,252 @@
+---
+import type { GetStaticPaths } from "astro";
+import "../../../styles/pages-info.css";
+import "../../../styles/errata.css";
+import Base from "../../../layouts/Base.astro";
+import HashText from "../../../components/HashText.astro";
+import StateLabel from "../../../components/StateLabel.astro";
+import Severity from "../../../components/Severity.astro";
+import Time from "../../../components/Time.astro";
+import { errataList } from "../../../lib/errata-data.ts";
+import {
+  FIX_STATUS_LABELS,
+  formatLineRange,
+  sampleErrataPins,
+  type PinErrata,
+} from "../../../lib/errata.ts";
+import { isPrimaryShard, isSampledBuild } from "../../../lib/route-partition.ts";
+import { plural } from "../../../lib/format.ts";
+
+export const getStaticPaths = (() => {
+  if (!isPrimaryShard()) return [];
+  const pins = isSampledBuild ? sampleErrataPins(errataList) : errataList;
+  return pins.map((errata) => ({
+    params: { pin: errata.pin.id },
+    props: { errata },
+  }));
+}) satisfies GetStaticPaths;
+
+const { errata } = Astro.props as { errata: PinErrata };
+const p = errata.pin;
+const defaultAcceptedFiles = errata.files.filter((f) => f.accepted_count > 0).length;
+---
+<Base
+  title={`Errata: ${p.id}`}
+  description={`Annotated file-by-file errata overlay for ${p.id} (${p.repo}@${String(p.commit).slice(0, 10)}), with fix status, vectors, proofs, and JSON/Markdown exports.`}
+  scripts={["/js/errata-filter.js"]}
+>
+  <header class="page-head">
+    <p class="eyebrow"><a href="/errata/">Per-pin errata</a> · Baseline {p.baseline}</p>
+    <h1><span class="mono verbatim">{p.id}</span> errata</h1>
+    <p class="lede">
+      <strong class="verbatim">{p.title}</strong> — <span class="mono">{p.repo}</span> at{" "}
+      <span class="mono"><HashText value={String(p.commit)} /></span>.
+    </p>
+    <div class="errata-actions">
+      <a class="btn btn-primary" href={`/errata/${p.id}.md`} data-errata-export="md">Download Markdown checklist (.md)</a>
+      <a class="btn" href={`/errata/${p.id}.json`} data-errata-export="json">Machine JSON (.json)</a>
+      <a class="btn" href={`/node/${p.id}/`}>Pin record</a>
+      <a class="btn" href="/implementers/">Implementer cockpit</a>
+    </div>
+  </header>
+
+  <section class="errata-stats" aria-label="Pin errata counts">
+    <div class="errata-stat">
+      <span class="errata-stat-num" data-pin-accepted>{errata.counts.accepted}</span>
+      <span class="errata-stat-label">Accepted findings</span>
+    </div>
+    <div class="errata-stat">
+      <span class="errata-stat-num" data-pin-unaddressed>{errata.counts.unaddressed}</span>
+      <span class="errata-stat-label">Unaddressed accepted</span>
+    </div>
+    <div class="errata-stat">
+      <span class="errata-stat-num" data-pin-exact>{errata.counts.exact_commit}</span>
+      <span class="errata-stat-label">Exact commit match</span>
+    </div>
+    <div class="errata-stat">
+      <span class="errata-stat-num" data-pin-older>{errata.counts.older_commit}</span>
+      <span class="errata-stat-label">Older commit (recheck)</span>
+    </div>
+    <div class="errata-stat">
+      <span class="errata-stat-num" data-pin-in-review>{errata.counts.in_review}</span>
+      <span class="errata-stat-label">In-review / provisional</span>
+    </div>
+  </section>
+
+  <div data-errata-root={p.id}>
+    <section class="errata-filters" aria-label="Filter errata entries">
+      <div class="errata-filter-grid">
+        <div class="errata-field">
+          <label for="errata-fix-status">Fix status</label>
+          <select id="errata-fix-status" data-errata-filter="fix_status">
+            <option value="all">All statuses</option>
+            <option value="reported">Reported</option>
+            <option value="implementer-context">Implementer context</option>
+            <option value="addressed-upstream">Addressed upstream</option>
+            <option value="verified-fixed">Verified fixed</option>
+          </select>
+        </div>
+
+        <div class="errata-field">
+          <label for="errata-min-severity">Minimum severity</label>
+          <select id="errata-min-severity" data-errata-filter="min_severity">
+            <option value="all">All severities</option>
+            <option value="informational">Informational+</option>
+            <option value="low">Low+</option>
+            <option value="medium">Medium+</option>
+            <option value="high">High+</option>
+            <option value="critical">Critical only</option>
+          </select>
+        </div>
+
+        <div class="errata-field">
+          <label for="errata-commit-match">Commit match</label>
+          <select id="errata-commit-match" data-errata-filter="commit_match">
+            <option value="all">All commits</option>
+            <option value="exact-commit">Exact commit only</option>
+            <option value="older-commit">Older commit only</option>
+          </select>
+        </div>
+
+        <div class="errata-field">
+          <label for="errata-file-path">File path</label>
+          <select id="errata-file-path" data-errata-filter="file_path">
+            <option value="all">All files ({errata.files.length})</option>
+            {errata.files.map((f) => (
+              <option value={f.path}>{f.path}</option>
+            ))}
+          </select>
+        </div>
+
+        <label class="errata-checkbox" for="errata-include-review">
+          <input id="errata-include-review" type="checkbox" data-errata-filter="include_in_review" />
+          <span>Include in-review ({errata.counts.in_review})</span>
+        </label>
+
+        <button type="button" class="btn" data-errata-reset>Reset filters</button>
+      </div>
+      <p class="note" data-errata-visible-count>
+        Showing {plural(errata.counts.accepted, "entry", "entries")} across {plural(defaultAcceptedFiles, "file")} (accepted only)
+      </p>
+    </section>
+
+    <section class="section" aria-labelledby="errata-files-h">
+      <div class="section-head">
+        <h2 id="errata-files-h">Annotated source files</h2>
+        <p class="mono">{plural(errata.files.length, "file")}</p>
+      </div>
+
+      {errata.files.length === 0 ? (
+        <p class="empty" data-errata-none>No accepted or in-review findings cite a pinned path on {p.id} yet.</p>
+      ) : (
+        <>
+          <p class="empty" data-errata-empty-filter hidden={errata.counts.accepted > 0}>
+            No errata entries match the active filters. Try clearing filters or enabling “Include in-review”.
+          </p>
+          {errata.files.map((group) => (
+            <section
+              class="errata-file"
+              data-errata-file={group.path}
+              hidden={group.accepted_count === 0}
+            >
+              <div class="errata-file-head">
+                <h3 class="errata-file-path">{group.path}</h3>
+                <span class="mono muted" data-file-visible-count>
+                  {plural(group.accepted_count, "finding")}
+                </span>
+              </div>
+              {group.entries.map((e) => (
+                <article
+                  class="errata-entry"
+                  data-errata-entry={e.id}
+                  data-accepted={e.is_accepted ? "true" : "false"}
+                  data-fix-status={e.fix_status}
+                  data-severity={e.severity}
+                  data-commit-match={e.commit_match}
+                  hidden={!e.is_accepted}
+                >
+                  <div class="errata-entry-top">
+                    <a href={`/findings/${e.id}/`} class="mono">{e.id}</a>
+                    <span class="tag mono" data-line-range>{formatLineRange(e.line_start, e.line_end)}</span>
+                    {e.symbol && <span class="mono muted">{e.symbol}</span>}
+                    <StateLabel state={e.provisional ? "provisional" : e.state} />
+                    <Severity claimed={e.claimed_severity} verified={e.verified_severity} compact />
+                    <span class="tag">{e.finding_type}</span>
+                    <span class="tag" data-fix-pill={e.fix_status}>{FIX_STATUS_LABELS[e.fix_status]}</span>
+                    <span
+                      class:list={["tag", e.commit_match === "exact-commit" ? "tag-good" : "tag-state"]}
+                      data-commit-pill={e.commit_match}
+                    >
+                      {e.commit_match === "exact-commit"
+                        ? "exact commit"
+                        : `older pin ${e.source_pin}${e.commits_behind !== null ? ` (${e.commits_behind} behind)` : ""}`}
+                    </span>
+                  </div>
+
+                  <p class="errata-entry-title verbatim">{e.plain_title ?? e.title}</p>
+                  {e.summary && e.summary !== (e.plain_title ?? e.title) && (
+                    <p class="errata-entry-summary verbatim">{e.summary}</p>
+                  )}
+
+                  <div class="errata-chips">
+                    {e.permalink && (
+                      <a
+                        href={e.permalink}
+                        rel="ugc nofollow noopener"
+                        class="mono"
+                        data-github-permalink
+                      >
+                        Source blob ({e.source_commit.slice(0, 8)} {formatLineRange(e.line_start, e.line_end)}) ↗
+                      </a>
+                    )}
+                    {e.vectors.map((vid) => (
+                      <a href={`/node/${vid}/`} class="tag mono" data-vector-chip={vid}>{vid}</a>
+                    ))}
+                    {e.proofs.map((prf) => (
+                      <a href={`/node/${prf.id}/`} class="tag mono" data-proof-chip={prf.id}>
+                        {prf.status ? `${prf.id} (${prf.status})` : prf.id}
+                      </a>
+                    ))}
+                    {e.evidence.length > 0 && (
+                      <span class="tag mono" data-evidence-count>
+                        {plural(e.evidence.length, "evidence file")}
+                      </span>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </section>
+          ))}
+        </>
+      )}
+    </section>
+  </div>
+
+  <section class="section" aria-labelledby="errata-dossiers-h" data-pin-dossiers>
+    <div class="section-head">
+      <h2 id="errata-dossiers-h">Related implementer dossiers</h2>
+      <p class="mono">{plural(errata.dossiers.length, "dossier")}</p>
+    </div>
+    {errata.dossiers.length === 0 ? (
+      <p class="empty">
+        No multi-lab implementer dossiers target {p.id} yet. Completed 3-lab focus symposia publish dossiers under{" "}
+        <code>web/dossiers/</code> and appear on <a href="/implementers/">/implementers/</a>.
+      </p>
+    ) : (
+      <div class="errata-dossier-list">
+        {errata.dossiers.map((d) => (
+          <article class="errata-dossier-card" data-dossier-card={d.id}>
+            <h3>
+              <a href={`/node/${d.id}/`} class="mono">{d.id}</a>{" "}
+              <span class="verbatim">{d.title}</span>
+            </h3>
+            <p class="errata-entry-summary verbatim">{d.summary}</p>
+            <p class="note mono">
+              Focus: {d.focus_entry} · Sources: {d.sources.join(", ")} · Updated: <Time iso={d.updated} />
+            </p>
+          </article>
+        ))}
+      </div>
+    )}
+  </section>
+</Base>

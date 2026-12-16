@@ -5,10 +5,10 @@
 pub const GENERATED_TASK_ID_FLOOR: i64 = 900_000;
 
 /// `NODE_TYPES` of checker/src/model.ts: the type and the ID prefix.
-pub const NODE_TYPES: [(&str, &str); 19] = [
+pub const NODE_TYPES: [(&str, &str); 20] = [
     ("concept", "CON"), ("spec-section", "SPC"), ("code-location", "COD"), ("implementation", "IMP"), ("finding", "FND"), ("review", "REV"), ("proof", "PRF"), ("test-vector-set", "TVS"),
     ("adapter", "ADP"), ("task", "TASK"), ("decision", "DEC"), ("question", "QST"), ("lead", "LEAD"), ("graveyard", "GRV"), ("explainer", "EXP"), ("baseline-pin", "PIN"), ("coverage", "COV"),
-    ("web-digest", "DIG"), ("web-topic", "TOP"),
+    ("web-digest", "DIG"), ("web-topic", "TOP"), ("implementer-dossier", "DOS"),
 ];
 
 /// The type when it is one of a graph node.

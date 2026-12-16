@@ -326,6 +326,7 @@ function loadRepoWith(root: string, files: RecordCheckout, issues?: Issue[], cac
     ...records<CommonFrontMatter>("graph", /^(CON|SPC|COD|IMP|QST)-.+\.md$/, nodeKindOf),
     ...records<CommonFrontMatter>("web/digests", /^DIG-.+\.md$/, nodeKindOf),
     ...records<CommonFrontMatter>("web/topics", /^TOP-.+\.md$/, nodeKindOf),
+    ...records<CommonFrontMatter>("web/dossiers", /^DOS-.+\.md$/, nodeKindOf),
     ...records<CommonFrontMatter>("explainer/modules", /^EXP-.+\.md$/, nodeKindOf),
     ...records<CommonFrontMatter>("proofs/registry", /^PRF-.+\.md$/, nodeKindOf),
     ...records<CommonFrontMatter>("crosstest/vectors", /^TVS-.+\.md$/, nodeKindOf),

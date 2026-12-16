@@ -75,6 +75,7 @@ export const NODE_TYPES = {
   coverage: "COV-",
   "web-digest": "DIG-",
   "web-topic": "TOP-",
+  "implementer-dossier": "DOS-",
 } as const;
 export type NodeType = keyof typeof NODE_TYPES;
 
@@ -383,6 +384,18 @@ export interface WebTopicFrontMatter extends CommonFrontMatter {
   digests?: WebRecordInput[];
   records: WebRecordInput[];
   cross_stratum_refs?: string[];
+  lease?: string;
+  task?: string;
+  follow_ups?: FollowUp[];
+}
+
+/** Synthesized multi-lab dossier answering an implementer focus prompt (`web/dossiers/DOS-<IMN>.md`). */
+export interface ImplementerDossierFrontMatter extends Omit<CommonFrontMatter, "sources"> {
+  type: "implementer-dossier";
+  focus_entry: string;
+  sources: string[];
+  targets: string[];
+  baseline: string;
   lease?: string;
   task?: string;
   follow_ups?: FollowUp[];

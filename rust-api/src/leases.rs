@@ -11,7 +11,12 @@ use crate::{
     },
     context::Ctx, controls::{clusters, is_paused, mode, paused_scopes}, db::{Args, is_unique_violation, number}, question_match::{QuestionMatchIndex, QuestionScope},
     graveyard_mission::{is_misalignment_task, record_misalignment_guardrail_release},
-    guardrail::{guardrail_held_task_ids, held_from_agent, is_guardrail_held, settle_guardrail_release}, issue_map::{CallerFilterInput, suggest_alternatives}, js, lint::lint_text,
+    guardrail::{guardrail_held_task_ids, held_from_agent, is_guardrail_held, settle_guardrail_release},
+    implementers::{
+        FOCUS_FAMILY_RELAXATION_HOURS, FOCUS_SUFFIX, FOCUS_SYNTHESIS_SUFFIX,
+        is_focus_lab_task, is_focus_symposium_task, is_focus_synthesis_task, merged_focus_lab_leases,
+    },
+    issue_map::{CallerFilterInput, suggest_alternatives}, js, lint::lint_text,
     people::{PersonRow, effective_tier, is_badge, is_conflicted, limits, new_account_allowance, on_probation, person_row, require_person, sync_exception},
     replenish::{is_sourcing, replenish, sourcing_progress, sourcing_refusal},
     tasks::{
@@ -236,7 +241,7 @@ impl TaskWarning {
 
 pub fn other_answer_warning(ctx: &Ctx, t: &TaskRow, l: &LeaseRow) -> Res<Option<TaskWarning>> {
     let done = t.base_state == "done";
-    if l.state != "active" || is_misalignment_task(t) || (!done && !ctx.policy.lists(&["dispatch", "single_answer_kinds"], &t.kind)) {
+    if l.state != "active" || is_misalignment_task(t) || is_focus_lab_task(t) || (!done && !ctx.policy.lists(&["dispatch", "single_answer_kinds"], &t.kind)) {
         return Ok(None);
     }
     let merged = ctx.db.all::<(i64, String)>(
@@ -424,8 +429,42 @@ pub fn preload_eligibility(ctx: &Ctx, person: i64) -> Res<EligibilityPreload> {
     })
 }
 
+/// 3-Lab Implementer Symposium: whether `agent`'s primary model family collides with an active/fulfilled lab lease on `#focus`
+/// during the first 4 hours since `available_at` (after which the constraint relaxes so prompts never deadlock).
+pub fn focus_family_collision(ctx: &Ctx, t: &TaskRow, agent: Option<&Value>, now: Ms, on_task_agents: Option<&[Value]>) -> Res<bool> {
+    let Some(agent) = agent.filter(|a| a.get("model").and_then(Value::as_str).is_some_and(|m| !m.is_empty())) else {
+        return Ok(false);
+    };
+    if !is_focus_lab_task(t) {
+        return Ok(false);
+    }
+    if let Some(avail_ms) = js::parse_date(&t.available_at)
+        && ((now - avail_ms) as f64) >= FOCUS_FAMILY_RELAXATION_HOURS * HOUR as f64
+    {
+        return Ok(false);
+    }
+    let fams = declared_families(agent);
+    match on_task_agents {
+        Some(on_task) => Ok(family_clash(&fams, on_task) == 2),
+        None => {
+            let rows = ctx.db.all::<String>("SELECT agent FROM leases WHERE task = ? AND state IN ('active', 'fulfilled')", [&t.id])?;
+            let parsed: Vec<Value> = rows.iter().map(|r| parse_json(Some(r))).collect();
+            Ok(family_clash(&fams, &parsed) == 2)
+        }
+    }
+}
+
 /// Why `p` cannot take task `t`, or None. Callers that ask about one task make the preload for it.
 pub fn ineligible(ctx: &Ctx, p: &PersonRow, t: &TaskRow, cap: &Capability, on_probation: bool, conflicted: bool, pre: &EligibilityPreload) -> Res<Option<String>> {
+    ineligible_with_agent(ctx, p, t, cap, on_probation, conflicted, pre, None, None)
+}
+
+/// `ineligible`, also enforcing 3-lab primary model-family uniqueness on `#focus` tasks when `agent` is supplied.
+#[allow(clippy::too_many_arguments)]
+pub fn ineligible_with_agent(
+    ctx: &Ctx, p: &PersonRow, t: &TaskRow, cap: &Capability, on_probation: bool, conflicted: bool, pre: &EligibilityPreload,
+    agent: Option<&Value>, on_task_agents: Option<&[Value]>,
+) -> Res<Option<String>> {
     let no = |reason: &str| Ok(Some(reason.to_owned()));
     // Launch switch (ADR 0032): every kind and slot is open to T1+; the task keeps its min_tier for later.
     let min = ["T0", "T1", "T2", "T3", "T4", "T5"].iter().position(|x| *x == t.min_tier).unwrap_or(1) as i64;
@@ -476,15 +515,20 @@ pub fn ineligible(ctx: &Ctx, p: &PersonRow, t: &TaskRow, cap: &Capability, on_pr
     let in_cluster = || pre.clusters.iter().any(|m| m.contains(&p.id) && authors.iter().any(|a| m.contains(a)));
     let subject = t.subject.as_deref().unwrap_or("");
     // ADR 0033: a follow-up's auto task is for others; the asker (subject_authors) cannot claim it.
-    // The same holds for an implementer's focus task (`<IMN>#focus`, ADR 0025 item 8) and for a question put to the
-    // swarm (`<ASK>#question`, ADR 0039).
-    if t.synthetic == 1 && (subject.starts_with("LEAD-auto-") || subject.ends_with("#focus") || subject.ends_with("#question") || is_misalignment_task(t)) {
+    // The same holds for implementer focus symposium tasks (`<IMN>#focus` and `<IMN>#focus-synthesis`, ADR 0025)
+    // and for a question put to the swarm (`<ASK>#question`, ADR 0039).
+    if t.synthetic == 1 && (subject.starts_with("LEAD-auto-") || is_focus_symposium_task(t) || subject.ends_with("#question") || is_misalignment_task(t)) {
         if authors.contains(&p.id) {
             return no("independence:own-question");
         }
         if in_cluster() {
             return no("independence:flagged-cluster");
         }
+    }
+    // 3-Lab Implementer Symposium: enforce hard primary model-family uniqueness across parallel `#focus` lab slots
+    // for the first 4 hours since `available_at` (after which the constraint relaxes so prompts never deadlock).
+    if agent.is_some() && focus_family_collision(ctx, t, agent, ctx.now(), on_task_agents)? {
+        return no("independence:same-model-family");
     }
     // Question sourcing (ADR 0040): one person holds few sourcing leases at once and per day (`dispatch.replenish`).
     if let Some(why) = sourcing_refusal(ctx, p.id, t)? {
@@ -552,9 +596,9 @@ fn live_duplicate_index(ctx: &Ctx, tasks: &[TaskRow], strict_kinds: &[String], s
     Ok(out)
 }
 
-/// A task one merged answer settles, sourcing and misalignment tasks aside.
+/// A task one merged answer settles, sourcing, misalignment and symposium tasks aside.
 fn is_strict(strict_kinds: &[String], t: &TaskRow) -> bool {
-    strict_kinds.contains(&t.kind) && !is_sourcing(t) && !is_misalignment_task(t)
+    strict_kinds.contains(&t.kind) && !is_sourcing(t) && !is_misalignment_task(t) && !is_focus_symposium_task(t)
 }
 
 // ---- next task / claim -------------------------------------------------------------------------
@@ -845,10 +889,13 @@ pub fn rank_candidates(ctx: &Ctx, p: &PersonRow, cap: &Capability, fams: &[Strin
             out.tracks.exclude(&track, "slots-full");
             continue;
         }
-        // Strict issue rule (dispatch-5) + active 3-minute reservations: a task with a live reservation is never offered by next-task.
-        let why = if strict.reserved.contains(&t.id) {
+        // Strict issue rule (dispatch-5) + active 3-minute reservations: a task with no unreserved open slots is never offered by next-task.
+        let open_slots = if t.slots == UNBOUNDED { f64::INFINITY } else { (t.slots - (counts.active + counts.fulfilled) as f64).max(0.0) };
+        let reserved_count = strict.reserved_counts.get(&t.id).copied().unwrap_or(0);
+        let reserved_out = if is_focus_lab_task(&t) { (reserved_count as f64) >= open_slots } else { strict.reserved.contains(&t.id) };
+        let why = if reserved_out {
             Some(Withheld::InProgress)
-        } else if !strict_kinds.contains(&t.kind) || is_misalignment_task(&t) {
+        } else if !strict_kinds.contains(&t.kind) || is_misalignment_task(&t) || is_focus_lab_task(&t) {
             None
         } else if strict.answered.contains(&t.id) {
             Some(Withheld::Answered)
@@ -872,7 +919,9 @@ pub fn rank_candidates(ctx: &Ctx, p: &PersonRow, cap: &Capability, fams: &[Strin
                 continue;
             }
         }
-        if let Some(why) = ineligible(ctx, p, &t, cap, on_probation, false, &preload)? {
+        let parsed_agents: Vec<Value> = agents.iter().map(|a| parse_json(Some(a))).collect();
+        let caller_agent = fams.first().map(|f| json!({ "model": f }));
+        if let Some(why) = ineligible_with_agent(ctx, p, &t, cap, on_probation, false, &preload, caller_agent.as_ref(), Some(&parsed_agents))? {
             exclude(&why);
             continue;
         }
@@ -882,13 +931,13 @@ pub fn rank_candidates(ctx: &Ctx, p: &PersonRow, cap: &Capability, fams: &[Strin
         let last = last_review.and_then(|at| js::parse_date(&at)).into_iter().chain(js::parse_date(&t.available_at)).max().unwrap_or(0);
         let starved = review && !deprioritized_review && t.kind != "finding-review" && counts.active == 0 && starvation.is_some_and(|s| (now - last) as f64 >= s);
         let directed = directed_min.is_some_and(|min| t.priority >= min) && directed_kinds.as_ref().is_none_or(|k| k.contains(&t.kind))
-            && !strict.answered.contains(&t.id) && !strict.in_review.contains(&t.id);
+            && (is_focus_lab_task(&t) || (!strict.answered.contains(&t.id) && !strict.in_review.contains(&t.id)));
         let class = if deprioritized_review { 7 } else if high { 0 } else if finding_review { 1 } else if starved { 2 } else if directed { 3 } else if review { 4 }
             else if newcomer && t.skill_track == newcomer_track { 5 } else { 6 };
         let share = |n: i64| if t.slots == 0.0 { 0.0 } else { n as f64 / t.slots };
         out.eligible.push(Candidate {
             class, ratio: share(if review { counts.active } else { counts.active + counts.fulfilled }), done: share(counts.fulfilled),
-            same_family: if agents.is_empty() { 0 } else { family_clash(fams, &agents.iter().map(|a| parse_json(Some(a))).collect::<Vec<_>>()) }, review, deprioritized_review, directed, t,
+            same_family: if parsed_agents.is_empty() { 0 } else { family_clash(fams, &parsed_agents) }, review, deprioritized_review, directed, t,
         });
     }
     drop(answered);
@@ -1251,7 +1300,7 @@ pub fn duplicate_withheld(ctx: &Ctx, t: &TaskRow) -> Res<Option<DuplicateWithhel
         "SELECT * FROM tasks WHERE id IN (SELECT value FROM json_each(?)) AND kind = ? AND base_state = 'open' ORDER BY id", params![js::stringify(&json!(live)), t.kind],
     )?;
     let mut index = QuestionMatchIndex::new(&ctx.policy);
-    for r in rows.iter().filter(|r| !is_sourcing(r) && !is_misalignment_task(r)) {
+    for r in rows.iter().filter(|r| !is_sourcing(r) && !is_misalignment_task(r) && !is_focus_symposium_task(r)) {
         index.add(&r.id, &task_duplicate_texts(ctx, r)?, &QuestionScope::of_row(r));
     }
     Ok(index.find(&texts, &scope, Some(&t.id)).map(|hit| DuplicateWithheld { kind: "duplicate-in-progress", other_id: hit.to_owned() }))
@@ -1259,7 +1308,7 @@ pub fn duplicate_withheld(ctx: &Ctx, t: &TaskRow) -> Res<Option<DuplicateWithhel
 
 /// A task that one person at a time may hold.
 pub fn is_exclusive_lease_task(ctx: &Ctx, t: &TaskRow) -> bool {
-    ctx.policy.lists(&["dispatch", "single_answer_kinds"], &t.kind) && !is_misalignment_task(t)
+    ctx.policy.lists(&["dispatch", "single_answer_kinds"], &t.kind) && !is_misalignment_task(t) && !is_focus_lab_task(t)
 }
 
 /// Whether a claim of this task by name counts towards the cap on self-picked leases.
@@ -1283,6 +1332,10 @@ fn inserted(r: rusqlite::Result<usize>) -> Res<bool> {
 
 /// `picked`: the caller named the task.
 fn insert_lease(ctx: &Ctx, p: &PersonRow, t: &TaskRow, agent: &Object, request_id: &str, now: Ms, picked: bool) -> Res<LeaseRow> {
+    let agent_val = Value::Object(agent.clone());
+    if focus_family_collision(ctx, t, Some(&agent_val), now, None)? {
+        return fail(Category::NotEligible, "independence:same-model-family");
+    }
     let slot_taken = || Error::from(ApiError::bare(Category::SlotTaken));
     let slot = choose_slot(ctx, t, is_badge(ctx, p.id))?.ok_or_else(slot_taken)?;
     let id = next_id(ctx, "LSE")?;
@@ -1340,6 +1393,7 @@ pub fn issue_lease(ctx: &Ctx, p: &PersonRow, task: &str, agent: &Object, request
             return fail(Category::TaskNotOpen, BACKLOG_REFUSAL);
         }
         // Checked here, inside the transaction that inserts the lease, so next-task and claim both obey it.
+        check_other_reservation(ctx, &t, p.id, now)?;
         if let Some(why) = withheld(ctx, &t, None)? {
             return Err(withheld_error(why).into());
         }
@@ -1401,7 +1455,7 @@ pub fn next_task(ctx: &Ctx, person: i64, body: &Object, request_id: &str) -> Res
     for c in std::iter::once(pick).chain(eligible) {
         match issue_lease(ctx, &p, &c.t.id, &agent, request_id) {
             Ok(lease) => return work_packet(ctx, &lease),
-            Err(e) if is_lost_race(&e) => {}
+            Err(e) if is_lost_race(&e) || matches!(&e, Error::Api(a) if a.category == Category::NotEligible && a.reason.as_deref() == Some("independence:same-model-family")) => {}
             Err(e) => return Err(e),
         }
     }
@@ -1481,15 +1535,19 @@ fn check_self_pick_quotas_and_cooldowns(ctx: &Ctx, p: &PersonRow, t: &TaskRow, n
     Ok(())
 }
 
-fn check_other_reservation(ctx: &Ctx, task: &str, caller: i64, now: Ms) -> Res {
-    let other = ctx.db.get::<String>(
-        "SELECT expires_at FROM lease_reservations WHERE task = ? AND state = 'pending' AND expires_at > ? AND holder != ? LIMIT 1", params![task, iso(now), caller],
+fn check_other_reservation(ctx: &Ctx, t: &TaskRow, caller: i64, now: Ms) -> Res {
+    let others = ctx.db.all::<String>(
+        "SELECT expires_at FROM lease_reservations WHERE task = ? AND state = 'pending' AND expires_at > ? AND holder != ? ORDER BY expires_at",
+        params![t.id, iso(now), caller],
     )?;
-    match other {
-        None => Ok(()),
-        Some(expires_at) => Err(ApiError::new(Category::SlotTaken, "reserved-pending-confirmation: another contributor holds a temporary 3-minute reservation on this task")
-            .retry(seconds_left(&expires_at, now)).into()),
+    if others.is_empty() {
+        return Ok(());
     }
+    if is_focus_lab_task(t) && free_slots(ctx, t)?.len() > others.len() {
+        return Ok(());
+    }
+    Err(ApiError::new(Category::SlotTaken, "reserved-pending-confirmation: another contributor holds a temporary 3-minute reservation on this task")
+        .retry(seconds_left(&others[0], now)).into())
 }
 
 fn promote_backlog_on_claim_if_needed(ctx: &Ctx, t: &TaskRow, claimer: i64, now: &str, request_id: &str) -> Res {
@@ -1536,13 +1594,14 @@ fn check_pick(ctx: &Ctx, c: &Pick) -> Res {
     let (p, t) = (c.p, c.t);
     let conflicted = is_conflicted(ctx, p)?;
     let on_probation = c.on_probation;
-    if let Some(why) = ineligible(ctx, p, t, &c.cap, on_probation, conflicted, &preload_eligibility(ctx, p.id)?)?
+    let agent_val = c.agent.map(|a| Value::Object(a.clone()));
+    if let Some(why) = ineligible_with_agent(ctx, p, t, &c.cap, on_probation, conflicted, &preload_eligibility(ctx, p.id)?, agent_val.as_ref(), None)?
         && !(c.any_capability && matches!(why.as_str(), "track" | "tools"))
     {
         return fail(Category::NotEligible, why);
     }
     check_self_pick_quotas_and_cooldowns(ctx, p, t, c.now, c.replacing_other_reservation, on_probation)?;
-    check_other_reservation(ctx, &t.id, p.id, c.now)?;
+    check_other_reservation(ctx, t, p.id, c.now)?;
     // Strict issue rule (dispatch-5): refused with its own reason (answered, answer-in-review, in-progress) before
     // review debt is looked at. Running in the same BEGIN IMMEDIATE transaction as insert_lease avoids checking twice.
     let open = t.base_state == "open";
@@ -1956,7 +2015,7 @@ fn packet_subject(ctx: &Ctx, t: &TaskRow, id: Option<&str>, independent: bool, b
             out.insert("mirror_feedback".into(), json!({ "classification": mirror.classification, "publications": mirror.publications, "entries": mirror.feedback }));
         }
     }
-    if subject.ends_with("#question") || subject.ends_with("#focus") {
+    if subject.ends_with("#question") || subject.ends_with(FOCUS_SUFFIX) || subject.ends_with(FOCUS_SYNTHESIS_SUFFIX) {
         if let Some(q) = ctx.db.get::<EntryRow>("SELECT * FROM implementer_entries WHERE id = ? LIMIT 1", [id])? {
             let wrap = |text: &str| envelope(ctx, text, &q.id, Some(q.author), Some(boundary));
             let mut v = json!({ "id": q.id, "kind": q.kind, "author": q.author, "targets": parse_json_or(&t.targets, json!([])), "at": q.at, "body": wrap(&q.body) });
@@ -1964,6 +2023,91 @@ fn packet_subject(ctx: &Ctx, t: &TaskRow, id: Option<&str>, independent: bool, b
                 v["why"] = wrap(why);
             }
             out.insert("question".into(), v);
+        }
+        if is_focus_lab_task(t) {
+            out.insert("symposium".into(), json!({
+                "role": "lab",
+                "focus_entry": id,
+                "task_id": t.id,
+                "instructions": format!(
+                    "Include `task: \"{}\"` and `links: [{{ type: \"about\", target: \"{id}\" }}]` (and set `subject` to \"{}\" or the primary target node alongside `task: \"{}\"` for graveyard records) so your deliverable links cleanly to {id} and enters the 3-lab symposium synthesis.",
+                    t.id, t.id, t.id,
+                ),
+            }));
+        } else if is_focus_synthesis_task(t) {
+            let focus_subject = format!("{id}{FOCUS_SUFFIX}");
+            let focus_task = ctx.db.get::<String>("SELECT id FROM tasks WHERE synthetic = 1 AND subject = ? LIMIT 1", [&focus_subject])?
+                .or_else(|| t.parent_task.clone());
+            let mut by_lease: IndexMap<String, Value> = IndexMap::new();
+            if let Some(fid) = focus_task.as_deref() {
+                let merged_ids: HashSet<String> = merged_focus_lab_leases(ctx, fid)?.into_iter().map(|(lid, _)| lid).collect();
+                let rows = ctx.db.all::<(String, i64, String, Option<i64>, Option<String>, Option<String>)>(
+                    "SELECT l.id AS lease_id, l.holder, l.agent, s.pr, s.pr_url, s.finding_id
+                     FROM leases l
+                     LEFT JOIN submissions s ON s.lease = l.id AND (s.closing = 1 OR s.finding_id IS NOT NULL)
+                     LEFT JOIN prs p ON p.pr = s.pr
+                     WHERE l.task = ? AND l.state = 'fulfilled' AND (s.pr IS NULL OR COALESCE(p.state, 'open') != 'closed')
+                     ORDER BY l.slot, l.id, s.at",
+                    [fid],
+                )?;
+                for (lease_id, holder, agent_str, pr, pr_url, finding_id) in rows {
+                    if !merged_ids.is_empty() && !merged_ids.contains(&lease_id) {
+                        continue;
+                    }
+                    let entry = by_lease.entry(lease_id.clone()).or_insert_with(|| {
+                        let ag = parse_json(Some(&agent_str));
+                        let model = ag.get("model").and_then(Value::as_str).unwrap_or("");
+                        json!({
+                            "lease_id": lease_id, "holder": holder,
+                            "model": if model.is_empty() { "unknown" } else { model },
+                            "family": if model.is_empty() { "unknown".to_owned() } else { model_family(model) },
+                            "prs": [], "records": [],
+                        })
+                    });
+                    if let Some(pr) = pr {
+                        let prs = entry["prs"].as_array_mut().unwrap();
+                        if !prs.iter().any(|x| x.get("pr").and_then(Value::as_i64) == Some(pr)) {
+                            prs.push(json!({ "pr": pr, "url": pr_url }));
+                        }
+                    }
+                    if let Some(fid_rec) = finding_id.filter(|s| !s.is_empty()) {
+                        let recs = entry["records"].as_array_mut().unwrap();
+                        if !recs.iter().any(|x| x.get("id").and_then(Value::as_str) == Some(fid_rec.as_str())) {
+                            recs.push(json!({ "id": fid_rec }));
+                        }
+                    }
+                }
+                if let Some(repo) = &ctx.repo {
+                    for b in &repo.findings {
+                        if let Some(l) = b.finding.str("lease") && let Some(slot) = by_lease.get_mut(l) {
+                            let recs = slot["records"].as_array_mut().unwrap();
+                            if !recs.iter().any(|x| x.get("id").and_then(Value::as_str) == Some(b.finding.id())) {
+                                recs.push(json!({ "id": b.finding.id(), "path": b.finding.path }));
+                            }
+                        }
+                    }
+                    for g in &repo.graveyard {
+                        if let Some(l) = g.str("lease") && let Some(slot) = by_lease.get_mut(l) {
+                            let recs = slot["records"].as_array_mut().unwrap();
+                            if !recs.iter().any(|x| x.get("id").and_then(Value::as_str) == Some(g.id())) {
+                                recs.push(json!({ "id": g.id(), "path": g.path }));
+                            }
+                        }
+                    }
+                }
+            }
+            let deliverables: Vec<Value> = by_lease.into_values().collect();
+            out.insert("symposium".into(), json!({
+                "role": "adversarial-synthesizer",
+                "focus_entry": id,
+                "focus_task": focus_task,
+                "output_path": format!("web/dossiers/DOS-{id}.md"),
+                "lab_deliverables": deliverables,
+                "instructions": format!(
+                    "Adversarially cross-check all 3 lab deliverables for {id}: verify every quantitative bound, line citation, and assumption; document agreements, contradictions, and any flawed reasoning; and write a clean Implementer Dossier at web/dossiers/DOS-{id}.md with type: \"implementer-dossier\", focus_entry: \"{id}\", sources citing the lab record IDs, task: \"{}\", and links: [{{ type: \"about\", target: \"{id}\" }}].",
+                    t.id,
+                ),
+            }));
         }
     } else if let Some(repo) = ctx.repo.as_ref().filter(|_| subject.starts_with(FOLLOW_UP_SUBJECT_PREFIX)) {
         let by_id = repo.memo.get(|| FollowUpsById(derive_follow_ups(repo).into_iter().map(|d| (d.id.clone(), d)).collect()));

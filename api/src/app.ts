@@ -31,7 +31,7 @@ import { queueView } from "./questions.ts";
 import { personRow, syncException, throughput } from "./people.ts";
 import { McpRuntime } from "./mcp/runtime.ts";
 import { handleMcpEffect } from "./mcp/server.ts";
-import { parseScope, watchItems, watchRss } from "./implementers.ts";
+import { paginateWatchItems, parseScope, parseWatchFilter, watchItems, watchRss } from "./implementers.ts";
 import { RateLimiter, WorkBudget } from "./ratelimit.ts";
 import { INTAKE_CSP, readSnapshot, renderAskedQuestion, renderIntake } from "./snapshot.ts";
 import { loadRepo } from "@shrincs/checker";
@@ -464,11 +464,23 @@ export function createApp(deps: Deps): App {
     const watch = taskHandler((c) => {
       publicRead(c);
       const scope = parseScope(c.query.get("scope") ?? undefined);
-      const items = watchItems(ctx, scope);
-      if (c.query.get("format") === "rss") {
-        return new Response(watchRss(ctx.config.siteOrigin, scope, items), { headers: { "Content-Type": "application/rss+xml; charset=utf-8", "Cache-Control": "public, max-age=60" } });
+      const format = c.query.get("format") === "rss" ? "rss" : "json";
+      const filter = parseWatchFilter(c.query, format);
+      const all = watchItems(ctx, scope, filter);
+      if (format === "rss") {
+        return new Response(watchRss(ctx.config.siteOrigin, scope, all, filter.limit), { headers: { "Content-Type": "application/rss+xml; charset=utf-8", "Cache-Control": "public, max-age=60" } });
       }
-      return jsonResponse({ generated_at: iso(ctx.now()), scope, items }, { headers: { "Cache-Control": "public, max-age=60" } });
+      const page = paginateWatchItems(all, filter);
+      return jsonResponse(
+        {
+          generated_at: iso(ctx.now()),
+          scope,
+          items: page.items,
+          next_cursor: page.next_cursor,
+          total_matching: page.total_matching,
+        },
+        { headers: { "Cache-Control": "public, max-age=60" } },
+      );
     });
 
     // ---- MCP (ADRs 0029, 0041): public reads and bearer-only questions and bug filing ----------------

@@ -156,8 +156,8 @@ pub fn load_repo_after(root: &Path, before: Option<&RepoContent>) -> Result<Repo
     }
     let mut nodes = vec![];
     for (dir, name) in [
-        ("graph", r"^(CON|SPC|COD|IMP|QST)-.+\.md$"), ("web/digests", r"^DIG-.+\.md$"), ("web/topics", r"^TOP-.+\.md$"), ("explainer/modules", r"^EXP-.+\.md$"),
-        ("proofs/registry", r"^PRF-.+\.md$"), ("crosstest/vectors", r"^TVS-.+\.md$"),
+        ("graph", r"^(CON|SPC|COD|IMP|QST)-.+\.md$"), ("web/digests", r"^DIG-.+\.md$"), ("web/topics", r"^TOP-.+\.md$"), ("web/dossiers", r"^DOS-.+\.md$"),
+        ("explainer/modules", r"^EXP-.+\.md$"), ("proofs/registry", r"^PRF-.+\.md$"), ("crosstest/vectors", r"^TVS-.+\.md$"),
     ] {
         nodes.extend(c.records(dir, name)?);
     }

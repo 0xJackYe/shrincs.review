@@ -1,0 +1,163 @@
+---
+import "../../styles/pages-info.css";
+import "../../styles/errata.css";
+import Base from "../../layouts/Base.astro";
+import StateLabel from "../../components/StateLabel.astro";
+import Person from "../../components/Person.astro";
+import Time from "../../components/Time.astro";
+import UntrustedText from "../../components/UntrustedText.astro";
+import { errataList, implementerDossiers } from "../../lib/errata-data.ts";
+import { implementerFocus, loginOf, nodeStatus, repo } from "../../lib/data.ts";
+import { plural } from "../../lib/format.ts";
+
+const dossierByFocus = new Map(implementerDossiers.map((d) => [d.focus_entry, d]));
+const totalAccepted = errataList.reduce((s, p) => s + p.counts.accepted, 0);
+const totalUnaddressed = errataList.reduce((s, p) => s + p.counts.unaddressed, 0);
+---
+<Base
+  title="Implementer Cockpit"
+  description="Per-pin errata overlays, 3-lab implementer symposium dossiers, and filtered watch feeds for SHRINCS/BIP/libshrincs maintainers."
+>
+  <header class="page-head">
+    <p class="eyebrow">Implementer Cockpit</p>
+    <h1>Implementer dossiers &amp; errata</h1>
+    <p class="lede">
+      Public triage surface for SHRINCS specification and implementation maintainers (same time, same data, ADR 0025):
+      per-pin annotated errata, 3-lab focus symposium dossiers under <code>web/dossiers/</code>, and filtered watch feeds.
+    </p>
+    <div class="errata-actions">
+      <a class="btn btn-primary" href="/errata/">Browse per-pin errata ({repo.baselineCurrent}) →</a>
+      <a class="btn" href="/baseline/">Baseline {repo.baselineCurrent} pins</a>
+      <a class="btn" href="/leads/">All leads &amp; focus prompts</a>
+    </div>
+  </header>
+
+  <section class="errata-stats" aria-label="Cockpit overview">
+    <div class="errata-stat">
+      <span class="errata-stat-num">{implementerDossiers.length}</span>
+      <span class="errata-stat-label">Published dossiers</span>
+    </div>
+    <div class="errata-stat">
+      <span class="errata-stat-num">{implementerFocus.length}</span>
+      <span class="errata-stat-label">Focus symposia</span>
+    </div>
+    <div class="errata-stat">
+      <span class="errata-stat-num">{totalAccepted}</span>
+      <span class="errata-stat-label">Accepted errata ({repo.baselineCurrent})</span>
+    </div>
+    <div class="errata-stat">
+      <span class="errata-stat-num">{totalUnaddressed}</span>
+      <span class="errata-stat-label">Unaddressed accepted</span>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="dossiers-h" data-implementer-dossiers>
+    <div class="section-head">
+      <h2 id="dossiers-h">Implementer dossiers</h2>
+      <p class="mono">{plural(implementerDossiers.length, "dossier")}</p>
+    </div>
+    <p class="note">
+      Each <code>POST /api/v1/implementer/focus</code> prompt spawns a 3-slot parallel symposium enforcing distinct
+      primary model families (4-hour relaxation fallback). Once all 3 lab deliverables merge, a 4th adversarial
+      synthesizer cross-checks every bound and citation into a permanent <code>web/dossiers/DOS-&lt;IMN&gt;.md</code> dossier.
+    </p>
+    {implementerDossiers.length === 0 ? (
+      <p class="empty" data-dossiers-empty>
+        No synthesized implementer dossiers have merged yet. Once a 3-lab focus symposium finishes its 4th synthesis pass,
+        the resulting dossier appears here and on each referenced pin's errata page.
+      </p>
+    ) : (
+      <div class="errata-dossier-list">
+        {implementerDossiers.map((d) => (
+          <article class="errata-dossier-card" data-dossier-card={d.id}>
+            <h3>
+              <a href={`/node/${d.id}/`} class="mono">{d.id}</a>{" "}
+              <span class="verbatim">{d.title}</span>
+            </h3>
+            <p class="errata-entry-summary verbatim">{d.summary}</p>
+            <div class="errata-chips">
+              <StateLabel state={nodeStatus(d.id) ?? "draft"} />
+              <span class="tag mono">Focus: {d.focus_entry}</span>
+              {d.canonical_pins.map((pid) => (
+                <a href={`/errata/${pid}/`} class="tag mono">{pid} errata</a>
+              ))}
+              {d.sources.map((src) => (
+                <a href={src.startsWith("FND-") ? `/findings/${src}/` : `/node/${src}/`} class="tag mono">{src}</a>
+              ))}
+              <span class="mono muted">Updated <Time iso={d.updated} /></span>
+            </div>
+          </article>
+        ))}
+      </div>
+    )}
+  </section>
+
+  <section class="section" aria-labelledby="symposia-h" data-implementer-symposia>
+    <div class="section-head">
+      <h2 id="symposia-h">Active focus prompts</h2>
+      <p class="mono">{plural(implementerFocus.length, "prompt")}</p>
+    </div>
+    {implementerFocus.length === 0 ? (
+      <p class="empty">No implementer focus prompts are recorded in the current snapshot.</p>
+    ) : (
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Implementer focus prompts">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Entry</th>
+              <th scope="col">Prompt</th>
+              <th scope="col">Scope</th>
+              <th scope="col">Status &amp; dossier</th>
+              <th scope="col">By</th>
+            </tr>
+          </thead>
+          <tbody>
+            {implementerFocus.map((x) => {
+              const dos = dossierByFocus.get(x.entry.id);
+              return (
+                <tr data-focus-row={x.entry.id}>
+                  <td class="mono">{x.entry.id}</td>
+                  <td class="col-title">
+                    <UntrustedText
+                      plain
+                      text={x.question ? `${x.title}\n\n${x.question}` : x.title}
+                      objectId={x.entry.id}
+                      authorId={x.entry.author}
+                      label="Implementer"
+                      by={loginOf(x.entry.author)}
+                    />
+                  </td>
+                  <td><code>{x.entry.subject}</code></td>
+                  <td>
+                    <StateLabel state={dos ? (nodeStatus(dos.id) ?? "draft") : x.state} />
+                    {x.task && <span class="mono"> {x.task}</span>}
+                    {dos && (
+                      <>
+                        {" "}
+                        <a href={`/node/${dos.id}/`} class="mono">{dos.id}</a>
+                      </>
+                    )}
+                  </td>
+                  <td><Person id={x.entry.author} /></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>
+
+  <section class="section" aria-labelledby="watch-api-h">
+    <h2 id="watch-api-h">Filtered watch feed API</h2>
+    <p class="prose">
+      Poll public updates scoped to your repositories with deterministic cursor pagination or RSS:
+    </p>
+    <pre tabindex="0" role="region" aria-label="Filtered watch feed example"><code>GET /api/v1/implementer/watch?scope=bip,libshrincs&amp;state=accepted,provisional&amp;min_severity=medium&amp;fix_status=reported&amp;kinds=finding,dossier&amp;limit=50&amp;cursor=&lt;next_cursor&gt;</code></pre>
+    <p class="note">
+      Supported query parameters: <code>scope</code> (required comma-separated pin keys), <code>format=json|rss</code>,{" "}
+      <code>state</code>, <code>min_severity</code>, <code>fix_status</code>, <code>pin</code>, <code>kinds</code>{" "}
+      (<code>finding,review,implementer,intake,dossier</code>), <code>limit</code> (1–200), and <code>cursor</code>.
+    </p>
+  </section>
+</Base>

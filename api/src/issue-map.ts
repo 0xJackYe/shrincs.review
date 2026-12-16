@@ -31,6 +31,7 @@ import { mode, pausedScopes } from "./controls.ts";
 import type { Db } from "./db.ts";
 import { QuestionMatchIndex, questionScopeOf } from "./question-match.ts";
 import { isMisalignmentTask } from "./graveyard-mission.ts";
+import { isFocusLabTask, isFocusSymposiumTask } from "./implementers.ts";
 import { GUARDRAIL_REASON, guardrailHeldTaskIds, heldFromAgent, isGuardrailHeld } from "./guardrail.ts";
 import {
   ORG_ADMIN_REFUSAL,
@@ -538,6 +539,7 @@ interface LiveOverlay {
   holdersByTask: Map<string, LiveHolder[]>;
   fulfilledByTask: Map<string, number>;
   reservationByTask: Map<string, LiveReservation>;
+  reservationsByTask: Map<string, LiveReservation[]>;
   answered: Set<string>;
   inReview: Set<string>;
   answeredDupByKind: Map<string, QuestionMatchIndex<"answered">>;
@@ -674,13 +676,21 @@ function buildLiveOverlay(ctx: Ctx, staticIdx: StaticOpenTaskIndex): LiveOverlay
   }
 
   const reservationByTask = new Map<string, LiveReservation>();
+  const reservationsByTask = new Map<string, LiveReservation[]>();
   for (const r of reservations) {
-    reservationByTask.set(r.task, {
+    const res: LiveReservation = {
       id: r.id,
       holder: r.holder,
       holder_login: r.login ?? "",
       expires_at: r.expires_at,
-    });
+    };
+    if (!reservationByTask.has(r.task)) reservationByTask.set(r.task, res);
+    let arr = reservationsByTask.get(r.task);
+    if (!arr) {
+      arr = [];
+      reservationsByTask.set(r.task, arr);
+    }
+    arr.push(res);
   }
 
   // Build exact duplicate-question index over answered strict tasks (cached per DB/answered set).
@@ -717,6 +727,7 @@ function buildLiveOverlay(ctx: Ctx, staticIdx: StaticOpenTaskIndex): LiveOverlay
     holdersByTask,
     fulfilledByTask,
     reservationByTask,
+    reservationsByTask,
     answered,
     inReview,
     answeredDupByKind,
@@ -956,20 +967,26 @@ function evaluateIndexedTask(
   const holders = live.holdersByTask.get(item.id) ?? [];
   const activeCount = holders.length;
   const fulfilledCount = live.fulfilledByTask.get(item.id) ?? 0;
-  const reservation = live.reservationByTask.get(item.id) ?? null;
+  const pendingReservations = live.reservationsByTask.get(item.id) ?? [];
+  const reservation =
+    (caller.person ? pendingReservations.find((r) => r.holder === caller.person!.id) : undefined) ??
+    pendingReservations[0] ??
+    null;
   const inBacklog = live.windowEnabled && !live.nonBacklogOpenIds.has(item.id);
   const isStrict = live.strictSet.has(item.kind);
+  const isFocusLab = isFocusLabTask(item.row);
+  const openSlots = item.slots === UNBOUNDED ? Number.POSITIVE_INFINITY : Math.max(0, item.slots - activeCount - fulfilledCount);
   const findingKind = caller.findingKinds.has(item.kind);
 
   let availability: TaskAvailability = "available";
   let unlockAt: string | null = null;
   let duplicateOf: string | null = null;
 
-  if (live.answered.has(item.id) || (item.slots !== UNBOUNDED && fulfilledCount >= item.slots)) {
+  if ((!isFocusLab && live.answered.has(item.id)) || (item.slots !== UNBOUNDED && fulfilledCount >= item.slots)) {
     availability = "done";
   } else if (live.globalPaused || live.pausedKinds.has(item.kind) || live.pausedTasks.has(item.id)) {
     availability = "paused";
-  } else if (isStrict && live.inReview.has(item.id)) {
+  } else if (isStrict && !isFocusLab && live.inReview.has(item.id)) {
     availability = "in-review";
   } else if (item.direct_question && live.questionDelayMs > 0) {
     const availMs = Date.parse(item.row.available_at);
@@ -982,6 +999,12 @@ function evaluateIndexedTask(
   if (availability === "available") {
     if (item.row.available_at > live.nowIso || (inBacklog && !live.backlogClaimAllowed)) {
       availability = "paused";
+    } else if (isFocusLab) {
+      if (openSlots <= 0) {
+        availability = "leased";
+      } else if (pendingReservations.length >= openSlots) {
+        availability = "reserved";
+      }
     } else if (reservation) {
       availability = "reserved";
     } else if ((isStrict && activeCount > 0) || (item.slots !== UNBOUNDED && activeCount + fulfilledCount >= item.slots)) {
@@ -989,7 +1012,7 @@ function evaluateIndexedTask(
     } else if (activeCount > 0) {
       // Multi-slot non-exclusive task with at least one active holder: show as leased so default picker view avoids collision.
       availability = "leased";
-    } else if (isStrict && !isSourcing(item.row) && !isMisalignmentTask(item.row) && item.dup_texts.length > 0) {
+    } else if (isStrict && !isSourcing(item.row) && !isMisalignmentTask(item.row) && !isFocusSymposiumTask(item.row) && item.dup_texts.length > 0) {
       const scope = questionScopeOf(item.row);
       const ansHit = live.answeredDupByKind.get(item.kind)?.matchQuestion(item.dup_texts, scope, item.id);
       if (ansHit) {
@@ -1040,7 +1063,7 @@ function evaluateIndexedTask(
       else if (item.tool_keys.some((k) => !caller.haveToolKeys.has(k))) failReason = "tools";
       else if (
         item.synthetic &&
-        (item.subject?.startsWith("LEAD-auto-") || item.subject?.endsWith("#focus") || item.subject?.endsWith("#question"))
+        (item.subject?.startsWith("LEAD-auto-") || item.subject?.endsWith("#focus") || item.subject?.endsWith("#focus-synthesis") || item.subject?.endsWith("#question"))
       ) {
         if (item.subject_authors.includes(caller.person.id)) {
           failReason = "independence:own-question";
@@ -1762,8 +1785,17 @@ export function checkTaskClaimability(
 
   const holders = live.holdersByTask.get(row.id) ?? [];
   const fulfilledCount = live.fulfilledByTask.get(row.id) ?? 0;
-  const reservation = live.reservationByTask.get(row.id) ?? null;
+  const isFocusLab = isFocusLabTask(row);
+  const pendingReservations = live.reservationsByTask.get(row.id) ?? [];
+  const reservation =
+    (caller.person ? pendingReservations.find((r) => r.holder === caller.person!.id) : undefined) ??
+    pendingReservations[0] ??
+    null;
   const ownedRes = Boolean(reservation && caller.person && reservation.holder === caller.person.id);
+  const otherReservations = caller.person
+    ? pendingReservations.filter((r) => r.holder !== caller.person!.id)
+    : pendingReservations;
+  const openSlots = Number(row.slots) === UNBOUNDED ? Number.POSITIVE_INFINITY : Math.max(0, Number(row.slots) - holders.length - fulfilledCount);
   const callerLease = caller.person ? holders.find((h) => h.id === caller.person!.id) ?? null : null;
   const inBacklog = isBacklogged(ctx, row);
   const willPromote = inBacklog && live.backlogClaimAllowed;
@@ -1783,22 +1815,26 @@ export function checkTaskClaimability(
   } else if (row.base_state === "paused" || live.globalPaused || live.pausedKinds.has(row.kind) || live.pausedTasks.has(row.id)) {
     availability = "paused";
     reasons.push("task-paused");
-  } else if (row.base_state !== "open" || st === "done" || live.answered.has(row.id)) {
+  } else if (row.base_state !== "open" || st === "done" || (!isFocusLab && live.answered.has(row.id))) {
     availability = "done";
     reasons.push("answered");
-  } else if (st === "awaiting-outcome" || (live.strictSet.has(row.kind) && live.inReview.has(row.id))) {
+  } else if (st === "awaiting-outcome" || (live.strictSet.has(row.kind) && !isFocusLab && live.inReview.has(row.id))) {
     availability = "in-review";
     reasons.push("answer-in-review");
   } else {
     const embargo = questionPickEmbargo(ctx, row, live.now);
+    const blockedByOtherRes = isFocusLab
+      ? !ownedRes && otherReservations.length >= openSlots && otherReservations.length > 0
+      : Boolean(reservation && !ownedRes);
+    const blockingRes = isFocusLab ? otherReservations[0] ?? null : reservation;
     if (embargo) {
       availability = "queue-window";
       unlockAt = embargo.unlockAt;
       retryAfterSeconds = embargo.retryAfterSeconds;
       reasons.push("question-queue-window");
-    } else if (reservation && !ownedRes) {
+    } else if (blockedByOtherRes && blockingRes) {
       availability = "reserved";
-      retryAfterSeconds = Math.max(1, Math.ceil((Date.parse(reservation.expires_at) - live.now.getTime()) / 1000));
+      retryAfterSeconds = Math.max(1, Math.ceil((Date.parse(blockingRes.expires_at) - live.now.getTime()) / 1000));
       reasons.push("reserved-pending-confirmation");
     } else if (st === "full" || (isExclusiveLeaseTask(ctx, row) && holders.length > 0)) {
       availability = "leased";
@@ -1817,7 +1853,7 @@ export function checkTaskClaimability(
         reasons.push(`${dup.kind}: ${dup.otherId}`);
       } else if (ownedRes) {
         availability = "reserved";
-      } else if (holders.length > 0) {
+      } else if (holders.length > 0 && !isFocusLab) {
         availability = "leased";
       }
     }

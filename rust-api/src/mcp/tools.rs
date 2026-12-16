@@ -875,7 +875,7 @@ pub fn kind_for_path(path: &str) -> Option<&'static str> {
         (r"^findings/FND-[0-9]+/withdrawal\.md$", "withdrawal"), (r"^findings/coverage/COV-[^/]+\.md$", "coverage"), (r"^tasks/TASK-[0-9]+\.md$", "task"), (r"^leads/LEAD-[0-9]+\.md$", "lead"),
         (r"^graveyard/GRV-[0-9]+\.md$", "graveyard"), (r"^baseline/(?:R[0-9]+/PIN-R[0-9]+|external/PIN-EXT)-[^/]+\.md$", "baseline-pin"),
     ].map(|(p, k)| (Regex::new(p).unwrap(), k)).into());
-    static NODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(graph|web/digests|web/topics|explainer/modules|proofs/registry|crosstest/vectors|crosstest/adapters)/.+\.md$").unwrap());
+    static NODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(graph|web/digests|web/topics|web/dossiers|explainer/modules|proofs/registry|crosstest/vectors|crosstest/adapters)/.+\.md$").unwrap());
     KINDS.iter().find(|(p, _)| p.is_match(path)).map(|(_, k)| *k).or_else(|| if NODE.is_match(path) { node_kind_of(path) } else { None })
 }
 
@@ -953,6 +953,10 @@ fn check_draft_link_types(ctx: &Ctx, c: &Corpus, path: &str, kind: &str, draft_i
         }
         if !draft_id.is_empty() && target == draft_id {
             issues.push(err(path, "link.self", format!("{at}: a node cannot link to itself")));
+            continue;
+        }
+        if link == "about" && target.strip_prefix("IMN-").is_some_and(|n| n.len() >= 6 && n.bytes().all(|b| b.is_ascii_digit())) {
+            // Implementer focus entries (`IMN-NNNNNN`) live in the Task API database rather than git.
             continue;
         }
         let Some(dest) = c.get(target).and_then(|e| node_type(&e.typ)).or_else(|| type_of_id(target)) else { continue };

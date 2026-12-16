@@ -2,7 +2,7 @@
 //! has an empty public view. The question queue and the watch feed are in api/src/app.ts.
 use crate::{
     app::{Lane, Route, cached, plain, public_read}, context::Ctx, http_boundary::{Reply, TaskRequest}, js,
-    implementers::{EntryFilter, all_entries, context_index as context_ids, parse_scope, read_index, snapshot_section, subject_view, watch_items, watch_rss},
+    implementers::{EntryFilter, all_entries, context_index as context_ids, paginate_watch_items, parse_scope, parse_watch_filter, read_index, snapshot_section, subject_view, watch_items, watch_rss},
     questions::{how_to_ask, question_views, queue_view}, snapshot::{follow_up_items, follow_up_items_page}, util::{Object, Res},
 };
 use serde_json::{Value, json};
@@ -106,11 +106,16 @@ fn question_queue(ctx: &Ctx, _: &TaskRequest) -> Res<Reply> {
 fn watch(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
     public_read(ctx, c)?;
     let scope = parse_scope(c.query("scope"))?;
-    let items = watch_items(ctx, &scope)?;
-    let reply = if c.query("format") == Some("rss") {
-        Reply::new(200, "application/rss+xml; charset=utf-8", watch_rss(&ctx.config.site_origin, &scope, &items))
+    let is_rss = c.query("format") == Some("rss");
+    let filter = parse_watch_filter(|k| c.query(k), is_rss)?;
+    let all = watch_items(ctx, &scope, &filter)?;
+    let reply = if is_rss {
+        Reply::new(200, "application/rss+xml; charset=utf-8", watch_rss(&ctx.config.site_origin, &scope, &all, filter.limit))
     } else {
-        Reply::json_reply(&generated(ctx, json!({ "scope": scope, "items": items })).into())
+        let page = paginate_watch_items(all, filter.limit, filter.cursor.as_deref())?;
+        Reply::json_reply(&generated(ctx, json!({
+            "scope": scope, "items": page.items, "next_cursor": page.next_cursor, "total_matching": page.total_matching,
+        })).into())
     };
     Ok(reply.header("cache-control", "public, max-age=60"))
 }

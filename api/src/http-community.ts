@@ -53,6 +53,7 @@ const Implementer = Schema.Struct({
       bulk_export: Schema.String, snapshot: Schema.String, review_rationale: Schema.String, ci_and_job_logs: Schema.String,
       unmerged_intake: Schema.String, leads_and_follow_ups: Schema.String, audit_log: Schema.String, watch_feeds: Schema.String,
     }),
+    watch_filters: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
     never: strings,
   }),
 });

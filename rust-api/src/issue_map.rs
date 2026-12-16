@@ -10,7 +10,7 @@ use crate::{
         text::{locale_cmp, neutralize, tokens},
     },
     context::Ctx, controls::{mode, paused_scopes}, db::Args, question_match::{QuestionMatchIndex, QuestionScope}, graveyard_mission::is_misalignment_task,
-    guardrail::{guardrail_held_task_ids, held_from_agent, is_guardrail_held}, js, latch::OneMaker,
+    guardrail::{guardrail_held_task_ids, held_from_agent, is_guardrail_held}, implementers::{is_focus_lab_task, is_focus_symposium_task}, js, latch::OneMaker,
     leases::{
         ABANDONED_LEASE_SQL, Capability, EligibilityPreload, ORG_ADMIN_REFUSAL, allow_backlog_claim, blocking_obligations, capability_of, claim_command, declined_tasks, duplicate_withheld,
         ineligible, is_counted_self_pick_task, is_directed, is_exclusive_lease_task, is_finding_kind, open_review_slots_for, org_admin_entry, pick_cooldown,
@@ -376,7 +376,7 @@ struct LiveOverlay {
     paused_tasks: HashSet<String>,
     holders: IndexMap<String, Vec<LiveHolder>>,
     fulfilled: HashMap<String, i64>,
-    reservations: IndexMap<String, LiveReservation>,
+    reservations: IndexMap<String, Vec<LiveReservation>>,
     answered: Arc<AnsweredMemo>,
     live_duplicates: HashMap<String, QuestionMatchIndex>,
 }
@@ -387,6 +387,13 @@ impl LiveOverlay {
     }
     fn holders(&self, task: &str) -> &[LiveHolder] {
         self.holders.get(task).map_or(&[], Vec::as_slice)
+    }
+    fn reservations(&self, task: &str) -> &[LiveReservation] {
+        self.reservations.get(task).map_or(&[], Vec::as_slice)
+    }
+    fn reservation_for(&self, task: &str, person: Option<i64>) -> Option<&LiveReservation> {
+        let list = self.reservations(task);
+        person.and_then(|p| list.iter().find(|r| r.holder == p)).or_else(|| list.first())
     }
 }
 
@@ -438,11 +445,14 @@ fn live_overlay(ctx: &Ctx, index: &StaticOpenTaskIndex) -> Res<LiveOverlay> {
         holders.entry(task).or_default().push(LiveHolder { id, login: login.unwrap_or_default(), lease, expires_at });
     }
     let fulfilled = ctx.db.all::<(String, i64)>("SELECT task, COUNT(*) AS n FROM leases WHERE state = 'fulfilled' GROUP BY task", [])?.into_iter().collect();
-    let reservations: IndexMap<String, LiveReservation> = ctx.db.all::<(String, String, i64, String, Option<String>)>(
+    let mut reservations: IndexMap<String, Vec<LiveReservation>> = IndexMap::new();
+    for (id, task, holder, expires_at, login) in ctx.db.all::<(String, String, i64, String, Option<String>)>(
         "SELECT r.id, r.task, r.holder, r.expires_at, p.login
          FROM lease_reservations r LEFT JOIN people p ON p.id = r.holder
          WHERE r.state = 'pending' AND r.expires_at > ?", [&now_iso],
-    )?.into_iter().map(|(id, task, holder, expires_at, login)| (task, LiveReservation { id, holder, holder_login: login.unwrap_or_default(), expires_at })).collect();
+    )? {
+        reservations.entry(task).or_default().push(LiveReservation { id, holder, holder_login: login.unwrap_or_default(), expires_at });
+    }
     let open = ctx.db.all::<String>("SELECT id FROM tasks INDEXED BY tasks_active_available WHERE base_state = 'open' AND backlog = 0", [])?;
 
     // Build exact duplicate-question index over answered strict tasks (cached per answered set). `Evaluator` reads it: the
@@ -618,13 +628,16 @@ fn availability(item: &IndexedOpenTask, live: &LiveOverlay, answered_duplicates:
     let active = live.holders(id).len() as i64;
     let fulfilled = live.fulfilled.get(id).copied().unwrap_or(0);
     let strict = live.strict(kind);
-    if live.answered.answered.contains(id) || (slots != UNBOUNDED && fulfilled as f64 >= slots) {
+    let is_focus_lab = is_focus_lab_task(&item.row);
+    let open_slots = if slots == UNBOUNDED { f64::INFINITY } else { (slots - (active + fulfilled) as f64).max(0.0) };
+    let pending_res = live.reservations(id);
+    if (!is_focus_lab && live.answered.answered.contains(id)) || (slots != UNBOUNDED && fulfilled as f64 >= slots) {
         return ("done", None, None);
     }
     if live.global_paused || live.paused_kinds.contains(kind) || live.paused_tasks.contains(id) {
         return ("paused", None, None);
     }
-    if strict && live.answered.in_review.contains(id) {
+    if strict && !is_focus_lab && live.answered.in_review.contains(id) {
         return ("in-review", None, None);
     }
     if item.direct_question && live.question_delay_ms > 0.0 && let Some(at) = js::parse_date(&item.row.available_at) {
@@ -637,14 +650,23 @@ fn availability(item: &IndexedOpenTask, live: &LiveOverlay, answered_duplicates:
     if item.row.available_at > live.now_iso || (in_backlog && !live.backlog_claim_allowed) {
         return ("paused", None, None);
     }
-    if live.reservations.contains_key(id) {
+    if is_focus_lab {
+        if open_slots <= 0.0 {
+            return ("leased", None, None);
+        }
+        if (pending_res.len() as f64) >= open_slots {
+            return ("reserved", None, None);
+        }
+        return ("available", None, None);
+    }
+    if !pending_res.is_empty() {
         return ("reserved", None, None);
     }
     // Multi-slot non-exclusive task with at least one active holder: show as leased so default picker view avoids collision.
     if active > 0 || (slots != UNBOUNDED && fulfilled as f64 >= slots) {
         return ("leased", None, None);
     }
-    if strict && !item.dup_texts.is_empty() {
+    if strict && !is_focus_symposium_task(&item.row) && !item.dup_texts.is_empty() {
         let scope = QuestionScope::of_row(&item.row);
         let find = |index: &HashMap<String, QuestionMatchIndex>| index.get(kind)?.find(&item.dup_texts, &scope, Some(id)).map(str::to_owned);
         if let Some(other) = find(answered_duplicates) {
@@ -677,7 +699,7 @@ fn fast_ineligible(ctx: &Ctx, item: &IndexedOpenTask, k: &KnownCaller, caller: &
         return Some(why);
     }
     let s = item.subject();
-    if item.row.synthetic == 1 && (s.starts_with("LEAD-auto-") || s.ends_with("#focus") || s.ends_with("#question")) {
+    if item.row.synthetic == 1 && (s.starts_with("LEAD-auto-") || s.ends_with("#focus") || s.ends_with("#focus-synthesis") || s.ends_with("#question")) {
         if item.subject_authors.contains(&k.person.id) {
             return Some("independence:own-question");
         }
@@ -705,7 +727,7 @@ fn caller_verdict(ctx: &Ctx, item: &IndexedOpenTask, live: &LiveOverlay, caller:
     let Some(cap) = &caller.cap else { return Ok((None, false)) };
     let Some(k) = &caller.known else { return Ok((missing_capability(item, caller, cap, true).map(str::to_owned), false)) };
     if let Some(why) = &k.pick_blocked_reason {
-        let owned = live.reservations.get(id).is_some_and(|r| r.holder == k.person.id);
+        let owned = live.reservations(id).iter().any(|r| r.holder == k.person.id);
         if !(why == "picked-leases" && owned) {
             return because(why);
         }
@@ -735,7 +757,7 @@ fn evaluate<'a>(
         let (caller_block_reason, needs_profile_override) = caller_verdict(ctx, item, live, caller)?;
         f(item, EvaluatedTaskState {
             availability, in_backlog: live.window_enabled && !live.non_backlog_open.contains(id), fulfilled: live.fulfilled.get(id).copied().unwrap_or(0), holders: live.holders(id),
-            reservation: live.reservations.get(id), unlock_at, duplicate_of, caller_eligible: caller_block_reason.is_none(), needs_profile_override, caller_block_reason,
+            reservation: live.reservation_for(id, caller.person()), unlock_at, duplicate_of, caller_eligible: caller_block_reason.is_none(), needs_profile_override, caller_block_reason,
         });
     }
     Ok(())
@@ -1235,8 +1257,12 @@ pub fn check_task_claimability(ctx: &Ctx, task: &str, input: &CallerFilterInput,
 
     let holders = live.holders(&row.id);
     let fulfilled = live.fulfilled.get(&row.id).copied().unwrap_or(0);
-    let reservation = live.reservations.get(&row.id);
+    let is_focus_lab = is_focus_lab_task(&row);
+    let pending_res = live.reservations(&row.id);
+    let reservation = live.reservation_for(&row.id, caller.person());
     let owned = reservation.is_some_and(|r| Some(r.holder) == caller.person());
+    let other_res: Vec<&LiveReservation> = pending_res.iter().filter(|r| Some(r.holder) != caller.person()).collect();
+    let open_slots = if row.slots == UNBOUNDED { f64::INFINITY } else { (row.slots - (holders.len() as i64 + fulfilled) as f64).max(0.0) };
     let own_lease = caller.person().and_then(|p| holders.iter().find(|h| h.id == p));
     let in_backlog = is_backlogged(ctx, &row);
 
@@ -1251,18 +1277,20 @@ pub fn check_task_claimability(ctx: &Ctx, task: &str, input: &CallerFilterInput,
         availability = state;
         reasons.push(why.to_owned());
     };
+    let blocked_by_other_res = if is_focus_lab { !owned && !other_res.is_empty() && (other_res.len() as f64) >= open_slots } else { reservation.is_some() && !owned };
+    let blocking_res = if is_focus_lab { other_res.first().copied() } else { reservation };
     if row.kind == UNSOLICITED {
         // Unsolicited finding is claimable by ID, though not in the browse map.
     } else if row.base_state == "paused" || live.global_paused || live.paused_kinds.contains(&row.kind) || live.paused_tasks.contains(&row.id) {
         because("paused", "task-paused");
-    } else if row.base_state != "open" || state == "done" || live.answered.answered.contains(&row.id) {
+    } else if row.base_state != "open" || state == "done" || (!is_focus_lab && live.answered.answered.contains(&row.id)) {
         because("done", "answered");
-    } else if state == "awaiting-outcome" || (live.strict(&row.kind) && live.answered.in_review.contains(&row.id)) {
+    } else if state == "awaiting-outcome" || (live.strict(&row.kind) && !is_focus_lab && live.answered.in_review.contains(&row.id)) {
         because("in-review", "answer-in-review");
     } else if let Some(e) = question_pick_embargo(ctx, &row, live.now)? {
         because("queue-window", "question-queue-window");
         (unlock_at, retry_after) = (Some(e.unlock_at), Some(e.retry_after_seconds));
-    } else if let Some(r) = reservation.filter(|_| !owned) {
+    } else if blocked_by_other_res && let Some(r) = blocking_res {
         because("reserved", "reserved-pending-confirmation");
         retry_after = Some(seconds_left(&r.expires_at, live.now));
     } else if state == "full" || (is_exclusive_lease_task(ctx, &row) && !holders.is_empty()) {
@@ -1275,7 +1303,7 @@ pub fn check_task_claimability(ctx: &Ctx, task: &str, input: &CallerFilterInput,
         because(if dup.kind == "duplicate-answered" { "done" } else { "leased" }, &format!("{}: {}", dup.kind, dup.other_id));
     } else if owned {
         availability = "reserved";
-    } else if !holders.is_empty() {
+    } else if !holders.is_empty() && !is_focus_lab {
         availability = "leased";
     }
 

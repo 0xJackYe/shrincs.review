@@ -9,7 +9,8 @@ use crate::{
         schema::is_lead_auto_id,
     },
     context::Ctx, db::{Args, number}, question_match::{QuestionMatchIndex, QuestionScope},
-    graveyard_mission::{enroll_graveyard_mission, is_misalignment_task, settle_misalignment_repo_deliverables}, js, latch::OneMaker, linked_accounts::linked_account_not_counted, links,
+    graveyard_mission::{enroll_graveyard_mission, is_misalignment_task, settle_misalignment_repo_deliverables},
+    implementers::{is_focus_lab_task, is_focus_symposium_task, maybe_spawn_focus_synthesis}, js, latch::OneMaker, linked_accounts::linked_account_not_counted, links,
     people::{is_badge, is_conflicted, is_implementer_id, person_row, refresh_all_tiers}, settle::settle_ledger,
     util::{Category, Error, MIN, Ms, Object, Res, fail, format_id, iso, numbers, parse_id_number, parse_json, parse_json_or, strings},
     window::{Windowable, place_new_task, task_window, windowed, with_placement},
@@ -214,6 +215,11 @@ impl AnswerIndex {
         }
         for c in &repo.coverage {
             idx.add(c, c.str("task"));
+        }
+        for n in &repo.nodes {
+            if n.str("type") == Some("implementer-dossier") {
+                idx.add(n, n.str("task"));
+            }
         }
         idx
     }
@@ -628,6 +634,18 @@ pub fn withheld(ctx: &Ctx, t: &TaskRow, exclude_holder: Option<i64>) -> Res<Opti
     if is_misalignment_task(t) {
         return Ok(None);
     }
+    if is_focus_lab_task(t) {
+        if t.slots == UNBOUNDED {
+            return Ok(None);
+        }
+        let counts = slot_counts(ctx, &t.id)?;
+        let open_slots = (t.slots - (counts.active + counts.fulfilled) as f64).max(0.0);
+        let reserved_count = ctx.db.count(
+            "SELECT COUNT(*) AS n FROM lease_reservations WHERE task = ?1 AND state = 'pending' AND expires_at > ?2 AND (?3 < 0 OR holder != ?3)",
+            params![t.id, ctx.now_iso(), exclude_holder.unwrap_or(-1)],
+        )?;
+        return Ok(((reserved_count as f64) >= open_slots).then_some(Withheld::InProgress));
+    }
     if answer_of(ctx, &t.id, &t.kind)?.is_some() {
         return Ok(Some(Withheld::Answered));
     }
@@ -645,22 +663,37 @@ pub struct WithheldSets {
     /// Tasks with an active lease or a live reservation.
     pub held: IndexSet<String>,
     pub reserved: IndexSet<String>,
+    pub reserved_counts: HashMap<String, i64>,
 }
 
 pub fn withheld_sets(ctx: &Ctx, pre: AnsweredOrPending) -> Res<WithheldSets> {
     let mut held: IndexSet<String> = ctx.db.all("SELECT DISTINCT task FROM leases WHERE state = 'active'", [])?.into_iter().collect();
-    let reserved: IndexSet<String> =
-        ctx.db.all("SELECT DISTINCT task FROM lease_reservations WHERE state = 'pending' AND expires_at > ?", [ctx.now_iso()])?.into_iter().collect();
-    held.extend(reserved.iter().cloned());
-    Ok(WithheldSets { answered: pre.answered, in_review: pre.pending, held, reserved })
+    let mut reserved = IndexSet::new();
+    let mut reserved_counts = HashMap::new();
+    for (task, n) in ctx.db.all::<(String, i64)>(
+        "SELECT task, COUNT(*) AS n FROM lease_reservations WHERE state = 'pending' AND expires_at > ? GROUP BY task", [ctx.now_iso()],
+    )? {
+        reserved.insert(task.clone());
+        reserved_counts.insert(task.clone(), n);
+        held.insert(task);
+    }
+    Ok(WithheldSets { answered: pre.answered, in_review: pre.pending, held, reserved, reserved_counts })
 }
 
 /// Titles of generated tasks name their record only: its text is a contributor's.
 pub fn task_display_title(t: &TaskRow) -> String {
-    static ENTRY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:(ASK-[0-9]+)#question|(IMN-[0-9]+)#focus)$").unwrap());
+    static ENTRY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:(ASK-[0-9]+)#question|(IMN-[0-9]+)#focus|(IMN-[0-9]+)#focus-synthesis)$").unwrap());
     if let Some(subject) = t.subject.as_deref().filter(|_| t.synthetic != 0 && t.kind == "lead-research") {
         if let Some(m) = ENTRY.captures(subject) {
-            return m.get(1).map_or_else(|| format!("Implementer focus: {}", &m[2]), |ask| format!("Question: {}", ask.as_str()));
+            if let Some(ask) = m.get(1) {
+                return format!("Question: {}", ask.as_str());
+            }
+            if let Some(focus) = m.get(2) {
+                return format!("Implementer focus: {}", focus.as_str());
+            }
+            if let Some(synth) = m.get(3) {
+                return format!("Implementer symposium synthesis: {}", synth.as_str());
+            }
         }
         if is_lead_auto_id(subject) {
             return format!("Follow-up: {subject}");
@@ -2068,6 +2101,9 @@ fn retire_rule(ctx: &Ctx, t: &TaskRow, ans: &Answer) -> Res<Option<(&'static str
 /// Returns what changed. `duplicate_match`: `opts.duplicateMatch`; None when the key is absent, Some(None) for null.
 pub fn settle_answered(ctx: &Ctx, task: &str, request_id: &str, actor: &str, duplicate_match: Option<Option<&str>>) -> Res<Option<&'static str>> {
     let Some(t) = task_row(ctx, task)?.filter(|t| is_answerable_kind(ctx, &t.kind) && !is_misalignment_task(t)) else { return Ok(None) };
+    if is_focus_lab_task(&t) {
+        return Ok(maybe_spawn_focus_synthesis(ctx, &t, request_id, actor)?.map(|_| "retired"));
+    }
     let ans = answer_of(ctx, &t.id, &t.kind)?;
     if ans.is_some() {
         note_answered_duplicate(ctx, &t)?;
@@ -2162,6 +2198,12 @@ fn settle_answered_tasks(ctx: &Ctx, by: &Change) -> Res {
         at: ctx.now_iso(), actor: by.actor.into(), op, object: id.into(), new_state: Some(state.into()), request_id: by.request_id.into(), data, ..Default::default()
     });
     for t in &mut tasks {
+        if t.base_state == "open" && is_focus_lab_task(t) {
+            if maybe_spawn_focus_synthesis(ctx, t, by.request_id, by.actor)?.is_some() {
+                t.base_state = "done".into();
+            }
+            continue;
+        }
         let was_answered = last_op.get(&t.id).is_some_and(|op| op == "task.answered");
         let has_answer = answered.contains(&t.id);
         // Settled and unchanged: answered, recorded as answered and already retired. Nothing below would write for it,
@@ -2202,14 +2244,14 @@ fn settle_answered_tasks(ctx: &Ctx, by: &Change) -> Res {
     // and exact question text (operators, punctuation and case preserved). Deliverables of one kind never retire tasks of
     // another kind, and record prose or title similarity is never evidence here.
     let mut index: HashMap<&str, QuestionMatchIndex> = strict.iter().map(|k| (k.as_str(), QuestionMatchIndex::new(&ctx.policy))).collect();
-    for t in tasks.iter().filter(|t| answered.contains(&t.id) && !is_sourcing_task(t)) {
+    for t in tasks.iter().filter(|t| answered.contains(&t.id) && !is_sourcing_task(t) && !is_focus_symposium_task(t)) {
         if let Some(idx) = index.get_mut(t.kind.as_str()) {
             idx.add(&t.id, &task_duplicate_texts(ctx, t)?, &QuestionScope::of_row(t));
         }
     }
     let held: HashSet<String> = ctx.db.all::<String>("SELECT DISTINCT task FROM leases WHERE state = 'active'", [])?.into_iter().collect();
     // Old duplicate retirements must stay closed when a later digest round already exists.
-    for t in tasks.iter_mut().filter(|t| !answered.contains(&t.id) && !is_sourcing_task(t) && !is_digest_task(t)) {
+    for t in tasks.iter_mut().filter(|t| !answered.contains(&t.id) && !is_sourcing_task(t) && !is_digest_task(t) && !is_focus_symposium_task(t)) {
         let Some(idx) = index.get(t.kind.as_str()) else { continue };
         if t.base_state == "done" {
             if last_answered_retire_rule(ctx, &t.id)?.as_deref() == Some(DUPLICATE_ANSWERED) && idx.find(&task_duplicate_texts(ctx, t)?, &QuestionScope::of_row(t), Some(&t.id)).is_none() {

@@ -100,6 +100,10 @@ export function checkLinks(index: RepoIndex, policy: Policy): LinkCheckResult {
         issues.push(err(node.path, "link.self", `${where()}: a node cannot link to itself`));
         continue;
       }
+      if (l.type === "about" && /^IMN-\d{6,}$/.test(l.target)) {
+        // Implementer focus entries (`IMN-NNNNNN`) live in the Task API database rather than git.
+        continue;
+      }
       const target = index.nodes.get(l.target);
       const targetType = target?.type ?? typeOfId(l.target);
       if (!target || !targetType) {

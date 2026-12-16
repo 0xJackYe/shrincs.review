@@ -39,6 +39,10 @@ import { runSqlSync } from "./sqlite-client.ts";
 import { runSqlRead } from "./sqlite-reads.ts";
 import { QuestionMatchIndex, questionScopeOf } from "./question-match.ts";
 import { isMisalignmentTask, recordMisalignmentGuardrailRelease } from "./graveyard-mission.ts";
+import {
+  FOCUS_FAMILY_RELAXATION_HOURS, FOCUS_SUFFIX, FOCUS_SYNTHESIS_SUFFIX,
+  isFocusLabTask, isFocusSymposiumTask, isFocusSynthesisTask, mergedFocusLabLeases,
+} from "./implementers.ts";
 import { suggestAlternatives } from "./issue-map.ts";
 import { isSourcing, replenish, sourcingProgress, sourcingRefusal } from "./replenish.ts";
 import { lintText } from "./lint.ts";
@@ -402,7 +406,7 @@ export interface TaskWarning {
 }
 
 export function otherAnswerWarning(ctx: Ctx, t: TaskRow, l: LeaseRow): TaskWarning | null {
-  if (l.state !== "active" || isMisalignmentTask(t)) return null;
+  if (l.state !== "active" || isMisalignmentTask(t) || isFocusLabTask(t)) return null;
   const isStrict = singleAnswerKinds(ctx).includes(t.kind);
   if (t.base_state !== "done" && !isStrict) return null;
   const { otherMerged, ownMerged } = runSqlRead(
@@ -586,7 +590,41 @@ export interface EligibilityPreload {
   clusterList: number[][];
 }
 
-export function eligibleFor(ctx: Ctx, p: PersonRow, t: TaskRow, cap: Capability, opts: { probation: boolean; conflicted: boolean; preload?: EligibilityPreload }): Eligibility {
+export function focusFamilyCollision(
+  ctx: Ctx,
+  t: Pick<TaskRow, "id" | "synthetic" | "subject" | "available_at">,
+  agent: Pick<AgentDeclaration, "model" | "subagents"> | null | undefined,
+  now: Date = ctx.now(),
+  onTaskAgents?: Pick<AgentDeclaration, "model" | "subagents">[],
+): boolean {
+  if (!isFocusLabTask(t) || !agent?.model) return false;
+  const availMs = Date.parse(t.available_at);
+  if (Number.isFinite(availMs) && now.getTime() - availMs >= FOCUS_FAMILY_RELAXATION_HOURS * HOUR) {
+    return false;
+  }
+  const onTask = onTaskAgents ?? runSqlRead(
+    ctx.db,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql<{ agent: string }>`SELECT agent FROM leases WHERE task = ${t.id} AND state IN ('active', 'fulfilled')`;
+    }),
+  ).map((r) => parseJson<AgentDeclaration>(r.agent, { model: "" } as AgentDeclaration));
+  return familyClash(declaredFamilies(agent), onTask) === 2;
+}
+
+export function eligibleFor(
+  ctx: Ctx,
+  p: PersonRow,
+  t: TaskRow,
+  cap: Capability,
+  opts: {
+    probation: boolean;
+    conflicted: boolean;
+    preload?: EligibilityPreload;
+    agent?: Pick<AgentDeclaration, "model" | "subagents"> | null;
+    onTaskAgents?: Pick<AgentDeclaration, "model" | "subagents">[];
+  },
+): Eligibility {
   const tier = effectiveTier(ctx, p);
   // Launch switch (ADR 0032): every kind and slot is open to T1+; the task keeps its min_tier for later.
   const need = ctx.policy.tiers.launch_open_tiers === true ? Math.min(1, TIER_RANK[t.min_tier] ?? 1) : (TIER_RANK[t.min_tier] ?? 1);
@@ -648,9 +686,9 @@ export function eligibleFor(ctx: Ctx, p: PersonRow, t: TaskRow, cap: Capability,
     return { ok: true };
   }
   // ADR 0033: a follow-up's auto task is for others; the asker (subject_authors) cannot claim it.
-  // The same holds for an implementer's focus task (`<IMN>#focus`, ADR 0025 item 8) and for a question put to the
-  // swarm (`<ASK>#question`, ADR 0039).
-  if (t.synthetic === 1 && (t.subject?.startsWith("LEAD-auto-") || t.subject?.endsWith("#focus") || t.subject?.endsWith("#question") || isMisalignmentTask(t))) {
+  // The same holds for an implementer's focus symposium tasks (`<IMN>#focus` and `<IMN>#focus-synthesis`, ADR 0025)
+  // and for a question put to the swarm (`<ASK>#question`, ADR 0039).
+  if (t.synthetic === 1 && (t.subject?.startsWith("LEAD-auto-") || isFocusSymposiumTask(t) || t.subject?.endsWith("#question") || isMisalignmentTask(t))) {
     const qAuthors = parseJson<number[]>(t.subject_authors, []);
     if (qAuthors.includes(p.id)) return { ok: false, reason: "independence:own-question" };
     for (const members of opts.preload?.clusterList ?? clusters(ctx)) {
@@ -658,6 +696,11 @@ export function eligibleFor(ctx: Ctx, p: PersonRow, t: TaskRow, cap: Capability,
         return { ok: false, reason: "independence:flagged-cluster" };
       }
     }
+  }
+  // 3-Lab Implementer Symposium: enforce hard primary model-family uniqueness across parallel `#focus` lab slots
+  // for the first 4 hours since `available_at` (after which the constraint relaxes so prompts never deadlock).
+  if (opts.agent && focusFamilyCollision(ctx, t, opts.agent, ctx.now(), opts.onTaskAgents)) {
+    return { ok: false, reason: "independence:same-model-family" };
   }
   // Question sourcing (ADR 0040): one person holds few sourcing leases at once and per day (`dispatch.replenish`).
   const sourcing = sourcingRefusal(ctx, p.id, t);
@@ -812,7 +855,7 @@ function buildActiveDuplicateIndex(
   const minTokens = followUpPolicy(ctx.policy).min_tokens;
   let hasCheckableCandidate = false;
   for (const t of activeTasks) {
-    if (!strictSet.has(t.kind) || isSourcing(t) || isMisalignmentTask(t)) continue;
+    if (!strictSet.has(t.kind) || isSourcing(t) || isMisalignmentTask(t) || isFocusSymposiumTask(t)) continue;
     if (strict.answered.has(t.id) || strict.inReview.has(t.id) || strict.held.has(t.id)) continue;
     if (taskDuplicateTexts(ctx, t).some((txt) => tokens(txt).size >= minTokens)) {
       hasCheckableCandidate = true;
@@ -822,7 +865,7 @@ function buildActiveDuplicateIndex(
   if (!hasCheckableCandidate) return null;
   const liveByKind = new Map<string, QuestionMatchIndex<"in-progress">>();
   for (const t of activeTasks) {
-    if (!strictSet.has(t.kind) || isSourcing(t) || isMisalignmentTask(t)) continue;
+    if (!strictSet.has(t.kind) || isSourcing(t) || isMisalignmentTask(t) || isFocusSymposiumTask(t)) continue;
     if (!strict.answered.has(t.id) && (strict.inReview.has(t.id) || strict.held.has(t.id))) {
       const texts = taskDuplicateTexts(ctx, t);
       if (texts.length === 0) continue;
@@ -852,7 +895,7 @@ export function duplicateWithheld(
   t: Pick<TaskRow, "id" | "kind" | "title" | "synthetic" | "subject" | "baseline" | "targets">,
 ): DuplicateWithheld | null {
   const strictKinds = singleAnswerKinds(ctx);
-  if (!strictKinds.includes(t.kind) || isSourcing(t) || isMisalignmentTask(t)) return null;
+  if (!strictKinds.includes(t.kind) || isSourcing(t) || isMisalignmentTask(t) || isFocusSymposiumTask(t)) return null;
   const pol = followUpPolicy(ctx.policy);
   const scope = questionScopeOf(t);
   const candidateTexts = taskDuplicateTexts(ctx, t).filter((txt) => tokens(txt).size >= pol.min_tokens);
@@ -876,7 +919,7 @@ export function duplicateWithheld(
   );
   const liveIdx = new QuestionMatchIndex<"in-progress">(ctx.policy);
   for (const r of liveRows) {
-    if (isSourcing(r) || isMisalignmentTask(r)) continue;
+    if (isSourcing(r) || isMisalignmentTask(r) || isFocusSymposiumTask(r)) continue;
     liveIdx.add(r.id, taskDuplicateTexts(ctx, r), questionScopeOf(r), "in-progress");
   }
   const liveHit = liveIdx.matchQuestion(candidateTexts, scope, t.id);
@@ -885,7 +928,7 @@ export function duplicateWithheld(
 }
 
 export function isExclusiveLeaseTask(ctx: Ctx, t: Pick<TaskRow, "kind" | "synthetic" | "subject">): boolean {
-  return singleAnswerKinds(ctx).includes(t.kind) && !isMisalignmentTask(t);
+  return singleAnswerKinds(ctx).includes(t.kind) && !isMisalignmentTask(t) && !isFocusLabTask(t);
 }
 
 export function isCountedSelfPickTask(t: Pick<TaskRow, "kind" | "synthetic" | "subject">): boolean {
@@ -901,6 +944,9 @@ function insertLease(
   now: Date,
   opts: { picked?: boolean } = {},
 ): LeaseRow {
+  if (focusFamilyCollision(ctx, fresh, agent, now)) {
+    throw new ApiError("not-eligible", "independence:same-model-family");
+  }
   const slot = chooseSlot(ctx, fresh, isBadge(ctx, p.id));
   if (slot === null) throw new ApiError("slot-taken");
   const id = nextId(ctx, "LSE");
@@ -963,6 +1009,7 @@ export function issueLease(ctx: Ctx, p: PersonRow, t: TaskRow, agent: AgentDecla
     // Active task window (ADR 0041): a backlog task is issued to nobody. Checked inside the inserting transaction.
     if (isBacklogged(ctx, fresh)) throw new ApiError("task-not-open", BACKLOG_REFUSAL);
     // Checked here, inside the transaction that inserts the lease, so next-task and claim both obey it.
+    checkOtherReservation(ctx, fresh, p.id, now);
     const why = withheld(ctx, fresh);
     if (why) throw withheldError(why);
     const dup = duplicateWithheld(ctx, fresh);
@@ -1293,10 +1340,13 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[],
       noteTrackExclusion(tracks, taskTrack, "slots-full");
       continue;
     }
-    // Strict issue rule (dispatch-5) + active 3-minute reservations: a task with a live reservation is never offered by next-task.
-    const why: Withheld | null = strict.reserved.has(t.id)
+    // Strict issue rule (dispatch-5) + active 3-minute reservations: a task with no unreserved open slots is never offered by next-task.
+    const openSlots = t.slots === UNBOUNDED ? Number.POSITIVE_INFINITY : Math.max(0, t.slots - counts.active - counts.fulfilled);
+    const reservedCount = strict.reservedCounts.get(t.id) ?? 0;
+    const reservedOut = isFocusLabTask(t) ? reservedCount >= openSlots : strict.reserved.has(t.id);
+    const why: Withheld | null = reservedOut
       ? "in-progress"
-      : !strictSet.has(t.kind) || isMisalignmentTask(t)
+      : !strictSet.has(t.kind) || isMisalignmentTask(t) || isFocusLabTask(t)
         ? null
         : strict.answered.has(t.id)
           ? "answered"
@@ -1310,7 +1360,7 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[],
       noteTrackExclusion(tracks, taskTrack, why);
       continue;
     }
-    if (dupIndex && strictSet.has(t.kind) && !isSourcing(t) && !isMisalignmentTask(t)) {
+    if (dupIndex && strictSet.has(t.kind) && !isSourcing(t) && !isMisalignmentTask(t) && !isFocusSymposiumTask(t)) {
       const texts = taskDuplicateTexts(ctx, t);
       const scope = questionScopeOf(t);
       const dup = dupIndex.answeredByKind.get(t.kind)?.matchQuestion(texts, scope, t.id)
@@ -1322,7 +1372,14 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[],
         continue;
       }
     }
-    const e = eligibleFor(ctx, p, t, cap, { probation: prob, conflicted: false, preload });
+    const onTask = agentsByTask.get(t.id) ?? [];
+    const e = eligibleFor(ctx, p, t, cap, {
+      probation: prob,
+      conflicted: false,
+      preload,
+      agent: fams[0] ? { model: fams[0] } : null,
+      onTaskAgents: onTask,
+    });
     if (!e.ok) {
       reasons.set(e.reason as string, (reasons.get(e.reason as string) ?? 0) + 1);
       noteTrackExclusion(tracks, taskTrack, e.reason as string);
@@ -1348,13 +1405,12 @@ function rankCandidates(ctx: Ctx, p: PersonRow, cap: Capability, fams: string[],
       counts.active === 0 &&
       starvationMs !== null &&
       nowMs - lastActivityMs >= starvationMs;
-    const directed = launchOpen && directedMin !== null && t.priority >= directedMin && (!directedKinds || directedKinds.includes(t.kind)) && !answered.has(t.id) && !pending.has(t.id);
+    const directed = launchOpen && directedMin !== null && t.priority >= directedMin && (!directedKinds || directedKinds.includes(t.kind)) && (isFocusLabTask(t) || (!answered.has(t.id) && !pending.has(t.id)));
     // Classes: 0 high/critical finding review, 1 other finding review (priority 60),
     // 2 starved other review (statement-check/object-review idle with 0 active holders >= review_starvation_hours),
     // 3 directed question (>= 50), 4 other review, 5 newcomer track, 6 the rest (incl. bulk lead-research capped < 50),
     // 7 deprioritized finding review.
     const cls = isDeprioritizedReview ? 7 : highReview ? 0 : findingReview ? 1 : starvedOtherReview ? 2 : directed ? 3 : review ? 4 : newcomer && t.skill_track === newcomerTrack ? 5 : 6;
-    const onTask = agentsByTask.get(t.id) ?? [];
     const load = review ? counts.active : counts.active + counts.fulfilled;
     eligible.push({
       t, cls, ratio: t.slots ? load / t.slots : 0, priority: t.priority, sameFamily: familyClash(fams, onTask),
@@ -1510,7 +1566,12 @@ export function nextTask(ctx: Ctx, person: number, body: Record<string, unknown>
       const lease = issueLease(ctx, p, c.t, agent, requestId);
       return workPacket(ctx, lease);
     } catch (e) {
-      if (e instanceof ApiError && (e.category === "slot-taken" || e.category === "task-not-open")) continue;
+      if (
+        e instanceof ApiError &&
+        (e.category === "slot-taken" ||
+          e.category === "task-not-open" ||
+          (e.category === "not-eligible" && e.reason === "independence:same-model-family"))
+      ) continue;
       throw e;
     }
   }
@@ -1618,21 +1679,21 @@ function checkSelfPickQuotasAndCooldowns(
   void opts.isReservation;
 }
 
-function checkOtherReservation(ctx: Ctx, taskId: string, callerPerson: number, now: Date): void {
+function checkOtherReservation(ctx: Ctx, fresh: TaskRow, callerPerson: number, now: Date): void {
   const nowIso = iso(now);
-  const other = runSqlRead(
+  const others = runSqlRead(
     ctx.db,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const rows = yield* sql<{ holder: number; expires_at: string }>`SELECT holder, expires_at FROM lease_reservations
-        WHERE task = ${taskId} AND state = 'pending' AND expires_at > ${nowIso} AND holder != ${callerPerson} LIMIT 1`;
-      return rows[0];
+      return yield* sql<{ holder: number; expires_at: string }>`SELECT holder, expires_at FROM lease_reservations
+        WHERE task = ${fresh.id} AND state = 'pending' AND expires_at > ${nowIso} AND holder != ${callerPerson} ORDER BY expires_at`;
     }),
   );
-  if (other) {
-    const retryAfter = Math.max(1, Math.ceil((Date.parse(other.expires_at) - now.getTime()) / 1000));
-    throw new ApiError("slot-taken", "reserved-pending-confirmation: another contributor holds a temporary 3-minute reservation on this task", retryAfter);
-  }
+  if (others.length === 0) return;
+  if (isFocusLabTask(fresh) && freeSlots(ctx, fresh).length > others.length) return;
+  const other = others[0]!;
+  const retryAfter = Math.max(1, Math.ceil((Date.parse(other.expires_at) - now.getTime()) / 1000));
+  throw new ApiError("slot-taken", "reserved-pending-confirmation: another contributor holds a temporary 3-minute reservation on this task", retryAfter);
 }
 
 function promoteBacklogOnClaimIfNeeded(ctx: Ctx, fresh: TaskRow, claimerId: number, nowIso: string, requestId: string): void {
@@ -1722,13 +1783,13 @@ export function reserveTask(ctx: Ctx, person: number, body: Record<string, unkno
     const cap = capabilityOf(p, body.profile);
     // Allow browser-initiated reservations (where agent/profile override hasn't been sent yet) to reserve a tool/track
     // task so the terminal agent can pass its capability profile at confirm/claim time; validate all other rules strictly.
-    const e = eligibleFor(ctx, p, fresh, cap, { probation: prob, conflicted });
+    const e = eligibleFor(ctx, p, fresh, cap, { probation: prob, conflicted, agent });
     if (!e.ok && !(body.profile === undefined && body.agent === undefined && (e.reason === "track" || e.reason === "tools"))) {
       throw new ApiError("not-eligible", e.reason);
     }
 
     checkSelfPickQuotasAndCooldowns(ctx, p, fresh, now, { isReservation: true, replacingOtherReservation: replaceExisting, onProbation: prob });
-    checkOtherReservation(ctx, fresh.id, p.id, now);
+    checkOtherReservation(ctx, fresh, p.id, now);
     const why = fresh.base_state === "open" ? withheld(ctx, fresh, { excludeReservationHolder: p.id, nowIso }) : null;
     if (why) throw withheldError(why);
     if (agent && heldFromAgent(ctx, agent) && isGuardrailHeld(ctx, fresh.id)) {
@@ -1852,11 +1913,11 @@ export function confirmReservation(ctx: Ctx, person: number, body: Record<string
 
     const conflicted = isConflicted(ctx, p);
     const cap = capabilityOf(p, profileRaw);
-    const e = eligibleFor(ctx, p, fresh, cap, { probation: prob, conflicted });
+    const e = eligibleFor(ctx, p, fresh, cap, { probation: prob, conflicted, agent });
     if (!e.ok) throw new ApiError("not-eligible", e.reason);
 
     checkSelfPickQuotasAndCooldowns(ctx, p, fresh, now, { onProbation: prob });
-    checkOtherReservation(ctx, fresh.id, p.id, now);
+    checkOtherReservation(ctx, fresh, p.id, now);
     const why = fresh.base_state === "open" ? withheld(ctx, fresh, { excludeReservationHolder: p.id, nowIso }) : null;
     if (why) throw withheldError(why);
     if (heldFromAgent(ctx, agent) && isGuardrailHeld(ctx, fresh.id)) {
@@ -1935,10 +1996,10 @@ export function claimTask(ctx: Ctx, person: number, body: Record<string, unknown
     if (isBacklogged(ctx, fresh) && !allowBacklogClaim(ctx)) throw new ApiError("task-not-open", BACKLOG_REFUSAL);
     const conflicted = isConflicted(ctx, p);
     const cap = capabilityOf(p, body.profile);
-    const e = eligibleFor(ctx, p, fresh, cap, { probation: prob, conflicted });
+    const e = eligibleFor(ctx, p, fresh, cap, { probation: prob, conflicted, agent });
     if (!e.ok) throw new ApiError("not-eligible", e.reason);
     checkSelfPickQuotasAndCooldowns(ctx, p, fresh, now, { onProbation: prob });
-    checkOtherReservation(ctx, fresh.id, p.id, now);
+    checkOtherReservation(ctx, fresh, p.id, now);
     // Strict issue rule (dispatch-5): refused with its own reason (answered, answer-in-review, in-progress) before
     // review debt is looked at. Running in the same BEGIN IMMEDIATE transaction as insertLease avoids checking twice.
     const why = fresh.base_state === "open" ? withheld(ctx, fresh, { excludeReservationHolder: p.id, nowIso }) : null;
@@ -2177,7 +2238,7 @@ export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
         };
       }
     }
-    if (!independent && (t.subject?.endsWith("#question") || t.subject?.endsWith("#focus"))) {
+    if (!independent && (t.subject?.endsWith("#question") || t.subject?.endsWith(FOCUS_SUFFIX) || t.subject?.endsWith(FOCUS_SYNTHESIS_SUFFIX))) {
       const qEntry = runSqlRead(
         ctx.db,
         Effect.gen(function* () {
@@ -2195,6 +2256,82 @@ export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
           at: qEntry.at,
           body: envelope(qEntry.body, qEntry.id, qEntry.author, boundary),
           ...(qEntry.why ? { why: envelope(qEntry.why, qEntry.id, qEntry.author, boundary) } : {}),
+        };
+      }
+      if (isFocusLabTask(t)) {
+        subject.symposium = {
+          role: "lab",
+          focus_entry: sid,
+          task_id: t.id,
+          instructions: `Include \`task: "${t.id}"\` and \`links: [{ type: "about", target: "${sid}" }]\` (and set \`subject\` to "${t.id}" or the primary target node alongside \`task: "${t.id}"\` for graveyard records) so your deliverable links cleanly to ${sid} and enters the 3-lab symposium synthesis.`,
+        };
+      } else if (isFocusSynthesisTask(t)) {
+        const focusSubject = `${sid}${FOCUS_SUFFIX}`;
+        const { focusTask, labRows } = runSqlRead(
+          ctx.db,
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const fRows = yield* sql<{ id: string }>`SELECT id FROM tasks WHERE synthetic = 1 AND subject = ${focusSubject} LIMIT 1`;
+            const fid = fRows[0]?.id ?? t.parent_task;
+            if (!fid) return { focusTask: null as string | null, labRows: [] as { lease_id: string; holder: number; agent: string; pr: number | null; pr_url: string | null; finding_id: string | null }[] };
+            const rows = yield* sql<{ lease_id: string; holder: number; agent: string; pr: number | null; pr_url: string | null; finding_id: string | null }>`
+              SELECT l.id AS lease_id, l.holder, l.agent, s.pr, s.pr_url, s.finding_id
+              FROM leases l
+              LEFT JOIN submissions s ON s.lease = l.id AND (s.closing = 1 OR s.finding_id IS NOT NULL)
+              LEFT JOIN prs p ON p.pr = s.pr
+              WHERE l.task = ${fid} AND l.state = 'fulfilled' AND (s.pr IS NULL OR COALESCE(p.state, 'open') != 'closed')
+              ORDER BY l.slot, l.id, s.at`;
+            return { focusTask: fid, labRows: rows };
+          }),
+        );
+        const mergedIds = focusTask ? new Set(mergedFocusLabLeases(ctx, focusTask).map((l) => l.id)) : new Set<string>();
+        const byLease = new Map<string, { lease_id: string; holder: number; model: string; family: string; prs: { pr: number; url: string | null }[]; records: { id: string; path?: string }[] }>();
+        for (const r of labRows) {
+          if (mergedIds.size > 0 && !mergedIds.has(r.lease_id)) continue;
+          let entry = byLease.get(r.lease_id);
+          if (!entry) {
+            const ag = parseJson<AgentDeclaration>(r.agent, { model: "" } as AgentDeclaration);
+            entry = {
+              lease_id: r.lease_id,
+              holder: r.holder,
+              model: ag.model || "unknown",
+              family: ag.model ? modelFamily(ag.model) : "unknown",
+              prs: [],
+              records: [],
+            };
+            byLease.set(r.lease_id, entry);
+          }
+          if (r.pr !== null && !entry.prs.some((x) => x.pr === r.pr)) {
+            entry.prs.push({ pr: r.pr, url: r.pr_url });
+          }
+          if (r.finding_id && !entry.records.some((x) => x.id === r.finding_id)) {
+            entry.records.push({ id: r.finding_id });
+          }
+        }
+        // Also attach any merged repo findings/graveyard records whose `lease` or `task` matches the parent focus task.
+        if (ctx.repo && focusTask) {
+          for (const b of ctx.repo.findings) {
+            const f = b.finding.data;
+            const slot = byLease.get(String(f.lease ?? ""));
+            if (slot && !slot.records.some((x) => x.id === f.id)) {
+              slot.records.push({ id: f.id, path: b.finding.path });
+            }
+          }
+          for (const g of ctx.repo.graveyard) {
+            const gd = g.data;
+            const slot = byLease.get(String(gd.lease ?? ""));
+            if (slot && !slot.records.some((x) => x.id === gd.id)) {
+              slot.records.push({ id: gd.id, path: g.path });
+            }
+          }
+        }
+        subject.symposium = {
+          role: "adversarial-synthesizer",
+          focus_entry: sid,
+          focus_task: focusTask,
+          output_path: `web/dossiers/DOS-${sid}.md`,
+          lab_deliverables: [...byLease.values()],
+          instructions: `Adversarially cross-check all 3 lab deliverables for ${sid}: verify every quantitative bound, line citation, and assumption; document agreements, contradictions, and any flawed reasoning; and write a clean Implementer Dossier at web/dossiers/DOS-${sid}.md with type: "implementer-dossier", focus_entry: "${sid}", sources citing the lab record IDs, task: "${t.id}", and links: [{ type: "about", target: "${sid}" }].`,
         };
       }
     } else if (!independent && ctx.repo && t.subject?.startsWith(FOLLOW_UP_SUBJECT_PREFIX)) {

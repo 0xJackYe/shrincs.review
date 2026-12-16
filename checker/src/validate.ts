@@ -305,6 +305,16 @@ export function compactFrontMatter(kind: RecordKind, raw: unknown): Record<strin
       copy("authors");
       copy("created");
       break;
+    case "implementer-dossier":
+      copy("focus_entry");
+      copy("sources");
+      copy("targets");
+      copy("pins");
+      copy("authors");
+      copy("created");
+      copy("lease");
+      copy("task");
+      break;
     default:
       copy("pins");
       copy("targets");

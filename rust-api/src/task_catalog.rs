@@ -1,7 +1,7 @@
 //! The public catalog half of api/src/tasks.ts: `taskPublic`, `readTaskCatalog`, `readTaskSummaries`, `allTasksPublic` and the
 //! queries they share. The rest is in tasks.rs.
 use crate::{
-    context::Ctx, db::FromRow, graveyard_mission::is_misalignment_task, guardrail::{GuardrailPolicy, guardrail_policy, held_task_ids_from_releases, is_guardrail_held}, js,
+    context::Ctx, db::FromRow, graveyard_mission::is_misalignment_task, guardrail::{GuardrailPolicy, guardrail_policy, held_task_ids_from_releases, is_guardrail_held}, implementers::is_focus_lab_task, js,
     tasks::{LIVE_LEASE_SQL, MERGED_LEASE_SQL, SlotCounts, TaskRow, answered_in_catalog, live_state, single_answer_kinds, task_display_title, withheld},
     util::{GUARDRAIL_REASON, Object, Res, parse_json_or}, window::task_window,
 };
@@ -189,7 +189,7 @@ fn public_withheld(ctx: &Ctx, t: &TaskRow, state: &str, pre: &Preload) -> Res<Op
     if state != "open" {
         return Ok(None);
     }
-    let why = if is_misalignment_task(t) { None } else {
+    let why = if is_misalignment_task(t) || is_focus_lab_task(t) { None } else {
         match &pre.strict { Some(s) => s.reason(t), None => withheld(ctx, t, None)?.map(|w| w.text()) }
     };
     if why.is_some() {
