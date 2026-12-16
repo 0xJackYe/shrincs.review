@@ -1,0 +1,43 @@
+
+== small aligned set (T=101, B=7 == ceil(log2 T)): T=101 B=7 K=4 M_MAX=24, ceil(log2 T)=7
+   octopus split s=37 (from B), walk split s=37 (from h)
+   4000 random sets: fully aligned=4000, misaligned-in-bounds=0, path>M_MAX(no signature)=0, walk overruns M_MAX slots (panic)=0
+
+== small custom B=8 (B > h): T=101 B=8 K=4 M_MAX=24, ceil(log2 T)=7
+   octopus split s=4294967269 (from B), walk split s=37 (from h)  <-- DIVERGENT; debug build: panic at L119 (subtract overflow)
+   4000 random sets: fully aligned=1172, misaligned-in-bounds=2828, path>M_MAX(no signature)=0, walk overruns M_MAX slots (panic)=0
+   example silent-misalignment: indices=[19, 41, 50, 83] a_len=19 walk_reads=18
+   example silent-misalignment: indices=[7, 46, 64, 74] a_len=18 walk_reads=17
+
+== small custom B=6 (B < h): T=101 B=6 K=4 M_MAX=24, ceil(log2 T)=7
+   octopus split s=69 (from B), walk split s=37 (from h)  <-- DIVERGENT
+   4000 random sets: fully aligned=1172, misaligned-in-bounds=2828, path>M_MAX(no signature)=0, walk overruns M_MAX slots (panic)=0
+   example silent-misalignment: indices=[19, 41, 50, 83] a_len=19 walk_reads=18
+   example silent-misalignment: indices=[7, 46, 64, 74] a_len=18 walk_reads=17
+
+== provided SHRINCS_L/SHRINCS_B values: T=9245141 B=24 K=6 M_MAX=91 (B == ceil(log2 T) == 24)
+   300000 draws: octopus length min=89 p50=119 p99=123 max=123; sets with length <= 91: 1
+   (the signer only ever proceeds on such sets - that is the grind)
+   B=24  set [437625, 439533, 3874049, 3874066, 3895376, 4477211]: a_len=89 walk_reads=89 sequence-equal=True overrun=False
+   --- same accepted sets re-evaluated with custom B=25 ---
+   B=25 set ...[3874066, 3895376, 4477211]: a_len=91 walk_reads=89 overrun(panic)=False; read order diverges within a_len
+   (B=25: debug builds panic inside the grind worker at L119;
+   --- same accepted sets re-evaluated with custom B=23 ---
+   B=23 set ...[3874066, 3895376, 4477211]: a_len=91 walk_reads=89 overrun(panic)=False; read order diverges within a_len
+   --- same accepted sets re-evaluated with custom B=20 ---
+   B=20 set ...[3874066, 3895376, 4477211]: a_len=87 walk_reads=89 overrun(panic)=False; reads zero-padding after a_len nodes -> deterministic wrong root on BOTH sides
+
+== K > T demo: T=50 K=60 B=6 M_MAX=200 (h=6)
+   pors_msg_to_indices (L61-111) can never reach K=60 distinct values
+   in [0,50): L99 never true, loop runs to blk==u32::MAX (L104-105),
+   ~4.29e9 SHA-256 block calls per grind attempt, returns the partial set.
+   full-leaf-set octopus: Some, a_len=0; walk_reads=0; overrun=False
+   -> first grind counter 'succeeds' after the sweep; the signature
+      reveals every leaf secret (one-time-ness fully spent) and
+      still verifies; sign AND verify each pay the ~4.29e9-block sweep.
+
+== overrun search: grind-accepted sets at custom B whose walk exceeds M_MAX (seed 99) ==
+draws=71777 accepted-per-B={23: 0, 22: 0, 20: 1}
+OVERRUN: B=20 indices=[547138, 554889, 563930, 655809, 656928, 3134688] octopus a_len=91 walk reads=94 > M_MAX=91
+-> the grind accepts (a_len <= M_MAX) but the walk needs more authentication
+   nodes than the signature reserves: the slice read panics, at sign time first.
