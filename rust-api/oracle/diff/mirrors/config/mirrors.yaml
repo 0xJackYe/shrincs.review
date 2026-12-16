@@ -1,0 +1,11 @@
+# For mirrors.fuzz.ts: people with a say in mirrors, as the real file may list them.
+version: 1
+mirrors:
+  - key: libshrincs
+    upstream_maintainers: [15, "U2"]
+    trusted_reviewers: ["16", Sipa, 1.5]
+  - key: net-node
+    upstream_maintainers: ["0015", null, { id: 16 }]
+    trusted_reviewers: real-or-random
+  - key: 7
+  - upstream_maintainers: [u1]
