@@ -1,0 +1,73 @@
+== blob SHA recomputation ==
+  OK  miniscript 6db34cb1:src/descriptor/mr.rs -> 26423bdf503998c78cc81c722f538729c380d0ab (expected 26423bdf503998c78cc81c722f538729c380d0ab)
+  OK  miniscript 6db34cb1:src/psbt/mod.rs -> f6ef8a3ee0c8d2f4f2f8cff948d0d48e801d9021 (expected f6ef8a3ee0c8d2f4f2f8cff948d0d48e801d9021)
+  OK  miniscript 6db34cb1:src/psbt/finalizer.rs -> 03da40bd8f8f53e1800aa24c088d33eddb74cf58 (expected 03da40bd8f8f53e1800aa24c088d33eddb74cf58)
+  OK  miniscript 6db34cb1:src/descriptor/mod.rs -> c1f344b69d164eaeb1b79b362cd12fe56a352305 (expected c1f344b69d164eaeb1b79b362cd12fe56a352305)
+  OK  master 30a15c69:src/wallet/mod.rs -> 4f5bac55ad034d712456f06d1a67939639d6fc8d (expected 4f5bac55ad034d712456f06d1a67939639d6fc8d)
+  OK  master 30a15c69:src/p2mr/mod.rs -> c96086275f1d1e0e6af53d17aea50c12005951c6 (expected c96086275f1d1e0e6af53d17aea50c12005951c6)
+  OK  master 30a15c69:src/p2mr/counters.rs -> 47da9d21fd834a4624e2ce192a37ab0a998ae2b3 (expected 47da9d21fd834a4624e2ce192a37ab0a998ae2b3)
+  OK  master 30a15c69:Cargo.toml -> 09b514c206255d94d9979b34e476953d8351efb8 (expected 09b514c206255d94d9979b34e476953d8351efb8)
+== line anchors ==
+  OK  miniscript src/descriptor/mr.rs:91: pub const SECP256K1_SIGNATURE_SIZE: usize = 64;
+  OK  miniscript src/descriptor/mr.rs:105: pub const PSBT_P2MR_PREFIX: &[u8] = b"p2mr";
+  OK  miniscript src/descriptor/mr.rs:107: pub const PSBT_P2MR_LEAF_SCRIPT_SUBTYPE: u8 = 0x00;
+  OK  miniscript src/descriptor/mr.rs:109: pub const PSBT_P2MR_SIG_SUBTYPE: u8 = 0x01;
+  OK  miniscript src/descriptor/mr.rs:132: pub const SHRINCS_MAX_SIGNATURE_SIZE: usize = 5777;
+  OK  miniscript src/descriptor/mr.rs:261: pub fn psbt_sig_key(&self, leaf_hash: &TapLeafHash) -> bitcoin::psbt::raw::ProprietaryKey {
+  OK  miniscript src/descriptor/mr.rs:355: pub struct MrLeaf {
+  OK  miniscript src/descriptor/mr.rs:432: pub fn satisfy<Pk, S>(&self, satisfier: &S) -> Option<Vec<Vec<u8>>>
+  OK  miniscript src/descriptor/mr.rs:444: // Keep the `k` smallest signatures; an empty item means "this key does not sign".
+  OK  miniscript src/descriptor/mr.rs:450: if available.len() < MrLeaf::k(self) {
+  OK  miniscript src/descriptor/mr.rs:453: available.sort_unstable();
+  OK  miniscript src/descriptor/mr.rs:454: for (_, i) in available.drain(MrLeaf::k(self)..) {
+  OK  miniscript src/descriptor/mr.rs:1127: pub fn get_satisfaction<S>(&self, satisfier: &S) -> Result<(Vec<Vec<u8>>, ScriptBuf), Error>
+  OK  miniscript src/descriptor/mr.rs:1150: .min_by_key(|wit| witness_size(wit))
+  OK  miniscript src/psbt/mod.rs:272: fn lookup_mr_sig(&self, key: &crate::descriptor::MrKey, lh: &TapLeafHash) -> Option<Vec<u8>> {
+  OK  miniscript src/psbt/mod.rs:274: .proprietary
+  OK  miniscript src/psbt/mod.rs:275: .get(&key.psbt_sig_key(lh))
+  OK  miniscript src/psbt/mod.rs:276: .cloned()
+  OK  miniscript src/psbt/finalizer.rs:329: fn construct_mr_witness(
+  OK  miniscript src/psbt/finalizer.rs:338: if key.prefix != mr::PSBT_P2MR_PREFIX || key.subtype != mr::PSBT_P2MR_LEAF_SCRIPT_SUBTYPE {
+  OK  miniscript src/psbt/finalizer.rs:349: let mut wit = match leaf.satisfy::<bitcoin::PublicKey, _>(sat) {
+  OK  miniscript src/psbt/finalizer.rs:357: .map_or(true, |min| witness_size(&wit) < witness_size(min))
+  OK  miniscript src/psbt/finalizer.rs:397: // spend only the Merkle commitment is checked here; verifying the signatures is left to the
+  OK  miniscript src/psbt/finalizer.rs:400: if let Some(valid) = mr_spend_commitment_check(&spk, witness) {
+  OK  miniscript src/psbt/finalizer.rs:508: interpreter_inp_check(psbt, secp, index, utxos, &witness, &script_sig)?;
+  OK  miniscript src/psbt/finalizer.rs:531: let original = mem::take(&mut psbt.inputs[index]);
+  OK  miniscript src/descriptor/mod.rs:498: Descriptor::Mr(ref mr) => mr.get_satisfaction(&satisfier),
+  OK  miniscript src/descriptor/mod.rs:523: pub fn satisfy<S>(&self, txin: &mut TxIn, satisfier: S) -> Result<(), Error>
+  OK  master src/wallet/mod.rs:1665: pub fn finalize_psbt(&self, psbt: &mut Psbt) -> Result<bool, IndexOutOfBoundsError> {
+  OK  master src/wallet/mod.rs:1687: fn try_finalize_psbt_with(
+  OK  master src/wallet/mod.rs:1731: desc.satisfy(&mut tmp_input, PsbtInputSatisfier::new(psbt, n));
+  OK  master src/wallet/mod.rs:1740: let mut original = mem::take(psbt_input);
+  OK  master src/wallet/mod.rs:1744: .retain(|key, _| key.prefix != crate::p2mr::PSBT_P2MR_PREFIX);
+  OK  master src/wallet/mod.rs:1761: outcomes.insert(n, FinalizeInputOutcome::Finalized);
+  OK  master src/p2mr/mod.rs:264: fn sign_matching_keys<K, E>(
+  OK  master src/p2mr/mod.rs:297: // Never sign the same message twice: keep a signature which is already valid.
+  OK  master src/p2mr/mod.rs:320: .insert(psbt_key, signature);
+  OK  master src/p2mr/mod.rs:444: fn check_signature(
+  OK  master src/p2mr/mod.rs:600: pub fn verify_p2mr_input(
+  OK  master src/p2mr/mod.rs:652: if element.is_empty() {
+  OK  master src/p2mr/mod.rs:653: signed.push(false);
+  OK  master src/p2mr/mod.rs:694: let found = signed.iter().filter(|s| **s).count();
+  OK  master src/p2mr/mod.rs:710: pub fn verify_finalized_psbt_input(
+  OK  master Cargo.toml:104: miniscript = { git = "https://github.com/SatoshiPortal/bdk-hashcover", rev = "6db34cb14f8b40e9a9603f
+== clean-room models ==
+  OK  V1a multi_mr(2,..) + 0B decoy [miniscript finalize_input]: witness=[0, 0, 64], verify=WrongSignatureCount(expected=2, found=1), valid ecc2 64B sig destroyed=True
+  OK  V1a multi_mr(2,..) + 0B decoy [wallet try_finalize_psbt_with]: witness=[0, 0, 64], verify=WrongSignatureCount(expected=2, found=1), valid ecc2 64B sig destroyed=True
+  OK  V1b multi_mr(2,..) + 1B 0x00 decoy [wallet]: verify=InvalidSignature(2) (1-byte entry fails split_sig_and_sighash L423-441), valid ecc2 sig destroyed
+  OK  V2 pk_mr(ecc1) + 0B decoy [wallet]: verify=WrongSignatureCount(expected=1, found=0), witness item lengths=[0, 35, 1]
+  OK  V2 pk_mr(ecc1) + 1B 0x00 decoy [wallet]: verify=InvalidSignature(0), witness item lengths=[1, 35, 1]
+  OK  V2 baseline pk_mr no entry: CouldNotSatisfy, PSBT untouched
+  OK  V3 honest multi-leaf: leafB chosen, verify=OK, witness sizes=[548, 64, 85, 34]
+  OK  V3 decoy multi-leaf: leafA (0B decoy) wins by witness_size (56 vs valid-leaf witness), verify=WrongSignatureCount(expected=1, found=0); valid 64B+548B sigs on leafB destroyed=True
+  OK  V3 decoy multi-leaf (1B): leafA wins, verify=InvalidSignature(0)
+  OK  V4 miniscript finalize_input V1a: stack items (bottom->top) lengths [0, 0, 64] -> only top (key1) valid, acc=1 != NUMEQUAL 2
+== tests/ scan ==
+  OK  no test in either repo inserts an empty or <64B P2MR proprietary signature; no finalize test exercises a 0/1-byte decoy (all use 64/65/548/5777B entries)
+== prior-art differentiation (data, verified against sibling clone) ==
+  sibling shrincsnet/rust-miniscript-dev @ 5365f5e1: blobs {'src/descriptor/mr.rs': '0c4f5d64', 'src/psbt/mod.rs': '9f57a3dc', 'src/psbt/finalizer.rs': '09a92efd', 'src/descriptor/mux.rs': '30c328b5'}
+  MrLeaf::satisfy logic byte-identical; sibling lines 624-655 vs SatoshiPortal 432-465; sibling has mux.rs MuxLeaf::satisfy (FND-005790) and lookup_shrincs_sig (L272-281) + lookup_mr_sig (L283), SatoshiPortal fork has neither;
+  SatoshiPortal master adds the wallet layer absent from the sibling pins: try_finalize_psbt_with (no interpreter check at all), sign_matching_keys overwrite, verify_finalized_psbt_input rejection, stateful counter burn on re-sign (signer.rs L165 'store, then sign').
+
+ALL CHECKS PASSED
