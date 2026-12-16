@@ -11,6 +11,8 @@ defaults:
     - accepted
   issue_fallback: true
   draft_repro_prs: true
+  exclude_misalignment: true
+  exclude_informational_math: true
   auto_second_look_on:
     - invalid
     - intended-behavior
@@ -90,6 +92,7 @@ mirrors:
 
   - key: shrincs-bip
     pin_key: bip-src
+    scope: spec-only
     extra_pin_keys:
       - bip-impl
       - bip-vectors

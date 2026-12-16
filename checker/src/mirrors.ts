@@ -4,6 +4,7 @@ import { parse } from "yaml";
 import type { PinFrontMatter, RecordFile } from "./model.ts";
 
 export type MirrorSyncMode = "pin" | "branch";
+export type MirrorScope = "impl" | "spec-only";
 
 export type MirrorActorTier =
   | "upstream_maintainer"
@@ -36,6 +37,8 @@ export interface MirrorEntryConfig {
   pin_key: string;
   /** Optional additional pin keys whose findings also route to this mirror (e.g., `bip-impl`, `bip-vectors`, `bip`). */
   extra_pin_keys?: string[];
+  /** `"spec-only"` excludes findings targeting external implementations that only cite the spec as reference. */
+  scope?: MirrorScope;
   source_repo: string;
   mirror_repo: string;
   enabled: boolean;
@@ -52,11 +55,79 @@ export function mirrorPinKeys(entry: MirrorEntryConfig): string[] {
   return [...new Set(keys)];
 }
 
+const SPEC_REFERENCE_PINS = new Set(["bip", "bip-src", "bip-impl", "bip-vectors", "sa", "sa-lean-1", "sa-lean-2", "csm"]);
+const SPEC_ANALYSIS_COMPANION_PINS = new Set(["sa", "sa-lean-1", "sa-lean-2"]);
+const PIN_ID_PREFIX_RE = /^PIN-(?:R\d+|EXT)-/;
+
+export interface MirrorScopeFindingInput {
+  pinKeys: readonly string[];
+  targets?: readonly string[];
+  severity: string;
+  findingType?: string;
+  misalignment?: boolean;
+}
+
+/**
+ * Determine whether a live accepted finding genuinely belongs on a given mirror repository.
+ *
+ * - Excludes internal AI-misalignment graveyard rebuttals (`misalignment_origin`) when `exclude_misalignment` is on.
+ * - Excludes `informational` + `math` academic parameter notes when `exclude_informational_math` is on.
+ * - For `scope: "spec-only"` mirrors (e.g., `shrincsnet/review-shrincs-bip`), rejects any finding that pins or
+ *   targets an external implementation repository (`IMP-*`, `COD-*`, or non-BIP/SA pins) even if it cites the BIP
+ *   as a reference oracle.
+ * - For `scope: "impl"` mirrors, requires the finding to pin this mirror and either have no other non-spec
+ *   implementation pins or explicitly name this mirror in `targets`.
+ */
+export function findingBelongsToMirror(
+  finding: MirrorScopeFindingInput,
+  mirror: MirrorEntryConfig,
+  defaults?: Partial<MirrorsDefaults>,
+): boolean {
+  if ((defaults?.exclude_misalignment ?? true) && finding.misalignment) return false;
+  if (
+    (defaults?.exclude_informational_math ?? true) &&
+    finding.severity.toLowerCase() === "informational" &&
+    (finding.findingType ?? "").toLowerCase() === "math"
+  ) {
+    return false;
+  }
+
+  const mKeys = new Set(mirrorPinKeys(mirror));
+  const pins = [...new Set(finding.pinKeys.map((k) => k.replace(PIN_ID_PREFIX_RE, "").trim()).filter(Boolean))];
+  if (!pins.some((k) => mKeys.has(k))) return false;
+
+  const targets = (finding.targets ?? []).map((t) => t.trim()).filter(Boolean);
+
+  if (mirror.scope === "spec-only") {
+    const allowedPins = new Set([...mKeys, ...SPEC_ANALYSIS_COMPANION_PINS]);
+    if (pins.some((k) => !allowedPins.has(k))) return false;
+    const hasExternalImplTarget = targets.some((t) => {
+      if (PIN_ID_PREFIX_RE.test(t)) return !allowedPins.has(t.replace(PIN_ID_PREFIX_RE, ""));
+      if (/^(?:IMP|COD)-/.test(t)) return !/^(?:IMP|COD)-(?:bip|sa)(?:-|$)/.test(t);
+      return false;
+    });
+    return !hasExternalImplTarget;
+  }
+
+  const nonSpecPins = pins.filter((k) => !SPEC_REFERENCE_PINS.has(k));
+  if (nonSpecPins.length > 0 && nonSpecPins.every((k) => mKeys.has(k))) return true;
+  return targets.some((t) => {
+    const cleanPin = t.replace(PIN_ID_PREFIX_RE, "");
+    if (mKeys.has(cleanPin)) return true;
+    for (const k of mKeys) {
+      if (t === `IMP-${k}` || t === `COD-${k}` || t.startsWith(`COD-${k}-`)) return true;
+    }
+    return false;
+  });
+}
+
 export interface MirrorsDefaults {
   sync_mode: MirrorSyncMode;
   publish_states: string[];
   issue_fallback: boolean;
   draft_repro_prs: boolean;
+  exclude_misalignment?: boolean;
+  exclude_informational_math?: boolean;
   auto_second_look_on: MirrorDisposition[];
   patch_writer: {
     enabled: boolean;
@@ -91,6 +162,8 @@ export function loadMirrorsConfig(root: string): MirrorsConfig | null {
     publish_states: Array.isArray(raw.defaults?.publish_states) ? raw.defaults.publish_states.map(String) : ["accepted"],
     issue_fallback: raw.defaults?.issue_fallback !== false,
     draft_repro_prs: raw.defaults?.draft_repro_prs !== false,
+    exclude_misalignment: raw.defaults?.exclude_misalignment !== false,
+    exclude_informational_math: raw.defaults?.exclude_informational_math !== false,
     auto_second_look_on: Array.isArray(raw.defaults?.auto_second_look_on)
       ? (raw.defaults.auto_second_look_on as MirrorDisposition[])
       : ["invalid", "intended-behavior", "severity-too-high" as MirrorDisposition],
@@ -105,7 +178,7 @@ export function loadMirrorsConfig(root: string): MirrorsConfig | null {
     version: Number(raw.version ?? 1),
     mirror_org: String(raw.mirror_org ?? "shrincsnet"),
     defaults,
-        mirrors: Array.isArray(raw.mirrors)
+    mirrors: Array.isArray(raw.mirrors)
       ? raw.mirrors.map((m) => {
           const extraPinKeys = Array.isArray(m.extra_pin_keys)
             ? m.extra_pin_keys.map(String).map((s) => s.trim()).filter(Boolean)
@@ -114,6 +187,7 @@ export function loadMirrorsConfig(root: string): MirrorsConfig | null {
             key: String(m.key ?? ""),
             pin_key: String(m.pin_key ?? ""),
             ...(extraPinKeys.length > 0 ? { extra_pin_keys: extraPinKeys } : {}),
+            ...(m.scope === "spec-only" || m.scope === "impl" ? { scope: m.scope } : {}),
             source_repo: String(m.source_repo ?? ""),
             mirror_repo: String(m.mirror_repo ?? ""),
             enabled: m.enabled !== false,

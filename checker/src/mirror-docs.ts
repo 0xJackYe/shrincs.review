@@ -16,6 +16,7 @@ export interface MirrorLabelSpec {
 
 /** Standard human-friendly label catalog ensured on every clean mirror fork. */
 export const MIRROR_LABELS: readonly MirrorLabelSpec[] = [
+  // Maintainer feedback labels
   { name: "useful", color: "0e8a16", description: "Confirmed helpful finding or fix for this library" },
   { name: "already-fixed", color: "1d76db", description: "Already resolved upstream since the pinned commit" },
   { name: "intended-behavior", color: "fbca04", description: "Working as designed or intentionally out of scope" },
@@ -25,7 +26,63 @@ export const MIRROR_LABELS: readonly MirrorLabelSpec[] = [
   { name: "severity-too-low", color: "c2e0c6", description: "Real issue with higher practical impact than rated" },
   { name: "needs-repro", color: "5319e7", description: "Needs a smaller or clearer reproduction test" },
   { name: "status: second-look-running", color: "0052cc", description: "Independent swarm reviewers are re-checking with maintainer feedback" },
+  // Severity labels (color-coded for quick triage)
+  { name: "severity: critical", color: "b60205", description: "Highest verified severity is critical" },
+  { name: "severity: high", color: "d93f0b", description: "Highest verified severity is high" },
+  { name: "severity: medium", color: "fbca04", description: "Highest verified severity is medium" },
+  { name: "severity: low", color: "9be9a8", description: "Highest verified severity is low" },
+  { name: "severity: informational", color: "bfdadc", description: "Highest verified severity is informational" },
+  // Category & proposal labels
+  { name: "type: security", color: "c93c37", description: "Security or cryptographic safety issue" },
+  { name: "type: crypto-math", color: "8957e5", description: "Cryptographic or mathematical bound issue" },
+  { name: "type: discrepancy", color: "f97316", description: "Spec vs. implementation or cross-document mismatch" },
+  { name: "type: spec-ambiguity", color: "7057ff", description: "Specification ambiguity or missing normative rule" },
+  { name: "type: bug", color: "d73a4a", description: "Implementation bug or crash" },
+  { name: "type: vectors-tests", color: "0e8a16", description: "Test vectors or test coverage gap" },
+  { name: "type: docs", color: "0075ca", description: "Documentation or diagram correction" },
+  { name: "proposal: code-fix", color: "1f883d", description: "Draft PR proposing a verified code, spec, or test change" },
+  { name: "proposal: repro-test", color: "0969da", description: "Draft PR adding a reproduction test" },
 ];
+
+const SEVERITY_LABEL_MAP: Record<string, string> = {
+  critical: "severity: critical",
+  high: "severity: high",
+  medium: "severity: medium",
+  low: "severity: low",
+  informational: "severity: informational",
+};
+
+const TYPE_LABEL_MAP: Record<string, string> = {
+  sec: "type: security",
+  math: "type: crypto-math",
+  discrepancy: "type: discrepancy",
+  ambiguity: "type: spec-ambiguity",
+  "impl-bug": "type: bug",
+  "vector-gap": "type: vectors-tests",
+  docs: "type: docs",
+};
+
+/** Prefix of auto-managed taxonomy labels (maintainer feedback labels are never overwritten). */
+export function isManagedTaxonomyLabel(label: string): boolean {
+  const lower = label.trim().toLowerCase();
+  return lower.startsWith("severity: ") || lower.startsWith("type: ") || lower.startsWith("proposal: ");
+}
+
+/** Compute the color-coded severity, category, and proposal labels for a mirror issue or PR. */
+export function mirrorLabelsForFinding(opts: {
+  severity: string;
+  findingType: string;
+  kind?: "issue" | "draft-pr" | "fix-pr";
+}): string[] {
+  const out: string[] = [];
+  const sev = SEVERITY_LABEL_MAP[opts.severity.trim().toLowerCase()];
+  if (sev) out.push(sev);
+  const typ = TYPE_LABEL_MAP[opts.findingType.trim().toLowerCase()];
+  if (typ) out.push(typ);
+  if (opts.kind === "fix-pr") out.push("proposal: code-fix");
+  else if (opts.kind === "draft-pr") out.push("proposal: repro-test");
+  return out;
+}
 
 export interface MirrorWelcomeInput {
   sourceRepo: string;

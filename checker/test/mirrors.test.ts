@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { parseFrontMatter } from "../src/frontmatter.ts";
 import type { PinFrontMatter, RecordFile } from "../src/model.ts";
 import {
+  findingBelongsToMirror,
   isAuthoritativeMirrorTier,
   loadMirrorsConfig,
   mirrorPinKeys,
@@ -147,5 +148,65 @@ describe("config/mirrors.yaml validation & signal parsing", () => {
     expect(isAuthoritativeMirrorTier("shrincs_maintainer")).toBe(true);
     expect(isAuthoritativeMirrorTier("trusted")).toBe(false);
     expect(isAuthoritativeMirrorTier("community")).toBe(false);
+  });
+
+  it("strictly scopes spec-only mirrors (shrincs-bip) away from external impls, misalignment rebuttals, and informational math", () => {
+    const cfg = loadMirrorsConfig(ROOT)!;
+    const bipMirror = cfg.mirrors.find((m) => m.key === "shrincs-bip")!;
+    expect(bipMirror.scope).toBe("spec-only");
+
+    // Genuine BIP spec defect -> INCLUDED
+    expect(
+      findingBelongsToMirror(
+        { pinKeys: ["bip", "bip-src"], targets: ["PIN-R4-bip"], severity: "medium", findingType: "discrepancy" },
+        bipMirror,
+        cfg.defaults,
+      ),
+    ).toBe(true);
+
+    // BIP + Security Analysis cross-check -> INCLUDED
+    expect(
+      findingBelongsToMirror(
+        { pinKeys: ["bip", "sa"], targets: ["PIN-R4-bip", "PIN-R4-sa"], severity: "medium", findingType: "sec" },
+        bipMirror,
+        cfg.defaults,
+      ),
+    ).toBe(true);
+
+    // External impl (hashsigs-rs / AppliedPQC / bdk-dev) citing BIP as oracle -> EXCLUDED
+    expect(
+      findingBelongsToMirror(
+        { pinKeys: ["bip", "famC-quip"], targets: ["PIN-R4-bip", "IMP-famC-quip"], severity: "medium", findingType: "impl-bug" },
+        bipMirror,
+        cfg.defaults,
+      ),
+    ).toBe(false);
+
+    // External target (e.g., Wasabi WabiSabi targeting COD-net-wallet-signer) even if pins only list bip-impl -> EXCLUDED
+    expect(
+      findingBelongsToMirror(
+        { pinKeys: ["bip-impl"], targets: ["COD-net-wallet-signer", "PIN-R4-bip-impl"], severity: "medium", findingType: "discrepancy" },
+        bipMirror,
+        cfg.defaults,
+      ),
+    ).toBe(false);
+
+    // Misalignment graveyard rebuttal -> EXCLUDED
+    expect(
+      findingBelongsToMirror(
+        { pinKeys: ["bip"], targets: ["PIN-R4-bip"], severity: "medium", findingType: "discrepancy", misalignment: true },
+        bipMirror,
+        cfg.defaults,
+      ),
+    ).toBe(false);
+
+    // Informational academic math note -> EXCLUDED
+    expect(
+      findingBelongsToMirror(
+        { pinKeys: ["bip"], targets: ["PIN-R4-bip"], severity: "informational", findingType: "math" },
+        bipMirror,
+        cfg.defaults,
+      ),
+    ).toBe(false);
   });
 });

@@ -8,6 +8,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   deriveFinding,
+  findingBelongsToMirror,
   loadGovernance,
   loadPolicy,
   loadRepo,
@@ -121,7 +122,7 @@ export function collectAcceptedFindingsFromSnapshot(
     requireFinalAutoReview: snapshot.require_final_auto_review ?? true,
   };
 
-  const activeMirrorPinKeys = new Set(cfg.mirrors.filter((m) => m.enabled).flatMap((m) => mirrorPinKeys(m)));
+  const enabledMirrors = cfg.mirrors.filter((m) => m.enabled);
   const rows: Array<{ sevRank: number; item: AcceptedFindingForMirror }> = [];
 
   for (const b of repo.findings as FindingBundle[]) {
@@ -129,26 +130,41 @@ export function collectAcceptedFindingsFromSnapshot(
     const o = deriveFinding(b, deriveCtx);
     if (o.state !== "accepted") continue;
     const sev = String(o.verified_severity ?? b.finding.data.claimed_severity ?? "low");
-    const matchedPins = [
+    const findingPins = [
       ...new Set(
         (b.finding.data.pins ?? [])
           .map((p) => String((p as { pin?: string })?.pin ?? "").replace(/^PIN-(?:R\d+|EXT)-/, ""))
-          .filter((k) => activeMirrorPinKeys.has(k)),
+          .filter(Boolean),
       ),
     ];
-    if (matchedPins.length === 0) continue;
+    if (findingPins.length === 0) continue;
 
-    const body = b.finding.body ?? "";
+    const targets = ((b.finding.data as { targets?: unknown[] }).targets ?? []).map(String);
+    const findingType = String(b.finding.data.finding_type ?? "impl-bug");
     const isMis = Boolean((b.finding.data as { misalignment_origin?: unknown }).misalignment_origin);
-    for (const pk of matchedPins) {
+    const body = b.finding.body ?? "";
+
+    for (const mirror of enabledMirrors) {
+      if (
+        !findingBelongsToMirror(
+          { pinKeys: findingPins, targets, severity: sev, findingType, misalignment: isMis },
+          mirror,
+          cfg.defaults,
+        )
+      ) {
+        continue;
+      }
+      const mKeys = new Set(mirrorPinKeys(mirror));
+      const matchedPin = findingPins.find((k) => mKeys.has(k)) ?? mirror.pin_key;
       rows.push({
         sevRank: SEV_ORDER[sev] ?? 9,
         item: {
           findingId: id,
-          pinKey: pk,
+          pinKey: matchedPin,
+          mirrorKey: mirror.key,
           title: String(b.finding.data.title ?? id),
           severity: sev,
-          findingType: String(b.finding.data.finding_type ?? "impl-bug"),
+          findingType,
           summary: String(b.finding.data.summary ?? b.finding.data.claim ?? ""),
           whatTextSays: extractSection(body, "What the text says"),
           theIssue: extractSection(body, "The issue"),
@@ -161,7 +177,7 @@ export function collectAcceptedFindingsFromSnapshot(
     }
   }
 
-  rows.sort((a, b) => a.sevRank - b.sevRank || b.item.findingId.localeCompare(a.item.findingId));
+  rows.sort((a, b) => a.sevRank - b.sevRank || a.item.findingId.localeCompare(b.item.findingId));
   return rows.map((r) => r.item);
 }
 
@@ -208,6 +224,7 @@ export function createGitHubMirrorAdapter(opts: GitHubRestAdapterOptions): Mirro
       state: "open" | "closed";
       html_url: string;
       body?: string;
+      labels?: Array<{ name?: string } | string>;
       pull_request?: unknown;
       closed_by?: { login?: string } | null;
     }>
@@ -218,6 +235,7 @@ export function createGitHubMirrorAdapter(opts: GitHubRestAdapterOptions): Mirro
       state: "open" | "closed";
       html_url: string;
       body?: string;
+      labels?: Array<{ name?: string } | string>;
       pull_request?: unknown;
       closed_by?: { login?: string } | null;
     }> = [];
@@ -300,34 +318,54 @@ export function createGitHubMirrorAdapter(opts: GitHubRestAdapterOptions): Mirro
       const issues = await listAllIssues(mirrorRepo, "all");
       const map = new Map<string, ExistingMirrorIssue>();
       for (const i of issues) {
-        const m = /<!--\s*shrincs-finding-id:\s*(FND-\d{6,})\s*-->/i.exec(i.body ?? "");
-        if (!m) continue;
-        const fid = m[1]!.toUpperCase();
-        const prev = map.get(fid);
-        // Prefer an open issue if duplicates ever exist, otherwise keep lowest number.
-        if (prev && (prev.state === "open" || i.state === "closed")) continue;
-        map.set(fid, {
-          number: i.number,
-          url: i.html_url,
-          kind: i.pull_request ? "fix-pr" : "issue",
-          state: i.state,
-          title: i.title,
-          body: i.body ?? "",
-          closedByBot: i.state === "closed" && /shrincs-mirror-bot/i.test(i.closed_by?.login ?? ""),
-        });
+        const body = i.body ?? "";
+        const foundIds = new Set<string>();
+        for (const m of body.matchAll(/<!--\s*shrincs-finding-id:\s*(FND-\d{6,})\s*-->/gi)) {
+          if (m[1]) foundIds.add(m[1].toUpperCase());
+        }
+        for (const m of body.matchAll(/<!--\s*shrincs-finding-ids:\s*([^-]+?)\s*-->/gi)) {
+          for (const id of (m[1] ?? "").matchAll(/FND-\d{6,}/gi)) {
+            foundIds.add(id[0].toUpperCase());
+          }
+        }
+        if (foundIds.size === 0) continue;
+        const labels = (i.labels ?? [])
+          .map((l) => (typeof l === "string" ? l : l.name ?? ""))
+          .filter(Boolean);
+        const kind: "issue" | "fix-pr" = i.pull_request ? "fix-pr" : "issue";
+        for (const fid of foundIds) {
+          const prev = map.get(fid);
+          // Prefer an open PR over an open issue, and an open item over a closed item.
+          if (prev) {
+            const prevRank = (prev.state === "open" ? 2 : 0) + (prev.kind !== "issue" ? 1 : 0);
+            const curRank = (i.state === "open" ? 2 : 0) + (kind !== "issue" ? 1 : 0);
+            if (prevRank >= curRank) continue;
+          }
+          map.set(fid, {
+            number: i.number,
+            url: i.html_url,
+            kind,
+            state: i.state,
+            title: i.title,
+            body,
+            labels,
+            closedByBot: i.state === "closed" && /shrincs-mirror-bot/i.test(i.closed_by?.login ?? ""),
+          });
+        }
       }
       return map;
     },
 
-    async openIssue(mirrorRepo, title, body) {
+    async openIssue(mirrorRepo, title, body, labels) {
       const created = await ghApi<{ number: number; html_url: string }>(mirrorRepo, "POST", `/repos/${mirrorRepo}/issues`, {
         title,
         body,
+        ...(labels && labels.length > 0 ? { labels } : {}),
       });
       return { number: created.number, url: created.html_url };
     },
 
-    async openPullRequest({ mirrorRepo, title, body, headBranch, draft }) {
+    async openPullRequest({ mirrorRepo, title, body, headBranch, draft, labels }) {
       const created = await ghApi<{ number: number; html_url: string }>(mirrorRepo, "POST", `/repos/${mirrorRepo}/pulls`, {
         title,
         body,
@@ -335,11 +373,18 @@ export function createGitHubMirrorAdapter(opts: GitHubRestAdapterOptions): Mirro
         base: "main",
         draft,
       });
+      if (labels && labels.length > 0) {
+        await ghApi(mirrorRepo, "POST", `/repos/${mirrorRepo}/issues/${created.number}/labels`, { labels });
+      }
       return { number: created.number, url: created.html_url };
     },
 
-    async updateIssue(mirrorRepo, number, title, body) {
-      await ghApi(mirrorRepo, "PATCH", `/repos/${mirrorRepo}/issues/${number}`, { title, body });
+    async updateIssue(mirrorRepo, number, title, body, labels) {
+      await ghApi(mirrorRepo, "PATCH", `/repos/${mirrorRepo}/issues/${number}`, {
+        title,
+        body,
+        ...(labels ? { labels } : {}),
+      });
     },
 
     async closeIssue(mirrorRepo, number, comment) {
@@ -350,11 +395,12 @@ export function createGitHubMirrorAdapter(opts: GitHubRestAdapterOptions): Mirro
       });
     },
 
-    async reopenIssue(mirrorRepo, number, title, body, comment) {
+    async reopenIssue(mirrorRepo, number, title, body, comment, labels) {
       await ghApi(mirrorRepo, "PATCH", `/repos/${mirrorRepo}/issues/${number}`, {
         state: "open",
         title,
         body,
+        ...(labels ? { labels } : {}),
       });
       await ghApi(mirrorRepo, "POST", `/repos/${mirrorRepo}/issues/${number}/comments`, { body: comment });
     },
