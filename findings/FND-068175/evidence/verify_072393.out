@@ -1,0 +1,6 @@
+1-of-2 [empty,sig] -> VALID trace= [[b'', b'valid-sig'], [b'', True], [1], [True]]
+1-of-2 [sig,empty] -> VALID trace= [[b'valid-sig', b''], [b'valid-sig', False], [1], [True]]
+2-of-2 [empty,sig] -> EVAL_FALSE trace= [[b'', b'valid-sig'], [b'', True], [1], [False]]
+1-of-2 [sig] literal one element -> INVALID_STACK_OPERATION trace= [[b'valid-sig'], [True]]
+wallet 1-of-2 [empty,sig]: OK
+wallet 1-of-2 [valid-sig] one element: WrongStackSize(expected=2, found=1)
