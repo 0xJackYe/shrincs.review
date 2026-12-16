@@ -13,7 +13,7 @@ use crate::{
     js::{self, DAY, number_text},
     people::{PersonRow, effective_tier, is_maintainer, require_person, sync_exception},
     replenish::{SOURCED_SUBJECT_PREFIX, after_sourced_question, check_sourced_question, require_sourcing_room, sourced_duplicate_of, sourcing_lease_for},
-    tasks::{live_state, task_row},
+    tasks::live_state,
     util::{ApiError, Category, Error, Object, Res, fail, invalid, string_array},
 };
 use indexmap::IndexSet;
@@ -66,8 +66,9 @@ fn split(body: &str) -> (&str, &str) {
 
 /// Live state and priority of a question's task.
 fn task_state_of(ctx: &Ctx, id: Option<&str>) -> Res<Option<(String, f64)>> {
-    let Some(t) = (match id.filter(|id| !id.is_empty()) { Some(id) => task_row(ctx, id)?, None => None }) else { return Ok(None) };
-    Ok(Some((live_state(ctx, &t.id, &t.base_state, t.slots, None, None)?, t.priority)))
+    let Some(id) = id.filter(|id| !id.is_empty()) else { return Ok(None) };
+    let Some((base_state, slots, priority)) = ctx.db.get::<(String, f64, f64)>("SELECT base_state, slots, priority FROM tasks WHERE id = ?", [id])? else { return Ok(None) };
+    Ok(Some((live_state(ctx, id, &base_state, slots, None, None)?, priority)))
 }
 
 /// Anyone signed in may ask (ADR 0041); only a suspended account is refused.

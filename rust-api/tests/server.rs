@@ -719,11 +719,34 @@ impl Drop for Release {
     }
 }
 
+/// As if the server had not built a snapshot when it began to listen.
+async fn without_a_snapshot(server: &Server) {
+    let snapshots = server.app.snapshots.get().unwrap();
+    wait(|| !snapshots.is_building()).await;
+    snapshots.forget();
+}
+
+/// The server builds the first snapshot itself: nobody waits for it, and nobody makes another.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_first_snapshot_is_built_at_the_start() {
+    let mut api = Start::new(0).go().await;
+    let server = api.server.upgrade().unwrap();
+    let snapshots = server.app.snapshots.get().unwrap();
+    wait(|| !snapshots.is_building()).await;
+    let _ = snapshots.stage.set(Box::new(|stage| panic!("another build: {stage:?}")));
+    assert_eq!(api.get("/api/v1/snapshot").await.status(), 200);
+    assert!(!snapshots.is_building());
+    assert_eq!(api.alerts(), [""; 0]);
+    drop(server);
+    api.stop().await;
+}
+
 /// Whoever waits for a snapshot holds no reader: the other reads go on while it is built.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn waiting_for_a_snapshot_takes_no_reader() {
     let mut api = Start::new(0).go().await;
     let server = api.server.upgrade().unwrap();
+    without_a_snapshot(&server).await;
     let (go, held) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
     let (g, h, _release) = (go.clone(), held.clone(), Release(go.clone()));
     let _ = server.app.snapshots.get().unwrap().stage.set(Box::new(move |stage| if stage == Stage::Read {
@@ -1067,6 +1090,7 @@ async fn mcp_without_the_writer() {
 async fn the_fallback_snapshot_takes_no_writer() {
     let mut api = Start::new(0).go().await;
     let server = api.server.upgrade().unwrap();
+    without_a_snapshot(&server).await;
     let _ = server.app.snapshots.get().unwrap().stage.set(Box::new(|stage| if stage == Stage::Read { panic!("no build today") }));
     let busy = Db::hold(&server.writer);
     let r = tokio::time::timeout(Duration::from_secs(8), api.get("/api/v1/snapshot")).await.expect("a snapshot while the writer is busy");
@@ -1241,6 +1265,7 @@ async fn a_shutdown_during_a_snapshot() {
     let mut api = Start::new(0).go().await;
     api.sign_in().await;
     let server = api.server.upgrade().unwrap();
+    without_a_snapshot(&server).await;
     server.writer.lock().execute(
         "INSERT INTO controls (scope, value, reason, by, at) SELECT 'throughput:' || MAX(id), '{\"profile\":\"earned-proven\",\"expires\":\"2026-01-01T00:00:00.000Z\",\"reason\":\"r\",\"by\":\"u1\"}', 'r', 'u1', '2025-12-30T00:00:00.000Z' FROM people", [],
     ).unwrap();

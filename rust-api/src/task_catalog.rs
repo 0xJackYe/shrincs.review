@@ -1,13 +1,13 @@
 //! The public catalog half of api/src/tasks.ts: `taskPublic`, `readTaskCatalog`, `readTaskSummaries`, `allTasksPublic` and the
 //! queries they share. The rest is in tasks.rs.
 use crate::{
-    context::Ctx, db::FromRow, graveyard_mission::is_misalignment_task, guardrail::{GuardrailPolicy, guardrail_policy, held_task_ids_from_releases, is_guardrail_held}, implementers::is_focus_lab_task, js,
+    context::Ctx, db::FromRow, snapshot_build::Rows, graveyard_mission::is_misalignment_task, guardrail::{GuardrailPolicy, guardrail_policy, held_by_releases, is_guardrail_held}, implementers::is_focus_lab_task, js,
     tasks::{LIVE_LEASE_SQL, MERGED_LEASE_SQL, SlotCounts, TaskRow, answered_in_catalog, live_state, single_answer_kinds, task_display_title, withheld},
-    util::{GUARDRAIL_REASON, Object, Res, parse_json_or}, window::task_window,
+    util::{Object, Res, parse_json_or}, window::task_window,
 };
 use rusqlite::{params, types::{FromSql, FromSqlError, FromSqlResult, ValueRef}};
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::{collections::{HashMap, HashSet}, fmt::Write, sync::Arc};
 
 /// A number column that old front matter can have filled with text (`PublicTaskSlots`). NULL and blobs are refused.
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +76,59 @@ struct Occupancy {
     counts: SlotCounts,
     merged: i64,
     holders: Vec<Value>,
+    /// For the strict rule, when the leases were counted together.
+    strict: Option<&'static str>,
+}
+
+pub struct AllOccupancy(HashMap<String, Occupancy>, /** Whether `strict` is set. */ bool);
+
+/// What the leases of a task say (lease_totals.rs).
+#[derive(Default)]
+pub struct TaskLeases {
+    pub active: i64,
+    pub fulfilled: i64,
+    pub merged: i64,
+    /// An active lease, whatever its deadlines.
+    pub held: bool,
+    pub answered: bool,
+    pub in_review: bool,
+}
+
+/// Debug builds compare what was counted with what the queries say.
+fn compare(ctx: &Ctx, all: &HashMap<String, Occupancy>) -> Res {
+    let (read, strict, nobody) = (read_occupancy(ctx, &ctx.now_iso(), None)?, read_strict_tasks(ctx)?, Occupancy::default());
+    for task in all.keys().chain(read.keys()).chain(strict.iter().map(|s| &s.1)) {
+        let (a, b) = (all.get(task).unwrap_or(&nobody), read.get(task).unwrap_or(&nobody));
+        assert_eq!((a.counts.active, a.counts.fulfilled, a.merged, &a.holders), (b.counts.active, b.counts.fulfilled, b.merged, &b.holders), "the occupancy of {task}");
+    }
+    let sets = |tag: &str| strict.iter().filter(|s| s.0 == tag).map(|s| s.1.as_str()).collect::<HashSet<_>>();
+    let (answered, in_review, held) = (sets("answered"), sets("pending"), ctx.db.all::<String>("SELECT task FROM leases WHERE state = 'active'", [])?.into_iter().collect::<HashSet<_>>());
+    for task in all.keys().map(String::as_str).chain(strict.iter().map(|s| s.1.as_str())) {
+        let why = if answered.contains(task) { Some("answered") } else if in_review.contains(task) { Some("answer-in-review") } else if held.contains(task) { Some("in-progress") } else { None };
+        if all.get(task).and_then(|o| o.strict) != why && !(why.is_none() && !all.contains_key(task)) {
+            panic!("{task} is kept back as {:?}, not as {why:?}", all.get(task).and_then(|o| o.strict));
+        }
+    }
+    Ok(())
+}
+
+/// What `read_occupancy` and `read_strict` read about all tasks, counted elsewhere.
+pub fn share_task_leases(ctx: &Ctx, tasks: impl IntoIterator<Item = (String, TaskLeases)>) -> Res {
+    ctx.once_for_all(|| {
+        let mut all: HashMap<String, Occupancy> = tasks.into_iter().map(|(task, t)| {
+            // The first that applies, as in `Strict::reason`.
+            let strict = if t.answered { Some("answered") } else if t.in_review { Some("answer-in-review") } else if t.held { Some("in-progress") } else { None };
+            (task, Occupancy { counts: SlotCounts { active: t.active, fulfilled: t.fulfilled }, merged: t.merged, holders: vec![], strict })
+        }).collect();
+        add_holders(ctx, &ctx.now_iso(), None, &mut all)?;
+        if cfg!(debug_assertions) {
+            compare(ctx, &all)?;
+        }
+        Ok(AllOccupancy(all, true))
+    }).map(drop)
+}
+pub fn read_all_occupancy(ctx: &Ctx) -> Res<Arc<AllOccupancy>> {
+    ctx.once_for_all(|| read_occupancy(ctx, &ctx.now_iso(), None).map(|all| AllOccupancy(all, false)))
 }
 
 /// Occupancy of one task, or of all. One timestamp for counts and holders, and the board's deadline rule for both (issue 13279).
@@ -89,11 +142,15 @@ fn read_occupancy(ctx: &Ctx, now: &str, id: Option<&str>) -> Res<HashMap<String,
     FROM leases l, (SELECT ?1 AS now) clock
     WHERE l.state IN ('active', 'fulfilled') {filter} GROUP BY l.task"), params![now, id])?;
     let mut out: HashMap<String, Occupancy> =
-        counts.into_iter().map(|(task, active, fulfilled, merged)| (task, Occupancy { counts: SlotCounts { active, fulfilled }, merged, holders: vec![] })).collect();
-    for (task, holder, lease, login) in read_holders(ctx, now, id)? {
-        out.entry(task).or_default().holders.push(public_holder(holder, login, &lease));
-    }
+        counts.into_iter().map(|(task, active, fulfilled, merged)| (task, Occupancy { counts: SlotCounts { active, fulfilled }, merged, ..Default::default() })).collect();
+    add_holders(ctx, now, id, &mut out)?;
     Ok(out)
+}
+fn add_holders(ctx: &Ctx, now: &str, id: Option<&str>, all: &mut HashMap<String, Occupancy>) -> Res {
+    for (task, holder, lease, login) in read_holders(ctx, now, id)? {
+        all.entry(task).or_default().holders.push(public_holder(holder, login, &lease));
+    }
+    Ok(())
 }
 
 type Holder = (String, i64, String, Option<String>);
@@ -148,14 +205,19 @@ struct Strict {
     answered: HashSet<String>,
     in_review: HashSet<String>,
     held: HashSet<String>,
+    /// When the leases were counted together: what they say, instead of in the sets.
+    leases: Option<Arc<AllOccupancy>>,
 }
 
 impl Strict {
     fn reason(&self, t: &TaskRow) -> Option<&'static str> {
-        if !self.kinds.contains(&t.kind) { None }
-        else if self.answered.contains(&t.id) { Some("answered") }
-        else if self.in_review.contains(&t.id) { Some("answer-in-review") }
-        else if self.held.contains(&t.id) { Some("in-progress") }
+        if !self.kinds.contains(&t.kind) {
+            return None;
+        }
+        let leases = self.leases.as_ref().and_then(|all| all.0.get(&t.id)?.strict);
+        if self.answered.contains(&t.id) || leases == Some("answered") { Some("answered") }
+        else if self.in_review.contains(&t.id) || leases == Some("answer-in-review") { Some("answer-in-review") }
+        else if self.held.contains(&t.id) || leases.is_some() { Some("in-progress") }
         else { None }
     }
 }
@@ -179,7 +241,7 @@ pub struct TaskCatalogQuery {
 #[derive(Default)]
 struct Preload {
     window: bool,
-    occupancy: Option<HashMap<String, Occupancy>>,
+    occupancy: Option<Arc<AllOccupancy>>,
     strict: Option<Strict>,
     guardrail_held: Option<HashSet<String>>,
 }
@@ -201,7 +263,7 @@ fn public_withheld(ctx: &Ctx, t: &TaskRow, state: &str, pre: &Preload) -> Res<Op
 /// The public form of a task. With `strict`, a kind outside it is never withheld for a reservation; without, `withheld` says so.
 fn public(ctx: &Ctx, t: &CatalogRow, pre: &Preload) -> Res<Object> {
     let nobody = Occupancy::default();
-    let occupancy = pre.occupancy.as_ref().map(|all| all.get(&t.task.id).unwrap_or(&nobody));
+    let occupancy = pre.occupancy.as_ref().map(|all| all.0.get(&t.task.id).unwrap_or(&nobody));
     let (state, rest) = task_occupancy(ctx, t, pre.window, occupancy)?;
     let (slots, priority, t) = (rest, &t.priority, &t.task);
     let why = public_withheld(ctx, t, &state, pre)?;
@@ -243,8 +305,21 @@ pub fn task_public(ctx: &Ctx, t: &TaskRow) -> Res<Object> {
 
 /// `readCatalogWithheldSets`, without the guardrail holds.
 fn read_strict(ctx: &Ctx, kinds: Vec<String>) -> Res<Strict> {
-    let mut s = Strict { kinds, answered: answered_in_catalog(ctx)?, in_review: HashSet::new(), held: HashSet::new() };
-    let rows = ctx.db.all::<(String, String)>(
+    let mut s = Strict { kinds, answered: answered_in_catalog(ctx)?, in_review: HashSet::new(), held: HashSet::new(), leases: None };
+    if ctx.is_together() && let all = read_all_occupancy(ctx)? && all.1 {
+        s.held.extend(ctx.db.all::<String>("SELECT task FROM lease_reservations WHERE state = 'pending' AND expires_at > ?", [ctx.now_iso()])?);
+        s.leases = Some(all);
+        return Ok(s);
+    }
+    for (tag, task) in read_strict_tasks(ctx)? {
+        match tag.as_str() { "held" => &mut s.held, "answered" => &mut s.answered, _ => &mut s.in_review }.insert(task);
+    }
+    Ok(s)
+}
+
+/// The tasks that the strict rule keeps back, each with a tag for the reason.
+fn read_strict_tasks(ctx: &Ctx) -> Res<Vec<(String, String)>> {
+    ctx.db.all(
         "SELECT 'held' AS tag, task FROM leases WHERE state = 'active'
     UNION ALL
     SELECT 'held' AS tag, task FROM lease_reservations WHERE state = 'pending' AND expires_at > ?
@@ -254,22 +329,13 @@ fn read_strict(ctx: &Ctx, kinds: Vec<String>) -> Res<Strict> {
       WHERE (s.closing = 1 OR s.finding_id IS NOT NULL) AND COALESCE(p.state, 'open') IN ('open', 'merged')
     UNION ALL
     SELECT CASE WHEN p.state = 'merged' THEN 'answered' ELSE 'pending' END AS tag, l.task AS task
-      FROM prs p JOIN leases l ON l.id = p.lease WHERE p.state IN ('open', 'merged')", [ctx.now_iso()])?;
-    for (tag, task) in rows {
-        match tag.as_str() { "held" => &mut s.held, "answered" => &mut s.answered, _ => &mut s.in_review }.insert(task);
-    }
-    Ok(s)
+      FROM prs p JOIN leases l ON l.id = p.lease WHERE p.state IN ('open', 'merged')", [ctx.now_iso()])
 }
 
 fn read_guardrail_held(ctx: &Ctx, pol: &GuardrailPolicy, tasks: &[CatalogRow]) -> Res<HashSet<String>> {
     let mut held = HashSet::new();
     if pol.hold_after_releases > 0.0 {
-        let rows = ctx.db.all(
-            "SELECT l.task, l.holder, l.agent, p.probation_started, p.suspended_reason
-          FROM leases l
-          LEFT JOIN people p ON p.id = l.holder
-          WHERE l.state = 'released' AND l.release_reason = ?", [GUARDRAIL_REASON])?;
-        held.extend(held_task_ids_from_releases(ctx, pol, &rows)?);
+        held.extend(held_by_releases(ctx, pol)?.0.iter().cloned());
     }
     if pol.held_from.is_some() {
         held.extend(tasks.iter().filter(|t| is_misalignment_task(&t.task)).map(|t| t.task.id.clone()));
@@ -286,7 +352,7 @@ fn backlog_filter(window: bool, include_backlog: bool) -> &'static str {
 fn list_preload(ctx: &Ctx, window: bool, tasks: &[CatalogRow]) -> Res<Preload> {
     let kinds = single_answer_kinds(ctx);
     Ok(Preload {
-        window, occupancy: Some(read_occupancy(ctx, &ctx.now_iso(), None)?), strict: if kinds.is_empty() { None } else { Some(read_strict(ctx, kinds)?) },
+        window, occupancy: Some(read_all_occupancy(ctx)?), strict: if kinds.is_empty() { None } else { Some(read_strict(ctx, kinds)?) },
         guardrail_held: Some(read_guardrail_held(ctx, &guardrail_policy(ctx), tasks)?),
     })
 }
@@ -321,7 +387,7 @@ pub fn read_task_catalog_page(ctx: &Ctx, query: &TaskCatalogQuery) -> Res<(usize
         if wanted.is_none() && !query.claimable {
             return Ok(true);
         }
-        let occupancy = pre.occupancy.as_ref().and_then(|all| all.get(&t.task.id)).unwrap_or(&nobody);
+        let occupancy = pre.occupancy.as_ref().and_then(|all| all.0.get(&t.task.id)).unwrap_or(&nobody);
         let state = catalog_state(ctx, t, window, occupancy.counts, Some(occupancy.merged))?;
         if wanted.as_ref().is_some_and(|w| *w != state) {
             return Ok(false);
@@ -361,8 +427,60 @@ pub fn read_research_catalog(ctx: &Ctx, blockers: &[String]) -> Res<Vec<Object>>
 /// `readTaskCatalog(ctx, id, "public")`: the strict rule and the hold are read for this task.
 pub fn one_task_public(ctx: &Ctx, id: &str) -> Res<Option<Object>> {
     let Some(t) = ctx.db.get::<CatalogRow>(&format!("SELECT {CATALOG_COLUMNS} FROM tasks WHERE id = ?"), [id])? else { return Ok(None) };
-    let pre = Preload { window: task_window(ctx).enabled, occupancy: Some(read_occupancy(ctx, &ctx.now_iso(), Some(id))?), ..Default::default() };
+    let pre = Preload { window: task_window(ctx).enabled, occupancy: Some(read_occupancy(ctx, &ctx.now_iso(), Some(id))?).map(|o| AllOccupancy(o, false).into()), ..Default::default() };
     public(ctx, &t, &pre).map(Some)
+}
+
+/// What `read_task_summaries` gives, as JSON.
+pub fn write_task_summaries(ctx: &Ctx, out: &mut Rows) -> Res {
+    let window = task_window(ctx).enabled;
+    let (occupancy, nobody) = (read_all_occupancy(ctx)?, Occupancy::default());
+    ctx.db.each(&format!("SELECT {SUMMARY_COLUMNS} FROM tasks {} ORDER BY id", backlog_filter(window, false)), [], |r| {
+        let (id, base_state, slots, backlog) = (r.text(0)?, r.text(1)?, r.get::<_, Loose>(2)?, r.get::<_, i64>(4)?);
+        if matches!(&slots, Loose::Text(_)) || matches!(&slots, Loose::Number(n) if js::integer(Some(&js::num(*n))).is_none()) {
+            return Err(crate::util::Error::Internal(format!("Expected a whole number\n  at [{id}][\"slots\"]")));
+        }
+        let o = occupancy.0.get(&*id).unwrap_or(&nobody);
+        let live;
+        let state = if window && backlog == 1 && base_state == "open" { "backlog" } else { live = live_state(ctx, &id, &base_state, slots.slots(), Some(o.counts), Some(o.merged))?; &live };
+        let w = out.row(&id);
+        w.push_str("{\"id\":");
+        js::quote(&id, w);
+        w.push_str(",\"state\":");
+        js::quote(state, w);
+        w.push_str(",\"slots\":");
+        js::write(&slots.to_json(), w);
+        let _ = write!(w, ",\"active\":{},\"fulfilled\":{},\"holders\":[", o.counts.active, o.counts.fulfilled);
+        for (i, h) in o.holders.iter().enumerate() {
+            if i > 0 { w.push(',') }
+            js::write(h, w);
+        }
+        w.push_str(if r.get::<_, i64>(3)? == 1 { "],\"flagged\":true" } else { "],\"flagged\":false" });
+        if r.get::<_, i64>(11)? == 1 {
+            let t = TaskRow { kind: r.get(5)?, title: r.get(6)?, synthetic: 1, subject: r.get(12)?, ..Default::default() };
+            let mut put = |key: &str, text: &str| { w.push_str(key); js::quote(text, w) };
+            put(",\"title\":", &task_display_title(&t));
+            put(",\"kind\":", &t.kind);
+            put(",\"min_tier\":", &r.text(8)?);
+            let track = r.text(7)?;
+            if track != "general" {
+                put(",\"skill_track\":", &track);
+            }
+            let targets = parse_json_or(&r.text(10)?, json!([]));
+            // `targets.length > 0`: also of a text. Of null it throws.
+            if match &targets { Value::Null => return Err(crate::util::Error::Internal(format!("{id}: targets is null"))), Value::Array(a) => !a.is_empty(), Value::String(s) => !s.is_empty(), _ => false } {
+                w.push_str(",\"targets\":");
+                js::write(&targets, w);
+            }
+            let priority = r.get::<_, Loose>(9)?;
+            if priority != Loose::Number(0.0) {
+                w.push_str(",\"priority\":");
+                js::write(&priority.to_json(), w);
+            }
+        }
+        w.push('}');
+        Ok(())
+    })
 }
 
 /// Only generated tasks need board labels in the snapshot; the site reads other labels from task files.
@@ -374,10 +492,10 @@ pub fn read_task_summaries(ctx: &Ctx, include_backlog: bool) -> Res<Vec<Value>> 
         let expected = match &t.slots { Loose::Text(_) => "number", Loose::Number(n) if js::integer(Some(&js::num(*n))).is_none() => "an integer", _ => continue };
         return Err(crate::util::Error::Internal(format!("Expected {expected}\n  at [{i}][\"slots\"]")));
     }
-    let (occupancy, nobody) = (read_occupancy(ctx, &ctx.now_iso(), None)?, Occupancy::default());
+    let (occupancy, nobody) = (read_all_occupancy(ctx)?, Occupancy::default());
     tasks.iter().map(|row| {
         let t = &row.task;
-        let (state, rest) = task_occupancy(ctx, row, window, Some(occupancy.get(&t.id).unwrap_or(&nobody)))?;
+        let (state, rest) = task_occupancy(ctx, row, window, Some(occupancy.0.get(&t.id).unwrap_or(&nobody)))?;
         let mut out = Object::new();
         out.insert("id".into(), t.id.as_str().into());
         out.insert("state".into(), state.into());

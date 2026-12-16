@@ -28,6 +28,11 @@ path = "src/bin/first_slice/main.rs"
 name = "load"
 path = "src/bin/load.rs"
 
+# How long the snapshot takes, on a copy of a database.
+[[example]]
+name = "snapshot_time"
+path = "compare/snapshot_time.rs"
+
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "signal", "io-util", "sync", "time", "process"] }

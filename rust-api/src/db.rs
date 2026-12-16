@@ -115,6 +115,18 @@ impl Db {
             Ok(out)
         })
     }
+    /// Every row, without keeping it.
+    pub fn each(&self, sql: &str, params: impl Params, mut f: impl FnMut(&Row) -> Res) -> Res {
+        self.with(|c| {
+            let mut s = c.prepare_cached(sql)?;
+            params.bind(&mut s)?;
+            let mut rows = s.raw_query();
+            while let Some(r) = rows.next()? {
+                f(&Row(r))?;
+            }
+            Ok(())
+        })
+    }
     /// The first row.
     pub fn get<T: FromRow>(&self, sql: &str, params: impl Params) -> Res<Option<T>> {
         self.with(|c| {
@@ -279,6 +291,14 @@ impl Row<'_> {
         };
         // rusqlite knows how to word the error.
         read.or_else(|_| self.0.get(i))
+    }
+    /// `get::<_, String>` without a copy.
+    pub fn text(&self, i: usize) -> rusqlite::Result<Cow<'_, str>> {
+        match self.0.get_ref(i)? { ValueRef::Text(t) => Ok(js::from_utf8(t)), _ => self.0.get::<_, String>(i).map(Cow::Owned) }
+    }
+    /// `get::<_, Option<String>>` without a copy.
+    pub fn maybe_text(&self, i: usize) -> rusqlite::Result<Option<Cow<'_, str>>> {
+        if matches!(self.0.get_ref(i)?, ValueRef::Null) { Ok(None) } else { self.text(i).map(Some) }
     }
 }
 impl<'a> AsRef<Statement<'a>> for Row<'a> {

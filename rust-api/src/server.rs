@@ -742,8 +742,10 @@ pub async fn serve(mut s: Settings, parts: Parts, signal: impl Future<Output = &
         // Unless READ_WORKERS=0: snapshots are built beside the requests, over a reader of their own.
         if s.snapshots_aside {
             let (own, of) = (reader()?, Arc::downgrade(&writer));
+            // With the connection of the build, at most half of the cores.
+            let beside = (1..(std::thread::available_parallelism().map_or(1, usize::from) / 2).min(4)).map(|_| reader()).collect::<Result<_, _>>()?;
             let writer = move || Db::hold(&of.upgrade().expect("the server has closed the database"));
-            let _ = app.snapshots.set(SnapshotService::new(Box::new(move || Db::hold_reader(&own)), Box::new(writer)));
+            let _ = app.snapshots.set(SnapshotService::new(Box::new(move || Db::hold_reader(&own)), Box::new(writer), beside));
         }
         Ok(Arc::new(Server::new(app, writer, readers, doors, reader()?, server_stop, s.max_connections)))
     }).await.map_err(|_| "startup panicked")??;
@@ -794,6 +796,8 @@ pub async fn serve(mut s: Settings, parts: Parts, signal: impl Future<Output = &
     let workers = start_api_workers(jobs, listener.clone(), (hooks, kicks), stop);
     log(&format!("task api listening on {}:{}", s.hostname, listener.addr.port()));
     (parts.listening)(listener.addr, &server);
+    // The first build takes longest: nobody should wait for it.
+    SnapshotService::begin(&server.app);
     let name = signal_seen.wait_for(Option::is_some).await.ok().and_then(|s| *s).unwrap_or("closed");
     watching.abort();
     bye(name);

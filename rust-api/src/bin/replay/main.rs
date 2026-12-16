@@ -855,7 +855,7 @@ fn run_trace(text: &str, o: &Options) -> Vec<Done> {
         // The trace does not say that an app has read workers, but their snapshots have a header of their own.
         if app.snapshots.get().is_none() && text.contains(r#"["vary","Accept-Encoding"]"#) && text.contains(r#""path":"/api/v1/snapshot"#) && !text.contains(r#""public, max-age=15""#) {
             let open = |query_only: &'static str| { let db = tables.db.clone(); Box::new(move || { let db = Db::hold(&db); db.batch(&format!("PRAGMA query_only = {query_only}")).unwrap(); db }) };
-            let _ = app.snapshots.set(SnapshotService::new(open("ON"), open("OFF")));
+            let _ = app.snapshots.set(SnapshotService::new(open("ON"), open("OFF"), vec![]));
         }
         {
             let mut c = app.content.write();

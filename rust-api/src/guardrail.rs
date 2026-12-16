@@ -5,11 +5,12 @@
 //! see where their model is productive before they claim anything. Mirrors api/src/guardrail.ts.
 pub use crate::util::GUARDRAIL_REASON;
 use crate::{
-    checker::text::locale_cmp, context::Ctx, db::AnyCell, graveyard_mission::MISALIGNMENT_SUFFIX, js, leases::LeaseRow, ops::{LedgerInput, post_ledger},
+    checker::text::locale_cmp, context::Ctx, db::{AnyCell, FromRow, Row}, graveyard_mission::MISALIGNMENT_SUFFIX, js, leases::LeaseRow, ops::{LedgerInput, post_ledger},
     people::{on_probation, person_row}, util::{Res, parse_json, parse_json_or},
 };
 use indexmap::{IndexMap, IndexSet};
 use rusqlite::params;
+use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 use std::{collections::{HashMap, HashSet}, sync::{Arc, LazyLock}};
 
@@ -112,12 +113,18 @@ pub fn guardrail_held_task_ids(ctx: &Ctx) -> Res<IndexSet<String>> {
     let pol = guardrail_policy(ctx);
     let mut out = IndexSet::new();
     if pol.held_from.is_some() {
-        out.extend(ctx.db.all::<String>("SELECT id AS task FROM tasks WHERE synthetic = 1 AND subject LIKE '%#misalignment'", [])?);
+        out.extend(ctx.db.all::<String>("SELECT id AS task FROM tasks WHERE synthetic = 1 AND subject IS NOT NULL AND subject LIKE '%#misalignment' ORDER BY rowid", [])?);
     }
     if pol.hold_after_releases > 0.0 {
-        out.extend(held_task_ids_from_releases(ctx, &pol, &ctx.db.all(RELEASES_SQL, [])?)?);
+        out.extend(held_by_releases(ctx, &pol)?.0.iter().cloned());
     }
     Ok(out)
+}
+
+/// The tasks that releases put on hold, while holds are on.
+pub struct HeldByReleases(pub IndexSet<String>);
+pub fn held_by_releases(ctx: &Ctx, pol: &GuardrailPolicy) -> Res<Arc<HeldByReleases>> {
+    ctx.once_for_all(|| held_task_ids_from_releases(ctx, pol, &ctx.db.all(RELEASES_SQL, [])?).map(HeldByReleases))
 }
 
 pub fn is_guardrail_held(ctx: &Ctx, task: &str) -> Res<bool> {
@@ -241,14 +248,59 @@ fn model_label(v: &Value) -> String {
     if label.is_empty() { "undeclared".into() } else { js::slice(&label, 0, MODEL_MAX).into_owned() }
 }
 
+/// How many leases ended and how many of them with a guardrail release, by the text of the declaration and the kind. Few declarations are
+/// different: each is parsed once, and nothing has to be sorted.
+#[derive(Default)]
+pub struct DeclaredEnds(pub FxHashMap<String, FxHashMap<String, (i64, i64)>>);
+
+pub fn count_end(all: &mut DeclaredEnds, kind: &str, agent: &str, guardrail: bool) {
+    if !all.0.contains_key(agent) {
+        all.0.insert(agent.to_owned(), Default::default());
+    }
+    let kinds = all.0.get_mut(agent).expect("just added");
+    if !kinds.contains_key(kind) {
+        kinds.insert(kind.to_owned(), (0, 0));
+    }
+    let n = kinds.get_mut(kind).expect("just added");
+    *n = (n.0 + 1, n.1 + i64::from(guardrail));
+}
+
+/// What `declared_ends` gives, counted elsewhere.
+pub fn share_ends(ctx: &Ctx, all: DeclaredEnds) -> Res {
+    if cfg!(debug_assertions) {
+        // Debug builds compare with what the query says.
+        assert_eq!(all.0, read_declared_ends(ctx)?.0, "the ended leases");
+    }
+    ctx.once_for_all(|| Ok(all)).map(drop)
+}
+
+fn declared_ends(ctx: &Ctx) -> Res<Arc<DeclaredEnds>> {
+    ctx.once_for_all(|| read_declared_ends(ctx))
+}
+fn read_declared_ends(ctx: &Ctx) -> Res<DeclaredEnds> {
+    let mut all = DeclaredEnds::default();
+    ctx.db.each("SELECT kind, agent, release_reason IS 'guardrail' AND state = 'released' FROM leases WHERE state != 'active'", [], |r| {
+        count_end(&mut all, &r.text(0)?, &r.text(1)?, r.get::<_, i64>(2)? == 1);
+        Ok(())
+    })?;
+    Ok(all)
+}
+
+struct AnyModel(AnyCell);
+impl FromRow for AnyModel {
+    fn from_row(r: &Row) -> rusqlite::Result<AnyModel> { r.get(0).map(AnyModel) }
+}
+
 /// How often leases ended with a guardrail release, by task kind and declared model (public). One grouped query
 /// over the ended leases; the model is the one declared when the lease was issued.
 pub fn guardrail_stats(ctx: &Ctx) -> Res<Value> {
     let mut groups: IndexMap<(String, String), (i64, i64)> = IndexMap::new();
-    let rows = ctx.db.all::<(String, AnyCell, i64, i64)>(
-        "SELECT kind, json_extract(agent, '$.model') AS model, COUNT(*) AS ended, SUM(CASE WHEN state = 'released' AND release_reason = 'guardrail' THEN 1 ELSE 0 END) AS guardrail
-        FROM leases WHERE state != 'active' GROUP BY 1, 2", [],
-    )?;
+    let declared = declared_ends(ctx)?;
+    let mut rows = vec![];
+    for (agent, kinds) in &declared.0 {
+        let model = ctx.db.get::<AnyModel>("SELECT json_extract(?, '$.model')", [agent])?.map_or(AnyCell::default(), |m| m.0);
+        rows.extend(kinds.iter().map(|(kind, (ended, guardrail))| (kind.clone(), model.clone(), *ended, *guardrail)));
+    }
     for (kind, model, ended, guardrail) in rows {
         let g = groups.entry((kind, model_label(&model.0))).or_default();
         *g = (g.0 + ended, g.1 + guardrail);

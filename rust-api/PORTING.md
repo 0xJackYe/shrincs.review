@@ -166,6 +166,8 @@ These are ported. Call them; do not write a second version.
 | `http_internal` | every route; `verify_request` for a signed GET elsewhere (`GET /leases?include_grace=1`, part 9) |
 | `release` | `release_version` |
 | `snapshot` | `protocol_info`, `last_signed_protocol_version`, `status_object`, `follow_up_items`, `read_leases`, `build_snapshot`, `export_data`, `rebuild_from_audit` |
+| `snapshot_build` | `build`: the same snapshot as bytes and compressed, on several threads, for the service. A change of `build_snapshot` or of what it calls has to be made there too: `tests/snapshot.rs` compares the two after random changes |
+| `lease_totals` | what the fast snapshot counts about all leases, in one pass. The queries of `task_catalog`, `throughput` and `guardrail` say what is counted; debug builds compare the two in each build |
 | `checker::knowledge_web`, `finding_web` | `build_knowledge_atlas`, `build_lease_knowledge_context`, `plan_digest_shards`, `research_source_preview`, `compare_source_pin`, `is_current_topic`, `build_finding_web`, `lineage_tree`, `synthetic_task_lineage_tree` |
 | `checker::research_evidence`, `research_methods`, `research_whiteboard`, `ledger_reasons` | how a status was reached, the methods of an assignment, the shortlist of questions, the note of a ledger adjustment |
 | `research`, `ledger_reads` | `read_research_board`, `read_research_brief`, `read_ledger_entries`, `read_ledger_watermark` |

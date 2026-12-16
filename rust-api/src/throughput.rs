@@ -12,7 +12,7 @@ use crate::{
 };
 use rusqlite::types::Value as Sql;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 /// Longest emergency grant through the admin control; anything longer goes through governance/throughput.yaml.
 pub const EMERGENCY_MAX_DAYS: i64 = 7;
@@ -70,7 +70,7 @@ impl PersonThroughput {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct EarnedActivity {
     open_clean: i64,
     open_failing: i64,
@@ -82,7 +82,7 @@ pub struct EarnedActivity {
     fulfilled_window: i64,
     active_healthy: i64,
 }
-struct PreloadedActivity(HashMap<i64, EarnedActivity>);
+struct PreloadedActivity(Arc<HashMap<i64, EarnedActivity>>);
 
 /// True for lease `l` when a PR its holder authored is tied to it (the PR's own lease, or a submission on the lease)
 /// and is still open or merged. Both lookups start from the lease: `prs_lease`, then the lease's submissions and each
@@ -97,11 +97,47 @@ const LEASE_HAS_HOLDER_PR_SQL: &str = "(
 
 type PrCounts = (i64, i64, i64, i64, i64, i64);
 
+pub type Activity = EarnedActivity;
+impl EarnedActivity {
+    /// One pull request of this author, in `state`. `recent`: its last update is inside the window.
+    pub fn add_pr(&mut self, state: &str, clean: bool, recent: bool) {
+        let n = match (state, clean) {
+            ("open", true) => &mut self.open_clean, ("open", false) => &mut self.open_failing,
+            ("merged", _) => { self.merged_window += i64::from(recent); &mut self.merged_total }
+            ("closed", _) if recent => &mut self.closed_window,
+            _ => return,
+        };
+        *n += 1;
+    }
+}
+
+/// The start of the window in which work counts as recent.
+pub fn activity_since(ctx: &Ctx) -> String {
+    let window = ctx.policy.number(&["throughput", "auto_climb", "high_clip", "window_hours"], 24.0).max(1.0);
+    iso(ctx.now() - (window * HOUR as f64) as i64)
+}
+
+/// What `read_activity` gives for everyone, counted elsewhere: the pull requests by author, and by holder the recent fulfilled leases with
+/// a pull request and the live ones.
+pub fn share_activity(ctx: &Ctx, mut all: HashMap<i64, EarnedActivity>, leases: impl IntoIterator<Item = (i64, (i64, i64))>) -> Res {
+    for (holder, n) in leases {
+        let a = all.entry(holder).or_default();
+        (a.fulfilled_window, a.active_healthy) = n;
+    }
+    if cfg!(debug_assertions) {
+        // Debug builds compare with what the queries say.
+        let read = read_activity(ctx, None)?;
+        for id in all.keys().chain(read.keys()) {
+            assert_eq!(all.get(id).copied().unwrap_or_default(), read.get(id).copied().unwrap_or_default(), "the activity of {id}");
+        }
+    }
+    ctx.once_for_all(|| Ok(all)).map(drop)
+}
+
 /// Counts of everyone's PRs and leases (`person` None) or of one person's. ?1 is the start of the window, ?2 now.
 fn read_activity(ctx: &Ctx, person: Option<i64>) -> Res<HashMap<i64, EarnedActivity>> {
     let now = ctx.now();
-    let window = ctx.policy.number(&["throughput", "auto_climb", "high_clip", "window_hours"], 24.0).max(1.0);
-    let (since, now_iso) = (iso(now - (window * HOUR as f64) as i64), iso(now));
+    let (since, now_iso) = (activity_since(ctx), iso(now));
     // One text for everyone and one for a person, whoever it is: each text is prepared once and kept.
     let one = |condition: &'static str| if person.is_some() { condition } else { "" };
     let person = || person.map(Sql::Integer);
@@ -135,7 +171,8 @@ fn read_activity(ctx: &Ctx, person: Option<i64>) -> Res<HashMap<i64, EarnedActiv
 /// avoiding 2*N per-person queries. Kept in `ctx.memo`: use it on a context of `at_one_instant`.
 pub fn preload_earned_activity(ctx: &Ctx) -> Res {
     if auto_climb(ctx).is_some() {
-        ctx.memo.set(PreloadedActivity(read_activity(ctx, None)?));
+        let all = ctx.once_for_all(|| read_activity(ctx, None))?;
+        ctx.memo.set(PreloadedActivity(all));
     }
     Ok(())
 }

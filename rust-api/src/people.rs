@@ -5,6 +5,7 @@ use crate::{
     throughput::{PersonThroughput, is_schnitzel, public_throughput, throughput},
     util::{ApiError, Category, DAY, Error, GUARDRAIL_REASON, Ms, Object, Res, iso, parse_json_or, parse_object, strings, tier_rank, utc_day},
 };
+use parking_lot::Mutex;
 use rusqlite::params;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -606,7 +607,20 @@ pub fn probation(ctx: &Ctx, p: &PersonRow) -> Res<Option<String>> {
 
 /// True while a person is serving a probation pause.
 pub fn on_probation(ctx: &Ctx, p: &PersonRow) -> Res<bool> {
-    Ok(probation(ctx, p)?.is_some())
+    /// Contexts at one instant (`Together`) ask about the same people for several purposes.
+    #[derive(Default)]
+    struct Known(Mutex<HashMap<i64, bool>>);
+    if !ctx.is_together() {
+        return Ok(probation(ctx, p)?.is_some());
+    }
+    let known = ctx.parts::<Known>();
+    let hit = known.0.lock().get(&p.id).copied();
+    if let Some(on) = hit {
+        return Ok(on);
+    }
+    let on = probation(ctx, p)?.is_some();
+    known.0.lock().insert(p.id, on);
+    Ok(on)
 }
 
 pub struct Limits {

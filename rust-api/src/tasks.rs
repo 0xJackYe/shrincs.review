@@ -274,7 +274,7 @@ pub fn task_duplicate_texts(ctx: &Ctx, t: &TaskRow) -> Res<Vec<String>> {
     if let Some(subject) = t.subject.as_deref().filter(|_| t.synthetic == 1 && t.kind == "lead-research") {
         if is_lead_auto_id(subject) {
             let texts = ctx.repo.as_ref().map(|repo| repo.memo.get(|| FollowUpTexts(
-                derive_follow_ups(repo).into_iter().map(|d| (d.id, [d.title, d.question].into_iter().filter(|s| !s.is_empty()).collect())).collect(),
+                crate::snapshot::follow_ups(repo).0.iter().map(|d| (d.id.clone(), [&d.title, &d.question].into_iter().filter(|s| !s.is_empty()).cloned().collect())).collect(),
             )));
             return Ok(texts.and_then(|t| t.0.get(subject).cloned()).unwrap_or_default());
         }
@@ -802,7 +802,7 @@ pub fn escalation_closed(ctx: &Ctx, repo: Option<&RepoContent>, finding: &str, r
 /// The (finding, round) pairs whose escalation slots have closed, for the public snapshot (the site derives states from it).
 pub fn closed_escalations(ctx: &Ctx) -> Res<Vec<(String, i64)>> {
     let tasks = ctx.db.all::<(String, i64)>(
-        "SELECT subject, subject_round FROM tasks WHERE synthetic = 1 AND kind = 'finding-review' AND subject LIKE ? ORDER BY subject, subject_round",
+        "SELECT subject, subject_round FROM tasks WHERE synthetic = 1 AND kind = 'finding-review' AND subject IS NOT NULL AND subject LIKE ? ORDER BY subject, subject_round",
         [format!("%{ESCALATION_SUFFIX}")],
     )?;
     let mut out = vec![];

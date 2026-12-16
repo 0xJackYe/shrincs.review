@@ -178,9 +178,9 @@ pub fn status_object(ctx: &Ctx) -> Res<Value> {
 }
 
 /// The follow-ups of one content. Only its records decide them, so they are derived once and not for each snapshot.
-struct FollowUps(Vec<DerivedLead>);
+pub struct FollowUps(pub Vec<DerivedLead>);
 
-fn follow_ups(repo: &RepoContent) -> Arc<FollowUps> {
+pub fn follow_ups(repo: &RepoContent) -> Arc<FollowUps> {
     repo.memo.get(|| FollowUps(derive_follow_ups(repo)))
 }
 

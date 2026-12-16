@@ -192,6 +192,12 @@ impl Memo {
     }
 }
 
+/// Values that contexts on several threads make once, when all of them see the same state at the same instant: whoever needs one first
+/// reads it, and the others wait. A context has it in its `memo`.
+#[derive(Clone, Default)]
+pub struct Together(Arc<Memo>);
+struct Once<T>(Mutex<Option<Arc<T>>>);
+
 /// How new content and its rows come into force together for readers, although COMMIT takes the time of a disk write and nobody
 /// waits for it: the new content is announced before COMMIT, with a row that only its transaction writes. A reader that begins
 /// meanwhile looks for that row.
@@ -237,6 +243,25 @@ impl App {
         Ctx {
             db: Rc::new(db), config: self.config.read().clone(), secrets: self.secrets.read().clone(), flags: self.flags.read().clone(),
             policy: c.policy, governance: c.governance, repo: c.repo, repo_root: c.repo_root, app: self.clone(),
+            waits_for: None, waited_out: false, memo: Rc::default(), fixed_now: None, staged: None, deferred: None,
+        }
+    }
+}
+
+/// What a context has besides its connection, for another thread that sees the same state.
+#[derive(Clone)]
+pub struct Seed {
+    config: Arc<ApiConfig>,
+    secrets: Arc<ApiSecrets>,
+    flags: Arc<Flags>,
+    content: Content,
+}
+impl App {
+    /// A context over `db`, whose snapshot has begun and is that of the context of `seed`.
+    pub fn ctx_beside(self: &Arc<App>, seed: &Seed, db: Db) -> Ctx {
+        let (s, c) = (seed.clone(), seed.content.clone());
+        Ctx {
+            db: Rc::new(db), config: s.config, secrets: s.secrets, flags: s.flags, policy: c.policy, governance: c.governance, repo: c.repo, repo_root: c.repo_root, app: self.clone(),
             waits_for: None, waited_out: false, memo: Rc::default(), fixed_now: None, staged: None, deferred: None,
         }
     }
@@ -330,6 +355,28 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    /// The value of `make`, from another thread when this context is one of several (`Together`).
+    pub fn once_for_all<T: Send + Sync + 'static>(&self, make: impl FnOnce() -> Res<T>) -> Res<Arc<T>> {
+        let Some(all) = self.memo.peek::<Together>() else { return make().map(Arc::new) };
+        let once = all.0.get(|| Once::<T>(Mutex::default()));
+        let mut kept = once.0.lock();
+        if let Some(v) = &*kept {
+            return Ok(v.clone());
+        }
+        let v = Arc::new(make()?);
+        *kept = Some(v.clone());
+        Ok(v)
+    }
+    pub fn is_together(&self) -> bool {
+        self.memo.peek::<Together>().is_some()
+    }
+    /// Something that several contexts fill together, when this is one of them.
+    pub fn parts<T: Default + Send + Sync + 'static>(&self) -> Arc<T> {
+        self.memo.peek::<Together>().map_or_else(Arc::default, |all| all.0.get(T::default))
+    }
+    pub fn seed(&self) -> Seed {
+        Seed { config: self.config.clone(), secrets: self.secrets.clone(), flags: self.flags.clone(), content: self.content() }
+    }
     /// The connection, for another context. None while a clone of this one lives.
     pub fn into_db(self) -> Option<Db> {
         let Ctx { db, .. } = self;

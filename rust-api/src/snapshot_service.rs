@@ -3,7 +3,7 @@
 //!
 //! TypeScript builds in a worker thread over a read-only connection. Here a thread builds over one of the readers. What the
 //! build finds missing in the audit log is written afterwards, over the writer.
-use crate::{app::share_large_body, context::{App, Ctx}, db::Db, http_boundary::{Reply, log_failure}, js::{self, Ms}, latch::Latch, people::record_throughput_changes, snapshot::build_snapshot, util::{Error, Res}};
+use crate::{app::share_large_body, context::{App, Ctx}, db::{Db, Shared}, http_boundary::{Reply, log_failure}, js::{self, Ms}, latch::Latch, people::record_throughput_changes, snapshot_build::{self, Beside, Body, Built, Kept}, util::{Error, Res}};
 use flate2::{Compression, write::GzEncoder};
 use parking_lot::{Condvar, Mutex};
 use std::{io::Write, sync::{Arc, OnceLock}, time::Duration};
@@ -15,8 +15,7 @@ const MAX_STALE: Ms = 180_000;
 const RETRY: Ms = 5_000;
 
 pub struct BuiltSnapshot {
-    raw: Arc<[u8]>,
-    gzip: Arc<[u8]>,
+    body: Body,
     built_at: Ms,
 }
 
@@ -52,18 +51,26 @@ pub enum Look {
     Failed,
 }
 
+/// The read-only connections of the builds.
+struct Connections {
+    reader: Open,
+    beside: Beside,
+}
+
 pub struct SnapshotService {
     state: Mutex<State>,
     written: Condvar,
     pub stage: OnceLock<Box<dyn Fn(Stage) + Send + Sync>>,
-    /// A read-only connection for a build.
-    pub reader: Open,
+    /// None once the server closes the database.
+    connections: Mutex<Option<Arc<Connections>>>,
     pub writer: Open,
+    kept: Mutex<Kept>,
 }
 
 impl SnapshotService {
-    pub fn new(reader: Open, writer: Open) -> SnapshotService {
-        SnapshotService { state: Mutex::default(), written: Condvar::new(), stage: OnceLock::new(), reader, writer }
+    /// `beside`: more read-only connections, for a build with several threads.
+    pub fn new(reader: Open, writer: Open, beside: Vec<Shared>) -> SnapshotService {
+        SnapshotService { state: Mutex::default(), written: Condvar::new(), stage: OnceLock::new(), connections: Mutex::new(Some(Arc::new(Connections { reader, beside: Beside(beside) }))), writer, kept: Mutex::default() }
     }
 
     /// The current body, or what to wait for. Never waits itself. `waited`: the caller has waited for a build.
@@ -90,12 +97,23 @@ impl SnapshotService {
         }
     }
 
+    /// Starts a build when there is none, for whoever asks next.
+    pub fn begin(app: &Arc<App>) {
+        Self::look(app, false);
+    }
+    /// For tests: as before the first build.
+    pub fn forget(&self) {
+        self.state.lock().good = None;
+    }
+
     /// Before the writer closes. A build that only reads or compresses goes on and is thrown away; what it found missing in the audit
     /// log, the next build finds again.
     pub fn stop(&self) {
         let mut s = self.state.lock();
         s.stopping = true;
         let _ = self.written.wait_while_for(&mut s, |s| s.writing, LAST_WRITE);
+        // The writer can only empty the write-ahead log when it is the last to close. A build that still runs closes them at its end.
+        *self.connections.lock() = None;
     }
 
     pub fn is_building(&self) -> bool {
@@ -158,29 +176,21 @@ impl SnapshotService {
 
 fn build(app: &Arc<App>, service: &SnapshotService, now: Ms) -> Res<BuiltSnapshot> {
     service.at(Stage::Read);
-    let ctx = app.ctx((service.reader)()).deferring_throughput_audit(now);
-    // Every table is read from the same committed state: that of the content. The server's readers begin that way; the replay gives
-    // an ordinary connection.
-    let alone = !ctx.db.is_reader();
-    if alone {
-        ctx.db.batch("BEGIN")?;
+    let Some(connections) = service.connections.lock().clone() else { return Err(Error::Internal("the database is closed".into())) };
+    let mut kept = service.kept.lock();
+    let built = snapshot_build::build(app, &connections.reader, &connections.beside, &mut kept, now, &|| service.at(Stage::Compress));
+    if built.is_err() {
+        *kept = Kept::default();
     }
-    let out = build_snapshot(&ctx, 500, false);
-    if alone {
-        ctx.db.batch("COMMIT")?;
-    }
-    let raw = js::Utf8::into_utf8(js::stringify(&out?));
-    let people = ctx.deferred_throughput();
-    drop(ctx);
-    service.at(Stage::Compress);
-    let gzip = gzip(&raw)?;
+    drop((kept, connections));
+    let Built { body, people, .. } = built?;
     if !people.is_empty() {
         // The next read that sees the change reports it again.
         service.while_open(|| if let Err(e) = record_throughput_changes(&app.ctx((service.writer)()), &people) {
             if let Error::Internal(text) = &e { log_failure("snapshot", text) }
         });
     }
-    Ok(BuiltSnapshot { raw: raw.into(), gzip, built_at: now })
+    Ok(BuiltSnapshot { body, built_at: now })
 }
 
 /// `snapshotResponse`
@@ -188,7 +198,7 @@ pub fn reply(s: &BuiltSnapshot, accept_encoding: Option<&str>, now: Ms) -> Reply
     let gzip = accepts_gzip(accept_encoding.unwrap_or(""));
     // While an older body is served during a rebuild, CloudFront keeps it for 5 s, so that its requests do not all come here.
     let max_age = (TTL - (now - s.built_at)).div_euclid(1000).max(5);
-    let r = Reply { body: if gzip { s.gzip.clone() } else { s.raw.clone() }, ..Reply::new(200, "application/json", "") }
+    let r = Reply { body: if gzip { s.body.gzip.clone() } else { s.body.raw() }, ..Reply::new(200, "application/json", "") }
         .header("cache-control", format!("public, max-age={max_age}")).header("vary", "Accept-Encoding");
     share_large_body(if gzip { r.header("content-encoding", "gzip") } else { r })
 }
@@ -244,7 +254,7 @@ mod tests {
         let file = std::env::temp_dir().join(format!("shrincs-waited-{}", std::process::id()));
         let _writer = open_db(Some(&file)).unwrap();
         let (own, reader) = (open_reader(&file).unwrap(), open_reader(&file).unwrap());
-        let service = SnapshotService::new(Box::new(move || Db::hold_reader(&own)), Box::new(|| unreachable!()));
+        let service = SnapshotService::new(Box::new(move || Db::hold_reader(&own)), Box::new(|| unreachable!()), vec![]);
         assert!(app.snapshots.set(service).is_ok());
         let service = app.snapshots.get().unwrap();
         let running = Arc::new(Latch::default());
@@ -258,7 +268,7 @@ mod tests {
         assert!(Arc::ptr_eq(&latch, &running) && !reader.is_locked());
         let Ok(r) = app.read(again, true, Db::hold_reader(&reader)) else { panic!("an answer") };
         assert_eq!((r.status, r.headers.iter().find(|h| h.0 == "retry-after").map(|h| h.1.as_str())), (503, Some("5")));
-        service.state.lock().good = Some(Arc::new(BuiltSnapshot { raw: (*b"old").into(), gzip: (*b"zip").into(), built_at: NOW.load(SeqCst) - MAX_STALE }));
+        service.state.lock().good = Some(Arc::new(BuiltSnapshot { body: Body::of("old"), built_at: NOW.load(SeqCst) - MAX_STALE }));
         let Err(Stopped::Wait(again, _)) = ask(2) else { panic!("too old to be served at once") };
         let Ok(r) = app.read(again, true, Db::hold_reader(&reader)) else { panic!("an answer") };
         assert_eq!((r.status, &*r.body), (200, &b"old"[..]));
