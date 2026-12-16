@@ -5,6 +5,7 @@ import type { PinFrontMatter, RecordFile } from "./model.ts";
 
 export type MirrorSyncMode = "pin" | "branch";
 export type MirrorScope = "impl" | "spec-only";
+export type MirrorPublishMode = "curated" | "issues";
 
 export type MirrorActorTier =
   | "upstream_maintainer"
@@ -39,6 +40,8 @@ export interface MirrorEntryConfig {
   extra_pin_keys?: string[];
   /** `"spec-only"` excludes findings targeting external implementations that only cite the spec as reference. */
   scope?: MirrorScope;
+  /** `"curated"` lets the 6h sync Lambda reconcile/track while the proposal pipeline publishes consolidated Draft PRs & grouped Decision Issues. */
+  publish_mode?: MirrorPublishMode;
   source_repo: string;
   mirror_repo: string;
   enabled: boolean;
@@ -58,6 +61,9 @@ export function mirrorPinKeys(entry: MirrorEntryConfig): string[] {
 const SPEC_REFERENCE_PINS = new Set(["bip", "bip-src", "bip-impl", "bip-vectors", "sa", "sa-lean-1", "sa-lean-2", "csm"]);
 const SPEC_ANALYSIS_COMPANION_PINS = new Set(["sa", "sa-lean-1", "sa-lean-2"]);
 const PIN_ID_PREFIX_RE = /^PIN-(?:R\d+|EXT)-/;
+const META_REBUTTAL_RE = /\b(?:graveyard record|the prior analysis|prior analysis['’]?s|contradicts graveyard|null-result graveyard|mutation [a-z]\b)\b/i;
+const EXTERNAL_IMPL_IN_SPEC_RE =
+  /\b(?:wasabi|wabisabi|appliedpqc|shrincs-mpc|hashsigs-rs|bdk-dev|bdk_shrincs|bdk wallet|wallet crate|mpc crate|family b|libshrincs|spec\.v|flockroot|chialisp|rue-shrincs|ledger_shrincs|simplicity|hashcover)\b/i;
 
 export interface MirrorScopeFindingInput {
   pinKeys: readonly string[];
@@ -65,16 +71,18 @@ export interface MirrorScopeFindingInput {
   severity: string;
   findingType?: string;
   misalignment?: boolean;
+  title?: string;
+  summary?: string;
 }
 
 /**
  * Determine whether a live accepted finding genuinely belongs on a given mirror repository.
  *
- * - Excludes internal AI-misalignment graveyard rebuttals (`misalignment_origin`) when `exclude_misalignment` is on.
+ * - Excludes internal graveyard/prior-analysis meta rebuttals so maintainers only see real repo findings,
+ *   while keeping genuine repo-targeting misalignment findings (unless `exclude_misalignment: true`).
  * - Excludes `informational` + `math` academic parameter notes when `exclude_informational_math` is on.
- * - For `scope: "spec-only"` mirrors (e.g., `shrincsnet/review-shrincs-bip`), rejects any finding that pins or
- *   targets an external implementation repository (`IMP-*`, `COD-*`, or non-BIP/SA pins) even if it cites the BIP
- *   as a reference oracle.
+ * - For `scope: "spec-only"` mirrors (e.g., `shrincsnet/review-shrincs-bip`), rejects any finding that pins,
+ *   targets, or describes an external implementation repository even if it cites the BIP as a reference oracle.
  * - For `scope: "impl"` mirrors, requires the finding to pin this mirror and either have no other non-spec
  *   implementation pins or explicitly name this mirror in `targets`.
  */
@@ -83,7 +91,7 @@ export function findingBelongsToMirror(
   mirror: MirrorEntryConfig,
   defaults?: Partial<MirrorsDefaults>,
 ): boolean {
-  if ((defaults?.exclude_misalignment ?? true) && finding.misalignment) return false;
+  if (defaults?.exclude_misalignment === true && finding.misalignment) return false;
   if (
     (defaults?.exclude_informational_math ?? true) &&
     finding.severity.toLowerCase() === "informational" &&
@@ -92,6 +100,9 @@ export function findingBelongsToMirror(
     return false;
   }
 
+  const headText = `${finding.title ?? ""} ${(finding.summary ?? "").slice(0, 220)}`;
+  if (META_REBUTTAL_RE.test(headText)) return false;
+
   const mKeys = new Set(mirrorPinKeys(mirror));
   const pins = [...new Set(finding.pinKeys.map((k) => k.replace(PIN_ID_PREFIX_RE, "").trim()).filter(Boolean))];
   if (!pins.some((k) => mKeys.has(k))) return false;
@@ -99,6 +110,7 @@ export function findingBelongsToMirror(
   const targets = (finding.targets ?? []).map((t) => t.trim()).filter(Boolean);
 
   if (mirror.scope === "spec-only") {
+    if (EXTERNAL_IMPL_IN_SPEC_RE.test(headText)) return false;
     const allowedPins = new Set([...mKeys, ...SPEC_ANALYSIS_COMPANION_PINS]);
     if (pins.some((k) => !allowedPins.has(k))) return false;
     const hasExternalImplTarget = targets.some((t) => {
@@ -123,6 +135,7 @@ export function findingBelongsToMirror(
 
 export interface MirrorsDefaults {
   sync_mode: MirrorSyncMode;
+  publish_mode?: MirrorPublishMode;
   publish_states: string[];
   issue_fallback: boolean;
   draft_repro_prs: boolean;
@@ -159,10 +172,11 @@ export function loadMirrorsConfig(root: string): MirrorsConfig | null {
   if (!raw || typeof raw !== "object") return null;
   const defaults: MirrorsDefaults = {
     sync_mode: raw.defaults?.sync_mode === "branch" ? "branch" : "pin",
+    publish_mode: raw.defaults?.publish_mode === "curated" ? "curated" : "issues",
     publish_states: Array.isArray(raw.defaults?.publish_states) ? raw.defaults.publish_states.map(String) : ["accepted"],
     issue_fallback: raw.defaults?.issue_fallback !== false,
     draft_repro_prs: raw.defaults?.draft_repro_prs !== false,
-    exclude_misalignment: raw.defaults?.exclude_misalignment !== false,
+    exclude_misalignment: raw.defaults?.exclude_misalignment === true,
     exclude_informational_math: raw.defaults?.exclude_informational_math !== false,
     auto_second_look_on: Array.isArray(raw.defaults?.auto_second_look_on)
       ? (raw.defaults.auto_second_look_on as MirrorDisposition[])
@@ -188,6 +202,7 @@ export function loadMirrorsConfig(root: string): MirrorsConfig | null {
             pin_key: String(m.pin_key ?? ""),
             ...(extraPinKeys.length > 0 ? { extra_pin_keys: extraPinKeys } : {}),
             ...(m.scope === "spec-only" || m.scope === "impl" ? { scope: m.scope } : {}),
+            ...(m.publish_mode === "curated" || m.publish_mode === "issues" ? { publish_mode: m.publish_mode } : {}),
             source_repo: String(m.source_repo ?? ""),
             mirror_repo: String(m.mirror_repo ?? ""),
             enabled: m.enabled !== false,

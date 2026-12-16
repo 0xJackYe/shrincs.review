@@ -40,6 +40,7 @@ export const MIRROR_LABELS: readonly MirrorLabelSpec[] = [
   { name: "type: bug", color: "d73a4a", description: "Implementation bug or crash" },
   { name: "type: vectors-tests", color: "0e8a16", description: "Test vectors or test coverage gap" },
   { name: "type: docs", color: "0075ca", description: "Documentation or diagram correction" },
+  { name: "type: design-decision", color: "5319e7", description: "Grouped design question requiring a maintainer choice before proposing code" },
   { name: "proposal: code-fix", color: "1f883d", description: "Draft PR proposing a verified code, spec, or test change" },
   { name: "proposal: repro-test", color: "0969da", description: "Draft PR adding a reproduction test" },
 ];

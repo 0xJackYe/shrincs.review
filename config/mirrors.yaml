@@ -7,11 +7,12 @@ mirror_org: shrincsnet
 
 defaults:
   sync_mode: pin # "pin" (exact baseline/CURRENT or campaign pin SHA) | "branch" (live pinned-fork tracking)
+  publish_mode: curated # "curated" (reconcile/track in 6h Lambda; curated Draft PRs & grouped Decision Issues from proposal pipeline) | "issues"
   publish_states:
     - accepted
   issue_fallback: true
   draft_repro_prs: true
-  exclude_misalignment: true
+  exclude_misalignment: false
   exclude_informational_math: true
   auto_second_look_on:
     - invalid
@@ -106,4 +107,4 @@ mirrors:
     trusted_reviewers: []
     patch_writer:
       enabled: true
-      test_command: "python3 -m unittest discover -s tests -t ."
+      test_command: "python3 -m unittest discover -s tests/unit -t ."

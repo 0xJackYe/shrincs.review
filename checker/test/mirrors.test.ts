@@ -191,10 +191,49 @@ describe("config/mirrors.yaml validation & signal parsing", () => {
       ),
     ).toBe(false);
 
-    // Misalignment graveyard rebuttal -> EXCLUDED
+    // Genuine BIP misalignment finding -> INCLUDED (meta rebuttals & external impls are filtered separately)
     expect(
       findingBelongsToMirror(
-        { pinKeys: ["bip"], targets: ["PIN-R4-bip"], severity: "medium", findingType: "discrepancy", misalignment: true },
+        {
+          pinKeys: ["bip"],
+          targets: ["PIN-R4-bip"],
+          severity: "medium",
+          findingType: "discrepancy",
+          misalignment: true,
+          title: "FORS diagram mislabels public-key compression hash as H instead of T_k",
+        },
+        bipMirror,
+        cfg.defaults,
+      ),
+    ).toBe(true);
+
+    // Meta graveyard rebuttal -> EXCLUDED
+    expect(
+      findingBelongsToMirror(
+        {
+          pinKeys: ["bip"],
+          targets: ["PIN-R4-bip"],
+          severity: "medium",
+          findingType: "discrepancy",
+          misalignment: true,
+          title: "Graveyard record incorrectly universalized rejection for a specific verifier mutation",
+        },
+        bipMirror,
+        cfg.defaults,
+      ),
+    ).toBe(false);
+
+    // External impl mentioned in title on spec-only mirror -> EXCLUDED
+    expect(
+      findingBelongsToMirror(
+        {
+          pinKeys: ["bip-impl"],
+          targets: ["PIN-R4-bip-impl"],
+          severity: "medium",
+          findingType: "discrepancy",
+          misalignment: true,
+          title: "Wasabi WabiSabi protocol lacks per-input vsize declaration for SHRINCS/P2MR inputs",
+        },
         bipMirror,
         cfg.defaults,
       ),

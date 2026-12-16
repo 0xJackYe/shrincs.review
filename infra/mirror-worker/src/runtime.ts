@@ -142,12 +142,14 @@ export function collectAcceptedFindingsFromSnapshot(
     const targets = ((b.finding.data as { targets?: unknown[] }).targets ?? []).map(String);
     const findingType = String(b.finding.data.finding_type ?? "impl-bug");
     const isMis = Boolean((b.finding.data as { misalignment_origin?: unknown }).misalignment_origin);
+    const title = String(b.finding.data.title ?? id);
+    const summary = String(b.finding.data.summary ?? b.finding.data.claim ?? "");
     const body = b.finding.body ?? "";
 
     for (const mirror of enabledMirrors) {
       if (
         !findingBelongsToMirror(
-          { pinKeys: findingPins, targets, severity: sev, findingType, misalignment: isMis },
+          { pinKeys: findingPins, targets, severity: sev, findingType, misalignment: isMis, title, summary },
           mirror,
           cfg.defaults,
         )

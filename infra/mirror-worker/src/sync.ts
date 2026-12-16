@@ -164,7 +164,7 @@ export interface MirrorSyncSummary {
   reconciledClosed: Array<{ findingId: string; mirrorRepo: string; number: number; url: string }>;
   reconciledReopened: Array<{ findingId: string; mirrorRepo: string; number: number; url: string }>;
   reconciledUpdated: Array<{ findingId: string; mirrorRepo: string; number: number; url: string }>;
-  pending: Array<{ findingId: string; mirrorRepo: string; reason: "budget" | "rate-limit" }>;
+  pending: Array<{ findingId: string; mirrorRepo: string; reason: "budget" | "rate-limit" | "curated-triage" }>;
   skippedExisting: number;
   blockedByLint: Array<{ findingId: string; rules: string[] }>;
   rateLimited: boolean;
@@ -558,7 +558,24 @@ export async function runMirrorSyncCycle(opts: MirrorSyncOptions, deps: MirrorSy
           continue;
         }
 
-        // Respect per-run / per-mirror creation budgets or active rate limiting.
+        // Respect curated publish mode (wait for consolidated Draft PR / grouped Decision Issue) & creation budgets.
+        const publishMode = mirror.publish_mode ?? opts.config.defaults.publish_mode ?? "issues";
+        if (publishMode === "curated" && target.kind === "issue") {
+          summary.pending.push({ findingId: f.findingId, mirrorRepo: mirror.mirror_repo, reason: "curated-triage" });
+          report.pendingCount++;
+          report.pendingIds.push(f.findingId);
+          report.findingRecords.push({
+            findingId: f.findingId,
+            mirrorKey: mirror.key,
+            mirrorRepo: mirror.mirror_repo,
+            pinKey: f.pinKey,
+            status: "pending",
+            severity: f.severity,
+            misalignment: f.misalignment,
+          });
+          continue;
+        }
+
         const overMirrorBudget = opts.maxNewPerMirror !== undefined && newCreatedInMirror >= opts.maxNewPerMirror;
         const overRunBudget = opts.maxNewPerRun !== undefined && newCreatedTotal >= opts.maxNewPerRun;
         if (report.rateLimited || summary.rateLimited || overMirrorBudget || overRunBudget) {
