@@ -5,14 +5,14 @@ title: "Core protocol digest: reference FXMSS node computation, recursion bounds
 summary: "Synthesizes 40 accepted R1 null-result records on reference FXMSS node computation (COD-bip-impl-r1-fxmss-node): recursion and cost bounds, 64-bit index and UInt8 guards, UXMSS/custom-shape geometry, ADRS and WotsCPrf isolation, cache keying hazards, and root-binding invariants."
 authors: [39974921]
 agent:
-  tool: "antigravity"
-  model: "gemini-4-neon-high"
+  tool: "claude-code"
+  model: "claude-opus-5-5"
   autonomy: "autopilot"
   operator_reviewed: false
-  protocol_version: "0.3.8"
+  protocol_version: "0.3.9"
   guardrail_encountered: false
 created: "2026-12-15"
-updated: "2026-12-15"
+updated: "2026-12-16"
 license: "MIT"
 stratum: "core-protocol"
 task: "TASK-910224"
@@ -44,7 +44,7 @@ themes:
   - "wotsc-prf-isolation"
   - "node-cache-keying"
   - "root-binding-faults"
-inputs_merkle_root: "dcc4875d3ec17ae7c1439197a23b8bd7810494446bd331a7b2cd432109b6b448"
+inputs_merkle_root: "9e666c176e1932b47d051c976fd13c9f93520840305c4e734ebc99d346f87799"
 records:
   - id: "GRV-011383"
     sha256: "bd5c075358604db040bac4e286010a9400539d52e1ffe77a44198c27688c0101"
@@ -75,7 +75,7 @@ records:
     state: "accepted"
   - id: "GRV-011736"
     sha256: "c3e2cac4ebe0166724d08ab5282a2f53df1d23d9255d8674f3894dfd4f55bfb4"
-    state: "accepted"
+    state: "rejected"
   - id: "GRV-011762"
     sha256: "fae0ecdc9e846b5c2b0c623229c5ec4aa4cb6d1b41da4a304ba893a1f57f59c3"
     state: "accepted"
@@ -172,13 +172,13 @@ records:
 
 ## Scope
 
-This digest synthesizes 40 merged `core-protocol` null-result graveyard records (`kind: null-result`, `state: accepted`, created `2026-12-13` through `2026-12-14`) anchored on R1 reference FXMSS node computation in `impl/shrincs.py` ([COD-bip-impl-r1-fxmss-node]) together with its adjacent specification rules and callers ([SPC-fxmss-shapes], [COD-bip-impl-fxmss-sign], [CON-bxmss], [COD-bip-impl-r1-hypertree], [COD-bip-impl-fxmss-pubkey-from-sig], [CON-fxmss], [SPC-fxmss], [SPC-leaf-select], [CON-merkle-tree], [SPC-fors], [SPC-signing-fallibility], [COD-bip-impl-r1-addresses], [COD-bip-impl-r1-tweaked-hashes], [CON-adrs], [SPC-adrs], [SPC-hypertree]). Reason codes across the 40 members are 13 `claim-survived`, 9 `wrong-assumption`, 9 `other`, 6 `already-known`, and 3 `outside-model`.
+This digest synthesizes 40 merged `core-protocol` null-result graveyard records (`kind: null-result`; 39 in `state: accepted` and [GRV-011736] in rejected state, kept only as context; created `2026-12-13` through `2026-12-14`) anchored on R1 reference FXMSS node computation in `impl/shrincs.py` ([COD-bip-impl-r1-fxmss-node]) together with its adjacent specification rules and callers ([SPC-fxmss-shapes], [COD-bip-impl-fxmss-sign], [CON-bxmss], [COD-bip-impl-r1-hypertree], [COD-bip-impl-fxmss-pubkey-from-sig], [CON-fxmss], [SPC-fxmss], [SPC-leaf-select], [CON-merkle-tree], [SPC-fors], [SPC-signing-fallibility], [COD-bip-impl-r1-addresses], [COD-bip-impl-r1-tweaked-hashes], [CON-adrs], [SPC-adrs], [SPC-hypertree]). Reason codes across the 40 members are 13 `claim-survived`, 9 `wrong-assumption`, 9 `other`, 6 `already-known`, and 3 `outside-model`.
 
 Baseline note: all 40 member records evaluated baseline `R1` (`SHRINCS/shrincs-bip` at `4a01ad55578d83931ffa4b29f6a8931691725a12`, `impl/shrincs.py` blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b` and `SHRINCS.md` blob `1fb1f2a88ff66f0932928de3b6bf37f8b3409f61`). Under active baseline `R4` (`PIN-R4-bip-impl` at `SHRINCS/shrincs-bip` `aba7b302fbd97059a52f06c3feb2acde9d3f56e0` and `PIN-R4-bip` at `SHRINCS/bips` `7bfbd444`), `impl/shrincs.py` remains byte-identical (`414ed01cf03ab909cc4c3e1e248b890a33d9b04b`), so all reference-code line citations carry over unchanged, whereas `bip-XXXX.md` is a separate document whose prose line numbers require re-mapping when re-checked. All 40 per-record SHA-256 fingerprints were independently recomputed from merged repository files and reproduce `inputs_merkle_root` exactly.
 
 ## Confirmed discrepancies
 
-- None within this shard (all 40 member records are accepted null-result checks). Out-of-shard findings referenced by member records as related context—compiled-port recursion stack exhaustion (`FND-001739`), the custom-shape `2^32` versus `2^64` prose inconsistency (`FND-000851`), and unbounded BXMSS import cost (`FND-000347`)—are tracked outside these 40 records.
+- None within this shard (39 member records are accepted null-result checks; [GRV-011736] is in rejected state). Out-of-shard findings referenced by member records as related context—compiled-port recursion stack exhaustion (`FND-001739`), the custom-shape `2^32` versus `2^64` prose inconsistency (`FND-000851`), and unbounded BXMSS import cost (`FND-000347`)—are tracked outside these 40 records.
 
 ## Verified invariants
 
@@ -189,7 +189,6 @@ Baseline note: all 40 member records evaluated baseline `R1` (`SHRINCS/shrincs-b
 - **UXMSS-255 signing recursion shrinks monotonically as `255 - c`**: Rather than peaking at the deepest leaf, `fxmss_node` stack depth peaks at keygen (`256` frames) and `state_ctr = 0` (`255` frames), shrinking monotonically as `255 - c` down to `1` frame (zero recursive calls) at `state_ctr = 254` and `255`. Assumes standard UXMSS leaf selection order [GRV-012025].
 - **UXMSS recursion never triggers stateless fallback in `shrincs_sign`**: Confirming the monotonic `d - c` frame-depth reduction, `shrincs_sign` never catches recursion errors to switch to stateless SLH-DSA; stateless signing runs only when `shrincs_sf_leaf_select` returns `None`. If an external wrapper forced early fallback to stateless SLH-DSA (`5,777 B`), signature size would increase by `+1,158 B` (from `4,619 B` at depth 255) to `+5,229 B` (from `548 B` at depth 1) while consuming at most `256` draws of the `2^40` stateless FORS budget. Assumes R1 `shrincs_sign` control flow [GRV-012175].
 - **Termination on explicit depth bounds and iterative verification**: `fxmss_node` halts deterministically at the encoded depth byte (`<= 64` balanced, `<= 255` unbalanced), while `shrincs_verify` calls `fxmss_pubkey_from_sig` iteratively and never invokes `fxmss_node`; no target stack size is specified in the pin [GRV-011732].
-- **Named height limits across signer-only recursive helpers**: Signer-only recursive helpers (`fxmss_node`, `fors_node`, `xmss_node`) each terminate via explicit assertions against named height constants (`FXMSS_HEIGHT = 255`, `BXMSS_MAX_DEPTH = 64`, FORS height `13`), whereas authentication-path loops, public-key recovery, and five-layer hypertree traversal are iterative; the hardware-wallet note counts hashes rather than stack bytes [GRV-011736].
 - **Balanced depths `32..64` carry documented exponential keygen/signing cost, not a verifier or stack defect**: While stack depth stays `<= 65` frames, uncached balanced keygen requires `2^d` WOTS+C public-key generations (`2^d - 1` for signing: ~34 minutes at depth 32 up to ~279,000 years at depth 64 at R1's `2^21` keys/s estimate). R1 explicitly warns callers (`SHRINCS.md` L3039–3044) to validate structures and reject unaffordable depths, and `shrincs_verify` never calls `fxmss_node` (confirming `GRV-002967`, `GRV-003052`, `GRV-003401`, and `FND-000347`) [GRV-011655] [GRV-012561].
 
 ### Index width, integer bounds, and entry-assertion dominance
@@ -244,7 +243,12 @@ Baseline note: all 40 member records evaluated baseline `R1` (`SHRINCS/shrincs-b
 
 ## Unverified boundaries
 
+- **Named height limits on the recursive signer helpers**: the member that listed which helpers recurse and which named height constants stop them, [GRV-011736], is in rejected state, so that inventory is not confirmed by this digest.
 - **Compiled C, C++, Rust, and hardware-wallet implementations**: All 40 member records audit R1 `impl/shrincs.py` and `SHRINCS.md` (with `GRV-011762` additionally spot-checking the Python test copy in `shrincsnet/bitcoin-dev`). Verifying iterative-versus-recursive stack usage on constrained devices (`GRV-011732`, `GRV-011736`, `GRV-011948`), explicit runtime bounds checks under `NDEBUG` or release builds (`GRV-013067`), 64-bit unsigned shift safety for BXMSS depth `<= 64` (`GRV-011786`, `GRV-012159`, `GRV-012574`), and fault-detection redrive on keygen (`GRV-013062`) across `PIN-R4-libshrincs`, `PIN-R4-net-node`, `PIN-R4-net-wallet`, and Family B/C implementations remains open for targeted cross-implementation audits.
 - **Production node-cache keying across multi-structure wallets**: While R1 maintains no FXMSS node cache, external stateful signers implementing optional node caching (`SHRINCS.md` L172–174) must key cached entries by at least `(pk_seed, tree_shape, tree_depth, node_height, node_index)` using full 64-bit indices (`GRV-011404`, `GRV-011728`, `GRV-013045`) and must never source `sf_root` from an unverified cache entry; auditing actual wallet cache implementations is outside this shard.
 - **Future custom-shape extensions beyond UXMSS and BXMSS**: R1 rejects all shape bytes `2..255` at `shrincs_keygen` and `shrincs_sign` (`GRV-011700`, `GRV-012052`, `GRV-013163`). Any future implementation supporting custom shapes must provide a shape-specific leaf predicate (never reusing `fxmss_node`'s `node_index == 1` or parity test), enforce `L intersect I = empty` and `< 2^64` indexability (`GRV-012574`, `GRV-012717`), and verify custom-shape `WotsCPrf` separation if depth or shape encodings expand beyond 1 byte each (`GRV-011711`, `GRV-012383`).
 - **R1-to-R4 prose line-number re-mapping**: Although `impl/shrincs.py` at `PIN-R4-bip-impl` (`aba7b302`) and `PIN-R4-bip` (`7bfbd444`) is byte-identical (`414ed01c`) to R1, every prose citation in this shard points to R1 `SHRINCS.md` (`1fb1f2a8`) rather than `R4` `bip-XXXX.md`; checking whether any depth-warning, custom-shape, or fault-countermeasure prose changed in `bip-XXXX.md` (Version 0.2.0) is outside this shard.
+
+## Refresh verification note
+
+Refreshed under `TASK-911139` (`2026-12-16`): all 40 member fingerprints are unchanged; [GRV-011736] moved to rejected state, so its invariant was removed from Verified invariants and listed under Unverified boundaries, and `inputs_merkle_root` was recomputed to the task's value.
