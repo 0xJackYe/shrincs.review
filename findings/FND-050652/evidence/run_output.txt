@@ -1,0 +1,269 @@
+=== RUN 1: STANDALONE MODE (zero external files) ===
+==============================================================================
+STANDALONE MODE — clean-room, zero external files
+==============================================================================
+
+[1] Vector trace: BIP 360 p2mr_spending.json scriptPathSpending[0] input 0
+  [PASS] unsigned tx: version 2, non-segwit, 6 inputs
+  [PASS] signed tx: version 2, segwit, 6 inputs
+  [PASS] unsigned tx: every input script_sig is empty (0 bytes)
+  [PASS] signed tx: every input script_sig is empty (0 bytes)
+  [PASS] signed tx input 0 witness == expected [64B sig, 34B script, 33B control]
+  [PASS] input 0 witness item lengths [64, 34, 33]
+  [PASS] prevout 0 scriptPubKey = 0x52 0x20 <32B root> (P2MR witness v2 program)
+  [PASS] is_p2mr(prevout 0) == true (bdk mr.rs L624-627)
+  [PASS] spk program == merkleRoot from vector intermediary
+  [PASS] signed inputs match unsigned inputs except witness (bip360_vectors.rs L275-279)
+
+[2] Leaf hash, Merkle root, control block
+  [PASS] tapleaf_hash(0xc0, script) == vector leafHash f942e6568a9e3dd96445eab8c6cee7fc087c87d9d468c780513645092d0032dc
+  [PASS] control block: 33 bytes, first byte 0xc1 (P2MR_CONTROL_BYTE, low bit set)
+  [PASS] verify_p2mr_commitment succeeds (bdk mr.rs L635-657 model)
+  [PASS] node VerifyWitnessProgram v2: root from control path == spk program
+
+[3] Clean-room BIP 341/342/360 sighash vs vector sigMsg/sigHash
+  [PASS] constructed signing data == vector sigMsg byte-for-byte
+  [PASS] TaggedHash('TapSighash', signing data) == vector sigHash c0053501db46924ba243b2c74695972f44973cc9b203661280340657e07cf5bf (plain sha256 would be 827bdba4d2031c1e4fc3dea79ab74837c5d9686d567c1bcd5a88a346c5038d11)
+  [PASS] sigMsg layout: epoch+hashtype+version+locktime (10) + 5x32 hashes + spend_type (1) + in_pos (4) + leaf_hash (32) + key_version (1) + codesep_pos (4)
+  [PASS] sigMsg tail: tapleaf_hash || key_version 0x00 || codesep_pos 0xFFFFFFFF
+  [PASS] spend_type = 0x02 (script path, no annex) at sigMsg[170], in_pos = 0 at sigMsg[171:175]
+
+[4] scriptSig is NOT committed to by the sighash (clean-room invariance)
+  [PASS] signing data and sighash identical with input 0 script_sig = 0x51 (OP_TRUE)
+  [PASS] signing data and sighash identical with a 42-byte arbitrary script_sig
+  [PASS] trivial: sigMsg contains no scriptSig field
+
+[5] BIP 340 signature check against the sighash
+  [PASS] x-only pubkey of vector privkey == leaf key da9e2f49a6ccb36f2b73e424b463ee11c233994da1f38e76762ceb4b587924f2
+  [PASS] witness signature verifies against the sighash (SIGHASH_DEFAULT, 64 bytes, no type byte)
+
+[6] Node consensus: VerifyScript bare-witness rule (interpreter.cpp L2339-2356)
+  [PASS] empty script_sig + valid P2MR witness -> accepted
+  [PASS] script_sig = 0x51 (OP_TRUE, size 1 != 0) + valid witness -> SCRIPT_ERR_WITNESS_MALLEATED
+  [PASS] arbitrary non-empty script_sig -> SCRIPT_ERR_WITNESS_MALLEATED
+
+[7] bdk verify_p2mr_input model (src/p2mr/mod.rs L600-707)
+  [PASS] baseline signed tx (empty script_sig) -> Ok(P2mrSpend)
+  [PASS] CASE (b): tx.input[0].script_sig = 0x51 + valid witness -> Ok(P2mrSpend)
+  [PASS] sanity: verifier reads txin.witness only
+  [PASS] CASE (b) variant: 42-byte script_sig -> Ok(P2mrSpend)
+  [PASS] verifier result is identical for empty and non-empty script_sig (script_sig never read)
+
+[8] Divergence: wallet Ok vs node consensus rejection (case b)
+  [PASS] DIVERGENCE CONFIRMED: verify_p2mr_input -> Ok, node VerifyScript -> SCRIPT_ERR_WITNESS_MALLEATED for the same tx bytes
+
+[9] bdk verify_finalized_psbt_input model (src/p2mr/mod.rs L710-728), case (a)
+  [PASS] final_script_sig = 0x51 + final_script_witness = valid witness -> Ok(P2mrSpend); final_script_sig never read (L715-726)
+  [PASS] extract_tx copies final_script_sig into txin.script_sig (rust-bitcoin 0.32.8; pinned miniscript-fork PsbtExt::extract L718-720 identical)
+  [PASS] extracted tx fails node consensus with SCRIPT_ERR_WITNESS_MALLEATED
+  [PASS] and the extracted tx still passes verify_p2mr_input (script_sig unchecked)
+  => DIVERGENCE CONFIRMED (case a): wallet finalize+verify+extract pipeline accepts a
+     P2MR input whose broadcast form the node rejects. Wallet::try_finalize_psbt_with
+     (src/wallet/mod.rs L1707-1709) preserves the pre-existing final_script_sig as
+     AlreadyFinalized; a fresh P2MR finalization would set it to None because
+     Mr::get_satisfaction yields an empty scriptSig (miniscript fork mr.rs L1151,
+     wallet/mod.rs L1745-1746).
+
+[10] Control: empty script_sig everywhere stays consistent
+  [PASS] empty script_sig: both wallet and node accept
+
+[11] Adjacent divergences observed while modeling (not part of this finding)
+  [PASS] annex: node accepts (L2247-2257), bdk verify_p2mr_input rejects (AnnexUnsupported, L620-622; documented in tests/data/bip360/README.md L44)
+  [PASS] node v2 dispatch executes only 0xc2 (PQC) / 0xc4 (ECC-P521) leaves; a 0xc0 leaf (this vector) is a commitment-only success (L2278-2296), while bdk additionally checks the secp256k1 signature — bdk is stricter here
+
+==============================================================================
+RESULT: ALL CHECKS PASSED
+
+=== RUN 2: REPO-VERIFICATION MODE (pinned checkouts) ===
+==============================================================================
+STANDALONE MODE — clean-room, zero external files
+==============================================================================
+
+[1] Vector trace: BIP 360 p2mr_spending.json scriptPathSpending[0] input 0
+  [PASS] unsigned tx: version 2, non-segwit, 6 inputs
+  [PASS] signed tx: version 2, segwit, 6 inputs
+  [PASS] unsigned tx: every input script_sig is empty (0 bytes)
+  [PASS] signed tx: every input script_sig is empty (0 bytes)
+  [PASS] signed tx input 0 witness == expected [64B sig, 34B script, 33B control]
+  [PASS] input 0 witness item lengths [64, 34, 33]
+  [PASS] prevout 0 scriptPubKey = 0x52 0x20 <32B root> (P2MR witness v2 program)
+  [PASS] is_p2mr(prevout 0) == true (bdk mr.rs L624-627)
+  [PASS] spk program == merkleRoot from vector intermediary
+  [PASS] signed inputs match unsigned inputs except witness (bip360_vectors.rs L275-279)
+
+[2] Leaf hash, Merkle root, control block
+  [PASS] tapleaf_hash(0xc0, script) == vector leafHash f942e6568a9e3dd96445eab8c6cee7fc087c87d9d468c780513645092d0032dc
+  [PASS] control block: 33 bytes, first byte 0xc1 (P2MR_CONTROL_BYTE, low bit set)
+  [PASS] verify_p2mr_commitment succeeds (bdk mr.rs L635-657 model)
+  [PASS] node VerifyWitnessProgram v2: root from control path == spk program
+
+[3] Clean-room BIP 341/342/360 sighash vs vector sigMsg/sigHash
+  [PASS] constructed signing data == vector sigMsg byte-for-byte
+  [PASS] TaggedHash('TapSighash', signing data) == vector sigHash c0053501db46924ba243b2c74695972f44973cc9b203661280340657e07cf5bf (plain sha256 would be 827bdba4d2031c1e4fc3dea79ab74837c5d9686d567c1bcd5a88a346c5038d11)
+  [PASS] sigMsg layout: epoch+hashtype+version+locktime (10) + 5x32 hashes + spend_type (1) + in_pos (4) + leaf_hash (32) + key_version (1) + codesep_pos (4)
+  [PASS] sigMsg tail: tapleaf_hash || key_version 0x00 || codesep_pos 0xFFFFFFFF
+  [PASS] spend_type = 0x02 (script path, no annex) at sigMsg[170], in_pos = 0 at sigMsg[171:175]
+
+[4] scriptSig is NOT committed to by the sighash (clean-room invariance)
+  [PASS] signing data and sighash identical with input 0 script_sig = 0x51 (OP_TRUE)
+  [PASS] signing data and sighash identical with a 42-byte arbitrary script_sig
+  [PASS] trivial: sigMsg contains no scriptSig field
+
+[5] BIP 340 signature check against the sighash
+  [PASS] x-only pubkey of vector privkey == leaf key da9e2f49a6ccb36f2b73e424b463ee11c233994da1f38e76762ceb4b587924f2
+  [PASS] witness signature verifies against the sighash (SIGHASH_DEFAULT, 64 bytes, no type byte)
+
+[6] Node consensus: VerifyScript bare-witness rule (interpreter.cpp L2339-2356)
+  [PASS] empty script_sig + valid P2MR witness -> accepted
+  [PASS] script_sig = 0x51 (OP_TRUE, size 1 != 0) + valid witness -> SCRIPT_ERR_WITNESS_MALLEATED
+  [PASS] arbitrary non-empty script_sig -> SCRIPT_ERR_WITNESS_MALLEATED
+
+[7] bdk verify_p2mr_input model (src/p2mr/mod.rs L600-707)
+  [PASS] baseline signed tx (empty script_sig) -> Ok(P2mrSpend)
+  [PASS] CASE (b): tx.input[0].script_sig = 0x51 + valid witness -> Ok(P2mrSpend)
+  [PASS] sanity: verifier reads txin.witness only
+  [PASS] CASE (b) variant: 42-byte script_sig -> Ok(P2mrSpend)
+  [PASS] verifier result is identical for empty and non-empty script_sig (script_sig never read)
+
+[8] Divergence: wallet Ok vs node consensus rejection (case b)
+  [PASS] DIVERGENCE CONFIRMED: verify_p2mr_input -> Ok, node VerifyScript -> SCRIPT_ERR_WITNESS_MALLEATED for the same tx bytes
+
+[9] bdk verify_finalized_psbt_input model (src/p2mr/mod.rs L710-728), case (a)
+  [PASS] final_script_sig = 0x51 + final_script_witness = valid witness -> Ok(P2mrSpend); final_script_sig never read (L715-726)
+  [PASS] extract_tx copies final_script_sig into txin.script_sig (rust-bitcoin 0.32.8; pinned miniscript-fork PsbtExt::extract L718-720 identical)
+  [PASS] extracted tx fails node consensus with SCRIPT_ERR_WITNESS_MALLEATED
+  [PASS] and the extracted tx still passes verify_p2mr_input (script_sig unchecked)
+  => DIVERGENCE CONFIRMED (case a): wallet finalize+verify+extract pipeline accepts a
+     P2MR input whose broadcast form the node rejects. Wallet::try_finalize_psbt_with
+     (src/wallet/mod.rs L1707-1709) preserves the pre-existing final_script_sig as
+     AlreadyFinalized; a fresh P2MR finalization would set it to None because
+     Mr::get_satisfaction yields an empty scriptSig (miniscript fork mr.rs L1151,
+     wallet/mod.rs L1745-1746).
+
+[10] Control: empty script_sig everywhere stays consistent
+  [PASS] empty script_sig: both wallet and node accept
+
+[11] Adjacent divergences observed while modeling (not part of this finding)
+  [PASS] annex: node accepts (L2247-2257), bdk verify_p2mr_input rejects (AnnexUnsupported, L620-622; documented in tests/data/bip360/README.md L44)
+  [PASS] node v2 dispatch executes only 0xc2 (PQC) / 0xc4 (ECC-P521) leaves; a 0xc0 leaf (this vector) is a commitment-only success (L2278-2296), while bdk additionally checks the secp256k1 signature — bdk is stricter here
+
+[bdk] blob SHA verification @ 30a15c6995f0318682f0fbda78baf60ad2d5305c
+  [PASS] pinned commit exists
+  [PASS] blob src/p2mr/mod.rs
+  [PASS] blob src/wallet/mod.rs
+  [PASS] blob src/psbt/mod.rs
+  [PASS] blob tests/bip360_vectors.rs
+  [PASS] blob tests/p2mr_vectors.rs
+  [PASS] blob tests/data/bip360/p2mr_spending.json
+  [PASS] blob tests/data/bip360/README.md
+  [PASS] blob Cargo.toml
+  [PASS] blob README.md
+
+[bdk] exact-line anchor verification
+  [PASS] src/p2mr/mod.rs:170 contains 'pub fn p2mr_sighash<'
+  [PASS] src/p2mr/mod.rs:182 contains 'SighashCache::new(tx)'
+  [PASS] src/p2mr/mod.rs:183 contains '.taproot_encode_signing_data_to('
+  [PASS] src/p2mr/mod.rs:199 contains 'data[key_version_pos] = key.key_version();'
+  [PASS] src/p2mr/mod.rs:245 contains 'input.final_script_witness.is_some() || input.final_script_sig.is_some()'
+  [PASS] src/p2mr/mod.rs:600 contains 'pub fn verify_p2mr_input('
+  [PASS] src/p2mr/mod.rs:616 contains 'let items: Vec<&[u8]> = txin.witness.iter().collect();'
+  [PASS] src/p2mr/mod.rs:644 contains 'let mut sigops_budget = 50 + bitcoin::consensus::encode::serialize(&txin.witness).len() as i64;'
+  [PASS] src/p2mr/mod.rs:710 contains 'pub fn verify_finalized_psbt_input('
+  [PASS] src/p2mr/mod.rs:719 contains '.final_script_witness'
+  [PASS] src/p2mr/mod.rs:722 contains 'let mut tx = psbt.unsigned_tx.clone();'
+  [PASS] src/p2mr/mod.rs:727 contains 'verify_p2mr_input(&tx, input_index, &prevouts)'
+  [PASS] src/wallet/mod.rs:1665 contains 'pub fn finalize_psbt(&self, psbt: &mut Psbt)'
+  [PASS] src/wallet/mod.rs:1687 contains 'fn try_finalize_psbt_with('
+  [PASS] src/wallet/mod.rs:1707 contains 'if psbt_input.final_script_sig.is_some() || psbt_input.final_script_witness.is_some() {'
+  [PASS] src/wallet/mod.rs:1708 contains 'FinalizeInputOutcome::AlreadyFinalized'
+  [PASS] src/wallet/mod.rs:1745 contains 'let final_script_sig ='
+  [PASS] src/wallet/mod.rs:1746 contains '(!tmp_input.script_sig.is_empty()).then_some(tmp_input.script_sig);'
+  [PASS] Cargo.toml:25 contains 'bitcoin = { version = "0.32.8"'
+  [PASS] Cargo.toml:26 contains 'miniscript = { version = "12.3.8"'
+  [PASS] Cargo.toml:104 contains 'rev = "6db34cb14f8b40e9a9603f52b5036f554a472d39"'
+  [PASS] tests/bip360_vectors.rs:17 contains 'include_str!("data/bip360/p2mr_spending.json")'
+  [PASS] tests/bip360_vectors.rs:307 contains 'p2mr::verify_p2mr_input(&signed_tx, txin_index, &prevouts)'
+  [PASS] tests/bip360_vectors.rs:466 contains 'p2mr::verify_p2mr_input(&tx, 0, &prevouts),'
+  [PASS] tests/p2mr_vectors.rs:185 contains 'p2mr::verify_p2mr_input(&tx, v.index, &v.prevouts)'
+  [PASS] src/p2mr/mod.rs L600-728 (verify_p2mr_input + verify_finalized_psbt_input): zero occurrences of 'script_sig'
+  [PASS] src/p2mr/mod.rs L170-204 (p2mr_sighash): zero occurrences of 'script_sig'
+
+[bdk] Cargo.lock absence (dependency versions come from Cargo.toml only)
+  [PASS] Cargo.lock is NOT present in the pinned commit (bitcoin 0.32.8 / miniscript 12.3.8 declared in Cargo.toml L25-26, miniscript patched to the fork at 6db34cb14f8b40e9a9603f52b5036f554a472d39 per L103-104)
+  [PASS] tests/bip360_vectors.rs: zero occurrences of 'script_sig' — no test exercises a non-empty script_sig on any P2MR spend
+  [PASS] tests/p2mr_vectors.rs: zero occurrences of 'script_sig'
+
+[bdk] tests/data/bip360/p2mr_spending.json re-trace
+  [PASS] file SHA-256 matches tests/data/bip360/README.md L7
+  [PASS] version == 1
+  [PASS] 3 scriptPathSpending groups
+  [PASS] group 0 rawUnsignedTx == embedded constant
+  [PASS] group 0 fullySignedTx == embedded constant
+  [PASS] group 0 utxosSpent == embedded constant
+  [PASS] input 0: txinIndex 0, leafId 0
+  [PASS] input 0: privkey/hashType/annex == embedded
+  [PASS] input 0 intermediary leafHash/controlBlock/merkleRoot/sigMsg/sigHash == embedded
+  [PASS] input 0 expected witness == embedded [64B, 34B, 33B]
+  [PASS] leaf 0: script == embedded pk_mr(secp256k1) 0xc0 leaf
+
+[miniscript] blob SHA verification @ 6db34cb14f8b40e9a9603f52b5036f554a472d39
+  [PASS] pinned commit exists
+  [PASS] blob src/psbt/finalizer.rs
+  [PASS] blob src/psbt/mod.rs
+  [PASS] blob src/descriptor/mr.rs
+  [PASS] blob src/interpreter/inner.rs
+
+[miniscript] exact-line anchor verification
+  [PASS] src/psbt/finalizer.rs:484 contains '(wit, ScriptBuf::new())'
+  [PASS] src/psbt/finalizer.rs:520 contains 'if psbt.inputs[index].final_script_sig.is_some()'
+  [PASS] src/psbt/finalizer.rs:523 contains 'return Ok(());'
+  [PASS] src/psbt/finalizer.rs:535 contains 'input.final_script_sig = if script_sig.is_empty() {'
+  [PASS] src/psbt/mod.rs:711 contains 'if input.final_script_sig.is_none() && input.final_script_witness.is_none() {'
+  [PASS] src/psbt/mod.rs:718 contains 'if let Some(script_sig) = input.final_script_sig.as_ref() {'
+  [PASS] src/psbt/mod.rs:719 contains 'ret.input[n].script_sig = script_sig.clone();'
+  [PASS] src/descriptor/mr.rs:75 contains 'pub const P2MR_LEAF_VERSION: u8 = 0xc0;'
+  [PASS] src/descriptor/mr.rs:85 contains 'pub const P2MR_KEY_VERSION_ECC: u8 = 0x00;'
+  [PASS] src/descriptor/mr.rs:87 contains 'pub const P2MR_KEY_VERSION_SHRINCS: u8 = 0x03;'
+  [PASS] src/descriptor/mr.rs:624 contains 'pub fn is_p2mr(script_pubkey: &Script) -> bool {'
+  [PASS] src/descriptor/mr.rs:626 contains 'bytes.len() == 34 && bytes[0] == 0x52 && bytes[1] == 0x20'
+  [PASS] src/descriptor/mr.rs:635 contains 'pub fn verify_p2mr_commitment('
+  [PASS] src/descriptor/mr.rs:1151 contains '.map(|wit| (wit, ScriptBuf::new()))'
+  [PASS] src/interpreter/inner.rs:94 contains "pub(super) fn from_txdata<'txin>("
+  [PASS] src/interpreter/inner.rs:337 contains 'Err(Error::NonEmptyWitness)'
+
+[miniscript] finalize_input / extract behavior on a pre-existing final_script_sig
+  [PASS] finalizer.rs L513-525: finalize_input returns Ok(()) when final_script_sig or final_script_witness is already set (L520-524) — a pre-existing OP_TRUE final_script_sig on a P2MR input is preserved, neither cleared nor rejected
+  [PASS] psbt/mod.rs L719: PsbtExt::extract copies final_script_sig into the tx script_sig
+
+[node] blob SHA verification @ d8b78453361927175ce9c3c4465bd9294659f26a
+  [PASS] pinned commit exists
+  [PASS] blob src/script/interpreter.cpp
+  [PASS] blob src/script/interpreter.h
+  [PASS] blob src/script/script_error.h
+  [PASS] blob src/script/script_error.cpp
+
+[node] exact-line anchor verification
+  [PASS] src/script/interpreter.cpp:1598 contains 'bool SignatureHashSchnorr('
+  [PASS] src/script/interpreter.cpp:1689 contains 'ss << execdata.m_tapleaf_hash;'
+  [PASS] src/script/interpreter.cpp:1690 contains 'ss << key_version;'
+  [PASS] src/script/interpreter.cpp:1692 contains 'ss << execdata.m_codeseparator_pos;'
+  [PASS] src/script/interpreter.cpp:2146 contains 'uint256 ComputeP2MRMerkleRoot('
+  [PASS] src/script/interpreter.cpp:2242 contains 'witversion == 2 && program.size() == WITNESS_V2_P2MR_SIZE'
+  [PASS] src/script/interpreter.cpp:2264 contains 'if (!(control[0] & 1)) return set_error(serror, SCRIPT_ERR_P2MR_CONTROL_BIT);'
+  [PASS] src/script/interpreter.cpp:2309 contains 'bool VerifyScript('
+  [PASS] src/script/interpreter.cpp:2343 contains 'if (scriptPubKey.IsWitnessProgram(witnessversion, witnessprogram)) {'
+  [PASS] src/script/interpreter.cpp:2345 contains 'if (scriptSig.size() != 0) {'
+  [PASS] src/script/interpreter.cpp:2347 contains 'return set_error(serror, SCRIPT_ERR_WITNESS_MALLEATED);'
+  [PASS] src/script/interpreter.h:251 contains 'WITNESS_V2_P2MR_SIZE = 32'
+  [PASS] src/script/interpreter.h:261 contains 'P2MR_CONTROL_BASE_SIZE = 1'
+  [PASS] src/script/interpreter.h:288 contains 'P2MR_LEAF_PQC = 0xc2'
+  [PASS] src/script/interpreter.h:314 contains 'P2MR_LEAF_ECC = 0xc4'
+  [PASS] src/script/script_error.h:68 contains 'SCRIPT_ERR_WITNESS_MALLEATED,'
+  [PASS] src/script/script_error.cpp:92 contains 'case SCRIPT_ERR_WITNESS_MALLEATED:'
+
+[node] SignatureHashSchnorr does not hash scriptSig
+  [PASS] interpreter.cpp L1598-1697 (SignatureHashSchnorr): zero occurrences of 'scriptSig'
+  [PASS] the only 'scripts' hashed are prevout scriptPubKeys (m_spent_scripts_single_hash)
+
+==============================================================================
+RESULT: ALL CHECKS PASSED
