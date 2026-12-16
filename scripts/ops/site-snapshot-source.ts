@@ -257,8 +257,12 @@ export function contentHasTasks(root: string): boolean {
 }
 
 async function fetchText(url: string, signal?: AbortSignal): Promise<string> {
-  const timeout = AbortSignal.timeout(30_000);
-  const res = await fetch(url, { redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout, headers: { accept: "application/json" } });
+  const timeout = AbortSignal.timeout(90_000);
+  const res = await fetch(url, {
+    redirect: "error",
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    headers: { accept: "application/json", "accept-encoding": "gzip" },
+  });
   if (!res.ok) {
     await res.body?.cancel().catch(() => {});
     throw new Error(`HTTP ${res.status}`);

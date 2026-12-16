@@ -553,6 +553,41 @@ interface AnsweredMemo {
 
 const answeredMemoCache = new WeakMap<Db, AnsweredMemo>();
 
+interface FulfilledMemo {
+  count: number;
+  maxRowid: number;
+  byTask: Map<string, number>;
+}
+const fulfilledMemoCache = new WeakMap<Db, FulfilledMemo>();
+
+function getFulfilledByTaskMemo(ctx: Ctx): Map<string, number> {
+  const stamp = runSqlRead(
+    ctx.db,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const [r] = yield* sql<{ n: number; max_rowid: number }>`
+        SELECT COUNT(*) AS n, COALESCE(MAX(rowid), 0) AS max_rowid FROM leases WHERE state = 'fulfilled'`;
+      return r;
+    }),
+  );
+  const count = stamp?.n ?? 0;
+  const maxRowid = stamp?.max_rowid ?? 0;
+  const hit = fulfilledMemoCache.get(ctx.db);
+  if (hit && hit.count === count && hit.maxRowid === maxRowid) return hit.byTask;
+  const rows = runSqlRead(
+    ctx.db,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql<{ task: string; n: number }>`
+        SELECT task, COUNT(*) AS n FROM leases WHERE state = 'fulfilled' GROUP BY task`;
+    }),
+  );
+  const byTask = new Map<string, number>();
+  for (const r of rows) byTask.set(r.task, r.n);
+  fulfilledMemoCache.set(ctx.db, { count, maxRowid, byTask });
+  return byTask;
+}
+
 function getAnsweredOrPendingMemo(ctx: Ctx): { answered: Set<string>; inReview: Set<string> } {
   const stampRow = runSqlRead(
     ctx.db,
@@ -596,7 +631,7 @@ function buildLiveOverlay(ctx: Ctx, staticIdx: StaticOpenTaskIndex): LiveOverlay
   const strictSet = new Set(strictList);
   const { answered, inReview } = getAnsweredOrPendingMemo(ctx);
 
-  const { activeLeases, fulfilledRows, reservations, nonBacklogRows } = runSqlRead(
+  const { activeLeases, reservations, nonBacklogRows } = runSqlRead(
     ctx.db,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -609,8 +644,6 @@ function buildLiveOverlay(ctx: Ctx, staticIdx: StaticOpenTaskIndex): LiveOverlay
       }>`SELECT l.task, l.id, l.holder, l.expires_at, p.login
          FROM leases l JOIN (SELECT ${nowIso} AS now) clock LEFT JOIN people p ON p.id = l.holder
          WHERE ${sql.literal(LIVE_LEASE_SQL)} ORDER BY l.task, l.slot`;
-      const fulfilledRows = yield* sql<{ task: string; n: number }>`
-        SELECT task, COUNT(*) AS n FROM leases WHERE state = 'fulfilled' GROUP BY task`;
       const reservations = yield* sql<{
         id: string;
         task: string;
@@ -622,9 +655,10 @@ function buildLiveOverlay(ctx: Ctx, staticIdx: StaticOpenTaskIndex): LiveOverlay
          WHERE r.state = 'pending' AND r.expires_at > ${nowIso}`;
       const nonBacklogRows = yield* sql<{ id: string }>`
         SELECT id FROM tasks INDEXED BY tasks_active_available WHERE base_state = 'open' AND backlog = 0`;
-      return { activeLeases, fulfilledRows, reservations, nonBacklogRows };
+      return { activeLeases, reservations, nonBacklogRows };
     }),
   );
+  const fulfilledByTask = getFulfilledByTaskMemo(ctx);
 
   const nonBacklogOpenIds = new Set<string>();
   for (const r of nonBacklogRows) nonBacklogOpenIds.add(r.id);
@@ -638,9 +672,6 @@ function buildLiveOverlay(ctx: Ctx, staticIdx: StaticOpenTaskIndex): LiveOverlay
     }
     arr.push({ id: r.holder, login: r.login ?? "", lease: r.id, expires_at: r.expires_at });
   }
-
-  const fulfilledByTask = new Map<string, number>();
-  for (const r of fulfilledRows) fulfilledByTask.set(r.task, r.n);
 
   const reservationByTask = new Map<string, LiveReservation>();
   for (const r of reservations) {

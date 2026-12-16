@@ -25,8 +25,8 @@ export type ReadJob =
 export type WorkerRequest = { type: "state"; state: ReadState } | { type: "job"; id: number; job: ReadJob };
 
 export interface SnapshotBody {
-  /** The JSON `JSON.stringify(buildSnapshot(...))` produces, as UTF-8. */
-  readonly raw: Uint8Array;
+  /** Optional uncompressed UTF-8 JSON (omitted by the worker to avoid pinning 170+ MB raw buffers in RAM). */
+  readonly raw?: Uint8Array;
   readonly gzip: Uint8Array;
   readonly generatedAt: string;
 }

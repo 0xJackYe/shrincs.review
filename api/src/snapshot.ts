@@ -178,7 +178,12 @@ export const readLeases = Effect.fn("Leases.read")(function* (selection: LeaseSe
     arr.push(r.pr_url);
   }
   const notesByLease = new Map<string, { type: string; at: string; content: string }[]>();
-  const notes = "id" in selection ? [] : yield* decodeNotes(yield* sql`SELECT lease, type, at, content FROM notes WHERE ${selected} ORDER BY lease, seq`);
+  // The HTTP snapshot (`recentSince`) spans tens of thousands of historical closed leases whose notes are never rendered
+  // by the static site; keep notes for active leases (and keep all notes in `all` exports and `active`/`graceSince` reads).
+  const notesWhere = "recentSince" in selection
+    ? sql`lease IN (SELECT id FROM leases WHERE state = 'active')`
+    : selected;
+  const notes = "id" in selection ? [] : yield* decodeNotes(yield* sql`SELECT lease, type, at, content FROM notes WHERE ${notesWhere} ORDER BY lease, seq`);
   for (const r of notes) {
     let arr = notesByLease.get(r.lease);
     if (!arr) { arr = []; notesByLease.set(r.lease, arr); }

@@ -2,10 +2,10 @@
 // body exists.
 import type { SnapshotBody } from "./read-worker-protocol.ts";
 
-/** A body is refreshed once it is this old, as with the in-process cache (REQ-604). */
-export const SNAPSHOT_TTL_MS = 15_000;
+/** A body is refreshed once it is this old (60 s limits rebuild churn while staying well under the 5-minute site-build freshness window). */
+export const SNAPSHOT_TTL_MS = 60_000;
 /** A body older than this is not served while a build can still replace it. The site build accepts up to 5 minutes. */
-export const SNAPSHOT_MAX_STALE_MS = 60_000;
+export const SNAPSHOT_MAX_STALE_MS = 180_000;
 const RETRY_MS = 5_000;
 
 export interface BuiltSnapshot extends SnapshotBody {

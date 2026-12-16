@@ -16,6 +16,16 @@ locals {
   buckets    = var.bucket_names
   canonical  = var.site_hostnames[0]
   # 03 §2.3 A: dynamic routes go to the API host. /findings/FND-* is a fallback (origin group, below).
+  # Exact unauthenticated public GET routes that return `Cache-Control: public, max-age=...` with no query/auth
+  # variance are edge-cached by CloudFront (obeying origin max-age up to 60s) to collapse concurrent fetches.
+  public_cached_api_paths = [
+    "/api/v1/snapshot",
+    "/api/v1/status",
+    "/api/v1/queue",
+    "/api/v1/board",
+    "/api/v1/designations",
+    "/api/v1/guardrails",
+  ]
   api_paths = ["/api/*", "/auth/*", "/internal/*", "/healthz"]
   # 03 §2.3 A: content security policy for the site. The browser fetches same-origin data only.
   site_csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
@@ -376,6 +386,48 @@ resource "aws_cloudfront_origin_request_policy" "api" {
   }
 }
 
+# Public read-only API endpoints (e.g. /api/v1/snapshot, /api/v1/status, /api/v1/queue) emit
+# `Cache-Control: public, max-age=...` and are identical for every caller. Caching them at CloudFront
+# collapses concurrent swarm/site-build fetches to one origin read per edge POP per TTL and preserves
+# `Accept-Encoding: gzip` so the API serves pre-compressed bytes directly.
+resource "aws_cloudfront_cache_policy" "api_public" {
+  name        = "${var.name_prefix}-api-public-60s"
+  comment     = "Honor origin Cache-Control (up to 60s) with gzip/brotli for public read-only API endpoints"
+  min_ttl     = 0
+  default_ttl = 0
+  max_ttl     = 60
+  parameters_in_cache_key_and_forwarded_to_origin {
+    enable_accept_encoding_brotli = true
+    enable_accept_encoding_gzip   = true
+    cookies_config {
+      cookie_behavior = "none"
+    }
+    headers_config {
+      header_behavior = "none"
+    }
+    query_strings_config {
+      query_string_behavior = "none"
+    }
+  }
+}
+
+resource "aws_cloudfront_origin_request_policy" "api_public" {
+  name    = "${var.name_prefix}-api-public-origin"
+  comment = "Forward CloudFront-Viewer-Address only for public cached API origin fetches"
+  cookies_config {
+    cookie_behavior = "none"
+  }
+  query_strings_config {
+    query_string_behavior = "none"
+  }
+  headers_config {
+    header_behavior = "whitelist"
+    headers {
+      items = ["CloudFront-Viewer-Address"]
+    }
+  }
+}
+
 # Intake pages are server-rendered and 60s-cached (03 §2.3 A, "Intake pages").
 resource "aws_cloudfront_cache_policy" "findings" {
   name        = "${var.name_prefix}-findings-60s"
@@ -727,7 +779,7 @@ resource "aws_cloudfront_distribution" "site" {
     vpc_origin_config {
       vpc_origin_id            = aws_cloudfront_vpc_origin.api.id
       origin_keepalive_timeout = 5
-      origin_read_timeout      = 30
+      origin_read_timeout      = 60
     }
   }
 
@@ -800,6 +852,21 @@ resource "aws_cloudfront_distribution" "site" {
     function_association {
       event_type   = "viewer-request"
       function_arn = aws_cloudfront_function.viewer_request.arn
+    }
+  }
+
+  dynamic "ordered_cache_behavior" {
+    for_each = local.public_cached_api_paths
+    content {
+      path_pattern               = ordered_cache_behavior.value
+      target_origin_id           = "api"
+      viewer_protocol_policy     = "https-only"
+      allowed_methods            = ["GET", "HEAD"]
+      cached_methods             = ["GET", "HEAD"]
+      cache_policy_id            = aws_cloudfront_cache_policy.api_public.id
+      origin_request_policy_id   = aws_cloudfront_origin_request_policy.api_public.id
+      response_headers_policy_id = aws_cloudfront_response_headers_policy.site.id
+      compress                   = true
     }
   }
 

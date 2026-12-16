@@ -51,7 +51,7 @@ describe("read workers", () => {
     const plain = await app.request("/api/v1/snapshot");
     const body = await plain.text();
     expect(plain.status).toBe(200);
-    expect(plain.headers.get("cache-control")).toBe("public, max-age=15");
+    expect(plain.headers.get("cache-control")).toBe("public, max-age=60");
     expect(plain.headers.get("vary")).toBe("Accept-Encoding");
     expect(unbound(body)).toBe(unbound(JSON.stringify(buildSnapshot(ctx))));
     expect(JSON.parse(body)).toMatchObject({ require_final_auto_review: buildSnapshot(ctx).require_final_auto_review });
@@ -163,7 +163,7 @@ describe("SearchIndex", () => {
 });
 
 describe("SnapshotService", () => {
-  const body = (n: number): SnapshotBody => ({ raw: new Uint8Array([n]), gzip: new Uint8Array([n]), generatedAt: String(n) });
+  const body = (n: number): SnapshotBody => ({ gzip: new Uint8Array([n]), generatedAt: String(n) });
 
   it("builds once for concurrent requests, refreshes in the background, and waits when the body is too old", async () => {
     let t = 0;
@@ -173,14 +173,14 @@ describe("SnapshotService", () => {
     expect(builds).toHaveLength(1);
     builds[0]!.resolve(body(1));
     expect((await first).map((b) => b.generatedAt)).toEqual(["1", "1"]);
-    t = 16_000;
+    t = 61_000;
     expect((await s.get()).generatedAt).toBe("1");
     expect(builds).toHaveLength(2);
     builds[1]!.reject(new Error("x"));
     await new Promise((r) => setImmediate(r));
     expect((await s.get()).generatedAt).toBe("1");
     expect(builds).toHaveLength(2);
-    t = 90_000;
+    t = 185_000;
     const waiting = s.get();
     builds[2]!.resolve(body(3));
     expect((await waiting).generatedAt).toBe("3");
