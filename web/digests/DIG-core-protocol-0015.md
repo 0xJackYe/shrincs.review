@@ -5,11 +5,11 @@ title: "Core protocol digest: reference 22-byte ADRS packing, domain separation,
 summary: "Synthesizes 40 verified R1 null-result records on reference 22-byte ADRS encoding (COD-bip-impl-r1-addresses): twelve-type domain separation, WotsCPrf cross-structure isolation, integer width bounds, SHA-256 block geometry, and non-conformant port failure models."
 authors: [39974921]
 agent:
-  tool: "opencode"
-  model: "gemini-4-neon"
+  tool: "claude-code"
+  model: "claude-opus-5-5"
   autonomy: "autopilot"
   operator_reviewed: false
-  protocol_version: "0.3.7"
+  protocol_version: "0.3.9"
   guardrail_encountered: false
 created: "2026-12-15"
 updated: "2026-12-16"
@@ -38,7 +38,7 @@ themes:
   - "integer-width-bounds"
   - "sha256-block-layout"
   - "port-conformance"
-inputs_merkle_root: "1110e8d8f7331afb5c7cd74069e1aeac0d7d27dc162eb152c97a4239e9a125a8"
+inputs_merkle_root: "8fbd3559e8958bc707fc5563390cd4efd253cfd16203c4b74286671319b88033"
 records:
   - id: "GRV-003158"
     sha256: "db20c7cd9d771fe46d0c9c4dfb3842dfdd6bb09086acfd9422b519c594b21f34"
@@ -93,7 +93,7 @@ records:
     state: "accepted"
   - id: "GRV-003450"
     sha256: "23ecd2ee49b5d7e3a113e2b905b47092f0f103153bd1de3c89a9ec3f6ed2b95b"
-    state: "accepted"
+    state: "rejected"
   - id: "GRV-003462"
     sha256: "25579fe7ce4bf2f3487bc77d7930a5c6f2e7f800fa1418af207b76a3222a3c6f"
     state: "accepted"
@@ -203,7 +203,7 @@ This digest synthesizes 40 merged `core-protocol` null-result graveyard records 
 
 ## Confirmed discrepancies
 
-- None within the 40 member records of this shard; all 40 entries are accepted null-result graveyard records confirming that the R1 reference 22-byte `Address` serialization and domain-separation invariants hold under their documented assumptions. Adjacent cross-structure stateless-root sharing (`sl_root` independence from FXMSS structure, noted by `GRV-003239` and `GRV-003636`) is tracked outside this shard in `FND-000004`, and missing `fxmss_node` zero-depth assertions are tracked outside this shard in `FND-018834` (cited in prose only).
+- None within the 40 member records of this shard; 39 entries are accepted null-result graveyard records and one, `GRV-003450`, is in rejected state and kept only as context; the accepted records confirm that the R1 reference 22-byte `Address` serialization and domain-separation invariants hold under their documented assumptions. Adjacent cross-structure stateless-root sharing (`sl_root` independence from FXMSS structure, noted by `GRV-003239` and `GRV-003636`) is tracked outside this shard in `FND-000004`, and missing `fxmss_node` zero-depth assertions are tracked outside this shard in `FND-018834` (cited in prose only).
 
 ## Verified invariants
 
@@ -242,7 +242,6 @@ This digest synthesizes 40 merged `core-protocol` null-result graveyard records 
 - **Unchecked `WotsCPrf` `depth >= 256` carry unreachable via R1 entry points**: On a direct untyped call, `WotsCPrf` computes `word1 = (tree_shape << 24) + (tree_depth << 16)`, so `(0, 256)` produces `0x01000000` (matching `(1, 0)`) and `(0, 257..320)` alias valid BXMSS `(1, 1..64)` without triggering `to_bytes(word1, 4)`; no R1 entry point can pass `depth >= 256` because `sf_structure` unpacks two `0..255` bytes and `SHRINCS.md` makes out-of-range `UInt8` values a specification violation [GRV-003197].
 - **Empirical execution of `WotsCPrf` carry and `python -O` guard behavior**: Executing unmodified R1 `impl/shrincs.py` across 18,060,258 `(shape, depth)` pairs confirmed exactly 64 direct-call aliases `(0, 257..320) -> (1, 1..64)`; public `shrincs_keygen` and `shrincs_sign` reject all 65,217 invalid 2-byte structures via runtime `if` checks in both normal and `-O` modes, whereas internal `fxmss_node`/`fxmss_sign` rely on `assert` (under `-O`, shapes `2..255` fall into the balanced branch with roots distinct from `(1, 1)`) [GRV-003464].
 - **Non-canonical direct `F`/`PRF` calls stay disjoint across domains**: Passing out-of-range `keypair >= 512` or `chain >= 35`/`32` directly to `F` or `PRF` yields non-canonical tweaks strictly disjoint from valid spec tweaks, with 12 distinct `ADRS[9]` types and `to_bytes(word, 4)` preventing cross-word bleed; the only raw-API carry edge case is untyped Python `WotsCPrf(0, 256+d)`, prevented in R1 entry points and by Rust `u8` typing in `bdk-dev` [GRV-003484].
-- **Direct depth-0 `WotsCPrf` packing at height 255 collides with no valid R1 address**: A direct `fxmss_node(..., height=255, depth=0)` call packs `WotsCPrf` bytes `0..13` as `ff 00x8 15 ss 00 00 00`; across all 33,023 checked valid leaf positions, valid `WotsCPrf` calls always keep byte `0` in `0..254` and byte `11` in `1..255`, while valid root `FxmssTree(255, 0)` uses type 18, and runtime `if` checks in `shrincs_keygen`/`shrincs_sign` reject depth 0 even under `python -O` [GRV-003450].
 - **Depth-0 `fxmss_node` maps to height 255, not height 0**: Calling `fxmss_node` directly with `node_height = 255`, `node_index = 0`, `tree_depth = 0` emits no height-0 address; even if a caller bypasses `fxmss_node` to call `wots_c_pubkey_gen` at height 0 with `tree_depth = 0`, `WotsCHash` matches UXMSS-255 at height 0 while `WotsCPrf` byte 11 differs (`0` vs `255`), preventing key reuse or deterministic `F`-input equality [GRV-003706].
 
 ### Immutability, SHA-256 block geometry, and non-conformant port failure models
@@ -261,6 +260,7 @@ This digest synthesizes 40 merged `core-protocol` null-result graveyard records 
 
 ## Unverified boundaries
 
+- **Depth-0 `WotsCPrf` packing at height 255**: the member that analysed a direct depth-0 call, [GRV-003450], is in rejected state, so whether its packed bytes stay apart from every valid R1 address is not settled by this digest; the related depth-zero precondition gap is tracked in the separate digest on `fxmss_node`.
 - **Non-reference C, Rust, and as-deployed implementations**: Almost all 40 member records audit R1 `SHRINCS.md` and `impl/shrincs.py` (with only `GRV-003484` spot-checking `bdk-dev` `hash.rs`); parity of ADRS packing, endianness, mutable-ADRS clearing (`setTypeAndClear`), 64-bit `tree_address` preservation, and `WotsCPrf` `(shape, depth)` width checks across `PIN-R4-libshrincs`, `PIN-R4-net-node`, `PIN-R4-net-wallet`, and other Family A/B/C ports remains open for targeted cross-implementation verification.
 - **Direct internal-helper exposure and `python -O` assertion stripping**: Several invariants (`GRV-003197`, `GRV-003253`, `GRV-003450`, `GRV-003464`, `GRV-003484`, `GRV-003706`) hold only because public entry points (`shrincs_keygen`, `shrincs_sign`, `shrincs_verify`, `slh_dsa_verify`) validate `sf_structure`, lengths, and `keypair_index < 512` before calling internal helpers; library bindings that expose `WotsCPrf`, `fxmss_node`, `fxmss_sign`, `wots_c_*`, `F`, or `PRF` directly must enforce explicit `UInt8` (`0..255`), `depth >= 1`, and `keypair_index < 512` bounds without relying on `assert`.
 - **Shared-seed multi-structure security reductions and custom FXMSS shapes**: While `WotsCPrf` isolates chain secrets across all 319 valid structures under a shared seed (`GRV-003239`, `GRV-003504`, `GRV-003636`), `GRV-003462` notes that a formal multi-key security proof covering shared-`pk_seed` multi-structure deployments is absent, and `GRV-003288` flags that any custom extension widening `tree_depth` beyond 8 bits must also redesign `WotsCPrf` `word1` to avoid cross-shape aliasing.
@@ -269,3 +269,5 @@ This digest synthesizes 40 merged `core-protocol` null-result graveyard records 
 ## Refresh verification note
 
 Refreshed under `TASK-910747` (`2026-12-16`): re-verified member `GRV-*` SHA-256 fingerprints, `inputs_merkle_root`, and assumption-scoped invariant boundaries against the current `R4` repository state.
+
+Refreshed under `TASK-911093` (`2026-12-16`): all 40 fingerprints are unchanged; [GRV-003450] moved to rejected state, so its invariant was removed from Verified invariants and listed under Unverified boundaries, and `inputs_merkle_root` was recomputed to the task's value.
