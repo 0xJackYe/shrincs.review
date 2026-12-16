@@ -1,0 +1,8 @@
+[PASS] git HEAD == aba7b302fbd97059a52f06c3feb2acde9d3f56e0
+[PASS] All 4 pinned file git blob SHA-1s verified.
+[PASS] Case 1 (one-line def + docstring): docstring preserved, ```py block is completely EMPTY (signature + body lost), tools/pre-commit exits 0.
+[PASS] Case 2 (multi-line def + `; assert` on docstring line): `assert len(s1) == len(s2)` silently dropped from SHRINCS.md, tools/pre-commit exits 0.
+[PASS] Case 3 (one-line library_wrappers def `sha256` without docstring): signature block is completely EMPTY, tools/pre-commit exits 0.
+[PASS] Control (one-line def without docstring): full signature and body preserved in SHRINCS.md.
+
+ALL CHECKS PASSED.
