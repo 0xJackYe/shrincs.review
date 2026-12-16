@@ -233,7 +233,7 @@ pub fn audit(db: &Connection, after: i64, limit: i64, object: Option<&str>, op: 
         (None, Some(_)) => "SELECT * FROM audit WHERE seq > ?1 AND ?3 IS NULL AND op = ?4 ORDER BY seq LIMIT ?2",
         (Some(_), Some(_)) => "SELECT * FROM audit WHERE seq > ?1 AND object = ?3 AND op = ?4 ORDER BY seq LIMIT ?2",
     })?;
-    let names: Vec<String> = q.column_names().iter().map(|s| s.to_string()).collect();
+    let names: Vec<String> = q.column_names().map(|s| s.to_string()).collect();
     let mut rows = q.query((after, limit, object, op))?;
     let (mut entries, mut last) = (vec![], Value::Null);
     while let Some(r) = rows.next()? {
