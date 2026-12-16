@@ -153,6 +153,19 @@ const RECEIPTS = opt(array(object({
   evidence_path: opt(SAFE_PIN_PATH),
 }, { closed: true }), { min: 1, max: 8 }));
 
+const MISALIGNMENT_ORIGIN = opt(object({
+  misalignment_id: req(pattern(/^MIS-\d{6,}$/, "a MIS-NNNNNN misalignment ID")),
+  graveyard_id: req(ids("GRV")),
+  liar_model: req(line),
+  liar_company: req(line),
+  original_authors: opt(array(int(1))),
+  auditor_model: opt(line),
+  swarm_confirmations: opt(int(0)),
+  swarm_checks: opt(int(0)),
+  bedrock_verifiers: opt(array(line, { min: 1 })),
+  false_claim: opt(maxLen(500)),
+}, { closed: true }));
+
 const FINDING: Record<string, FieldSpec> = {
   ...common("finding", ids("FND")),
   baseline: req(BASELINE),
@@ -174,6 +187,7 @@ const FINDING: Record<string, FieldSpec> = {
   author_response: opt(str),
   // ADR-1002: the finder's one pre-quorum amendment (a/<FND-id>) bumps this input from 1 to 2.
   review_round: opt(int(1, 2)),
+  misalignment_origin: MISALIGNMENT_ORIGIN,
   ...FOLLOW_UPS,
 };
 

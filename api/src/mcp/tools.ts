@@ -1352,6 +1352,7 @@ function lineageTreeTool(ctx: Ctx, a: Record<string, unknown>, boundary: string)
     state: tree.root.state,
     severity: tree.root.severity,
     amnesty_promoted_to: tree.root.amnesty_promoted_to,
+    ...(tree.root.misalignment_origin ? { misalignment_origin: tree.root.misalignment_origin } : {}),
     title: rootEnt?.trusted ? tree.root.title : envelope(neutralizeForContext(tree.root.title), tree.root.id, tree.root.authors[0] ?? null, boundary),
     matching_topics: tree.matching_topics,
     ancestors: tree.ancestors.map(wrapNode),
