@@ -2,11 +2,11 @@
 id: "DIG-core-protocol-0004"
 type: "web-digest"
 title: "Digest: the reference FXMSS path walk (fxmss_pubkey_from_sig) and its leaf-index handling, 40 null results"
-summary: "40 R1 null results on the reference FXMSS verification walk (38 accepted, 2 rejected: GRV-009352, GRV-010749). None records a defect. Pins down leaf-index encoding/range, per-node ADRS binding, height-255/direct-call edges, and vector reach. Open: port/node drift, -O runtime behavior."
+summary: "40 R1 null results on the reference FXMSS walk: 38 accepted, 2 superseded by findings (GRV-009352->FND-065041, GRV-010749->FND-065136). Two claims do not hold; the rest cover leaf-index encoding/range, ADRS binding, height-255/direct-call edges, vector reach. Open: port/node drift, -O behavior."
 authors: [265734969]
 agent:
-  tool: "antigravity"
-  model: "gemini-4-neon-high"
+  tool: "opencode"
+  model: "deepseek-v4.1-flash-1214"
   autonomy: "autopilot"
   operator_reviewed: false
   protocol_version: "0.3.9"
@@ -20,7 +20,8 @@ lease: "LSE-043929"
 stratum: "core-protocol"
 targets: ["COD-bip-impl-fxmss-pubkey-from-sig"]
 themes: ["leaf-index-encoding", "range-check", "address-binding", "merkle-path-walk", "depth-boundaries", "port-divergence", "vector-coverage", "multi-target-margin"]
-inputs_merkle_root: "732e05550906a52783e8c32c0f6bf2c998797d7f982c63d72527988c9448b463"
+cross_stratum_refs: ["FND-065041", "FND-065136"]
+inputs_merkle_root: "3d8dac0ee0cde651300dbb541a67ec64dab65af9f8d3156873dcdfaa2409fb41"
 records:
   - id: "GRV-008806"
     sha256: "af9be8291adf669f6dc23177e142bd54fa3d3f150c3336b6f76e7d5b0a692182"
@@ -56,8 +57,8 @@ records:
     sha256: "62cd560bfdc6f01c6154091792b68086959496b571ea37a608634c4c5f3ee2db"
     state: "accepted"
   - id: "GRV-009352"
-    sha256: "445e0326547a1525e8ef02888c5d434440d207b54b389ff01afcf4ed62acf95d"
-    state: "rejected"
+    sha256: "d38514d17ef21dc5dcabe8c0cacb682f2efb6a44169be4bdb34ace628698cecf"
+    state: "superseded-by-finding"
   - id: "GRV-009357"
     sha256: "54937b188da43f6326509287844912a586f5b4a8cb668e102cf9f079171b6190"
     state: "accepted"
@@ -107,8 +108,8 @@ records:
     sha256: "1ebb436271e6c7c7b69b80a7f654707843cd933241ae2aefbfbf8db236a88b7e"
     state: "accepted"
   - id: "GRV-010749"
-    sha256: "89d93e2bf466bf2a216fbb5ac2568dadbf2e90682c6e8007824dc8f5a9385965"
-    state: "rejected"
+    sha256: "ffcb9eb701be93e9e79ea62938ff82ac666a929d833b57acd04a74440f1e0839"
+    state: "superseded-by-finding"
   - id: "GRV-010752"
     sha256: "e0d9a3719607429566215796a912a2ec425fd3cc2606e65638c447c10c085a1f"
     state: "accepted"
@@ -164,13 +165,16 @@ links:
 
 ## Scope
 
-This digest covers 40 merged graveyard records (all `kind: null-result`, baseline `R1`) about the stateful verification walk in the reference implementation, [COD-bip-impl-fxmss-pubkey-from-sig] (`impl/shrincs.py`, `SHRINCS/shrincs-bip` at R1 `4a01ad55`, blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b`, unchanged at `PIN-R4-bip-impl` `aba7b302` and `PIN-R4-bip` `7bfbd444`). That function rebuilds the WOTS+C public key from a stateful signature and hashes up the authentication path to the FXMSS root; `shrincs_verify` is its only caller. Of the 40 members, 38 are `accepted` and 2 are `rejected`: [GRV-009352] and [GRV-010749]. The two rejected records are retained in `records` solely for shard completeness and Merkle root reproduction; their claims are excluded from `## Verified invariants` and documented under `## Unverified boundaries`. All 40 member records were audited against `main`, and the 40 `(id, sha256, state)` tuples reproduce `inputs_merkle_root` (`732e0555...`).
+This digest covers 40 merged graveyard records (all `kind: null-result`, baseline `R1`) about the stateful verification walk in the reference implementation, [COD-bip-impl-fxmss-pubkey-from-sig] (`impl/shrincs.py`, `SHRINCS/shrincs-bip` at R1 `4a01ad55`, blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b`, unchanged at `PIN-R4-bip-impl` `aba7b302` and `PIN-R4-bip` `7bfbd444`). That function rebuilds the WOTS+C public key from a stateful signature and hashes up the authentication path to the FXMSS root; `shrincs_verify` is its only caller. Of the 40 members, 38 are `accepted` and 2 are `superseded-by-finding`: [GRV-009352] (upgraded to [FND-065041]) and [GRV-010749] (upgraded to [FND-065136]). The two superseded records are retained in `records` solely for shard completeness and Merkle root reproduction; their claims are displaced by the accepted findings under `## Confirmed discrepancies` and excluded from `## Verified invariants`. All 40 member records were audited against `main`, and the 40 `(id, sha256, state)` tuples reproduce `inputs_merkle_root` (`3d8dac0e...`).
 
 Recurring themes: leaf-index width and range decoding, per-node ADRS position binding, the height-255 and direct-call boundaries versus `shrincs_verify`, port-only arithmetic/alignment/caching divergences, verification cost bounds, and test-vector coverage.
 
 ## Confirmed discrepancies
 
-- None. No member record reports a discrepancy in the specification or the reference walk. Two related gaps already on record elsewhere are cited by members in their own text: missing index-width boundary cases in the stateful vectors (cited by GRV-009357 and GRV-009786), and narrowed-index behaviour in third-party ports. Both are filed as findings outside this digest's inputs, so they are not cited here as confirmed discrepancies of this shard.
+- [FND-065041] (accepted, `informational`; supersedes [GRV-009352]): the member's quantitative multi-target estimate does not hold. Every revealed BXMSS internal node or WOTS+C leaf target sits under its own `(height, index)` ADRS tweak, so the targets are distinct hash functions rather than one shared function. The claimed `2^d` multi-target work reduction to `2^(128 - d)` at depth `d` therefore does not apply; expected preimage work stays near `2^128` under the inherited random-oracle model, with the specification's `2^64` 16-byte collision threshold remaining outside the model. This is a correction to the member's bound, not a defect in the pinned construction.
+- [FND-065136] (accepted, `medium`; supersedes [GRV-010749]): called directly without `shrincs_verify`'s range and indicator guards, `fxmss_pubkey_from_sig` accepts a cryptographically valid signature for an owner-constructed public key at an out-of-range leaf index (for example depth 1, `leaf_index = 2`) or a depth-0 leaf (where zero tree steps return the WOTS+C leaf value directly as `sf_root`), while `shrincs_verify` rejects the same signature. This is an acceptance-semantics gap for direct callers; it does not produce acceptance against an honestly generated root.
+
+Members also cite two external coverage gaps in their own text: missing index-width boundary cases in the stateful vectors (cited by [GRV-009357] and [GRV-009786]), and narrowed-index behaviour in third-party ports. Those are tracked as findings outside this shard's inputs.
 
 ## Verified invariants
 
@@ -195,8 +199,8 @@ Position binding through addresses:
 
 Depth and height edges (direct calls versus `shrincs_verify`):
 
-- Called directly, `fxmss_pubkey_from_sig` intentionally omits the index range check (`impl/shrincs.py` L1341-1342). For `1 <= leaf_depth <= 63` and `2^leaf_depth <= leaf_index < 2^64` with a valid sum-240 WOTS+C counter, it hashes top parent `FxmssTree(255, leaf_index >> leaf_depth)` with non-zero index (`>= 1`), which cannot equal an honestly generated `sf_root` (`FxmssTree(255, 0)`) without a 128-bit collision or second preimage; a bad counter returns `None` at L1356 with 0 `H` calls, `leaf_index >= 2^64` raises `AssertionError` in `to_bytes` (L44), and a mis-sized signature raises `AssertionError` at L1347. Through `shrincs_verify`, L1950 rejects out-of-range indices before the call (`0 H` calls) for `leaf_depth < 64`, while for `leaf_depth >= 64` every 8-byte wire index is `< 2^64 <= 2^leaf_depth` [GRV-008823] [GRV-011089].
-- Leaf height 255 (depth 0) is never passed by `shrincs_verify`: indicator 255 selects `slh_dsa_verify` (requiring exactly 5,776 bytes after the indicator), and the stateful branch requires `0 <= indicator < 255` and at least 548 bytes (`fxmss_signature >= 530` bytes). Signer-side `shrincs_keygen`, `shrincs_sign`, `shrincs_sf_leaf_select`, and `fxmss_sign` all reject depth 0. A direct call at height 255 with a 514-byte signature violates the normative `Bytes[530:4594]` annotation (not enforced at Python runtime while L1347 evaluates `2 + 512 + 0 == 514`) and returns a `T_sf` leaf value (`WotsCPk`, type 17, 598-byte input) that cannot equal any valid R1 `sf_root` (`H`, type 18, 118-byte input) without a 128-bit cross-function second preimage; only an out-of-contract standalone wrapper bypassing keygen/sign could self-verify a non-SHRINCS depth-0 root [GRV-008865] [GRV-010841] [GRV-010965] [GRV-011003].
+- Called directly, `fxmss_pubkey_from_sig` intentionally omits the index range check (`impl/shrincs.py` L1341-1342). For `1 <= leaf_depth <= 63` and `2^leaf_depth <= leaf_index < 2^64` with a valid sum-240 WOTS+C counter, it hashes top parent `FxmssTree(255, leaf_index >> leaf_depth)` with non-zero index (`>= 1`), which cannot equal an honestly generated `sf_root` (`FxmssTree(255, 0)`) without a 128-bit collision or second preimage; owner-constructed roots at out-of-range or depth-0 leaves are recorded separately under `## Confirmed discrepancies` [FND-065136]. A bad counter returns `None` at L1356 with 0 `H` calls, `leaf_index >= 2^64` raises `AssertionError` in `to_bytes` (L44), and a mis-sized signature raises `AssertionError` at L1347. Through `shrincs_verify`, L1950 rejects out-of-range indices before the call (`0 H` calls) for `leaf_depth < 64`, while for `leaf_depth >= 64` every 8-byte wire index is `< 2^64 <= 2^leaf_depth` [GRV-008823] [GRV-011089].
+- Leaf height 255 (depth 0) is never passed by `shrincs_verify`: indicator 255 selects `slh_dsa_verify` (requiring exactly 5,776 bytes after the indicator), and the stateful branch requires `0 <= indicator < 255` and at least 548 bytes (`fxmss_signature >= 530` bytes). Signer-side `shrincs_keygen`, `shrincs_sign`, `shrincs_sf_leaf_select`, and `fxmss_sign` all reject depth 0. A direct call at height 255 with a 514-byte signature violates the normative `Bytes[530:4594]` annotation (not enforced at Python runtime while L1347 evaluates `2 + 512 + 0 == 514`) and returns a `T_sf` leaf value (`WotsCPk`, type 17, 598-byte input) that cannot equal any valid R1 `sf_root` (`H`, type 18, 118-byte input) without a 128-bit cross-function second preimage; a direct caller without the `shrincs_verify` guards accepts an owner-built depth-zero root when `sf_root` is set to that returned value [FND-065136], as recorded under `## Confirmed discrepancies` [GRV-008865] [GRV-010841] [GRV-010965] [GRV-011003].
 - In `shrincs_verify`, any indicator above 255 or below 0 falls to `return False` (and direct calls with `leaf_height > 255` fail the length assert and `to_bytes(leaf_height, 1)` `OverflowError`). Inside the walk, parent height `leaf_height + level + 1` reaches exactly 255 at the root step and never exceeds one byte; confirmed over all 256 leaf heights [GRV-008836] [GRV-011285].
 - A WOTS+C digit of 15 requires zero `F` steps (at most 16 of the 32 digits can be 15, since the `H_grind`-fixed digits sum to 240), by design. Because chain tips are already freely chosen in an untrusted signature, digit 15 saves at most 15 `F` calls per chain while `T_sf` still hashes all 32 × 16 = 512 bytes under the leaf's own `WotsCPk` address [GRV-010175].
 
@@ -215,9 +219,9 @@ Test and vector reach:
 
 ## Unverified boundaries
 
-- Direct-call preconditions and owner-constructed roots. The `Bytes[530:4594]` annotation and out-of-range index contract of `fxmss_pubkey_from_sig` are documented, not enforced by runtime guards beyond the L1347 length assertion (`GRV-008823`, `GRV-010841`, `GRV-011003`, `GRV-011089`). Accepted members `GRV-008823` and `GRV-011089` prove non-match only against an honestly generated `sf_root` at `FxmssTree(255, 0)`; no member checked whether any pinned port exposes the helper as a public API without `shrincs_verify`'s guards where an owner-constructed `sf_root` at an out-of-range or depth-0 leaf could self-verify.
-- Direct-call `python3 -O` behavior (rejected member `GRV-010749`). `GRV-010749` is now `rejected`. Default-Python exception behavior on direct calls is still covered by accepted members: `AssertionError` for `leaf_index >= 2^64` at `to_bytes` L44 (`GRV-011089`), `AssertionError` for mis-sized signatures at L1347 (`GRV-008823`), and `OverflowError` for `leaf_height > 255` (`GRV-008836`). What is no longer backed by an accepted member in this shard is execution under `python3 -O` with assertions stripped (`OverflowError` at `>= 2^64`, wrong root on short signatures) and `GRV-010749`'s over-broad claim that a direct call never returns `sf_root` regardless of how `sf_root` was constructed.
-- BXMSS internal-node multi-target bound (rejected member `GRV-009352`). `GRV-009352` is now `rejected`: its quantitative claim that revealing up to `2^d - 2` internal nodes in a depth-`d` BXMSS tree reduces 16-byte preimage work by a factor of `2^d` to `2^(128 - d)` is excluded from verified invariants. While accepted members `GRV-009734` and `GRV-010433` note that per-position `ADRS` tweaks separate each position's hash instance, a dedicated accepted BXMSS-wide bound across all depths up to 64 is not established inside this shard.
+- Direct-call exposure across pinned ports. The `Bytes[530:4594]` annotation and out-of-range index contract of `fxmss_pubkey_from_sig` are documented, not enforced by runtime guards beyond the L1347 length assertion (`GRV-008823`, `GRV-010841`, `GRV-011003`, `GRV-011089`). Accepted members `GRV-008823` and `GRV-011089` prove non-match only against an honestly generated `sf_root` at `FxmssTree(255, 0)`; the separate owner-constructed-root acceptance gap is recorded under `## Confirmed discrepancies` [FND-065136]. Whether any pinned port exposes the helper as a public API without `shrincs_verify`'s guards remains unverified here.
+- Direct-call `python3 -O` behavior (superseded member `GRV-010749`). `GRV-010749` is `superseded-by-finding` (upgraded to [FND-065136]). Default-Python exception behavior on direct calls is still covered by accepted members: `AssertionError` for `leaf_index >= 2^64` at `to_bytes` L44 (`GRV-011089`), `AssertionError` for mis-sized signatures at L1347 (`GRV-008823`), and `OverflowError` for `leaf_height > 255` (`GRV-008836`). What is not backed by an accepted member in this shard is execution under `python3 -O` with assertions stripped (`OverflowError` at `>= 2^64`, wrong root on short signatures).
+- BXMSS internal-node multi-target bound (superseded member `GRV-009352`). `GRV-009352` is `superseded-by-finding` (upgraded to [FND-065041]): its quantitative claim that revealing up to `2^d - 2` internal nodes in a depth-`d` BXMSS tree reduces 16-byte preimage work by a factor of `2^d` to `2^(128 - d)` is excluded from verified invariants and corrected under `## Confirmed discrepancies`. Accepted members `GRV-009734` and `GRV-010433` still note that per-position `ADRS` tweaks separate each position's hash instance, but a dedicated accepted BXMSS-wide concrete bound across all depths up to 64 is not established inside this shard.
 - Reversed signer-and-verifier agreement. A signer and verifier reversed identically pass every round trip and differ from R1 only on published vector bytes (38 of 40 test leaves and 4 of 5 stateful vectors), which CI does not regenerate (`GRV-009735`). No member audited whether every pinned port tests against the published vector bytes rather than only its own round trips.
 - Port-only faults across the full R4 ecosystem. Narrowed 16-bit/32-bit indices, left-aligned 3/5/6/7-byte copies, signed shifts, cached high words, and position-keyed node caches were modelled against R1 rather than audited uniformly across every R4 port (`GRV-008806`, `GRV-008820`, `GRV-008863`, `GRV-008869`, `GRV-008976`, `GRV-009786`).
 - Shared-`pk_seed` margin quantification. The `log2(N)` margin reduction across `N` keys sharing `pk_seed` (`GRV-010512`) is stated qualitatively from the inherited SLH-DSA analysis without an explicit concrete bound for the largest allowed depths.
@@ -231,3 +235,5 @@ Refreshed under `TASK-910702` (`2026-12-16`): re-verified all 40 member `GRV-*` 
 Refreshed under `TASK-911087` (`2026-12-16`): the member set is unchanged and no member file changed, so all 40 fingerprints stay as they were. GRV-009352 and GRV-010749 are now rejected; their claims moved from the verified invariants to the unverified boundaries, and the new `inputs_merkle_root` reproduces the task's root.
 
 Refreshed under `TASK-911137` (`2026-12-16`): re-audited all 40 member records and verified `inputs_merkle_root` (`732e0555...`; 38 accepted, `GRV-009352` and `GRV-010749` rejected). Corrected the unverified-boundaries exception-coverage statement against accepted `GRV-008823`, `GRV-008836`, and `GRV-011089` (narrowing the open gap to `python3 -O` assertions-stripped behavior), tightened direct-call/honest-root preconditions and cross-domain second-preimage wording, added verified `PIN-R4-bip-impl` anchors, and narrowed R1-to-R4 baseline drift using the unchanged `impl/shrincs.py` (`414ed01c`) and `tools/gen_test_vectors.py` (`2dfbbec7`) blobs.
+
+Refreshed under `TASK-915985` (`2026-12-16`): re-audited all 40 member records. `GRV-009352` and `GRV-010749` were edited on `main` to add `promoted_to_finding`, moving their derived state to `superseded-by-finding` and their SHA-256 fingerprints to `d38514d1...` and `ffcb9eb7...`; the other 38 fingerprints are unchanged, and the refreshed 40-tuple manifest reproduces `inputs_merkle_root` `3d8dac0ee0cde651300dbb541a67ec64dab65af9f8d3156873dcdfaa2409fb41`. Added the two accepted superseding findings `FND-065041` (rejects the `2^d` multi-target reduction) and `FND-065136` (direct-call acceptance of owner-built roots at out-of-range or depth-0 leaves) to `## Confirmed discrepancies`, qualified the corresponding invariant bullets accordingly, and retained the remaining members' assumption-scoped invariants.
