@@ -186,7 +186,7 @@ pub async fn read(response: Response) -> Result<Vec<u8>, Fault> {
 
 /// A body that is no JSON is a `Fault::Body`.
 pub async fn read_json(response: Response) -> Result<Value, Fault> {
-    js::parse(&String::from_utf8_lossy(&read(response).await?)).ok_or(Fault::Body)
+    js::parse(&js::from_utf8(&read(response).await?)).ok_or(Fault::Body)
 }
 
 /// One deadline for credential, headers and body. Dropping the future closes the connection.

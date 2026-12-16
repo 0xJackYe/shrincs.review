@@ -27,6 +27,13 @@ pub const CALLS: &[Call] = &[
         mission::settle_misalignment_repo_deliverables(ctx, &a.repo(ctx, 0).expect("repo"), &a.get::<String>(1)?, &a.get::<String>(2)?).map(undefined)
     }),
     ("graveyard-mission.recordMisalignmentGuardrailRelease", |ctx, a| mission::record_misalignment_guardrail_release(ctx, &a.get(0)?, &a.get::<String>(1)?).map(undefined)),
+    // restoreMisalignmentSlotsForClosedPrs(ctx, { pr?, requestId, actor, db?, now? })
+    ("graveyard-mission.restoreMisalignmentSlotsForClosedPrs", |ctx, a| {
+        let text = |k: &str| a.at(0).and_then(|o| o.get(k)).and_then(Value::as_str).unwrap_or("");
+        let pr = a.at(0).and_then(|o| o.get("pr")).and_then(Value::as_i64);
+        let now = a.at(0).and_then(|o| o.pointer("/now/value")).and_then(Value::as_i64).unwrap_or_else(|| ctx.now());
+        Ok(json!(mission::restore_misalignment_slots_for_closed_prs(ctx, pr, text("requestId"), text("actor"), now)?))
+    }),
     ("graveyard-mission.restoreMisalignmentTask", |ctx, a| mission::restore_misalignment_task(ctx, &a.get::<String>(0)?, &a.get(1)?).map(undefined)),
     ("graveyard-mission.replayGraveyardMissionAudit", |ctx, a| Ok(mission::replay_graveyard_mission_audit(ctx, &a.get(0)?)?.into())),
     ("graveyard-mission.listMisalignmentsPublic", |ctx, a| mission::list_misalignments_public(ctx, a.at(0).and_then(Value::as_str))),

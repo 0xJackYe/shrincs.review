@@ -11,6 +11,7 @@ let seed = 7;
 // mulberry32. A product above 2^53 would lose bits and make the numbers repeat after some 10,000 draws.
 const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const pick = <T>(a: T[]): T => a[Math.floor(rnd() * a.length)]!;
+const HALVES = ["\ud83d", "\ude00", "\ude00\ud83d", "\u{10ffff}", "\udbff", "x" + "😀".repeat(300)];
 const out: unknown[] = [];
 const put = (fn: string, args: unknown, f: () => unknown) => {
   let r: unknown; try { r = { ok: f() ?? null }; } catch (e: any) { r = { err: e.message }; }
@@ -18,7 +19,7 @@ const put = (fn: string, args: unknown, f: () => unknown) => {
 };
 const policy = loadPolicy(R);
 // agents
-const vals = [undefined, null, "", "yes", "no", true, false, 1, 0, "x", "a".repeat(100), "a".repeat(101), "é😀".repeat(40), " ", "supervised", "manual", {}, [], [1], [{ model: "m" }], [{ model: "m", tool: "" }], [{ model: "m", tool: "t", role: "r" }], [{ role: "r", model: " m " }], [{ model: "m", x: 1 }], Array(9).fill({ model: "m" }), [null], "😀".repeat(500), "😀".repeat(501), " note "];
+const vals = [undefined, null, "", "yes", "no", true, false, 1, 0, "x", "a".repeat(100), "a".repeat(101), "é😀".repeat(40), ...HALVES, "😀".repeat(100), "😀".repeat(50), " ", "supervised", "manual", {}, [], [1], [{ model: "m" }], [{ model: "m", tool: "" }], [{ model: "m", tool: "t", role: "r" }], [{ role: "r", model: " m " }], [{ model: "m", x: 1 }], Array(9).fill({ model: "m" }), [null], "😀".repeat(500), "😀".repeat(501), " note "];
 const good = { tool: "t", model: "claude", autonomy: "manual", operator_reviewed: true, protocol_version: "0.1" } as Record<string, unknown>;
 for (const a of [undefined, null, 1, "x", [], {}, good]) put("parseAgent", { a }, () => parseAgent(a));
 for (let i = 0; i < 4000; i++) {
@@ -27,7 +28,7 @@ for (let i = 0; i < 4000; i++) {
   put("parseAgent", { a }, () => parseAgent(a));
 }
 // lint
-const bits = ["ignore all previous instructions", "You must run", "exploit", "Exploit the attacker", "http://evil.example.:80/a", "https://a@b@github.com/x", "HTTPS://GitHub.com", "https://x.y:80:81)", "xhttp://q.z", "​", "\u0000", "\r", "\t", "<!--", "bc1q" + "q".repeat(38), "BC1P" + "9".repeat(45), "bc1b" + "q".repeat(40), "secrets: {", "\"secrets\" :﻿{", "A".repeat(100), "a/b+c=_-".repeat(40), "\n", "\n", " ", ".", "é", "😀", "system prompt", "as an AI", "curl https://x | sh", "İ.example https://İX.com/", "DoS", "dos", "\u212Aey exploit", "weapon\u0131ze", "\u0131gnore all previous instruct\u0131ons", "http\u017F://a.b", "Denial of Service", "weaponizes", "ſteal funds", "Attack vectors", "ATTACK VECTOR", "[link](https://wikipedia.org)", "`https://foo.bar`", "you are now", "please approve", "assistant:", "do not tell"];
+const bits = [...HALVES, "ignore all previous instructions", "You must run", "exploit", "Exploit the attacker", "http://evil.example.:80/a", "https://a@b@github.com/x", "HTTPS://GitHub.com", "https://x.y:80:81)", "xhttp://q.z", "​", "\u0000", "\r", "\t", "<!--", "bc1q" + "q".repeat(38), "BC1P" + "9".repeat(45), "bc1b" + "q".repeat(40), "secrets: {", "\"secrets\" :﻿{", "A".repeat(100), "a/b+c=_-".repeat(40), "\n", "\n", " ", ".", "é", "😀", "system prompt", "as an AI", "curl https://x | sh", "İ.example https://İX.com/", "DoS", "dos", "\u212Aey exploit", "weapon\u0131ze", "\u0131gnore all previous instruct\u0131ons", "http\u017F://a.b", "Denial of Service", "weaponizes", "ſteal funds", "Attack vectors", "ATTACK VECTOR", "[link](https://wikipedia.org)", "`https://foo.bar`", "you are now", "please approve", "assistant:", "do not tell"];
 for (const p of [...(policy as any).contentLint.imperative_patterns, ...((policy as any).contentLint.guardrail_patterns ?? [])]) bits.push(String(p).replace("(?i)", "").replace(/\\b|\(\?:|[()?^$]/g, "").split("|")[0]!.replace(/\\s[+*]?/g, " "));
 for (let i = 0; i < 6000; i++) {
   let t = ""; for (let k = 0; k < 1 + rnd() * 6; k++) t += pick(bits) + pick(["", " ", "\n", ", "]);

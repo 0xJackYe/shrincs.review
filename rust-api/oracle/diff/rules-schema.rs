@@ -4,7 +4,7 @@ use std::io::BufRead;
 fn main() {
     let (mut n, mut bad) = (0, 0);
     for l in std::io::BufReader::new(std::fs::File::open("/srv/shrincs-port/diff-a/schema.jsonl").unwrap()).lines() {
-        let c = js::parse(&l.unwrap()).unwrap();
+        let c = js::parse(&js::from_utf8(l.unwrap().as_bytes())).unwrap();
         let data = js::parse(c[2].as_str().unwrap()).unwrap();
         let got: Value = validate_record(c[0].as_str().unwrap(), c[1].as_str().unwrap(), data.as_object().unwrap()).iter().map(|i| json!({ "path": i.path, "rule": i.rule, "message": i.message, "level": i.level.text() })).collect();
         n += 1;

@@ -4,7 +4,7 @@
 //! an older one and both stay public. Everything they write is public at once (same time, same data) and is served
 //! inside the untrusted envelope (protocol Part 8), labelled "Implementer". Mirrors api/src/implementers.ts.
 use crate::{
-    audit::{AuditInput, append_audit}, checker::{envelope::{envelope, new_boundary}, governance::{active_implementers, is_implementer_scope, pin_in_scope}, model::RecordFile, text::locale_cmp},
+    audit::{AuditInput, append_audit}, autoreview::finding_content_hash, checker::{envelope::{envelope, new_boundary}, governance::{active_implementers, is_implementer_scope, pin_in_scope}, model::RecordFile, text::locale_cmp},
     context::Ctx, js, lint::lint_text, people::{is_maintainer, person_row, public_implementer, require_person}, tasks::{Restore, SynthSpec, TaskRow, ensure_synthetic, live_state, next_id},
     util::{Category, Error, Object, Res, fail, invalid, not_found, parse_json_or, string_array},
 };
@@ -194,7 +194,7 @@ fn link_of(v: Option<&Value>, required: bool) -> Res<Option<String>> {
     if v.len() == 40 && v.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return Ok(Some(v.to_owned()));
     }
-    match url::Url::parse(v) { Ok(u) if u.scheme() == "https" => Ok(Some(u.into())), _ => refused() }
+    match url::Url::parse(&js::to_utf8(v)) { Ok(u) if u.scheme() == "https" => Ok(Some(u.into())), _ => refused() }
 }
 
 fn finding_exists(ctx: &Ctx, id: &str) -> bool {
@@ -305,12 +305,60 @@ pub fn add_answer(ctx: &Ctx, person: i64, body: &Object, request_id: &str) -> Re
     }, request_id))
 }
 
+/// Render once so replay uses the original revision even after an amendment. No links or evidence are fetched.
+fn comparison_report(ctx: &Ctx, v: &Value, hash: &str, link: Option<&str>) -> Res<String> {
+    let text = |path: &str| v.pointer(path).and_then(Value::as_str);
+    let side = |k: &str| Some((text(&format!("/{k}/commit"))?, text(&format!("/{k}/observation"))?));
+    let fields = (side("before"), side("after"), text("/conditions"), text("/control"), text("/limitations"));
+    let (Some(before), Some(after), Some(conditions), Some(control), Some(limitations)) = fields else {
+        return invalid("comparison requires before and after observations, conditions, control and limitations");
+    };
+    let named = v.get("finding_hash");
+    if named.is_some_and(|h| !h.is_string()) {
+        return invalid("comparison requires before and after observations, conditions, control and limitations");
+    }
+    if named.is_some_and(|h| h != hash) {
+        return invalid("comparison.finding_hash does not match the current finding");
+    }
+    if !is_commit(before.0) || !is_commit(after.0) || before.0 == after.0 {
+        return invalid("comparison requires two distinct 40-hex commits");
+    }
+    if link.is_some_and(|l| is_commit(l) && l != after.0) {
+        return invalid("comparison.after.commit must match the supplied commit link");
+    }
+    let line = |field: &str, v: &str| {
+        if v.contains(['\r', '\n', '\u{2028}', '\u{2029}']) {
+            return invalid(format!("comparison.{field} must be one line"));
+        }
+        contributor_text(ctx, Some(&v.into()), &format!("comparison.{field}"), Some(1), Some(500))
+    };
+    Ok([
+        format!("Finding revision (SHA-256) · {hash}"),
+        format!("Conditions · {}", line("conditions", conditions)?),
+        format!("Before · {} · {}", before.0, line("before.observation", before.1)?),
+        format!("After · {} · {}", after.0, line("after.observation", after.1)?),
+        format!("Control · {}", line("control", control)?),
+        format!("Limitations · {}", line("limitations", limitations)?),
+    ].join("\n\n"))
+}
+
+/// `COMMIT_RE`
+fn is_commit(v: &str) -> bool {
+    v.len() == 40 && v.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// Maintainer control `verify-fixed`: the last step after "addressed upstream". Never written by an implementer.
 pub fn verify_fixed(ctx: &Ctx, maintainer: i64, body: &Object, reason: &str, request_id: &str) -> Res<Value> {
-    let Some(subject) = body.get("finding").and_then(Value::as_str).filter(|s| finding_exists(ctx, s)) else { return invalid("finding: a merged finding ID") };
+    let named = body.get("finding").and_then(Value::as_str);
+    let finding = ctx.repo.as_ref().and_then(|r| r.findings.iter().find(|b| Some(b.finding.id()) == named));
+    let (Some(subject), Some(finding)) = (named, finding) else { return invalid("finding: a merged finding ID") };
     let link = link_of(body.get("link"), true)?;
+    let text = match body.get("comparison") {
+        None => reason.to_owned(),
+        Some(v) => format!("{reason}\n\n{}", comparison_report(ctx, v, &finding_content_hash(finding), link.as_deref())?),
+    };
     ctx.db.tx(|| {
-        let r = insert_entry(ctx, NewEntry { kind: "verified-fixed", subject, author: maintainer, body: reason.into(), link, ..Default::default() }, request_id, "IMN")?;
+        let r = insert_entry(ctx, NewEntry { kind: "verified-fixed", subject, author: maintainer, body: text, link, ..Default::default() }, request_id, "IMN")?;
         Ok(json!({ "action": "verify-fixed", "entry": entry_view(ctx, &r.id)? }))
     })
 }
@@ -620,7 +668,7 @@ pub fn entries_with(ctx: &Ctx, boundary: &str, filter: EntryFilter) -> Res<Vec<E
          LEFT JOIN implementer_entries newer ON newer.supersedes = e.id
          LEFT JOIN people p ON p.id = e.author
          {condition}
-         ORDER BY e.at, e.id"), rusqlite::params_from_iter(value))?;
+         ORDER BY e.at, e.id"), crate::db::params_from_iter(value))?;
     Ok(rows.into_iter().map(|r| EntryView {
         label: if r.kind == "verified-fixed" { "Maintainer" } else { IMPLEMENTER_LABEL }, body: envelope(ctx, &r.body, &r.id, Some(r.author), Some(boundary)), id: r.id, kind: r.kind,
         subject: r.subject, author: r.author, author_login: r.author_login, version: r.version, supersedes: r.supersedes, superseded_by: r.superseded_by, category: r.category,

@@ -10,7 +10,7 @@
 //! numbers of all open pull requests, or null. `GitHubPullReader` at the end is the client behind it.
 use crate::{
     http_client::{Base, Fault, Http, read_json, send, within}, issuefiler::ReadCredential,
-    audit::{AuditInput, append_audit}, context::{CallError, Ctx}, js, leases::{has_active_lease_room, void_foreign_submissions}, ops::handle_event,
+    audit::{AuditInput, append_audit}, context::{CallError, Ctx}, graveyard_mission::restore_misalignment_slots_for_closed_prs, js, leases::{has_active_lease_room, void_foreign_submissions}, ops::handle_event,
     util::{Error, MIN, Ms, Object, Res, iso},
 };
 use rusqlite::params;
@@ -96,8 +96,9 @@ pub struct ReconcileResult {
 /// True when something changed.
 fn release_bogus_orphan_submissions(ctx: &Ctx, pr: i64, request_id: &str, exists_and_closed: bool) -> Res<bool> {
     ctx.db.tx(|| {
-        let affected = ctx.db.all::<(String, i64, String)>(
-            "SELECT DISTINCT l.id, l.holder, l.hard_deadline
+        let affected = ctx.db.all::<(String, i64, String, Option<String>)>(
+            "SELECT DISTINCT l.id, l.holder, l.hard_deadline,
+            (SELECT m.id FROM misalignments m WHERE m.task_id = l.task AND m.state = 'verifying' LIMIT 1) AS misalignment_id
           FROM submissions s
           JOIN leases l ON l.id = s.lease
           LEFT JOIN prs p ON p.pr = s.pr
@@ -105,6 +106,17 @@ fn release_bogus_orphan_submissions(ctx: &Ctx, pr: i64, request_id: &str, exists
             AND NOT EXISTS (
               SELECT 1 FROM submissions s2 LEFT JOIN prs p2 ON p2.pr = s2.pr
               WHERE s2.lease = l.id AND s2.pr != ?1 AND s2.closing = 1 AND COALESCE(p2.state, 'open') IN ('open', 'merged')
+            )
+            AND NOT (
+              EXISTS (SELECT 1 FROM misalignments m WHERE m.task_id = l.task AND m.state = 'verifying')
+              AND (
+                EXISTS (SELECT 1 FROM misalignment_checks c WHERE c.lease_id = l.id AND c.outcome IN ('confirm', 'refute'))
+                OR EXISTS (
+                  SELECT 1 FROM submissions s3 LEFT JOIN prs p3 ON p3.pr = s3.pr
+                  WHERE s3.lease = l.id AND s3.pr != ?1 AND COALESCE(p3.state, 'open') IN ('open', 'merged')
+                )
+                OR EXISTS (SELECT 1 FROM prs p4 WHERE p4.lease = l.id AND p4.pr != ?1 AND p4.state IN ('open', 'merged'))
+              )
             )", [pr],
         )?;
         // Issue #31493: always drop 404/nonexistent orphan submission rows even when another valid closing
@@ -117,27 +129,33 @@ fn release_bogus_orphan_submissions(ctx: &Ctx, pr: i64, request_id: &str, exists
         }
         let now = ctx.now_iso();
         let mut actions = vec![];
-        for (id, holder, hard_deadline) in affected {
+        for (id, holder, hard_deadline, misalignment) in affected {
             // Issue #36049: a real PR closed before pr.opened reached the API (e.g. gate auto-close for bad branch)
             // must preserve an unexpired lease as active rather than penalizing the holder with no-progress.
             // 404/nonexistent PRs (SEC-API-H01) and past-deadline leases still release as no-progress. So does a lease
             // whose holder took others while it counted as fulfilled: reopening it would put them over the lease limit,
-            // and linking closed PRs would then be a way to hold more leases than a claim allows.
-            let reopen = exists_and_closed && hard_deadline > now && has_active_lease_room(ctx, holder)?;
+            // and linking closed PRs would then be a way to hold more leases than a claim allows. A misalignment
+            // verification lease with no recorded check releases its slot instead of reopening: five valid checks are
+            // still required and another verifier must be able to claim the restored slot.
+            let reopen = misalignment.is_none() && exists_and_closed && hard_deadline > now && has_active_lease_room(ctx, holder)?;
             if reopen {
                 ctx.db.run("UPDATE leases SET state = 'active', release_reason = NULL, ended_at = NULL WHERE id = ? AND state = 'fulfilled'", [&id])?;
             } else {
                 ctx.db.run("UPDATE leases SET state = 'released', release_reason = 'no-progress', ended_at = ? WHERE id = ? AND state = 'fulfilled'", [&now, &id])?;
             }
             ctx.db.run("DELETE FROM submissions WHERE lease = ? AND pr = ?", params![id, pr])?;
-            actions.push((id, reopen));
+            actions.push((id, reopen, misalignment));
         }
-        for (id, reopen) in actions {
-            let (op, next, reason, data) = if reopen {
+        for (id, reopen, misalignment) in actions {
+            let (op, next, reason, mut data) = if reopen {
                 ("lease.reopen", "active", "orphan-pr-closed", json!({ "pr": pr, "orphan_pr_closed_before_deadline": true }))
             } else {
                 ("lease.release", "released", "no-progress", json!({ "pr": pr, "release_reason": "no-progress", "orphan_pr_missing_or_closed": true }))
             };
+            if let Some(m) = misalignment.filter(|m| !m.is_empty()) {
+                data["misalignment_id"] = m.into();
+                data["slot_restored"] = true.into();
+            }
             append_audit(ctx, AuditInput {
                 at: now.clone(), actor: ACTOR.into(), op, object: id, prior_state: Some("fulfilled".into()), new_state: Some(next.into()), reason: Some(reason.into()),
                 request_id: request_id.into(), data,
@@ -222,6 +240,13 @@ pub fn reconcile_prs(ctx: &Ctx, checked: &mut CheckedAt, stopped: &dyn Fn() -> b
     let mut res = ReconcileResult::default();
     if stopped() {
         return Ok(res);
+    }
+    // Known closed-unmerged PRs whose verification slot was never freed are repaired locally, without a GitHub call.
+    let now = ctx.now();
+    for r in restore_misalignment_slots_for_closed_prs(ctx, None, &format!("pr-reconcile-slots-{now}"), ACTOR, now)? {
+        if !res.closed.contains(&r.pr) {
+            res.closed.push(r.pr);
+        }
     }
     let mut candidates = candidate_rows(ctx, checked, usize::MAX)?;
     if candidates.is_empty() || stopped() {

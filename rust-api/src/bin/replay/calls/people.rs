@@ -28,8 +28,13 @@ pub const CALLS: &[Call] = &[
         let until = people::probation(ctx, &a.get(0)?)?;
         Ok(json!({ "on": until.is_some(), "until": until }))
     }),
-    ("people.limits", |ctx, a| Ok(people::limits(ctx, &a.get(0)?)?.to_json())),
-    ("people.newAccountAllowance", |ctx, a| Ok(or_undefined(people::new_account_allowance(ctx, &a.get(0)?)?.map(|n| {
+    ("people.onProbation", |ctx, a| Ok(people::on_probation(ctx, &a.get(0)?)?.into())),
+    ("people.limits", |ctx, a| Ok(people::limits(ctx, &a.get(0)?, a.at(1).and_then(|o| o.get("onProbation")?.as_bool()))?.to_json())),
+    ("people.throughput", |ctx, a| {
+        let option = |k: &str| a.at(1).and_then(|o| o.get(k)?.as_bool());
+        Ok(shrincs_api::throughput::throughput(ctx, &a.get(0)?, option("suppressEarned") == Some(true), option("onProbation"))?.to_json())
+    }),
+    ("people.newAccountAllowance", |ctx, a| Ok(or_undefined(people::new_account_allowance(ctx, &a.get(0)?, a.at(1).and_then(Value::as_bool))?.map(|n| {
         json!({ "total": js::num(n.total), "used": js::num(n.used), "under_days": js::num(n.under_days) })
     })))),
     ("people.upsertFromViewer", |ctx, a| upsert(ctx, &a.get(0)?)),

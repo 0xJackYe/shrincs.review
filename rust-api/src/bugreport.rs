@@ -4,7 +4,7 @@
 //! Mirrors api/src/bugreport.ts. Everything that leaves the process goes through issuefiler.rs.
 use crate::{
     audit::{AuditInput, append_audit}, checker::governance::active_trusted_reporter, context::Ctx, issuefiler::{self, FILING_BUDGET, FilingFailure, Issue}, js, release::release_version,
-    snapshot::protocol_info, util::{ApiError, Category, Error, Object, Res, fail, invalid, utc_day},
+    snapshot::protocol_info, util::{ApiError, Category, DAY, Error, Ms, Object, Res, fail, invalid, utc_day},
 };
 use parking_lot::Mutex;
 use rusqlite::params;
@@ -378,7 +378,7 @@ fn format_body(b: &BugInput, facts: &ServerFacts, removed: &[Removed]) -> String
         let list: Vec<String> = removed.iter().map(|r| format!("{} {} in {}", r.count, r.kind, r.field)).collect();
         parts.extend([String::new(), format!("_Redacted before filing: {}._", list.join("; "))]);
     }
-    let labels = if feature { "`kind:platform`, `enhancement`" } else { "`bug`, `reported-via-api`" };
+    let labels = if feature { "`kind:platform`, `enhancement`" } else { "`kind:platform`, `bug`, `reported-via-api`" };
     parts.extend([String::new(), format!("<sub>Filed with `report_bug` / `POST /api/v1/reports/bug` (labels {labels}).</sub>")]);
     parts.join("\n")
 }
@@ -460,7 +460,7 @@ fn similar(a: &str, b: &str) -> bool {
 }
 
 fn issue_labels(component: &str, kind: &str, trusted: bool) -> Vec<String> {
-    let mut out: Vec<String> = if kind == "feature" { ["kind:platform", "enhancement"] } else { ["bug", "reported-via-api"] }.map(str::to_owned).into();
+    let mut out: Vec<String> = if kind == "feature" { &["kind:platform", "enhancement"][..] } else { &["kind:platform", "bug", "reported-via-api"] }.iter().map(|l| (*l).to_owned()).collect();
     out.push(format!("component:{component}"));
     if trusted {
         out.push(TRUSTED_REPORTER_LABEL.into());
@@ -473,7 +473,7 @@ const MIN_TRUNCATED_FIELD_CHARS: usize = 40;
 
 /// `new URLSearchParams(q).toString()`.
 fn query_string(q: &[(&str, String)]) -> String {
-    url::form_urlencoded::Serializer::new(String::new()).extend_pairs(q).finish()
+    url::form_urlencoded::Serializer::new(String::new()).extend_pairs(q.iter().map(|(k, v)| (*k, js::to_utf8(v)))).finish()
 }
 fn safe_title(title: &str) -> String {
     js::trim(&title.replace(['\r', '\n', '\0'], " ")).to_owned()
@@ -578,6 +578,11 @@ pub fn preview_bug(ctx: &Ctx, body: &Object) -> Res<Value> {
     Ok(out)
 }
 
+/// Whole seconds until the next UTC midnight, when the bug-report daily caps reset.
+pub fn seconds_until_utc_day_reset(now: Ms) -> f64 {
+    (((now.div_euclid(DAY) + 1) * DAY - now) as f64 / 1000.0).ceil()
+}
+
 /// Reserves the +1 comment of a report on `issue`: one per person, issue and day.
 fn reserve_comment(ctx: &Ctx, id: &str, person: i64, day: &str, issue: &str, trusted: bool) -> Res<bool> {
     ctx.db.tx(|| {
@@ -660,8 +665,8 @@ impl Filing<'_> {
         text_of(&self.clean, "component").unwrap_or("")
     }
 
-    /// Settles the report and its audit entry together.
-    fn record(&self, outcome: &str, issue: Option<&str>) -> Res {
+    /// Settles the report and its audit entry together. `more`: more data for the entry.
+    fn record(&self, outcome: &str, issue: Option<&str>, more: Value) -> Res {
         let ctx = self.ctx;
         ctx.db.tx(|| {
             let now = ctx.now_iso();
@@ -669,22 +674,27 @@ impl Filing<'_> {
             if changed == 0 {
                 return Err(Error::Internal("Bug report reservation missing".into()));
             }
+            let mut data = json!({ "kind": kind_of(&self.clean), "component": self.component(), "severity": self.clean.get("severity"), "issue": issue, "redacted": self.removed.len() });
+            data.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap_or_default());
             append_audit(ctx, AuditInput {
                 at: now, actor: format!("u{}", self.person), op: match outcome { "manual" => "report.bug.manual", "filed" => "report.bug.filed", _ => "report.bug.plus-one" },
                 object: self.id.clone(), new_state: Some(outcome.into()), request_id: self.request_id.into(),
-                data: json!({ "kind": kind_of(&self.clean), "component": self.component(), "severity": self.clean.get("severity"), "issue": issue, "redacted": self.removed.len() }),
-                ..Default::default()
+                data, ..Default::default()
             })?;
             Ok(())
         })
     }
 
     /// Records the report as not filed, and answers with what the caller needs to file it by hand.
-    fn manual(&self, reason: &str, operator_step: &str, extra: Object) -> Res<Value> {
-        self.record("manual", None)?;
-        let mut out = json!({ "report": self.id, "filed": false, "reason": reason, "operator_step": operator_step });
+    /// `check_url`: where to look first, when it is uncertain whether GitHub has the report.
+    fn manual(&self, reason: &str, operator_step: &str, check_url: Option<String>) -> Res<Value> {
+        let uncertain = check_url.is_some();
+        self.record("manual", None, json!({ "outcome_uncertain": uncertain }))?;
+        let mut out = json!({ "report": self.id, "filed": false, "reason": reason, "operator_step": operator_step, "outcome_uncertain": uncertain });
         let o = out.as_object_mut().unwrap();
-        o.extend(extra);
+        if let Some(url) = check_url {
+            o.insert("check_url".into(), url.into());
+        }
         o.insert("title".into(), self.title.as_str().into());
         o.insert("body".into(), self.body.as_str().into());
         o.insert("redacted".into(), json!(self.removed));
@@ -742,7 +752,7 @@ pub fn file_bug(ctx: &Ctx, person: i64, body: &Object, request_id: &str) -> Res<
     let formatted = format_body(&clean, &server_facts(ctx, &clean, Some(reporter.marker_login()))?, &removed);
     let body = reporter.attributed_body(&formatted, &id, kind_of(&clean));
     let mut f = Filing { ctx, person, request_id, id, day, clean, removed, title, body, reporter, trusted, write_dispatched: false, new_issue: None };
-    let limited = |reason: &str| -> Res<Value> { Err(ApiError::new(Category::RateLimited, reason).retry(3600.0).into()) };
+    let limited = |reason: &str| -> Res<Value> { Err(ApiError::new(Category::RateLimited, reason).retry(seconds_until_utc_day_reset(ctx.now())).into()) };
     let reserved = ctx.db.tx(|| {
         let mine = || ctx.db.count("SELECT COUNT(*) AS mine FROM bug_reports WHERE reporter = ? AND day = ? AND outcome IN ('filed','manual','pending')", params![person, f.day]);
         if !trusted && mine()? >= BUGS_PER_PERSON_PER_DAY {
@@ -759,30 +769,35 @@ pub fn file_bug(ctx: &Ctx, person: i64, body: &Object, request_id: &str) -> Res<
     }
     if !ctx.flags.issue_filer {
         return if ctx.flags.issue_filer_absence.as_deref() == Some("disabled") {
-            f.manual("issue-filer-disabled", "the operator turned the issue filer off (ISSUE_FILER=0); file this report by hand", Object::new())
+            f.manual("issue-filer-disabled", "the operator turned the issue filer off (ISSUE_FILER=0); file this report by hand", None)
         } else {
-            f.manual("issue-filer-unconfigured", "no reporter broker is configured (BROKER_REPORTER_FUNCTION_NAME); file this report by hand", Object::new())
+            f.manual("issue-filer-unconfigured", "no reporter broker is configured (BROKER_REPORTER_FUNCTION_NAME); file this report by hand", None)
         };
     }
     let Filed { issue, plus_one } = match f.dispatch()? {
         Ok(filed) => filed,
-        // Nothing was filed and nothing is recorded: the caller can retry tomorrow.
+        // Nothing was filed and nothing is recorded: the caller gets a 429 that names seconds until the UTC-day reset.
         Err(FilingFailure::GlobalPerDay) => return limited("bug-reports-global-per-day"),
         Err(FilingFailure::LacksIssuesWrite) => {
-            return f.manual("github-app-lacks-issues-write", &format!("grant the shrincs.review GitHub App 'issues: write' on {}", ctx.config.content_repo), Object::new());
+            return f.manual("github-app-lacks-issues-write", &format!("grant the shrincs.review GitHub App 'issues: write' on {}", ctx.config.content_repo), None);
         }
         // ADR 0034: GitHub may finish a POST late.
         Err(FilingFailure::Unavailable) if f.write_dispatched => {
             let check = open_issues_search_url(&ctx.config.content_repo, &f.title);
             let step = format!("the bot request to GitHub was dispatched before failing or timing out and may have already succeeded; check {check} before filing by hand to avoid duplicates");
-            let Value::Object(extra) = json!({ "outcome_uncertain": true, "check_url": check }) else { unreachable!() };
-            return f.manual("issue-filer-unavailable", &step, extra);
+            return f.manual("issue-filer-unavailable", &step, Some(check));
         }
-        Err(FilingFailure::Unavailable) => return f.manual("issue-filer-unavailable", "the reporter broker or GitHub did not answer; file this report by hand", Object::new()),
+        Err(FilingFailure::Unavailable) => {
+            return f.manual("issue-filer-unavailable", "nothing was written to GitHub; the reporter broker or GitHub did not answer, so file this report by hand", None);
+        }
     };
     // Retry only local settlement. Keep the reservation and return the known GitHub result on failure.
     let outcome = if plus_one.is_some() { "plus-one" } else { "filed" };
-    if f.record(outcome, Some(&issue.url)).or_else(|_| f.record(outcome, Some(&issue.url))).is_err() {
+    // Skipped +1s posted no comment, so leave issue_url NULL so they do not consume the daily +1 comment budget.
+    let skipped = matches!(plus_one, Some(None));
+    let more = if skipped { json!({ "duplicate_of": issue.url, "comment_skipped": true }) } else { json!({}) };
+    let record = || f.record(outcome, Some(issue.url.as_str()).filter(|_| !skipped), more.clone());
+    if record().or_else(|_| record()).is_err() {
         eprintln!("ALERT bug-report-record-failed: {} ({outcome}, issue {})", f.id, js::number_text(issue.number));
     }
     let number = js::num(issue.number);

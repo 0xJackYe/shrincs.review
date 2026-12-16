@@ -53,7 +53,7 @@ const SUMMARY_COLUMNS: &str = "id, base_state, slots, flagged, backlog, kind, ti
 const CATALOG_COLUMNS: &str = "id, base_state, slots, flagged, backlog, kind, title, skill_track, min_tier, priority, targets, synthetic, subject, tools, points_basis, baseline, available_at, path";
 
 impl FromRow for CatalogRow {
-    fn from_row(r: &rusqlite::Row) -> rusqlite::Result<CatalogRow> {
+    fn from_row(r: &crate::db::Row) -> rusqlite::Result<CatalogRow> {
         let (slots, priority) = (r.get::<_, Loose>(2)?, r.get::<_, Loose>(9)?);
         let mut task = TaskRow {
             id: r.get(0)?, base_state: r.get(1)?, slots: slots.slots(), flagged: r.get(3)?, backlog: r.get(4)?, kind: r.get(5)?, title: r.get(6)?, skill_track: r.get(7)?,
@@ -110,11 +110,15 @@ fn public_holder(id: i64, login: Option<String>, lease: &str) -> Value {
     json!({ "id": id, "login": login.unwrap_or_default(), "lease": lease })
 }
 
-/// `taskOccupancy`: the state, and the fields that follow it. `waiting`: the task is in the backlog of a window that is on. It is
-/// shown as `backlog`, not `open`: it cannot be claimed yet (ADR 0041).
+/// Active task window (ADR 0041): an open task waiting in the backlog is `backlog`, not `open`, while the window is on.
+fn catalog_state(ctx: &Ctx, t: &CatalogRow, window: bool, counts: SlotCounts, merged: Option<i64>) -> Res<String> {
+    let t = &t.task;
+    if window && t.backlog == 1 && t.base_state == "open" { Ok("backlog".to_owned()) } else { live_state(ctx, &t.id, &t.base_state, t.slots, Some(counts), merged) }
+}
+
+/// `taskOccupancy`: the state, and the fields that follow it.
 fn task_occupancy(ctx: &Ctx, t: &CatalogRow, window: bool, o: Option<&Occupancy>) -> Res<(String, Object)> {
-    let (id, base) = (t.task.id.as_str(), t.task.base_state.as_str());
-    let waiting = window && t.task.backlog == 1 && base == "open";
+    let id = t.task.id.as_str();
     // Without a preloaded read, apply the same deadline rule as `read_occupancy` and the board.
     let own;
     let (counts, merged, holders) = match o {
@@ -128,7 +132,7 @@ fn task_occupancy(ctx: &Ctx, t: &CatalogRow, window: bool, o: Option<&Occupancy>
             (SlotCounts { active: active.unwrap_or(0), fulfilled: fulfilled.unwrap_or(0) }, None, &own)
         }
     };
-    let state = if waiting { "backlog".to_owned() } else { live_state(ctx, id, base, t.task.slots, Some(counts), merged)? };
+    let state = catalog_state(ctx, t, window, counts, merged)?;
     let mut out = Object::new();
     out.insert("slots".into(), t.slots.to_json());
     out.insert("active".into(), counts.active.into());
@@ -156,6 +160,21 @@ impl Strict {
     }
 }
 
+/// Filters and bounded page requested for the public task catalog.
+#[derive(Clone, Debug, Default)]
+pub struct TaskCatalogQuery {
+    /// Exact task kind; an empty or omitted value does not filter.
+    pub kind: Option<String>,
+    /// Live task state; an empty or omitted value does not filter.
+    pub state: Option<String>,
+    /// Keep only open tasks without a withheld reason and outside `leases.review_kinds`.
+    pub claimable: bool,
+    /// Zero-based offset into the filtered catalog.
+    pub offset: usize,
+    /// Maximum rows to project and return; None returns every remaining row.
+    pub limit: Option<usize>,
+}
+
 /// What a list reads once. The default reads per task, as for one task.
 #[derive(Default)]
 struct Preload {
@@ -165,19 +184,27 @@ struct Preload {
     guardrail_held: Option<HashSet<String>>,
 }
 
+/// `publicTaskWithheld`: why a task in this state is kept back.
+fn public_withheld(ctx: &Ctx, t: &TaskRow, state: &str, pre: &Preload) -> Res<Option<&'static str>> {
+    if state != "open" {
+        return Ok(None);
+    }
+    let why = if is_misalignment_task(t) { None } else {
+        match &pre.strict { Some(s) => s.reason(t), None => withheld(ctx, t, None)?.map(|w| w.text()) }
+    };
+    if why.is_some() {
+        return Ok(why);
+    }
+    Ok(match &pre.guardrail_held { Some(held) => held.contains(&t.id), None => is_guardrail_held(ctx, &t.id)? }.then_some("guardrail-held"))
+}
+
 /// The public form of a task. With `strict`, a kind outside it is never withheld for a reservation; without, `withheld` says so.
 fn public(ctx: &Ctx, t: &CatalogRow, pre: &Preload) -> Res<Object> {
     let nobody = Occupancy::default();
     let occupancy = pre.occupancy.as_ref().map(|all| all.get(&t.task.id).unwrap_or(&nobody));
     let (state, rest) = task_occupancy(ctx, t, pre.window, occupancy)?;
     let (slots, priority, t) = (rest, &t.priority, &t.task);
-    let mut why = None;
-    if state == "open" && !is_misalignment_task(t) {
-        why = match &pre.strict { Some(s) => s.reason(t), None => withheld(ctx, t, None)?.map(|w| w.text()) };
-    }
-    if state == "open" && why.is_none() && match &pre.guardrail_held { Some(held) => held.contains(&t.id), None => is_guardrail_held(ctx, &t.id)? } {
-        why = Some("guardrail-held");
-    }
+    let why = public_withheld(ctx, t, &state, pre)?;
     let mut out = Object::with_capacity(22);
     let mut put = |k: &str, v: Value| drop(out.insert(k.to_owned(), v));
     put("id", t.id.as_str().into());
@@ -242,7 +269,7 @@ fn read_guardrail_held(ctx: &Ctx, pol: &GuardrailPolicy, tasks: &[CatalogRow]) -
           FROM leases l
           LEFT JOIN people p ON p.id = l.holder
           WHERE l.state = 'released' AND l.release_reason = ?", [GUARDRAIL_REASON])?;
-        held.extend(held_task_ids_from_releases(pol, &rows));
+        held.extend(held_task_ids_from_releases(ctx, pol, &rows)?);
     }
     if pol.held_from.is_some() {
         held.extend(tasks.iter().filter(|t| is_misalignment_task(&t.task)).map(|t| t.task.id.clone()));
@@ -255,6 +282,15 @@ fn backlog_filter(window: bool, include_backlog: bool) -> &'static str {
     if !include_backlog && window { "WHERE NOT (base_state = 'open' AND backlog = 1)" } else { "" }
 }
 
+/// What every row of a list needs, read once.
+fn list_preload(ctx: &Ctx, window: bool, tasks: &[CatalogRow]) -> Res<Preload> {
+    let kinds = single_answer_kinds(ctx);
+    Ok(Preload {
+        window, occupancy: Some(read_occupancy(ctx, &ctx.now_iso(), None)?), strict: if kinds.is_empty() { None } else { Some(read_strict(ctx, kinds)?) },
+        guardrail_held: Some(read_guardrail_held(ctx, &guardrail_policy(ctx), tasks)?),
+    })
+}
+
 /// `readTaskCatalog(ctx, undefined, "public", backlog)`
 pub fn all_tasks_public(ctx: &Ctx, backlog: bool) -> Res<Vec<Object>> {
     let window = task_window(ctx).enabled;
@@ -262,11 +298,63 @@ pub fn all_tasks_public(ctx: &Ctx, backlog: bool) -> Res<Vec<Object>> {
     if tasks.is_empty() {
         return Ok(vec![]);
     }
-    let kinds = single_answer_kinds(ctx);
-    let pre = Preload {
-        window, occupancy: Some(read_occupancy(ctx, &ctx.now_iso(), None)?), strict: if kinds.is_empty() { None } else { Some(read_strict(ctx, kinds)?) },
-        guardrail_held: Some(read_guardrail_held(ctx, &guardrail_policy(ctx), &tasks)?),
+    let pre = list_preload(ctx, window, &tasks)?;
+    tasks.iter().map(|t| public(ctx, t, &pre)).collect()
+}
+
+/// Public task catalog page with filters and pagination applied before projection of the returned rows: how many tasks pass the
+/// filters, and those of the page.
+pub fn read_task_catalog_page(ctx: &Ctx, query: &TaskCatalogQuery) -> Res<(usize, Vec<Object>)> {
+    let window = task_window(ctx).enabled;
+    let tasks = ctx.db.all::<CatalogRow>(&format!("SELECT {CATALOG_COLUMNS} FROM tasks ORDER BY id"), [])?;
+    if tasks.is_empty() {
+        return Ok((0, vec![]));
+    }
+    let pre = list_preload(ctx, window, &tasks)?;
+    let nobody = Occupancy::default();
+    let set = |v: &'_ Option<String>| v.clone().filter(|v| !v.is_empty());
+    let (kind, wanted) = (set(&query.kind), set(&query.state));
+    let passes = |t: &CatalogRow| -> Res<bool> {
+        if kind.as_ref().is_some_and(|k| *k != t.task.kind) {
+            return Ok(false);
+        }
+        if wanted.is_none() && !query.claimable {
+            return Ok(true);
+        }
+        let occupancy = pre.occupancy.as_ref().and_then(|all| all.get(&t.task.id)).unwrap_or(&nobody);
+        let state = catalog_state(ctx, t, window, occupancy.counts, Some(occupancy.merged))?;
+        if wanted.as_ref().is_some_and(|w| *w != state) {
+            return Ok(false);
+        }
+        Ok(!query.claimable || (state == "open" && !ctx.policy.lists(&["leases", "review_kinds"], &t.task.kind) && public_withheld(ctx, &t.task, &state, &pre)?.is_none()))
     };
+    let mut filtered = vec![];
+    for t in &tasks {
+        if passes(t)? {
+            filtered.push(t);
+        }
+    }
+    let page = filtered.iter().skip(query.offset).take(query.limit.unwrap_or(usize::MAX)).map(|t| public(ctx, t, &pre)).collect::<Res<_>>()?;
+    Ok((filtered.len(), page))
+}
+
+/// `readTaskCatalog(ctx, undefined, "strict", false, blockers)`: the open questions of the active window, and the tasks with
+/// repeated blockers. Strict: text in a number column is an error.
+pub fn read_research_catalog(ctx: &Ctx, blockers: &[String]) -> Res<Vec<Object>> {
+    let window = task_window(ctx).enabled;
+    let tasks = ctx.db.all::<CatalogRow>(&format!(
+        "SELECT {CATALOG_COLUMNS} FROM tasks WHERE base_state = 'open' AND (? = 0 OR backlog = 0)
+        AND (kind = 'lead-research' OR id IN (SELECT value FROM json_each(?))) ORDER BY id"), params![window, js::stringify(&json!(blockers))])?;
+    for t in &tasks {
+        let whole = matches!(&t.slots, Loose::Number(n) if js::integer(Some(&js::num(*n))).is_some());
+        if !whole || matches!(t.priority, Loose::Text(_)) {
+            return Err(crate::util::Error::Internal(format!("{}: slots or priority is no number", t.task.id)));
+        }
+    }
+    if tasks.is_empty() {
+        return Ok(vec![]);
+    }
+    let pre = list_preload(ctx, window, &tasks)?;
     tasks.iter().map(|t| public(ctx, t, &pre)).collect()
 }
 

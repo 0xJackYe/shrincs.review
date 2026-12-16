@@ -660,7 +660,7 @@ pub fn build_job(ctx: &Ctx, j: &JobRow, budget_micros: f64, now: Ms) -> Res<Valu
     let author = first_author(record);
     let text = record_text(record, 120_000);
     let severity_policy = match std::fs::read(std::path::Path::new(&*ctx.repo_root).join("policy/severity.yaml")) {
-        Ok(b) => js::slice(&String::from_utf8_lossy(&b), 0, 20_000).into_owned(),
+        Ok(b) => js::slice(&js::from_utf8(&b), 0, 20_000).into_owned(),
         Err(_) => "(policy/severity.yaml unavailable)".into(),
     };
     // Each envelope draws a boundary: the reviews first, then the record, then the neighbours.
@@ -681,7 +681,7 @@ pub fn build_job(ctx: &Ctx, j: &JobRow, budget_micros: f64, now: Ms) -> Res<Valu
     job["budget_micros"] = js::num(budget_micros);
     job["model"] = model(ctx).into();
     job["dispatched_at"] = iso(now).into();
-    let bytes = js::stringify(&job).len();
+    let bytes = js::byte_len(&js::stringify(&job));
     if bytes > MAX_LAMBDA_EVENT_BYTES {
         let trim_by = bytes - MAX_LAMBDA_EVENT_BYTES + 2048;
         let trimmed = js::slice(&text, 0, js::len(&text).saturating_sub(trim_by).max(4096)).into_owned();
@@ -1009,7 +1009,9 @@ pub fn apply_result(ctx: &Ctx, ev: &Object, request_id: &str) -> Res<Value> {
         return failed(ev.get("error").and_then(Value::as_str).unwrap_or("auto reviewer reported failure"));
     }
     let citations = ev.get("input_citations").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-    let v = match parse_auto_review_output(&js::stringify(ev.get("result").unwrap_or(&Value::Null)), &j.kind, citations)? {
+    // Only this signed callback supplies a panel size. Older results and single-model jobs carry no split votes.
+    let panel_size = ev.get("model").and_then(Value::as_str).map_or(0, |m| m.split('+').filter(|m| !m.is_empty()).count());
+    let v = match parse_auto_review_output(&js::stringify(ev.get("result").unwrap_or(&Value::Null)), &j.kind, citations, panel_size)? {
         Ok(v) => v,
         Err(error) => return failed(&format!("result failed validation: {error}")),
     };

@@ -32,10 +32,25 @@ fn check_rank(check: &str) -> u8 {
     match check { "contradicts" => 2, "not-found" => 1, _ => 0 }
 }
 
+/// Keep only bounded, conflicting panel counts from a signed result or snapshot.
+pub fn citation_panel_counts(raw: Option<&Value>, panel_size: usize) -> Option<Value> {
+    let raw = raw?.as_object().filter(|_| panel_size >= 2)?;
+    let mut counts = [0.0; 3];
+    for (n, key) in counts.iter_mut().zip(CITATION_CHECKS) {
+        *n = raw.get(key)?.as_f64().filter(|n| n.fract() == 0.0 && *n >= 0.0)?;
+    }
+    if counts.iter().filter(|n| **n > 0.0).count() < 2 || counts.iter().sum::<f64>() > panel_size.min(32) as f64 {
+        return None;
+    }
+    let [supports, contradicts, not_found] = counts.map(|n| n as i64);
+    Some(json!({ "supports": supports, "contradicts": contradicts, "not-found": not_found }))
+}
+
 /// Strict validation. Unknown keys, wrong types or out-of-range values fail. A single ```json fence is tolerated.
 /// The inner error is `error` of `{ ok: false, error }`. `kind` is "finding" or "object"; `citations` are the job's `CitationRef`s.
-pub fn parse_auto_review_output(text: &str, kind: &str, citations: &[Value]) -> Res<Result<AutoReviewOutput, String>> {
-    match check_output(text, kind, citations) {
+/// `panel_size` is 0 by default: model parsing never supplies one, so a model cannot author its own vote counts.
+pub fn parse_auto_review_output(text: &str, kind: &str, citations: &[Value], panel_size: usize) -> Res<Result<AutoReviewOutput, String>> {
+    match check_output(text, kind, citations, panel_size) {
         Ok(v) => Ok(Ok(v)),
         Err(Some(error)) => Ok(Err(error)),
         Err(None) => Err(Error::Internal("TypeError: an input citation is null".into())),
@@ -43,7 +58,7 @@ pub fn parse_auto_review_output(text: &str, kind: &str, citations: &[Value]) -> 
 }
 
 /// The error None is the exception that TypeScript throws at an input citation that is null.
-fn check_output(text: &str, kind: &str, citations: &[Value]) -> Result<AutoReviewOutput, Option<String>> {
+fn check_output(text: &str, kind: &str, citations: &[Value], panel_size: usize) -> Result<AutoReviewOutput, Option<String>> {
     static FINDING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^FND-[0-9]{6,}$").unwrap());
     let refuse = |error: &str| Err(Some(error.to_owned()));
     let mut t = js::trim(text);
@@ -107,6 +122,7 @@ fn check_output(text: &str, kind: &str, citations: &[Value]) -> Result<AutoRevie
         if let Some(lines) = text("lines") { c["lines"] = lines.into() }
         c["check"] = check.into();
         if let Some(note) = text("note") { c["note"] = js::slice(note, 0, 500).into() }
+        if let Some(counts) = citation_panel_counts(r.get("panel_counts"), panel_size) { c["panel_counts"] = counts }
         cits.push(c);
     }
     // Every cited excerpt must be judged.

@@ -55,7 +55,7 @@ for (let seed = FROM; seed <= N; seed++) it(`events ${seed}`, async () => {
   };
   const make: Record<string, () => Record<string, unknown>> = {
     "pr.opened": () => ({ pr: PR(), author: person(), ...(chance(0.7) ? { lease: pick([...LSE, "LSE-404", ""]) } : {}), ...(chance(0.6) ? { checks: pick(["failing", "passing"]) } : {}), ...(chance(0.6) ? { finding: finding(), submission_gate: pick(["passed", "passed", "failed", "pending"]), author_login: "x" } : {}), ...(chance(0.3) ? { pr_url: "https://github.com/o/r/pull/9" } : {}) }),
-    "pr.closed": () => ({ pr: PR(), ...(chance(0.6) ? { lease_release: pick(["time-exhausted", "no-progress", "submitted", "nope"]) } : {}), ...(chance(0.4) ? { lease: pick([...LSE, "LSE-404"]) } : {}), ...(chance(0.4) ? { reason: "stale " + "z".repeat(int(300)) } : {}) }),
+    "pr.closed": () => ({ pr: PR(), ...(chance(0.6) ? { lease_release: pick(["time-exhausted", "no-progress", "submitted", "nope"]) } : {}), ...(chance(0.4) ? { lease: pick([...LSE, "LSE-404"]) } : {}), ...(chance(0.4) ? { reason: pick(["stale " + "z".repeat(int(300)), "z".repeat(int(2)) + "😀".repeat(int(150))]) } : {}) }),
     "pr.merged": () => ({ pr: PR(), ...(chance(0.5) ? { merged_at: when() } : {}), ...(chance(0.4) ? { subject: fnd() } : {}) }),
     "pr.checks": () => ({ pr: PR(), conclusion: pick(["failure", "success", "neutral"]) }),
     "lease.link": () => ({ lease: pick([...LSE, "LSE-404"]), pr: PR(), pr_url: `https://github.com/shrincsnet/shrincs.review/pull/${PR()}`, claim: "c", evidence: "e", closing: chance(0.6), targets: ["SPC-signing"], ...(chance(0.3) ? { finding_id: fnd() } : {}) }),

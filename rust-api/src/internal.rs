@@ -2,7 +2,7 @@
 //! orchestrator (reassignable leases, 01 §8.4). Also the sweeper-driven lease release on `pr.closed` (§7.5).
 //! Mirrors api/src/internal.ts.
 use crate::{
-    audit::{AuditInput, append_audit}, context::Ctx, controls::{clusters, mode}, db::{AnyCell, Args}, js, leases::{LeaseRow, lease_row},
+    audit::{AuditInput, append_audit}, context::Ctx, graveyard_mission::restore_misalignment_slots_for_closed_prs, controls::{clusters, mode}, db::{AnyCell, Args}, js, leases::{LeaseRow, lease_row},
     people::{PersonRow, effective_tier, is_conflicted, is_maintainer},
     tasks::{UNBOUNDED, all_slot_counts, answered_or_pending_task_ids, single_answer_kinds, withheld_sets}, util::{DAY, Object, Res, invalid, iso}, window::task_window,
 };
@@ -181,9 +181,16 @@ pub fn reassignable_leases(ctx: &Ctx, after: Option<&str>, limit: Option<&str>) 
 // ---- pr.closed lease release (sweeper, §7.5) ----------------------------------------------------------
 
 /// Release the lease linked to a closed PR with the sweeper's reason code. Idempotent; no-op when not active.
-/// None when the event asks for no release.
+/// A plain close (no `lease_release`) still restores a misalignment verification slot whose fulfilled closing link
+/// was closed unmerged without a recorded check; regular task leases keep the closed-unmerged policy (§4.1).
+/// None when nothing was released or asked for.
 pub fn release_on_close(ctx: &Ctx, pr: i64, ev: &Object, request_id: &str) -> Res<Option<Value>> {
-    let Some(code) = ev.get("lease_release") else { return Ok(None) };
+    let Some(code) = ev.get("lease_release") else {
+        let restored = restore_misalignment_slots_for_closed_prs(ctx, Some(pr), request_id, "internal:webhook", ctx.now())?;
+        return Ok(restored.first().map(|r| json!({
+            "lease": r.lease, "released": true, "release_reason": "no-progress", "slot_restored": true, "misalignment_id": r.misalignment_id,
+        })));
+    };
     let reasons = ctx.policy.strings(&["leases", "release_reasons"]);
     let Some(code) = code.as_str().filter(|c| reasons.iter().any(|r| r == c)) else { return invalid(format!("lease_release must be one of {}", reasons.join(","))) };
     let close_reason = ev.get("reason").and_then(Value::as_str).map(|r| js::slice(r, 0, 200));

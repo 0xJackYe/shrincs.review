@@ -3,7 +3,7 @@ use crate::{
     audit::{AuditInput, append_audit}, checker::{governance::{active_exception, active_implementers}, model::TierException}, context::Ctx, controls::get_control,
     db::Args, github::Viewer, js, linked_accounts::{LinkedAccounts, linked_accounts},
     throughput::{PersonThroughput, is_schnitzel, public_throughput, throughput},
-    util::{ApiError, Category, DAY, GUARDRAIL_REASON, Ms, Object, Res, iso, parse_json_or, parse_object, strings, tier_rank, utc_day},
+    util::{ApiError, Category, DAY, Error, GUARDRAIL_REASON, Ms, Object, Res, iso, parse_json_or, parse_object, strings, tier_rank, utc_day},
 };
 use rusqlite::params;
 use serde_json::{Value, json};
@@ -245,12 +245,17 @@ fn compute_project_inputs(entries: &[LedgerInputRow], review_rows: &[ReviewInput
 const LEDGER_COLUMNS: &str = "SELECT person, seq, event, subject, centipoints, at, reverses FROM ledger";
 const REVIEW_COLUMNS: &str = "SELECT reviewer, author, subject, matched, at, violation FROM review_history";
 
-/// Project-record inputs for T2/T3 (01 §2.3).
-pub fn project_inputs(ctx: &Ctx, id: i64, now: Ms) -> Res<ProjectInputs> {
+fn project_inputs_with_entries(ctx: &Ctx, id: i64, now: Ms) -> Res<(ProjectInputs, Vec<LedgerInputRow>)> {
     let entries = ctx.db.all::<LedgerInputRow>(&format!("{LEDGER_COLUMNS} WHERE person = ? ORDER BY seq"), [id])?;
     let reviews = ctx.db.all::<ReviewInputRow>(&format!("{REVIEW_COLUMNS} WHERE reviewer = ?"), [id])?;
     let links = if reviews.is_empty() { None } else { Some(linked_accounts(ctx, ctx.repo.as_deref())?) };
-    Ok(compute_project_inputs(&entries, &reviews, &iso(now - 30 * DAY), links.as_ref()))
+    let inputs = compute_project_inputs(&entries, &reviews, &iso(now - 30 * DAY), links.as_ref());
+    Ok((inputs, entries))
+}
+
+/// Project-record inputs for T2/T3 (01 §2.3).
+pub fn project_inputs(ctx: &Ctx, id: i64, now: Ms) -> Res<ProjectInputs> {
+    Ok(project_inputs_with_entries(ctx, id, now)?.0)
 }
 
 fn qualifies_high_tier(ctx: &Ctx, i: &ProjectInputs, tier: &str) -> bool {
@@ -473,36 +478,135 @@ pub fn limits_key(ctx: &Ctx, p: &PersonRow) -> String {
     if is_badge(ctx, p.id) && tier_rank(tier) <= 3 { "E".into() } else { tier.to_owned() }
 }
 
-/// Probation guard (01 §2.3): finding-producing leases pause for 7 days or until 4 matched reviews. Can write the start.
-/// Returns when it ends, or None when it is not on.
+/// `policy.tiers.probation`.
+struct ProbationPolicy {
+    points_below: f64,
+    refuted_findings_min: f64,
+    acceptance_rate_below: f64,
+    pause_days: f64,
+    or_matched_reviews: f64,
+}
+
+impl ProbationPolicy {
+    fn of(ctx: &Ctx) -> ProbationPolicy {
+        let n = |k: &str| js::number_of(ctx.policy.at(&["tiers", "probation", k]));
+        ProbationPolicy {
+            points_below: n("points_below"), refuted_findings_min: n("refuted_findings_min"), acceptance_rate_below: n("acceptance_rate_below"), pause_days: n("pause_days"),
+            or_matched_reviews: n("or_matched_reviews"),
+        }
+    }
+
+    /// Whether projected inputs meet the probation trigger, given the policy thresholds.
+    fn triggered(&self, centipoints: f64, refuted: f64, accepted: f64) -> bool {
+        let rate = if refuted + accepted > 0.0 { accepted / (refuted + accepted) } else { 1.0 };
+        centipoints < self.points_below || (refuted >= self.refuted_findings_min && rate < self.acceptance_rate_below)
+    }
+}
+
+/// A matched-review timestamp for the early-completion boundary. Repo review records carry a date-only `created`
+/// (`YYYY-MM-DD`), which cannot prove a same-day review happened after a pause start; only a valid date-only UTC day
+/// strictly after the start day counts, placed at that day's start. Exact ISO timestamps compare directly.
+fn matched_review_at(at: &str, start: Ms) -> Option<Ms> {
+    let date_only = at.len() == 10 && at.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() });
+    if date_only {
+        let day = js::parse_date(&format!("{at}T00:00:00.000Z")).filter(|d| js::utc_day(*d) == at)?;
+        return Some(day).filter(|d| *d > start.div_euclid(DAY) * DAY);
+    }
+    js::parse_date(at).filter(|t| *t >= start)
+}
+
+/// Fourth distinct matched review after a pause start (the early-completion boundary), or None if there are fewer.
+/// Counts only timestamps recorded on the match evidence itself: `review_history` matched rows and non-reversed
+/// `object-review-matched` ledger events (settlement can record an object review's match after a lease row), taking
+/// the earliest qualifying timestamp per subject. Date-only rows count only on a strictly later UTC day; lease or
+/// submission times are never borrowed for a different matched review.
+fn fourth_matched_review_at(ctx: &Ctx, reviewer: i64, start: Ms, needed: f64) -> Res<Option<Ms>> {
+    let mut rows = ctx.db.all::<(String, String)>("SELECT subject, at FROM review_history WHERE reviewer = ? AND matched = 1", [reviewer])?;
+    rows.extend(ctx.db.all::<(String, String)>(
+        "SELECT subject, at FROM ledger
+        WHERE person = ? AND event = 'object-review-matched' AND reverses IS NULL
+          AND seq NOT IN (SELECT reverses FROM ledger WHERE reverses IS NOT NULL)", [reviewer],
+    )?);
+    let mut by_subject: HashMap<String, Ms> = HashMap::new();
+    for (subject, at) in rows {
+        if let Some(at) = matched_review_at(&at, start) {
+            by_subject.entry(subject).and_modify(|prev| *prev = at.min(*prev)).or_insert(at);
+        }
+    }
+    let mut times: Vec<Ms> = by_subject.into_values().collect();
+    times.sort_unstable();
+    if times.len() as f64 >= needed {
+        // `times[needed - 1]`, which for no whole number from 1 up is undefined, and no date.
+        let at = Some(needed).filter(|n| *n >= 1.0 && n.fract() == 0.0).map(|n| times[n as usize - 1]);
+        return at.map(Some).ok_or_else(|| Error::Internal("Invalid Date".into()));
+    }
+    Ok(None)
+}
+
+/// Earliest ledger event at which the current adverse condition first became true (stable when no marker was stored).
+fn first_probation_trigger_at<'a>(entries: &'a [LedgerInputRow], pol: &ProbationPolicy) -> Option<&'a str> {
+    let (mut centipoints, mut refuted) = (0.0, 0);
+    let mut accepted: HashSet<i64> = HashSet::new();
+    for e in entries {
+        centipoints += e.centipoints;
+        if e.event == "finding-refuted" {
+            refuted += 1;
+        }
+        if let Some(seq) = e.reverses {
+            accepted.remove(&seq);
+        }
+        if e.event == "finding-accepted" {
+            accepted.insert(e.seq);
+        }
+        if pol.triggered(centipoints, f64::from(refuted), accepted.len() as f64) {
+            return Some(&e.at);
+        }
+    }
+    entries.last().map(|e| e.at.as_str())
+}
+
+/// Probation guard (01 §2.3): finding-producing leases pause for 7 days or until 4 matched reviews. Returns when it ends, or
+/// None when it is not on.
+///
+/// A pure read, also where a mutation fails. The stored probation_started is preserved as history;
+/// a served pause ends at pause_days or the fourth matched review after its start, and can only be followed by a new
+/// pause when a finding-refuted ledger event lands after that durable boundary. With no stored start, the first
+/// trigger is derived from ledger event history so repeated reads and failed claims cannot restart the pause.
 pub fn probation(ctx: &Ctx, p: &PersonRow) -> Res<Option<String>> {
     if p.tier != "T1" {
         return Ok(None);
     }
-    let pol = |k: &str| js::number_of(ctx.policy.at(&["tiers", "probation", k]));
+    let pol = ProbationPolicy::of(ctx);
     let now = ctx.now();
-    let i = project_inputs(ctx, p.id, now)?;
-    let decided = i.findings_refuted + i.findings_accepted;
-    let rate = if decided > 0.0 { i.findings_accepted / decided } else { 1.0 };
-    let condition = i.centipoints < pol("points_below") || (i.findings_refuted >= pol("refuted_findings_min") && rate < pol("acceptance_rate_below"));
-    let pause = (pol("pause_days") * DAY as f64) as i64;
-    if let Some(started) = p.probation_started.as_ref().filter(|s| !s.is_empty()) {
-        let until = js::parse_date(started).unwrap_or(0) + pause;
-        let matched = ctx.db.count("SELECT COUNT(DISTINCT subject) AS n FROM review_history WHERE reviewer = ? AND matched = 1 AND at >= ?", params![p.id, started])?;
-        if now < until && (matched as f64) < pol("or_matched_reviews") {
-            return Ok(Some(iso(until)));
+    let (i, entries) = project_inputs_with_entries(ctx, p.id, now)?;
+    let condition = pol.triggered(i.centipoints, i.findings_refuted, i.findings_accepted);
+    let start = match p.probation_started.as_deref() {
+        None if !condition => return Ok(None),
+        None => first_probation_trigger_at(&entries, &pol).and_then(js::parse_date),
+        Some(at) => js::parse_date(at),
+    };
+    let Some(mut start) = start else { return Ok(None) };
+    for _ in 0..1000 {
+        let natural_end = start + (pol.pause_days * DAY as f64) as i64;
+        let end = fourth_matched_review_at(ctx, p.id, start, pol.or_matched_reviews)?.map_or(natural_end, |early| early.min(natural_end));
+        if now < end {
+            return Ok(Some(iso(end)));
         }
-        // Period over: a new trigger needs a new refutation after the period ended.
-        let newer = ctx.db.count("SELECT COUNT(*) AS n FROM ledger WHERE person = ? AND event = 'finding-refuted' AND at > ?", params![p.id, iso(until)])?;
-        if !(condition && newer > 0) {
+        if !condition {
             return Ok(None);
         }
+        // Earliest refutation strictly after a served pause boundary that can start a genuinely new pause.
+        let next = ctx.db.get::<String>(
+            "SELECT at FROM ledger WHERE person = ? AND event = 'finding-refuted' AND at > ? ORDER BY at ASC, seq ASC LIMIT 1", params![p.id, iso(end)],
+        )?;
+        match next.and_then(|at| js::parse_date(&at)).filter(|at| *at > start) { Some(at) => start = at, None => return Ok(None) }
     }
-    if !condition {
-        return Ok(None);
-    }
-    ctx.db.run("UPDATE people SET probation_started = ? WHERE id = ?", params![iso(now), p.id])?;
-    Ok(Some(iso(now + pause)))
+    Ok(None)
+}
+
+/// True while a person is serving a probation pause.
+pub fn on_probation(ctx: &Ctx, p: &PersonRow) -> Res<bool> {
+    Ok(probation(ctx, p)?.is_some())
 }
 
 pub struct Limits {
@@ -528,14 +632,14 @@ impl Limits {
 pub fn record_throughput_changes(ctx: &Ctx, people: &[i64]) -> Res {
     for id in people {
         if let Some(p) = person_row(ctx, *id)? {
-            throughput(ctx, &p, false)?;
+            throughput(ctx, &p, false, None)?;
         }
     }
     Ok(())
 }
 
-/// Per-tier limits, admin caps, self-pick 50% ceiling, and REQ-216 hoarding penalty.
-pub fn limits(ctx: &Ctx, p: &PersonRow) -> Res<Limits> {
+/// Per-tier limits, admin caps, self-pick 50% ceiling, and REQ-216 hoarding penalty. `on_probation`: None reads it.
+pub fn limits(ctx: &Ctx, p: &PersonRow, on_probation: Option<bool>) -> Res<Limits> {
     let key = limits_key(ctx, p);
     let base = |k: &str| ctx.policy.num(&["tiers", "tiers", &key, k]).unwrap_or(0.0);
     let hoarding = |k: &str| js::number_of(ctx.policy.at(&["leases", "hoarding", k]));
@@ -556,7 +660,7 @@ pub fn limits(ctx: &Ctx, p: &PersonRow) -> Res<Limits> {
     let releases = ctx.db.count(&sql, a.params())?;
     let schnitzel = is_schnitzel(ctx, p.id)?;
     let penalty = !schnitzel && (expiries as f64 > hoarding("expiries_per_7d") || releases as f64 > hoarding("non_submitted_releases_per_7d"));
-    let th = throughput(ctx, p, penalty)?;
+    let th = throughput(ctx, p, penalty, on_probation)?;
     // A throughput profile may raise the lease count (ADR 0020). The admin caps and the hoarding penalty below still apply.
     let mut leases = base("leases").max(th.limits.get("leases").unwrap_or(0.0));
     let cap = |scope: String| -> Res<Option<f64>> { Ok(get_control(ctx, &scope)?.and_then(|c| c.value.get("leases").map(|v| js::number_of(Some(v))))) };
@@ -592,15 +696,15 @@ pub struct NewAccountAllowance {
 
 /// New-account lease allowance (policy/tiers.yaml `new_account`, owner decision 2026-12-14). Applies to a T1 person
 /// whose GitHub account is younger than `under_days` and who has no eligibility exception and no throughput profile.
-/// None when the rule does not apply.
-pub fn new_account_allowance(ctx: &Ctx, p: &PersonRow) -> Res<Option<NewAccountAllowance>> {
+/// None when the rule does not apply. `on_probation`: None reads it.
+pub fn new_account_allowance(ctx: &Ctx, p: &PersonRow, on_probation: Option<bool>) -> Res<Option<NewAccountAllowance>> {
     let under = ctx.policy.number(&["tiers", "new_account", "under_days"], 0.0);
     let total = ctx.policy.number(&["tiers", "new_account", "lease_total"], 0.0);
     let young = js::parse_date(&p.created_at).is_some_and(|at| ((ctx.now() - at) as f64) < under * DAY as f64);
     if under.is_nan() || under <= 0.0 || total.is_nan() || total <= 0.0 || effective_tier(ctx, p) != "T1" || is_maintainer(ctx, p.id) || !young {
         return Ok(None);
     }
-    let th = throughput(ctx, p, false)?;
+    let th = throughput(ctx, p, false, on_probation)?;
     if tier_exception(ctx, p.id).is_some() || th.profile.is_some_and(|f| f.source != "earned") {
         return Ok(None);
     }
@@ -627,9 +731,10 @@ pub fn public_exception(ctx: &Ctx, id: i64) -> Value {
 }
 
 pub fn public_person(ctx: &Ctx, p: &PersonRow) -> Res<Value> {
+    let on_probation = on_probation(ctx, p)?;
     Ok(json!({
         "id": p.id, "login": p.login, "tier": p.tier, "tier_inputs": Value::Object(parse_object(&p.tier_inputs)), "badge": is_badge(ctx, p.id), "maintainer": is_maintainer(ctx, p.id),
-        "probation": p.probation_started.is_some() && probation(ctx, p)?.is_some(), "throughput": public_throughput(ctx, p)?, "tier_source": tier_source(ctx, p),
+        "probation": on_probation, "throughput": public_throughput(ctx, p, Some(on_probation))?, "tier_source": tier_source(ctx, p),
         "exception": public_exception(ctx, p.id), "implementer": public_implementer(ctx, p.id)?,
     }))
 }

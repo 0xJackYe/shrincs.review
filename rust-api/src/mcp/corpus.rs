@@ -7,13 +7,14 @@
 //! The word index is a map in memory where TypeScript has an SQLite FTS5 table on a read worker. That table only says which
 //! entries hold a word: it ranks nothing. A word in the title counts 3, anywhere else 1, and equal scores come in the order of
 //! the IDs (`search` in tools.rs).
+use super::related_records::{RelatedIndex, RelatedView, Retired};
 use crate::{
     autoreview::{DesignationRow, public_designation},
     checker::{
-        derive::{FindingOutcome, derive_all}, follow_ups::{DerivedLead, FollowUpPolicy, derive_follow_ups, normalise_text}, knowledge_web::{BuildAtlasOptions, KnowledgeAtlas, build_knowledge_atlas},
+        derive::{FindingOutcome, derive_all}, follow_ups::{DerivedLead, FollowUpPolicy, derive_follow_ups, normalise_text}, finding_web::QuestionTasks, knowledge_web::{BuildAtlasOptions, KnowledgeAtlas, build_knowledge_atlas},
         model::{RecordFile, RepoContent}, policy::Policy, text::{ascii_runs, has_word, tokens},
     },
-    context::Ctx, js, tasks::derive_ctx, util::{Object, Res, hex, numbers, strings},
+    context::Ctx, js, task_catalog::Loose, tasks::{LIVE_LEASE_SQL, MERGED_LEASE_SQL, SlotCounts, derive_ctx, live_state}, window::task_window, util::{Object, Res, hex, numbers, strings},
 };
 use indexmap::IndexMap;
 use parking_lot::Mutex;
@@ -113,6 +114,18 @@ impl Entry {
     pub fn lane(&self) -> Option<&str> {
         (self.kind == "pin").then(|| self.record.str("lane").unwrap_or("spec"))
     }
+    /// `facts.subject`, when it is a text.
+    pub fn subject(&self) -> Option<&str> {
+        match &self.facts {
+            Facts::Given(facts) => facts.get("subject")?.as_str(),
+            _ if matches!(self.kind, "review" | "decision" | "graveyard") => self.record.str("subject"),
+            _ => None,
+        }
+    }
+    /// `facts.derived`: a null result that no record names, made from a decided finding.
+    pub fn is_derived(&self) -> bool {
+        matches!(&self.facts, Facts::Given(facts) if facts.get("derived") == Some(&Value::Bool(true)))
+    }
     /// Whether a link points at the ID.
     pub fn links_to(&self, id: &str) -> bool {
         self.links().any(|l| target_of(l) == id)
@@ -143,6 +156,7 @@ struct StaticCorpus {
     last_updated: String,
     words: OnceLock<WordIndex>,
     duplicates: OnceLock<DupIndex>,
+    related: OnceLock<RelatedIndex>,
 }
 
 pub struct Corpus {
@@ -160,6 +174,8 @@ pub struct Corpus {
     pub atlas: KnowledgeAtlas,
     pub baseline_current: String,
     pub built_at: String,
+    /// The same indexes of `derived`, and what the retired tasks count for in the static one.
+    derived_related: OnceLock<(DupIndex, RelatedIndex, Retired)>,
 }
 
 /// An entry with its state and severity now.
@@ -272,6 +288,7 @@ impl Corpus {
             }
             (_, "graveyard") => {
                 given(&mut put, &[("graveyard_kind", "kind"), ("reason_code", "reason_code"), ("subject", "subject")]);
+                put("task", e.record.str("task").filter(|t| !t.is_empty()).map_or(Value::Null, Value::from));
                 put("lease", lease());
             }
             (_, "coverage") => {
@@ -351,6 +368,20 @@ impl Corpus {
         out.into_iter().map(|(i, best, dup)| (self.at(i), best, dup)).filter(|(e, ..)| !(e.kind == "task" && e.state == Some("retired"))).collect()
     }
 
+    /// What `rank_related_records` reads (related_records.rs): the static entries and the derived ones.
+    pub(super) fn related_index(&self) -> RelatedView<'_> {
+        let words = self.base.duplicates.get_or_init(|| DupIndex::build(&self.base.entries));
+        let related = self.base.related.get_or_init(|| RelatedIndex::build(&self.base.entries));
+        let (derived_words, derived, retired) = self.derived_related.get_or_init(|| {
+            let gone = self.base.entries.iter().enumerate().filter(|(i, e)| e.kind == "task" && self.live[*i].0.as_deref() == Some("retired"));
+            (DupIndex::build(&self.derived), RelatedIndex::build(&self.derived), Retired::of(gone.map(|(i, e)| (i as u32, e))))
+        });
+        RelatedView { segments: [(words, related, 0), (derived_words, derived, self.base.entries.len() as u32)], retired }
+    }
+    pub(super) fn entry_at(&self, i: u32) -> Live<'_> {
+        self.at(i)
+    }
+
     /// target/link-target ID and the IDs of the entries pointing at it.
     pub fn incoming(&self) -> impl Iterator<Item = (&str, Vec<&str>)> {
         let new = self.derived_incoming.keys().filter(|id| !self.base.incoming.contains_key(*id));
@@ -371,7 +402,7 @@ fn designation_version(ctx: &Ctx) -> Res<String> {
     let mut hash = Sha256::new();
     for (object, verdict, severity, effect, confirmed, prover, at) in &rows {
         let or = |s: &Option<String>| s.clone().unwrap_or_default();
-        hash.update(format!("{object}\0{verdict}\0{}\0{effect}\0{}\0{}\0{at}\n", or(severity), or(confirmed), or(prover)));
+        hash.update(js::Utf8::into_utf8(format!("{object}\0{verdict}\0{}\0{effect}\0{}\0{}\0{at}\n", or(severity), or(confirmed), or(prover))));
     }
     Ok(format!("{}:{}", rows.len(), hex(&hash.finalize())))
 }
@@ -391,6 +422,32 @@ pub fn corpus(ctx: &Ctx) -> Res<Arc<Corpus>> {
     let c = Arc::new(build(ctx, Some(repo))?);
     *cache = Some((repo.clone(), version, c.clone()));
     Ok(c)
+}
+
+/// Resolve only the tasks touching a finding web's anchors. Lease state can change between imports, so keep this projection
+/// out of the cached corpus.
+pub fn question_tasks(ctx: &Ctx, ids: &[&str]) -> Res<QuestionTasks> {
+    let of = |prefix: &str| js::stringify(&json!(ids.iter().filter(|id| id.starts_with(prefix)).collect::<Vec<_>>()));
+    let window = task_window(ctx).enabled;
+    let rows = ctx.db.all::<(String, String, String, Loose, i64, i64, i64, i64)>(&format!(
+        "SELECT m.*, COUNT(*) FILTER (WHERE {LIVE_LEASE_SQL}) AS active,
+        COUNT(*) FILTER (WHERE l.state = 'fulfilled') AS fulfilled,
+        COUNT(*) FILTER (WHERE {MERGED_LEASE_SQL}) AS merged
+      FROM (
+        SELECT id AS key, id, base_state, slots, backlog FROM tasks
+          WHERE synthetic = 0 AND id IN (SELECT value FROM json_each(?))
+        UNION ALL
+        SELECT subject AS key, id, base_state, slots, backlog FROM tasks
+          WHERE synthetic = 1 AND kind = 'lead-research' AND subject_round = 1
+            AND subject IN (SELECT value FROM json_each(?))
+      ) m CROSS JOIN (SELECT ? AS now) clock
+      LEFT JOIN leases l ON l.task = m.id AND l.state IN ('active', 'fulfilled') AND m.base_state = 'open'
+      GROUP BY m.id"), [of("TASK-"), of("LEAD-auto-"), ctx.now_iso()])?;
+    rows.into_iter().map(|(key, id, base, slots, backlog, active, fulfilled, merged)| {
+        let waiting = window && backlog == 1 && base == "open";
+        let state = if waiting { "backlog".to_owned() } else { live_state(ctx, &id, &base, slots.slots(), Some(SlotCounts { active, fulfilled }), Some(merged))? };
+        Ok((key, (id, state)))
+    }).collect()
 }
 
 /// `mk` with `common(d)`.
@@ -479,7 +536,7 @@ fn read_baselines(root: &Path) -> (Vec<String>, SpecVersions) {
     names.sort();
     names.sort_by(|a, b| number(a).partial_cmp(&number(b)).unwrap());
     // A malformed file is left out: validate reports it.
-    let versions = names.iter().filter_map(|n| Some((n.clone(), js::parse(&String::from_utf8_lossy(&std::fs::read(dir.join(n).join("spec-versions.json")).ok()?))?))).collect();
+    let versions = names.iter().filter_map(|n| Some((n.clone(), js::parse(&js::from_utf8(&std::fs::read(dir.join(n).join("spec-versions.json")).ok()?))?))).collect();
     (names, versions)
 }
 
@@ -504,7 +561,7 @@ fn build_static(policy: &Policy, repo: Option<&RepoContent>) -> StaticCorpus {
     let (baselines, spec_versions) = repo.map(|r| read_baselines(Path::new(&r.root))).unwrap_or_default();
     StaticCorpus {
         index: entries.iter().enumerate().map(|(i, e)| (e.id.clone(), i as u32)).collect(), incoming, last_updated: last_updated.to_owned(), follow_ups,
-        asker_credit: js::num(policy.number(&["points", "follow_up_credit"], 0.0)), baselines, spec_versions, words: OnceLock::new(), duplicates: OnceLock::new(), entries,
+        asker_credit: js::num(policy.number(&["points", "follow_up_credit"], 0.0)), baselines, spec_versions, words: OnceLock::new(), duplicates: OnceLock::new(), related: OnceLock::new(), entries,
     }
 }
 
@@ -518,23 +575,28 @@ fn build(ctx: &Ctx, repo: Option<&Arc<RepoContent>>) -> Res<Corpus> {
         return Ok(Corpus {
             base: Arc::new(build_static(&ctx.policy, None)), live: vec![], derived: vec![], derived_index: HashMap::new(), derived_incoming: IndexMap::new(), outcomes: IndexMap::new(),
             follow_up_tasks: HashMap::new(), designations: HashMap::new(), repo: None, atlas: build_knowledge_atlas(&empty, BuildAtlasOptions { policy: Some(ctx.policy.clone()), ..Default::default() })?,
-            baseline_current: "R0".into(), built_at: built_at(),
+            baseline_current: "R0".into(), built_at: built_at(), derived_related: OnceLock::new(),
         });
     };
     let base = repo.memo.get(|| StaticCache(Arc::new(build_static(&ctx.policy, Some(repo))))).0.clone();
-    let derived_all = derive_all(repo, &derive_ctx(ctx, Some(repo))?, &[])?;
+    let assessment = derive_ctx(ctx, Some(repo))?;
+    let derived_all = derive_all(repo, &assessment, &[])?;
     let outcomes: IndexMap<String, FindingOutcome> = derived_all.findings.iter().map(|o| (o.id.clone(), o.clone())).collect();
 
     let mut live: Vec<(Option<String>, Option<String>)> = base.entries.iter().map(|e| (e.state.clone(), e.severity.clone())).collect();
     let mut follow_up_tasks = HashMap::new();
+    let mut live_task_states = HashMap::new();
     let tasks = ctx.db.all::<(String, String, Option<String>, i64)>(
         "SELECT id, base_state, subject, synthetic FROM tasks WHERE synthetic = 0 OR (synthetic = 1 AND kind = 'lead-research' AND subject IS NOT NULL)", [],
     )?;
     for (id, state, subject, synthetic) in tasks {
         if synthetic == 1 && let Some(subject) = subject.filter(|s| !s.is_empty()) {
             follow_up_tasks.insert(subject, (id, state));
-        } else if synthetic == 0 && let Some(i) = base.index.get(&id).filter(|i| base.entries[**i as usize].kind == "task") {
-            live[*i as usize].0 = Some(state);
+        } else if synthetic == 0 {
+            if let Some(i) = base.index.get(&id).filter(|i| base.entries[**i as usize].kind == "task") {
+                live[*i as usize].0 = Some(state.clone());
+            }
+            live_task_states.insert(id, state);
         }
     }
     let designations = ctx.db.all::<DesignationRow>("SELECT * FROM designations", [])?.into_iter().map(|r| (r.object.clone(), r)).collect();
@@ -569,11 +631,12 @@ fn build(ctx: &Ctx, repo: Option<&Arc<RepoContent>>) -> Res<Corpus> {
         });
     }
     let atlas = build_knowledge_atlas(repo, BuildAtlasOptions {
-        policy: Some(ctx.policy.clone()), outcomes: Some(&derived_all.findings), node_statuses: Some(&derived_all.nodes), follow_ups: Some(&base.follow_ups), ..Default::default()
+        policy: Some(ctx.policy.clone()), outcomes: Some(&derived_all.findings), node_statuses: Some(&derived_all.nodes), follow_ups: Some(&base.follow_ups), dctx: Some(&assessment),
+        assessments: Some(&derived_all.assessments), live_task_states: Some(&live_task_states), ..Default::default()
     })?;
     Ok(Corpus {
         live, derived, derived_index, derived_incoming, outcomes, follow_up_tasks, designations, repo: Some(repo.clone()), atlas, baseline_current: repo.baseline_current.clone(),
-        built_at: built_at(), base,
+        built_at: built_at(), base, derived_related: OnceLock::new(),
     })
 }
 
@@ -642,26 +705,34 @@ impl WordIndex {
 /// as 64-bit hashes.
 pub struct Prepared {
     norm: Option<u64>,
-    words: Vec<u64>,
+    pub(super) words: Vec<u64>,
 }
 
 impl Prepared {
     /// `words_of`: the text the words are taken from.
     fn new(norm: &str, words_of: &str) -> Prepared {
-        let hash = |text: &str| {
-            let mut h = DefaultHasher::new();
-            text.hash(&mut h);
-            h.finish()
-        };
-        Prepared { norm: (!norm.is_empty()).then(|| hash(norm)), words: tokens(words_of).iter().map(|w| hash(w)).collect() }
+        Prepared { norm: (!norm.is_empty()).then(|| word_hash(norm)), words: tokens(words_of).iter().map(|w| word_hash(w)).collect() }
     }
     pub fn draft(text: &str) -> Prepared {
         Prepared::new(&normalise_text(text), text)
     }
 }
 
+/// A word, or a whole text, as `Prepared` keeps it.
+pub(super) fn word_hash(word: &str) -> u64 {
+    let mut h = DefaultHasher::new();
+    word.hash(&mut h);
+    h.finish()
+}
+
+/// Whether `duplicate_check` compares the entry: its kind, and at least one text.
+pub(super) fn is_compared(e: &Entry) -> bool {
+    matches!(e.kind, "lead" | "task" | "finding" | "follow-up" | "graveyard")
+        && ["title", "claim", "hypothesis", "question", "summary"].into_iter().any(|k| e.fields.contains(&k) && !e.text(k).is_empty())
+}
+
 /// The texts of an entry that a draft is compared with; none for the kinds that are not compared.
-fn duplicate_texts(e: &Entry) -> Vec<Prepared> {
+pub(super) fn duplicate_texts(e: &Entry) -> Vec<Prepared> {
     if !matches!(e.kind, "lead" | "task" | "finding" | "follow-up" | "graveyard") {
         return vec![];
     }
@@ -671,13 +742,13 @@ fn duplicate_texts(e: &Entry) -> Vec<Prepared> {
 }
 
 #[derive(Default)]
-struct DupIndex {
+pub(super) struct DupIndex {
     /// The entry of each text and how many words it has.
-    texts: Vec<(u32, u32)>,
+    pub texts: Vec<(u32, u32)>,
     /// Whole text -> texts.
-    norms: FxHashMap<u64, Vec<u32>>,
+    pub norms: FxHashMap<u64, Vec<u32>>,
     /// Word -> texts.
-    words: FxHashMap<u64, Vec<u32>>,
+    pub words: FxHashMap<u64, Vec<u32>>,
     /// Texts with no word of three characters.
     wordless: Vec<u32>,
 }

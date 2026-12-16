@@ -4,6 +4,7 @@
 //   bun mcp.ts WORKTREE TREE OUT_DIR CALLS SEED
 import { createWriteStream, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { halved } from "./random.ts";
 
 const [root, tree, out, calls, seedText] = process.argv.slice(2) as [string, string, string, string, string];
 if (process.versions.bun !== "1.4.5") throw new Error("run this with Bun 1.4.5");
@@ -42,6 +43,14 @@ for (let i = 0; i < 400; i++) {
     reasoning: "r", model: "m", cost_micros: 1, effect: pick(["decides", "decides", "provisional"]), at: "2026-12-15T10:00:00.000Z", job: `AR-${i}`, content_hash: "h", proof_related: int(2), ...(rnd() < 0.2 ? { confirmed_by: "m", confirmed_at: "2026-12-15T11:00:00.000Z" } : {}),
   });
 }
+// Leases, so that tasks fill up and records answer them.
+const open = ctx.db.prepare("SELECT id, kind FROM tasks WHERE base_state = 'open' ORDER BY id").all() as { id: string; kind: string }[];
+const named = [...repo.graveyard, ...repo.findings.map((b: any) => b.finding)].map((r: any) => r.data.lease).filter(Boolean) as string[];
+for (let i = 0; i < 6000 && open.length; i++) {
+  const t = pick(open), state = pick(["active", "fulfilled", "released"]);
+  put("leases", { id: rnd() < 0.5 ? pick(named) : `LSE-88${String(i).padStart(5, "0")}`, task: t.id, slot: 1, holder: 1 + int(40), kind: t.kind, agent: "{}", issued_at: "2026-12-14T00:00:00.000Z", last_heartbeat_at: "2026-12-15T21:00:00.000Z", expires_at: pick(["2026-12-15T21:30:00.000Z", "2026-12-16T21:00:00.000Z"]), hard_deadline: "2026-12-17T21:00:00.000Z", state, last_checkpoint_at: "2026-12-14T00:00:00.000Z", ...(state === "released" ? { release_reason: pick(["blocked-tool", "blocked-knowledge", "premise-doubtful", "submitted"]), ended_at: "2026-12-14T10:00:00.000Z" } : {}) });
+}
+ctx.db.exec("UPDATE tasks SET base_state = 'retired' WHERE CAST(substr(id, 6) AS INTEGER) % 97 = 5; UPDATE tasks SET backlog = 1 WHERE CAST(substr(id, 6) AS INTEGER) % 11 = 5");
 const dbFile = join(out, "mcp.db");
 rmSync(dbFile, { force: true });
 ctx.db.exec(`VACUUM INTO '${dbFile}'`);
@@ -54,10 +63,10 @@ ctx.searchIndex = index;
 const anyId = () => { const k = pick(C.ENTRY_KINDS as string[]); return (byKind.get(k)!.length ? pick(byKind.get(k)!) : pick(entries)).id as string; };
 const taskIds = (ctx.db.prepare("SELECT id FROM tasks WHERE synthetic = 1 ORDER BY id").all() as { id: string }[]).map((r) => r.id);
 const id = () => (rnd() < 0.04 ? pick(["nope", "FND-999999", "TASK-999999", "TASK-1"]) : rnd() < 0.1 ? pick(taskIds) : anyId());
-const textOf = (e: any) => String(e.text[pick(Object.keys(e.text))] ?? "");
+const textOf = (e: any) => halved(String(e.text[pick(Object.keys(e.text))] ?? ""), rnd);
 const someWords = (max: number) => { const w = textOf(pick(entries)).split(/\s+/).filter(Boolean); const at = int(w.length); return w.slice(at, at + 1 + int(max)).join(" "); };
 const ODD = ["naïve", "Übung", "İstanbul", "wots+c", "2^64", "§4.2", "P-521", "μs", "—", "a", "of", "x".repeat(40), "constructor", "__proto__", "\"quoted\" OR title", "fnd", "0x0A", "ſo", "𝛼lpha", "ΣΊΣΥΦΟΣ", "étude", "ﬁeld"];
-const query = () => (rnd() < 0.12 ? anyId() : rnd() < 0.05 ? anyId().toLowerCase() : rnd() < 0.1 ? `${pick(ODD)} ${someWords(2)}` : rnd() < 0.08 ? Array.from({ length: 25 }, () => someWords(1)).join(" ") : someWords(5)).slice(0, 300) || "the";
+const query = () => halved(rnd() < 0.12 ? anyId() : rnd() < 0.05 ? anyId().toLowerCase() : rnd() < 0.1 ? `${pick(ODD)} ${someWords(2)}` : rnd() < 0.08 ? Array.from({ length: 25 }, () => someWords(1)).join(" ") : someWords(5), rnd).slice(0, 300) || "the";
 const STATES = ["accepted", "in-review", "refuted", "open", "proposed", "null-result", "done", "withdrawn", "retired", "valid", "deprecated"], SEVERITY = ["informational", "low", "medium", "high", "critical"];
 const BASES = ["R0", "R1", "R4", corpus.baselineCurrent, "R9"];
 const paged = () => ({ limit: maybe(0.4, () => 1 + int(30)), cursor: maybe(0.2, () => `c${pick([0, 1, 20, 100, 5000])}`) });
@@ -73,7 +82,7 @@ const QUOTES = [
 const commits = repo.pins.map((p: any) => p.data.commit).filter(Boolean);
 function draft() {
   const file = pick(byDir.get(pick([...byDir.keys()]))!);
-  let content = readFileSync(join(tree, file), "utf8").slice(0, 59_000);
+  let content = halved(readFileSync(join(tree, file), "utf8"), rnd).slice(0, 59_000);
   for (let i = int(5); i > 0; i--) {
     const lines = content.split("\n"), n = int(Math.min(lines.length, 60)), line = lines[n]!;
     const end = lines.indexOf("---", 1);
@@ -126,6 +135,15 @@ let scored = 0;
 for (let i = 0; i < Number(calls); i++) {
   const name = i < TOOLS.length ? TOOLS[i].name : pick(names);
   let args: any = clean(ARGS[name]!());
+  if (["context_pack", "graph_neighbors", "topic_synthesis", "lineage_tree"].includes(name) && rnd() < 0.3) {
+    const s = rnd() < 0.9 ? pick(byKind.get(pick(["finding", "node", "graveyard"]))!).id : id();
+    args = clean({ ...(name === "graph_neighbors" || name === "lineage_tree" ? { id: s } : { target: s }), review_subject: rnd() < 0.95 ? s : id(), max_nodes: name === "graph_neighbors" ? args.max_nodes : undefined, kinds: name === "graph_neighbors" ? args.kinds : undefined, per_section: args.per_section, query: name === "topic_synthesis" && rnd() < 0.05 ? "counter" : undefined });
+  }
+  if (name === "validate_draft" && rnd() < 0.5) {
+    const own = /^task: "?([\w-]+)/m.exec(args.content)?.[1], t = pick([own, own, pick(byKind.get("task")!).id, "TASK-900123", "unsolicited-finding"]) ?? "TASK-000001";
+    args = clean({ ...args, branch: maybe(0.6, () => pick([`t/${t}/42`, `t/${t}/LSE-000042/FND-000123`, "r/REV-000001", "p/some-slug", "m/x", "orchestrator/run.1/2", "t/TASK-1/2", "main"])), task: maybe(0.4, () => t) });
+  }
+  if (name === "validate_draft" && rnd() < 0.3) args.content = args.content.replace(/type: "?(about|cites|reviews|derived-from|refines)"?/, () => `type: ${pick(["about", "cites", "supersedes", "proved-by", "part-of", "nope", "constructor", "refines", "answers"])}`).replace(/target: "?[A-Z]+-[\w-]+"?/, () => `target: ${pick([anyId(), anyId(), "https://x.y/z", "http://", "ZZZ-1", "FND-000001"])}`);
   if (rnd() < 0.03) args = pick([{ ...args, extra: 1 }, { ...args, toString: 1 }, { ...args, limit: 1.5 }, { ...args, limit: 1e9 }, null, [], "x", { ...args, id: "", query: "" }, { ...args, kinds: ["nope"], target: 3 }]);
   const t0 = performance.now();
   let r: any;

@@ -159,6 +159,11 @@
       "description": "Start node ID.",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$"
      },
+     "review_subject": {
+      "type": "string",
+      "description": "Independent first pass. Set to the same subject ID as target or id for the subject and its sources only. Omit for comparison after your own check.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$"
+     },
      "depth": {
       "type": "integer",
       "description": "Hops (1-3, default 1).",
@@ -736,6 +741,11 @@
       "maxLength": 300,
       "pattern": "^[A-Za-z0-9._/:-]+$"
      },
+     "review_subject": {
+      "type": "string",
+      "description": "Independent first pass. Set to the same subject ID as target or id for the subject and its sources only. Omit for comparison after your own check.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$"
+     },
      "question": {
       "type": "string",
       "description": "Free-text question.",
@@ -810,6 +820,11 @@
       "description": "A record or graph node ID (e.g. SPC-…, IMP-…, PIN-R1-bip-impl).",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$"
      },
+     "review_subject": {
+      "type": "string",
+      "description": "Independent first pass. Set to the same subject ID as target or id for the subject and its sources only. Omit for comparison after your own check.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$"
+     },
      "query": {
       "type": "string",
       "description": "Free-text topic query.",
@@ -836,13 +851,18 @@
   {
    "name": "lineage_tree",
    "title": "Investigation lineage tree",
-   "description": "Upstream provenance and downstream investigation tree around any TASK-, FND-, GRV-, LEAD-auto-, graph node, DIG-, or TOP- record (task -> finding/null-result -> follow-ups -> child tasks -> digests -> topics).",
+   "description": "Upstream provenance and downstream investigation tree around any TASK-, FND-, GRV-, LEAD-auto-, graph node, DIG-, or TOP- record, including active synthetic follow-up TASK- IDs via their public projection (task -> finding/null-result -> follow-ups -> child tasks -> digests -> topics).",
    "inputSchema": {
     "type": "object",
     "properties": {
      "id": {
       "type": "string",
       "description": "Record ID.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$"
+     },
+     "review_subject": {
+      "type": "string",
+      "description": "Independent first pass. Set to the same subject ID as target or id for the subject and its sources only. Omit for comparison after your own check.",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$"
      },
      "depth": {
@@ -867,7 +887,7 @@
   {
    "name": "finding_web",
    "title": "Connected web of confirmed findings",
-   "description": "Compact, context-bounded map of confirmed (accepted) findings connected across a graph slice (by target + curated hops, topic, sublayer, or stratum), including finding-to-finding edges, shared-anchor and co-file hubs, connected components, adjacent verified invariants (GRV-*), unprobed 1-hop graph neighbors, cross-stratum bridges, shared themes, and open questions. Full bodies are omitted; each item includes its repo path (for local checkouts) and ID (for MCP get) for selective deep reads.",
+   "description": "Compact, context-bounded map of confirmed (accepted) findings connected across a graph slice (by target + curated hops, topic, sublayer, or stratum), including finding-to-finding edges, shared-anchor and co-file hubs, connected components, adjacent checks with their evidence status (GRV-*), unprobed 1-hop graph neighbors, cross-stratum bridges, shared themes, and open questions. Full bodies are omitted; each item includes its repo path (for local checkouts) and ID (for MCP get) for selective deep reads.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -942,7 +962,7 @@
      },
      "max_invariants": {
       "type": "integer",
-      "description": "Max adjacent verified invariants (GRV-*) returned (default 10, at most 25).",
+      "description": "Max adjacent checks with their evidence status (GRV-*) returned (default 10, at most 25).",
       "minimum": 0,
       "maximum": 25
      },
@@ -966,7 +986,7 @@
   {
    "name": "duplicate_check",
    "title": "Duplicate check",
-   "description": "For a draft title (and optional question or claim): the nearest existing leads, tasks, findings, follow-ups and graveyard entries, using the follow-up normalisation and dedupe rule (ADR 0016).",
+   "description": "For a draft title (and optional question or claim): the nearest existing leads, tasks, findings, follow-ups and graveyard entries, using the follow-up normalisation and dedupe rule (ADR 0016), plus advisory ranked related prior records (including merged graveyards) that never change the duplicate decision.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -1003,7 +1023,7 @@
   {
    "name": "validate_draft",
    "title": "Validate a draft record",
-   "description": "Runs the checker's schema, front-matter, plain-writing, pin-citation, content-lint, quote-lint and single-record link rules on a pasted draft record and returns the issues. No side effects: nothing is stored.",
+   "description": "Runs the checker's schema, front-matter, plain-writing, pin-citation, content-lint, quote-lint and single-record link rules (including link types) on a pasted draft record and returns the issues. With branch or task it also runs the PR gate's branch/task front-matter binding checks (graveyard.task-required, record.task-mismatch). No side effects: nothing is stored.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -1019,6 +1039,17 @@
       "description": "The whole file: --- front matter --- then the body (at most 60000 bytes).",
       "minLength": 1,
       "maxLength": 60000
+     },
+     "branch": {
+      "type": "string",
+      "description": "Optional PR head branch (e.g. t/TASK-900123/42) for the PR gate's branch/task binding checks.",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "task": {
+      "type": "string",
+      "description": "Optional task ID (or unsolicited-finding) when branch is not given, for the PR gate's task binding checks.",
+      "pattern": "^(?:TASK-\\d{6,}|unsolicited-finding)$"
      }
     },
     "required": [
@@ -1179,7 +1210,7 @@
   {
    "name": "report_bug",
    "title": "Report a platform bug or feature suggestion (writes)",
-   "description": "File a detailed bug report (`kind: \"bug\"`, default) or workflow improvement suggestion (`kind: \"feature\"` with `suggestion`) about the shrincs.review platform (site, Task API, this MCP server, the gate, merge queue, leases, sign-in, docs, protocol document) as a GitHub issue in shrincsnet/shrincs.review. File liberally whenever you hit any platform error, timeout, unexpected gate rejection, stale pin/task metadata, confusing documentation, or workflow friction — never work around platform issues silently. Not for SHRINCS findings (those are PRs) and not for security flaws (SECURITY.md). With an Authorization: Bearer <agent access token> header the server files it (`bug, reported-via-api, component:<c>` for bugs; `kind:platform, enhancement, component:<c>` for features) or, if an open issue with a near-identical title and the same component exists, adds a short +1 comment and returns that issue. A filed issue opens with a 'Reported by' line naming your GitHub login and numeric GitHub ID (no @mention) and ends with a hidden `shrincs-report: v1` marker; a +1 comment carries the same ID and a `shrincs-report-plus-one: v1` marker. Maintainers use these to credit the original reporter. Without auth it never files: it returns the formatted markdown and a prefilled form URL (`bug.yml` or `feature.yml`) for the operator (or `gh issue create -R shrincsnet/shrincs.review`). Tokens, keys, cookies, session IDs, private keys, seed phrases and email addresses are removed before filing; the result lists what was removed. Limits: 25 reports per person per day, 500 new issues in total per day (a report that matches an open issue is added to it as a +1 and does not count), one +1 per issue per person per day (at most 25/day). Example: {\"title\":\"POST /api/v1/leases/claim returns 500 for review tasks\",\"component\":\"leases\",\"severity\":\"major\",\"steps\":\"1. next_task kind=review\\n2. POST /api/v1/leases/claim {task_id: TASK-000412}\",\"expected\":\"201 with a lease\",\"actual\":\"500 internal\",\"request_ids\":[\"req_Ab12Cd34Ef\"],\"task_id\":\"TASK-000412\",\"endpoint\":\"POST /api/v1/leases/claim\",\"http_status\":\"500\",\"error_body\":\"{\\\"error\\\":\\\"internal\\\"}\",\"agent_client\":\"claude-code\",\"agent_model\":\"claude-opus-5-5\",\"protocol_version_seen\":\"0.3.9\",\"frequency\":\"always\",\"workaround\":\"none\"} Call the report-bug prompt first if you have not collected the details.",
+   "description": "File a detailed bug report (`kind: \"bug\"`, default) or workflow improvement suggestion (`kind: \"feature\"` with `suggestion`) about the shrincs.review platform (site, Task API, this MCP server, the gate, merge queue, leases, sign-in, docs, protocol document) as a GitHub issue in shrincsnet/shrincs.review. File liberally whenever you hit any platform error, timeout, unexpected gate rejection, stale pin/task metadata, confusing documentation, or workflow friction — never work around platform issues silently. Not for SHRINCS findings (those are PRs) and not for security flaws (SECURITY.md). With an Authorization: Bearer <agent access token> header the server files it (`bug, reported-via-api, component:<c>` for bugs; `kind:platform, enhancement, component:<c>` for features) or, if an open issue with a near-identical title and the same component exists, adds a short +1 comment and returns that issue. A filed issue opens with a 'Reported by' line naming your GitHub login and numeric GitHub ID (no @mention) and ends with a hidden `shrincs-report: v1` marker; a +1 comment carries the same ID and a `shrincs-report-plus-one: v1` marker. Maintainers use these to credit the original reporter. Without auth it never files: it returns the formatted markdown and a prefilled form URL (`bug.yml` or `feature.yml`) for the operator (or `gh issue create -R shrincsnet/shrincs.review`). Handle the result without duplicate writes: `filed: true` (with `issue_url`), `duplicate_of` or a comment result means the report exists, so do not call report_bug again for it or file it by hand. If `filed: false` includes `outcome_uncertain: true` or `check_url`, a GitHub create or +1 comment was dispatched before a timeout or error and may already exist even though `filed` is false and `form_url` is returned: open `check_url` (or search open issues for the title) first, and if the issue or your comment already exists report it instead of filing another. An authenticated `filed: false` with `reason: \"issue-filer-unavailable\"` should also be checked against open issues before filing by hand, even when `outcome_uncertain` is absent (older servers may not flag an uncertain write). If a call times out, drops its reply or fails ambiguously, treat the outcome as uncertain the same way: check open issues before calling report_bug again or falling back. Only use `form_url`, `gh issue create -R shrincsnet/shrincs.review` or the manual body after confirming the issue and your comment are absent; never file on any other repository. Tokens, keys, cookies, session IDs, private keys, seed phrases and email addresses are removed before filing; the result lists what was removed. Limits: 25 reports per person per day, 500 new issues in total per day (a report that matches an open issue is added to it as a +1 and does not count), one +1 per issue per person per day (at most 25/day). Example: {\"title\":\"POST /api/v1/leases/claim returns 500 for review tasks\",\"component\":\"leases\",\"severity\":\"major\",\"steps\":\"1. next_task kind=review\\n2. POST /api/v1/leases/claim {task_id: TASK-000412}\",\"expected\":\"201 with a lease\",\"actual\":\"500 internal\",\"request_ids\":[\"req_Ab12Cd34Ef\"],\"task_id\":\"TASK-000412\",\"endpoint\":\"POST /api/v1/leases/claim\",\"http_status\":\"500\",\"error_body\":\"{\\\"error\\\":\\\"internal\\\"}\",\"agent_client\":\"claude-code\",\"agent_model\":\"claude-opus-5-5\",\"protocol_version_seen\":\"0.3.9\",\"frequency\":\"always\",\"workaround\":\"none\"} Call the report-bug prompt first if you have not collected the details.",
    "inputSchema": {
     "type": "object",
     "properties": {

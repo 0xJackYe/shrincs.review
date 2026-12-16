@@ -103,7 +103,7 @@ fn build(app: &Arc<App>, service: &SnapshotService, now: Ms) -> Res<BuiltSnapsho
     if alone {
         ctx.db.batch("COMMIT")?;
     }
-    let raw = js::stringify(&out?).into_bytes();
+    let raw = js::Utf8::into_utf8(js::stringify(&out?));
     let people = ctx.deferred_throughput();
     drop(ctx);
     let mut gz = GzEncoder::new(Vec::with_capacity(raw.len() / 6), Compression::new(4));

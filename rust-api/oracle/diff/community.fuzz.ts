@@ -62,11 +62,11 @@ for (let n = 0; n < Number(process.env.CASES ?? 40); n++) it(`community ${n}`, a
   const bugBody = () => {
     const kind = pick([undefined, undefined, "bug", "feature"]);
     const good = chance(0.85);
-    const long = (max: number) => (chance(0.15) ? (bits(6) + "é😀 %/".repeat(max)).slice(0, max).toWellFormed() : bits(9) || "some text");
+    const long = (max: number) => (chance(0.15) ? (bits(6) + "é😀 %/".repeat(max)).slice(0, max) : bits(9) || "some text");
     const b: Record<string, unknown> = strip({
-      kind, title: pick(["Claim fails for a review task", "claim FAILS for a review task!", "bug: Claim fails", "Missing task", bits(3).slice(0, 120).toWellFormed() || "t"]), component: pick(BUG_COMPONENTS.slice(0, 3)), severity: pick(BUG_SEVERITIES), steps: chance(0.9) ? long(4000) : undefined, expected: chance(0.9) ? long(2000) : undefined, actual: chance(0.9) ? long(4000) : undefined,
+      kind, title: pick(["Claim fails for a review task", "claim FAILS for a review task!", "bug: Claim fails", "Missing task", bits(3).slice(0, 120) || "t"]), component: pick(BUG_COMPONENTS.slice(0, 3)), severity: pick(BUG_SEVERITIES), steps: chance(0.9) ? long(4000) : undefined, expected: chance(0.9) ? long(2000) : undefined, actual: chance(0.9) ? long(4000) : undefined,
       suggestion: kind === "feature" || chance(0.1) ? long(4000) : undefined, request_ids: pick([undefined, [], ["req_Known1"], ["req_none1", "req_Known1"]]), lease_id: pick([undefined, "LSE-1|2"]), task_id: pick([undefined, "TASK-1"]), urls: pick([undefined, [], ["https://github.com/shrincsnet/shrincs.review/pull/3", "https://github.com/shrincsnet/a-b.c/issues/1"]]),
-      endpoint: pick([undefined, "GET /x", bits(3).slice(0, 200).toWellFormed()]), http_status: pick([undefined, "500", 409]), error_body: pick([undefined, long(3000)]), agent_client: pick([undefined, "cc 2", " "]), agent_model: pick([undefined, "m @x"]), environment: pick([undefined, long(1000)]), protocol_version_seen: pick([undefined, "0.3.2"]), frequency: pick([undefined, ...BUG_FREQUENCIES]), workaround: pick([undefined, long(2000)]) });
+      endpoint: pick([undefined, "GET /x", bits(3).slice(0, 200)]), http_status: pick([undefined, "500", 409]), error_body: pick([undefined, long(3000)]), agent_client: pick([undefined, "cc 2", " "]), agent_model: pick([undefined, "m @x"]), environment: pick([undefined, long(1000)]), protocol_version_seen: pick([undefined, "0.3.2"]), frequency: pick([undefined, ...BUG_FREQUENCIES]), workaround: pick([undefined, long(2000)]) });
     if (!good) Object.assign(b, pick<Record<string, unknown>>([{ title: "" }, { title: "t".repeat(121) }, { extra: 1 }, { toString: "x" }, { constructor: 1 }, { component: "nope" }, { severity: 4 }, { steps: null }, { http_status: "600" }, { http_status: 12 }, { urls: ["https://github.com/bitcoin/bips/pull/1"] }, { urls: "x" }, { request_ids: ["req_a"] }, { request_ids: [1] }, { request_ids: Array(11).fill("req_abcd") }, { steps: ["x"] }, { endpoint: "😀".repeat(101) }, { endpoint: "😀".repeat(100) }, { http_status: 5e2 }, { kind: "x" }, { agent_client: true }]));
     return b;
   };
@@ -112,5 +112,5 @@ for (let n = 0; n < Number(process.env.CASES ?? 40); n++) it(`community ${n}`, a
     time: [5, () => clock.advance(pick([60_000, 60_000, 600_000, 3600_000, 9 * 3600_000]))],
   };
   const bag = Object.entries(ops).flatMap(([k, [w]]) => Array.from({ length: w }, () => k));
-  for (let i = 0; i < 90; i++) await run(ops[pick(bag)]![1]);
+  for (let i = 0; i < 90; i++) await run(ops[bag[int(bag.length)]!]![1]);
 });

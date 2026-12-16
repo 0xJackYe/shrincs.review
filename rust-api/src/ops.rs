@@ -3,14 +3,14 @@
 use crate::{
     audit::{AuditInput, append_audit}, autoreview::apply_result, checker::internal_hmac::{HmacHeaders, RequestBinding, verify_internal}, context::Ctx,
     controls::{delete_control, get_control, set_control}, db::{bind, number},
-    implementers::{offer_for, operator_audit, operator_audit_entries, pending_roster, reservations, reserve, verify_fixed}, internal::release_on_close, js,
+    implementers::{offer_for, operator_audit, operator_audit_entries, pending_roster, reservations, reserve, verify_fixed}, internal::release_on_close, js, ledger_reads::{read_ledger_entries, read_ledger_watermark},
     leases::{in_grace, lease_public, lease_row, link_submission, void_foreign_submissions}, onboarding::standing,
     people::{
-        REVERSAL_EVENT, effective_tier, is_badge, is_maintainer, limits, person_row, public_exception, public_implementer, refresh_tier, require_person, sync_exception,
+        REVERSAL_EVENT, effective_tier, is_badge, is_maintainer, limits, limits_key, on_probation, person_row, public_exception, public_implementer, refresh_tier, require_person, sync_exception,
     },
     questions::review_questions, tasks::{closed_as_decided, import_repo, record_review_history, retired_as_answered, settle_answered}, throughput::{EMERGENCY_MAX_DAYS, throughput},
     util::{
-        ApiError, Category, DAY, Error, HOUR, Object, Res, aliased, canonical, invalid, iso, not_found, parse_json, parse_object, sha256, string_array, strings, tier_rank, utc_day,
+        ApiError, Category, DAY, Error, HOUR, Object, Res, aliased, canonical, invalid, iso, not_found, parse_object, sha256, string_array, strings, tier_rank, utc_day,
     },
 };
 use regex::Regex;
@@ -86,6 +86,7 @@ pub fn me(ctx: &Ctx, person: i64, request_id: &str) -> Res<Value> {
         "SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'released' AND release_reason != 'submitted' AND ended_at >= ?", params![p.id, since],
     )?;
     let fulfilled = ctx.db.count("SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'fulfilled'", [p.id])?;
+    let on_probation = on_probation(ctx, &p)?;
     let capability = parse_object(&p.capability);
     let tracks: Vec<String> = std::iter::once("general".to_owned()).chain(strings(capability.get("tracks")).into_iter().filter(|t| t != "general")).collect();
     let mut out = Object::new();
@@ -93,8 +94,8 @@ pub fn me(ctx: &Ctx, person: i64, request_id: &str) -> Res<Value> {
     out.insert("login".into(), p.login.as_str().into());
     out.extend(standing(ctx, &p)?);
     let rest = json!({
-        "effective_tier": effective_tier(ctx, &p), "tier_inputs": Value::Object(parse_object(&p.tier_inputs)), "probation": p.probation_started.is_some(),
-        "limits": limits(ctx, &p)?.to_json(),
+        "effective_tier": effective_tier(ctx, &p), "tier_inputs": Value::Object(parse_object(&p.tier_inputs)), "probation": on_probation,
+        "limits": limits(ctx, &p, Some(on_probation))?.to_json(),
         "counters": { "active_leases": active, "non_submitted_releases_24h": non_submitted, "fulfilled_leases": fulfilled },
         "cooldown_until": p.cooldown_until, "badge": is_badge(ctx, p.id), "maintainer": is_maintainer(ctx, p.id), "exception": public_exception(ctx, p.id),
         "capability": capability, "eligible_tracks": tracks, "implementer": public_implementer(ctx, p.id)?,
@@ -107,33 +108,20 @@ pub fn me(ctx: &Ctx, person: i64, request_id: &str) -> Res<Value> {
     Ok(out.into())
 }
 
-crate::row! {
-    struct LedgerRow {
-        seq: i64, person: i64, centipoints: f64, event: String, subject: String, policy_version: String, at: String, agent: Option<String>, reverses: Option<i64>,
-    }
-}
-
-impl LedgerRow {
-    /// `LedgerEntry` of api/src/ledger-reads.ts.
-    fn to_json(&self) -> Value {
-        json!({
-            "seq": self.seq, "person": self.person, "centipoints": js::num(self.centipoints), "event": self.event, "subject": self.subject, "policy_version": self.policy_version,
-            "at": self.at, "agent": parse_json(self.agent.as_deref()), "reverses": self.reverses,
-        })
-    }
-}
-
-/// `readLedgerEntries("snapshot")`: the whole ledger in sequence order, including reversals. Only the public snapshot asks for it.
+/// The whole ledger in sequence order, including reversals. Only the public snapshot asks for it.
 pub fn ledger_entries(ctx: &Ctx) -> Res<Vec<Value>> {
-    Ok(ctx.db.all::<LedgerRow>("SELECT * FROM ledger ORDER BY seq", [])?.iter().map(LedgerRow::to_json).collect())
+    read_ledger_entries(ctx, None)
 }
 
-/// GET /me/ledger: entries in sequence order, including reversals.
+/// GET /me/ledger: entries in sequence order. Reversals are signed entries and contribute to the same balance.
 pub fn my_ledger(ctx: &Ctx, person: i64) -> Res<Value> {
-    let rows = ctx.db.all::<LedgerRow>("SELECT * FROM ledger WHERE person = ? ORDER BY seq", [person])?;
-    let total: f64 = rows.iter().map(|r| r.centipoints).sum();
-    let entries: Vec<Value> = rows.iter().map(LedgerRow::to_json).collect();
-    Ok(json!({ "entries": entries, "total_centipoints": js::num(total), "holds": [], "policy_version": ctx.policy.at(&["points", "version"]) }))
+    let entries = read_ledger_entries(ctx, Some(person))?;
+    let (count, max_seq) = read_ledger_watermark(ctx)?;
+    let total: f64 = entries.iter().filter_map(|e| e["centipoints"].as_f64()).sum();
+    Ok(json!({
+        "generated_at": ctx.now_iso(), "ledger_entry_count": count, "ledger_max_seq": max_seq, "entries": entries, "total_centipoints": js::num(total), "holds": [],
+        "policy_version": ctx.policy.at(&["points", "version"]),
+    }))
 }
 
 // ---- ledger (REQ-901–903) ---------------------------------------------------------------------------
@@ -184,12 +172,12 @@ pub fn post_ledger(ctx: &Ctx, e: &LedgerInput, actor: &str, request_id: &str, re
 }
 
 pub fn reverse_ledger(ctx: &Ctx, seq: i64, actor: &str, request_id: &str) -> Res<i64> {
-    let Some(e) = ctx.db.get::<LedgerRow>("SELECT * FROM ledger WHERE seq = ?", [seq])? else { return Err(not_found("ledger entry")) };
+    let Some((person, centipoints, subject)) = ctx.db.get::<(i64, f64, String)>("SELECT person, centipoints, subject FROM ledger WHERE seq = ?", [seq])? else { return Err(not_found("ledger entry")) };
     if ctx.db.exists("SELECT 1 AS x FROM ledger WHERE reverses = ?", [seq])? {
         return invalid("already-reversed");
     }
     // Subtracting gives 0 for 0, where negating gives -0.
-    let back = LedgerInput { person: e.person, centipoints: 0.0 - e.centipoints, event: REVERSAL_EVENT.into(), subject: e.subject, agent: Value::Null };
+    let back = LedgerInput { person, centipoints: 0.0 - centipoints, event: REVERSAL_EVENT.into(), subject, agent: Value::Null };
     post_ledger(ctx, &back, actor, request_id, Some(seq))
 }
 
@@ -807,12 +795,14 @@ pub fn held_ids(ctx: &Ctx, holder: Option<&str>) -> Res<Value> {
     Ok(json!({ "holder": id, "reserved_ids": ids_held_by(ctx, id)? }))
 }
 
-/// Per-person runner job quota: the host default, raised (never lowered) by a throughput profile (ADR 0020).
+/// Per-person runner job quota: the host default, raised (never lowered) by an active throughput profile or an explicit
+/// tier_rates job quota (T4/T5/M). Tiers with no tier_rates entry keep the host default.
 fn job_quota(ctx: &Ctx, person: i64) -> Res<f64> {
     let base = ctx.config.job_quota_per_day as f64;
     let Some(p) = person_row(ctx, person)? else { return Ok(base) };
-    let th = throughput(ctx, &p, false)?;
-    Ok(if th.profile.is_some() { base.max(th.limits.get("job_quota_per_day").unwrap_or(0.0)) } else { base })
+    let th = throughput(ctx, &p, false, None)?;
+    let tier_quota = ctx.policy.at(&["tiers", "tier_rates", &limits_key(ctx, &p), "job_quota_per_day"]).is_some_and(Value::is_number);
+    Ok(if th.profile.is_some() || tier_quota { base.max(th.limits.get("job_quota_per_day").unwrap_or(0.0)) } else { base })
 }
 
 pub fn consume_quota(ctx: &Ctx, body: &Object, request_id: &str) -> Res<Value> {

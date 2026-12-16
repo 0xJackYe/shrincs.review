@@ -3,12 +3,12 @@
 //! (never reads sessions, operator_audit, implementer_reservations, report notes, or raw errors).
 use crate::{
     autoreview::{DEFAULT_MAX_IN_FLIGHT, limits, runtime}, bugreport::BUGS_PER_DAY, checker::{derive::derive_all, follow_ups::derive_follow_ups, model::{RecordFile, RepoContent}}, context::Ctx,
-    controls::{mode, pauses}, db::{Args, FromRow}, internal::queue_snapshot, js, leases::{LeaseRow, stuck_state}, questions::queue_policy, release::release_version, snapshot::protocol_info,
+    controls::{mode, pauses}, db::{Args, FromRow}, internal::queue_snapshot, js, leases::{LeaseRow, effective_last_heartbeat_at, stuck_state}, questions::queue_policy, release::release_version, snapshot::protocol_info,
     task_catalog::Loose, tasks::{all_merged_slots, all_slot_counts, derive_ctx, live_state}, util::{DAY, HOUR, MIN, Ms, Res, iso}, window::{task_window, window_status},
 };
 use parking_lot::Mutex;
 use regex::Regex;
-use rusqlite::Params;
+use crate::db::Params;
 use serde_json::{Value, json};
 use std::{collections::{HashMap, HashSet}, sync::{Arc, LazyLock}};
 
@@ -17,6 +17,7 @@ const MICRO_USD: f64 = 1_000_000.0;
 const BUCKET: Ms = 5 * MIN;
 const BUCKET_COUNT: i64 = 12;
 const STALLED_DISPATCH: Ms = 10 * MIN;
+const STALLED_QUEUE: Ms = 10 * MIN;
 const AGING_INTAKE: Ms = 30 * MIN;
 const EXPIRING_SOON: Ms = 20 * MIN;
 
@@ -109,7 +110,7 @@ struct TaskState {
     slots: Loose,
 }
 impl FromRow for TaskState {
-    fn from_row(r: &rusqlite::Row) -> rusqlite::Result<TaskState> {
+    fn from_row(r: &crate::db::Row) -> rusqlite::Result<TaskState> {
         Ok(TaskState { id: r.get(0)?, kind: r.get(1)?, synthetic: r.get(2)?, base_state: r.get(3)?, path: r.get(4)?, backlog: r.get(5)?, slots: r.get(6)? })
     }
 }
@@ -340,10 +341,11 @@ struct ActiveLease {
     lease: LeaseRow,
     login: Option<String>,
     submitted: bool,
+    outage_grace_at: Option<String>,
 }
 impl FromRow for ActiveLease {
-    fn from_row(r: &rusqlite::Row) -> rusqlite::Result<ActiveLease> {
-        Ok(ActiveLease { lease: LeaseRow::from_row(r)?, login: r.get("holder_login")?, submitted: r.get("has_sub")? })
+    fn from_row(r: &crate::db::Row) -> rusqlite::Result<ActiveLease> {
+        Ok(ActiveLease { lease: LeaseRow::from_row(r)?, login: r.get("holder_login")?, submitted: r.get("has_sub")?, outage_grace_at: r.get("outage_grace_at")? })
     }
 }
 
@@ -353,15 +355,17 @@ fn stale_leases(ctx: &Ctx, now: Ms) -> Res<(Vec<Value>, i64)> {
     let stale_after = 2.0 * js::number_of(ctx.policy.at(&["leases", "heartbeat_interval_minutes"])) * MIN as f64;
     let mut flagged: Vec<(usize, i64, String, Value)> = vec![];
     let mut overdue = 0;
-    for ActiveLease { lease: l, login, submitted } in ctx.db.all::<ActiveLease>(
+    for ActiveLease { lease: l, login, submitted, outage_grace_at } in ctx.db.all::<ActiveLease>(
         "SELECT l.*, p.login AS holder_login,
-       EXISTS(SELECT 1 FROM submissions s WHERE s.lease = l.id) AS has_sub
+       EXISTS(SELECT 1 FROM submissions s WHERE s.lease = l.id) AS has_sub,
+       m.value AS outage_grace_at
      FROM leases l
      LEFT JOIN people p ON p.id = l.holder
+     LEFT JOIN meta m ON m.key = 'outage_grace:' || l.id
      WHERE l.state = 'active'", [])? {
-        let due_iso = if l.expires_at < l.hard_deadline { &l.expires_at } else { &l.hard_deadline };
+        let due_iso = if js::cmp(&l.expires_at, &l.hard_deadline).is_lt() { &l.expires_at } else { &l.hard_deadline };
         let due = js::parse_date(due_iso);
-        let heartbeat_age = js::parse_date(&l.last_heartbeat_at).map_or(0, |at| (now - at).max(0));
+        let heartbeat_age = js::parse_date(&effective_last_heartbeat_at(&l.last_heartbeat_at, outage_grace_at.as_deref(), now)).map_or(0, |at| (now - at).max(0));
         let stuck = stuck_state(ctx, &l, now)?;
         let reason = if due.is_some_and(|d| d <= now) {
             overdue += 1;
@@ -405,12 +409,6 @@ pub fn live_status_object(ctx: &Ctx) -> Res<Value> {
     let auto_review = runtime(ctx);
     let caps = limits(ctx);
     let max_in_flight = auto_review.and_then(|r| r.get("maxInFlight")).filter(|n| !n.is_null()).cloned().unwrap_or_else(|| DEFAULT_MAX_IN_FLIGHT.into());
-    let components = json!([
-        { "name": "task-api", "state": match m.as_str() { "normal" => "ok", "paused" => "paused", _ => "degraded" } },
-        { "name": "leasing", "state": match m.as_str() { "paused" => "paused", "degraded-no-leases" => "degraded", _ => "ok" } },
-        { "name": "content-sync", "state": if sync_failed { "degraded" } else { "ok" } },
-        { "name": "auto-review", "state": if auto_review.is_some() { "ok" } else { "paused" } },
-    ]);
 
     // ---- Throughput, budgets
     let throughput = read_throughput(ctx, now)?;
@@ -439,6 +437,8 @@ pub fn live_status_object(ctx: &Ctx) -> Res<Value> {
     let open_prs = ctx.db.count("SELECT COUNT(*) AS n FROM prs WHERE state = 'open'", [])?;
     let intake = counts(ctx, "SELECT state, COUNT(*) AS n FROM intake GROUP BY state", [])?;
     let jobs = counts(ctx, "SELECT state, COUNT(*) AS n FROM auto_review_jobs INDEXED BY auto_review_jobs_state GROUP BY state", [])?;
+    let oldest_queued = ctx.db.get::<Option<String>>("SELECT MIN(updated_at) AS oldest FROM auto_review_jobs INDEXED BY auto_review_jobs_state WHERE state = 'queued'", [])?
+        .flatten().filter(|at| !at.is_empty()).map(|at| age_minutes(now, &at));
     let of = |m: &HashMap<String, i64>, k: &str| m.get(k).copied().unwrap_or(0);
 
     // ---- Stuck & needs triage
@@ -519,6 +519,16 @@ pub fn live_status_object(ctx: &Ctx) -> Res<Value> {
     let report_items: Vec<Value> =
         ctx.db.all::<Value>("SELECT id, kind, object, at FROM reports WHERE state = 'open' ORDER BY at ASC, id ASC LIMIT 20", [])?.into_iter().map(|r| aged(r, "at")).collect();
 
+    // Auto-review is degraded only on observed worker trouble: failed jobs, stalled dispatched jobs, or a queued job that has
+    // waited past the stall window. Open failing PRs and aging intake are contributor/workflow queues with no gate or
+    // merge-queue heartbeat in this database, so they do not imply a platform component is down.
+    let trouble = failed_jobs + stalled_jobs > 0 || oldest_queued.is_some_and(|age| age >= STALLED_QUEUE / MIN);
+    let components = json!([
+        { "name": "task-api", "state": match m.as_str() { "normal" => "ok", "paused" => "paused", _ => "degraded" } },
+        { "name": "leasing", "state": match m.as_str() { "paused" => "paused", "degraded-no-leases" => "degraded", _ => "ok" } },
+        { "name": "content-sync", "state": if sync_failed { "degraded" } else { "ok" } },
+        { "name": "auto-review", "state": if auto_review.is_none() { "paused" } else if trouble { "degraded" } else { "ok" } },
+    ]);
     let attention = [failing.len() as i64, stale.len() as i64, failed_jobs + stalled_jobs + provisional + unverified, pending_questions, aging_intake, open_reports];
 
     // ---- Recent live audit feed, with logins for people
@@ -560,6 +570,7 @@ pub fn live_status_object(ctx: &Ctx) -> Res<Value> {
             "intake": { "pending": of(&intake, "intake"), "rejected": of(&intake, "intake-rejected"), "withdrawn": of(&intake, "withdrawn") },
             "auto_review": {
                 "queued": of(&jobs, "queued"), "dispatched": of(&jobs, "dispatched"), "done": of(&jobs, "done"), "failed": failed_jobs, "backlog": of(&jobs, "backlog"), "max_in_flight": max_in_flight,
+                "oldest_queued_age_minutes": oldest_queued,
             },
             "question_reviews": { "pending": pending_questions, "max_pending": js::num(queue_policy(ctx).queue_max_pending) },
         },
@@ -610,7 +621,7 @@ pub fn live_status_bytes(ctx: &Ctx) -> Res<Arc<[u8]>> {
     if let Some((_, body)) = memo.0.lock().as_ref().filter(|(at, _)| (0..TTL).contains(&(now - at))) {
         return Ok(body.clone());
     }
-    let body: Arc<[u8]> = js::stringify(&live_status_object(ctx)?).into_bytes().into();
+    let body: Arc<[u8]> = js::Utf8::into_utf8(js::stringify(&live_status_object(ctx)?)).into();
     *memo.0.lock() = Some((now, body.clone()));
     Ok(body)
 }

@@ -5,7 +5,7 @@ use crate::{
     checker::internal_hmac::{HEADER_DELIVERY, HEADER_SIGNATURE, HEADER_SIGNATURE_V2, HEADER_TIMESTAMP, HmacHeaders, RequestBinding}, context::Ctx,
     http_boundary::{INTERNAL_BODY_LIMIT, PUBLIC_BODY_LIMIT, Reply, TaskRequest, attempt, parse_json_object, read_body},
     internal::{approver_involvement, reassignable_leases}, js::Ms, leases::{settle_lease, sweep_if_stale},
-    ops::{consume_quota, handle_event, held_ids, record_delivery, verify_hmac, verify_lease}, people::{PersonRow, public_person},
+    ops::{consume_quota, handle_event, held_ids, record_delivery, verify_hmac, verify_lease}, people::{PersonRow, public_person}, research::read_research_brief,
     util::{ApiError, Category, DAY, MIN, Object, Res, fail, invalid, iso},
 };
 use parking_lot::Mutex;
@@ -18,6 +18,7 @@ pub const ROUTES: &[Route] = &[
     plain("POST", "/internal/quotas/consume", Lane::Write, consume),
     plain("GET", "/internal/leases/verify", Lane::Write, verify),
     plain("GET", "/internal/ids/held", Lane::Read, held),
+    plain("GET", "/internal/orchestrator/research", Lane::Read, research),
     plain("GET", "/internal/people", Lane::Write, people),
     plain("GET", "/internal/designations", Lane::Read, designations),
     plain("POST", "/internal/approvals/involvement", Lane::Write, involvement),
@@ -100,6 +101,11 @@ fn verify(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
 fn held(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
     attempt(verify_request(ctx, c, ""))?;
     Ok(Reply::json_reply(&attempt(held_ids(ctx, c.query("holder")))?))
+}
+
+fn research(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
+    attempt(verify_request(ctx, c, ""))?;
+    Ok(Reply::json_reply(&attempt(read_research_brief(ctx))?))
 }
 
 fn people(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {

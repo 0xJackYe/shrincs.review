@@ -82,6 +82,11 @@ struct Step<'a> {
     post: HashMap<String, &'a RawValue>,
 }
 
+/// A field that is there, also as `null`.
+fn given<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
+}
+
 /// State to set before the step. Absent = unchanged.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -90,6 +95,8 @@ struct Pre<'a> {
     db: HashMap<String, &'a RawValue>,
     policy: Option<Value>,
     governance: Option<Value>,
+    /// `null`: the test took the content away.
+    #[serde(default, deserialize_with = "given")]
     repo: Option<Value>,
     config: Option<ApiConfig>,
     secrets: Option<ApiSecrets>,
@@ -136,7 +143,7 @@ enum Body {
 impl Body {
     fn bytes(&self) -> Vec<u8> {
         match self {
-            Body::Text(s) => s.clone().into_bytes(),
+            Body::Text(s) => js::Utf8::into_utf8(s.clone()),
             Body::Base64(s) => base64::Engine::decode(&base64::engine::general_purpose::STANDARD, s).expect("base64 body"),
         }
     }
@@ -166,6 +173,11 @@ const UNPLAYABLE: &[(&str, &str)] = &[
     ("fSR-WSeZ9ywcU9uM/1", "as fSR-WSeZ9ywcU9uM/0, at 04:12:33.167Z"),
     ("AerQkYXRmTxJ4BDw/10", "the test replaces db.prepare to make one query return nothing, so that the insert meets a taken slot"),
     ("G0YOs9bEXs0p9M68/0", "the test runs on the real clock, which moved by 1 ms between the recorder's reading and the function's"),
+    ("1Aa_S-YUGL42aY7e/0", "three sign-ins overlap; the trace holds the draws of all and the answer of one"),
+    ("shLNCLG5AxtMFYeA/1", "three requests overlap; the trace counts the draws of all"),
+    ("tserF1gwDkpNYzNH/1", "as shLNCLG5AxtMFYeA/1"),
+    ("AvfJYKbGZbLsheJU/4", "reads a template from a temporary directory that is gone"),
+    ("VaS2pPjBRc4ZPyss/7", "as AvfJYKbGZbLsheJU/4"),
     // Auto-review dispatch. tests/dispatch.rs checks the rule behind each of the next six against the port.
     ("1c9MjhofXw9wh7GR/2", "two dispatch passes overlap; the trace holds the result of one and the outbound calls of both"),
     ("EJDuK3TzmJZN588T/0", "the test starts the shutdown during the first invoke; that is not recorded"),
@@ -509,7 +521,7 @@ fn sql_value(v: &Value) -> rusqlite::types::Value {
     match v {
         Value::Null => Sql::Null,
         Value::Number(n) => n.as_i64().map_or_else(|| Sql::Real(n.as_f64().unwrap()), Sql::Integer),
-        Value::String(s) => Sql::Text(s.clone()),
+        Value::String(s) => Sql::Text(js::to_utf8(s).into_owned()),
         Value::Object(o) => Sql::Blob(base64::Engine::decode(&base64::engine::general_purpose::STANDARD, o["base64"].as_str().unwrap()).unwrap()),
         _ => panic!("row value {v}"),
     }
@@ -536,7 +548,7 @@ fn dump(c: &rusqlite::Connection, table: &str) -> String {
                 ValueRef::Integer(n) => out.push_str(&n.to_string()),
                 ValueRef::Real(f) if !f.is_finite() => out.push_str("null"),
                 ValueRef::Real(f) => out.push_str(&js::number_text(f)),
-                ValueRef::Text(t) => js::quote(&String::from_utf8_lossy(t), &mut out),
+                ValueRef::Text(t) => js::quote(&js::from_utf8(t), &mut out),
                 ValueRef::Blob(b) => out.push_str(&format!("{{\"base64\":\"{}\"}}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b))),
             }
         }
@@ -587,9 +599,9 @@ fn json_difference(a: &Value, b: &Value, path: String) -> Option<(String, String
 }
 
 fn text_difference(what: &str, ours: &str, theirs: &str, full: bool) -> String {
-    let parsed = (serde_json::from_str::<Value>(ours), serde_json::from_str::<Value>(theirs));
+    let parsed = (js::parse(ours), js::parse(theirs));
     let (path, a, b) = match parsed {
-        (Ok(a), Ok(b)) if a.is_object() || a.is_array() => json_difference(&a, &b, String::new()).unwrap_or(("".into(), ours.into(), theirs.into())),
+        (Some(a), Some(b)) if a.is_object() || a.is_array() => json_difference(&a, &b, String::new()).unwrap_or(("".into(), ours.into(), theirs.into())),
         _ => (String::new(), ours.to_owned(), theirs.to_owned()),
     };
     let (a, b) = around(&a, &b, full);
@@ -604,7 +616,7 @@ static COLUMNS: LazyLock<HashMap<String, Vec<String>>> = LazyLock::new(|| {
 });
 
 fn table_difference(table: &str, ours: &str, theirs: &str, full: bool) -> String {
-    let rows = |s: &str| serde_json::from_str::<Vec<Vec<Value>>>(s).unwrap();
+    let rows = |s: &str| serde_json::from_str::<Vec<Vec<Value>>>(&js::unescape_halves(s)).unwrap();
     let (a, b) = (rows(ours), rows(theirs));
     let first = a.iter().zip(&b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
     let what = format!("table {table}, row {first} (rust {} rows, trace {})", a.len(), b.len());
@@ -755,7 +767,7 @@ struct Done {
 }
 
 /// Traces name the worktree they were recorded in. Other directories, the tests' temporary ones, stay as they are.
-const RECORDED_ROOT: &str = "/tmp/claude-1000/s/724532092841/scratchpad/rsapi";
+const RECORDED_ROOT: &str = "/tmp/claude-1000/s/724532092841/scratchpad/rustpr";
 fn local_root(recorded: &str) -> String {
     let here = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_string_lossy().into_owned();
     recorded.strip_prefix(RECORDED_ROOT).map_or_else(|| recorded.to_owned(), |rest| here + rest)
@@ -908,7 +920,8 @@ struct IndexEntry {
 fn read_trace(path: &Path) -> String {
     let mut s = String::new();
     flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap()).read_to_string(&mut s).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    s
+    // The strings of a trace are JavaScript's, as everywhere here.
+    js::unescape_halves(&js::from_utf8(s.as_bytes())).into_owned()
 }
 
 fn index(dir: &Path) -> Vec<IndexEntry> {

@@ -6,7 +6,7 @@ fn main() {
     let policy = loader::load_policy(Path::new(&a[2])).unwrap();
     let mut n: BTreeMap<String, (u32, u32)> = BTreeMap::new();
     for l in std::io::BufReader::new(std::fs::File::open(&a[1]).unwrap()).lines() {
-        let c = js::parse(&l.unwrap()).unwrap();
+        let c = js::parse(&js::from_utf8(l.unwrap().as_bytes())).unwrap();
         let (f, g) = (c["fn"].as_str().unwrap(), &c["args"]);
         let t = || g["t"].as_str().unwrap();
         let err = |e: Error| match e { Error::Api(e) => json!({ "err": e.message() }), e => json!({ "err": format!("{e:?}") }) };

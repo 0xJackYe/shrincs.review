@@ -11,6 +11,150 @@ const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
 /// Deeper JSON than this is refused, to bound the stack. Bun has no limit (see PORTING.md, differences kept).
 const MAX_DEPTH: usize = 2_000;
 
+// ---- halves of characters -------------------------------------------------------------------------
+//
+// A JavaScript string can hold half of a surrogate pair: a cut in the middle of an emoji leaves one, and so does "\ud83d" in
+// JSON. A Rust string cannot. So every string that stands for a JavaScript string has this form:
+//
+// - The characters U+10F800 to U+10FFFF each stand for one UTF-16 unit, U+D800 to U+DFFF.
+// - Real characters of that range, which nobody uses, are written as their two units.
+// - All other characters stand for themselves.
+//
+// Text takes this form where bytes come in: `from_utf8`, `parse`, `db::Row`. It leaves it where bytes go out: `Utf8`, which
+// the hashes of `util`, `Reply::new` and the parameters of `db` use. There two halves that meet become a character again, and
+// any other half U+FFFD, as everywhere in Bun: `TextEncoder`, `Buffer.from`, hashes, SQLite, `URLSearchParams`. `quote` writes
+// a half as `\ud83d`. In between, use `len`, `points`, `units`, `cmp`, `slice` and `byte_len` of this file.
+
+const HALVES: u32 = 0x10_f800 - 0xd800;
+
+fn half(unit: u16) -> char {
+    char::from_u32(u32::from(unit) + HALVES).expect("a surrogate")
+}
+pub fn unit_of(c: char) -> Option<u16> {
+    (c >= '\u{10f800}').then(|| (u32::from(c) - HALVES) as u16)
+}
+/// The half that starts at byte `i`.
+fn half_at(b: &[u8], i: usize) -> Option<u16> {
+    match b.get(i..i + 4)? {
+        [0xf4, 0x8f, x @ 0xa0..=0xbf, y] => Some(0xd000 | u16::from(x & 0x3f) << 6 | u16::from(y & 0x3f)),
+        _ => None,
+    }
+}
+fn is_high(unit: u16) -> bool {
+    (0xd800..0xdc00).contains(&unit)
+}
+fn is_low(unit: u16) -> bool {
+    (0xdc00..0xe000).contains(&unit)
+}
+/// Only characters from U+100000 up have this byte: without it a text is the same in both forms.
+fn may_hold_halves(b: &[u8]) -> bool {
+    b.contains(&0xf4)
+}
+
+/// `new TextDecoder().decode(b)` without its byte order mark, `buffer.toString()`: text that comes from outside.
+pub fn from_utf8(b: &[u8]) -> Cow<'_, str> {
+    let text = String::from_utf8_lossy(b);
+    if !may_hold_halves(b) || !text.contains(|c| unit_of(c).is_some()) {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        if unit_of(c).is_some() { out.extend(c.encode_utf16(&mut [0; 2]).iter().map(|u| half(*u))) } else { out.push(c) }
+    }
+    out.into()
+}
+
+/// `s.toWellFormed()`, as text for code that knows nothing of halves.
+pub fn to_utf8(s: &str) -> Cow<'_, str> {
+    if !may_hold_halves(s.as_bytes()) {
+        return s.into();
+    }
+    let (mut out, mut rest) = (String::with_capacity(s.len()), s.chars().peekable());
+    while let Some(c) = rest.next() {
+        out.push(match unit_of(c) {
+            None => c,
+            Some(high) => match rest.peek().and_then(|c| unit_of(*c)).filter(|low| is_high(high) && is_low(*low)) {
+                Some(low) => {
+                    rest.next();
+                    char::from_u32(0x1_0000 + (u32::from(high & 0x3ff) << 10) + u32::from(low & 0x3ff)).expect("a character")
+                }
+                None => char::REPLACEMENT_CHARACTER,
+            },
+        });
+    }
+    out.into()
+}
+
+/// What goes out as bytes: `Buffer.from(s)` of a string, and bytes as they are.
+pub trait Utf8 {
+    fn utf8(&self) -> Cow<'_, [u8]>;
+    fn into_utf8(self) -> Vec<u8> where Self: Sized {
+        self.utf8().into_owned()
+    }
+}
+impl Utf8 for str {
+    fn utf8(&self) -> Cow<'_, [u8]> {
+        match to_utf8(self) { Cow::Borrowed(s) => Cow::Borrowed(s.as_bytes()), Cow::Owned(s) => Cow::Owned(s.into_bytes()) }
+    }
+}
+impl Utf8 for String {
+    fn utf8(&self) -> Cow<'_, [u8]> {
+        self.as_str().utf8()
+    }
+    fn into_utf8(self) -> Vec<u8> {
+        if may_hold_halves(self.as_bytes()) { self.utf8().into_owned() } else { self.into_bytes() }
+    }
+}
+impl Utf8 for Cow<'_, str> {
+    fn utf8(&self) -> Cow<'_, [u8]> {
+        (**self).utf8()
+    }
+}
+impl Utf8 for [u8] {
+    fn utf8(&self) -> Cow<'_, [u8]> {
+        self.into()
+    }
+}
+impl Utf8 for Vec<u8> {
+    fn utf8(&self) -> Cow<'_, [u8]> {
+        self.into()
+    }
+    fn into_utf8(self) -> Vec<u8> {
+        self
+    }
+}
+impl<T: Utf8 + ?Sized> Utf8 for &T {
+    fn utf8(&self) -> Cow<'_, [u8]> {
+        (**self).utf8()
+    }
+}
+
+/// JSON text with its escaped halves as characters, which is what `serde_json` can read.
+pub fn unescape_halves(text: &str) -> Cow<'_, str> {
+    let b = text.as_bytes();
+    let unit = |i: usize| {
+        let digits = b.get(i..i + 6)?.strip_prefix(b"\\u")?;
+        digits.iter().try_fold(0u16, |n, d| Some(n << 4 | (*d as char).to_digit(16)? as u16))
+    };
+    let (mut out, mut from, mut i) = (String::new(), 0, 0);
+    while let Some(at) = b.get(i..).and_then(|rest| rest.iter().position(|c| *c == b'\\')).map(|n| i + n) {
+        i = at + 2;
+        let Some(high) = unit(at).filter(|u| is_high(*u) || is_low(*u)) else { continue };
+        i = at + 6;
+        let low = unit(i).filter(|low| is_high(high) && is_low(*low));
+        if low.is_some() {
+            i += 6;
+            if high < 0xdbfe {
+                continue; // A character that stands for itself.
+            }
+        }
+        out.push_str(&text[from..at]);
+        out.extend(std::iter::once(high).chain(low).map(half));
+        from = i;
+    }
+    if from == 0 { text.into() } else { (out + &text[from..]).into() }
+}
+
 // ---- numbers --------------------------------------------------------------------------------------
 
 /// `String(n)`.
@@ -156,23 +300,32 @@ pub fn normalise(v: &mut Value) {
 
 /// `JSON.parse`; None where it throws.
 pub fn parse(text: &str) -> Option<Value> {
-    let (mut depth, mut deepest, mut quoted, mut escaped) = (0usize, 0, false, false);
-    for b in text.bytes() {
-        if quoted {
-            (quoted, escaped) = (b != b'"' || escaped, b == b'\\' && !escaped);
-        } else {
-            match b {
-                b'"' => quoted = true,
-                b'[' | b'{' => { depth += 1; deepest = deepest.max(depth) }
-                b']' | b'}' => depth = depth.saturating_sub(1),
-                _ => {}
+    let b = text.as_bytes();
+    let (mut depth, mut deepest, mut escapes, mut i) = (0usize, 0, false, 0);
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i += 1;
+                loop {
+                    i += first_special(&b[i.min(b.len())..]);
+                    match b.get(i) {
+                        None | Some(b'"') => break,
+                        Some(b'\\') => { escapes |= b.get(i + 1) == Some(&b'u'); i += 2 }
+                        _ => i += 1,
+                    }
+                }
             }
+            b'[' | b'{' => { depth += 1; deepest = deepest.max(depth) }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
         }
+        i += 1;
     }
     if deepest > MAX_DEPTH {
         return None;
     }
-    let mut de = serde_json::Deserializer::from_str(text);
+    let text = if escapes { unescape_halves(text) } else { text.into() };
+    let mut de = serde_json::Deserializer::from_str(&text);
     de.disable_recursion_limit();
     let mut v: Value = serde::Deserialize::deserialize(&mut de).ok()?;
     de.end().ok()?;
@@ -180,13 +333,42 @@ pub fn parse(text: &str) -> Option<Value> {
     Some(v)
 }
 
+/// Where the first control character, `"`, `\` or first byte of a half is, or the length. It reads eight bytes at a time.
+fn first_special(b: &[u8]) -> usize {
+    const ONES: u64 = u64::MAX / 255;
+    let below = |w: u64, n: u8| w.wrapping_sub(ONES * u64::from(n)) & !w & (ONES * 0x80); // The lowest bit set is right.
+    let (words, rest) = b.as_chunks::<8>();
+    for (i, w) in words.iter().enumerate() {
+        let w = u64::from_le_bytes(*w);
+        let equal = |c: u8| below(w ^ (ONES * u64::from(c)), 1);
+        let found = below(w, 32) | equal(b'"') | equal(b'\\') | equal(0xf4);
+        if found != 0 {
+            return i * 8 + found.trailing_zeros() as usize / 8;
+        }
+    }
+    b.len() - rest.len() + rest.iter().position(|c| matches!(c, 0..=31 | b'"' | b'\\' | 0xf4)).unwrap_or(rest.len())
+}
+
 pub fn quote(s: &str, out: &mut String) {
     out.push('"');
-    let mut from = 0;
-    for (i, b) in s.bytes().enumerate() {
+    let bytes = s.as_bytes();
+    let (mut from, mut next) = (0, 0);
+    while let Some(i) = Some(next + first_special(&bytes[next..])).filter(|i| *i < bytes.len()) {
+        next = i + 1;
+        let b = bytes[i];
         let short = match b {
             b'"' => "\\\"", b'\\' => "\\\\", b'\n' => "\\n", b'\r' => "\\r", b'\t' => "\\t", 8 => "\\b", 12 => "\\f",
             0..=31 => "",
+            0xf4 => {
+                let Some(unit) = half_at(bytes, i) else { continue };
+                let met = if is_high(unit) { half_at(bytes, i + 4).is_some_and(is_low) } else { i >= 4 && half_at(bytes, i - 4).is_some_and(is_high) };
+                if !met {
+                    out.push_str(&s[from..i]);
+                    out.push_str(&format!("\\u{unit:04x}"));
+                    from = i + 4;
+                }
+                continue;
+            }
             _ => continue,
         };
         out.push_str(&s[from..i]);
@@ -272,17 +454,72 @@ pub fn stringify_indented(v: &Value, width: usize) -> String {
 
 /// `s.length`.
 pub fn len(s: &str) -> usize {
-    if s.is_ascii() { s.len() } else { s.encode_utf16().count() }
+    if s.is_ascii() {
+        return s.len();
+    }
+    let halves = if may_hold_halves(s.as_bytes()) { s.chars().filter(|c| unit_of(*c).is_some()).count() } else { 0 };
+    // One for the first byte of a character, one more when it has four.
+    let count = |part: &[u8]| usize::from(part.iter().fold(0u8, |n, b| n + u8::from(b & 0xc0 != 0x80) + u8::from(*b >= 0xf0)));
+    s.as_bytes().chunks(127).map(count).sum::<usize>() - halves
 }
 
-/// `s.slice(from, to)` for indices from the start. Half of a surrogate pair becomes U+FFFD, as it does when written as UTF-8.
+/// `[...s].length`.
+pub fn points(s: &str) -> usize {
+    to_utf8(s).chars().count()
+}
+
+/// `Buffer.byteLength(s)`.
+pub fn byte_len(s: &str) -> usize {
+    to_utf8(s).len()
+}
+
+/// `s.charCodeAt(i)` for every i.
+pub fn units(s: &str) -> impl Iterator<Item = u16> {
+    s.chars().flat_map(|c| {
+        let mut pair = [0; 2];
+        let n = match unit_of(c) {
+            Some(unit) => { pair[0] = unit; 1 }
+            None => c.encode_utf16(&mut pair).len(),
+        };
+        pair.into_iter().take(n)
+    })
+}
+
+/// `s.slice(from, to)` for indices from the start.
 pub fn slice(s: &str, from: usize, to: usize) -> Cow<'_, str> {
     if s.is_ascii() {
         let to = to.min(s.len());
         return Cow::Borrowed(&s[from.min(to)..to]);
     }
-    let units: Vec<u16> = s.encode_utf16().skip(from).take(to.saturating_sub(from)).collect();
-    Cow::Owned(String::from_utf16_lossy(&units))
+    if from >= to {
+        return "".into();
+    }
+    let (mut at, mut start, mut end, mut first, mut last) = (0, None, s.len(), None, None);
+    for (i, c) in s.char_indices() {
+        if at >= from && start.is_none() {
+            start = Some(i);
+        }
+        if at >= to {
+            end = i;
+            break;
+        }
+        if u32::from(c) < 0x1_0000 || unit_of(c).is_some() {
+            at += 1;
+            continue;
+        }
+        let mut pair = [0; 2];
+        c.encode_utf16(&mut pair);
+        if at + 1 == to {
+            (end, last) = (i, Some(half(pair[0])));
+            break;
+        }
+        if at + 1 == from {
+            first = Some(half(pair[1]));
+        }
+        at += 2;
+    }
+    let whole = &s[start.unwrap_or(s.len())..end];
+    if first.is_none() && last.is_none() { whole.into() } else { first.into_iter().chain(whole.chars()).chain(last).collect::<String>().into() }
 }
 
 /// `\s` of a regular expression, which is also what `trim` removes.
@@ -297,7 +534,7 @@ pub fn trim(s: &str) -> &str {
 
 /// The default order of `sort()`: by UTF-16 unit.
 pub fn cmp(a: &str, b: &str) -> Ordering {
-    if a.is_ascii() || b.is_ascii() { a.cmp(b) } else { a.encode_utf16().cmp(b.encode_utf16()) }
+    if a.is_ascii() || b.is_ascii() { a.cmp(b) } else { units(a).cmp(units(b)) }
 }
 
 /// `s.padStart(n, "0")` of a number.
@@ -640,7 +877,7 @@ fn decode(s: &str, keep: &[u8]) -> Option<String> {
         } else {
             let run: Vec<u8> = (0..n).map(|k| escape(b, i + 3 * k)).collect::<Option<_>>()?;
             std::str::from_utf8(&run).ok()?;
-            out.extend(run);
+            out.extend(from_utf8(&run).bytes());
         }
         i += 3 * n;
     }
@@ -685,9 +922,9 @@ pub fn base64_decode(s: &str) -> Vec<u8> {
     base64::Engine::decode(&engine, whole).unwrap_or_default()
 }
 
-/// `encodeURIComponent(s)`.
+/// `encodeURIComponent(s)`, which throws on half of a character. No caller has one.
 pub fn encode_uri_component(s: &str) -> String {
-    s.bytes().fold(String::with_capacity(s.len()), |mut out, b| {
+    to_utf8(s).bytes().fold(String::with_capacity(s.len()), |mut out, b| {
         if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) { out.push(b as char) } else { out.push_str(&format!("%{b:02X}")) }
         out
     })
@@ -704,7 +941,7 @@ pub fn search_params(query: &str) -> Vec<(String, String)> {
                 None => { out.push(if b[i] == b'+' { b' ' } else { b[i] }); i += 1 }
             }
         }
-        String::from_utf8_lossy(&out).into_owned()
+        from_utf8(&out).into_owned()
     };
     query.split('&').filter(|p| !p.is_empty()).map(|p| { let (k, v) = p.split_once('=').unwrap_or((p, "")); (text(k), text(v)) }).collect()
 }
@@ -712,6 +949,7 @@ pub fn search_params(query: &str) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn json() {
@@ -778,9 +1016,49 @@ mod tests {
     }
 
     #[test]
+    fn halves() {
+        let (high, low) = (slice("a😀b", 0, 2), slice("a😀b", 2, 9));
+        assert_eq!((stringify(&json!(high)), stringify(&json!(low))), (r#""a\ud83d""#.into(), r#""\ude00b""#.into()));
+        assert_eq!((len(&high), len(&low), points(&high), byte_len(&high)), (2, 2, 2, 4));
+        assert_eq!((to_utf8(&high), to_utf8(&low)), ("a\u{fffd}".into(), "\u{fffd}b".into()));
+        // They meet again.
+        let both = format!("{high}{low}");
+        assert_eq!((to_utf8(&both), len(&both), points(&both), slice(&both, 0, 2)), ("a😀b".into(), 4, 3, high.clone()));
+        assert_eq!((stringify(&json!(both)).into_utf8(), stringify(&json!(format!("{high}{both}")))), ("\"a😀b\"".into(), format!("\"a\\ud83d{both}\"")));
+        // What needs an escape, at every distance from the last one.
+        for n in 0..20 {
+            for (c, escaped) in [("\"", "\\\""), ("\\", "\\\\"), ("\u{1}", "\\u0001"), (&*slice("😀", 1, 2), "\\ude00"), ("\u{7f}é😀\u{100000}", "\u{7f}é😀\u{100000}")] {
+                let (text, json) = (format!("{}{c}é", "x".repeat(n)), format!("\"{}{escaped}é\"", "x".repeat(n)));
+                assert_eq!((stringify(&json!(text)), parse(&json).unwrap()), (json, json!(text)));
+            }
+        }
+        // JSON, also in JSON, and as a key.
+        for s in [r#"["\ud83d","\ude00\ud83d","\ud83dx\ude00","\\ud83d","\\\ud83d","\ud83d\\ude00"]"#, r#"{"\udfff":"\ud800"}"#, r#""{\"a\":\"\\ud83d\"}""#] {
+            let v = parse(s).unwrap();
+            assert_eq!((stringify(&v).as_str(), parse(&stringify(&json!(stringify(&v)))).unwrap()), (s, json!(s)));
+        }
+        assert_eq!(parse(r#""\uD83D\uDE00\uD83D\uD83D\uDE00""#).unwrap(), format!("😀{}😀", half(0xd83d)));
+        assert!([r#""\ud83""#, r#""\ud83d"#, r#"\ud83d"#, r#""\ud83d\u""#, r#""\ud83d\"#].iter().all(|s| parse(s).is_none()));
+        // Characters that look like halves.
+        let real = "x\u{10f800}\u{10fc3d}\u{10ffff}\u{10f7ff}";
+        let inside = from_utf8(real.as_bytes());
+        assert_eq!((to_utf8(&inside), len(&inside), points(&inside), byte_len(&inside)), (real.into(), 9, 5, 17));
+        assert_eq!(units(&inside).collect::<Vec<_>>(), real.encode_utf16().collect::<Vec<_>>());
+        assert_eq!(parse(r#""x\udbfe\udc00\udbff\udc3d\udbff\udfff\udbfd\udfff""#).unwrap(), *inside);
+        assert_eq!(stringify(&json!(inside)).into_utf8(), format!("\"{real}\"").into_bytes());
+        assert_eq!(stringify(&json!(slice(&inside, 2, 4))), r#""\udc00\udbff""#);
+        assert_eq!((decode_uri_component("%F4%8F%BF%BFz"), encode_uri_component(&from_utf8("\u{10ffff}".as_bytes()))), (Some(format!("{}{}z", half(0xdbff), half(0xdfff))), "%F4%8F%BF%BF".into()));
+        // The order of `sort()`.
+        let mut v = ["\u{ffff}", "😀", &slice("😀", 1, 2), &slice("😀", 0, 1)];
+        v.sort_by(|a, b| cmp(a, b));
+        assert_eq!(v, [&*slice("😀", 0, 1), "😀", &*slice("😀", 1, 2), "\u{ffff}"]);
+    }
+
+    #[test]
     fn strings() {
         assert_eq!(parse(r#"[[1,null,["x",true]],{},null]"#).unwrap().as_array().unwrap().iter().map(|v| text_of(Some(v))).collect::<Vec<_>>(), ["1,,x,true", "[object Object]", "null"]);
         assert_eq!((len("a😀"), slice("a😀b", 3, 9)), (3, "b".into()));
+        assert_eq!((slice("a😀b", 1, 3), slice("é😀", 0, 1), slice("é", 1, 1), slice("é", 2, 9)), ("😀".into(), "é".into(), "".into(), "".into()));
         assert_eq!(trim("\u{feff} a\u{85}"), "a\u{85}");
         assert_eq!(decode_uri("%41%2F%E0%A4%85").as_deref(), Some("A%2Fअ"));
         assert!(decode_uri("%E0%A4%A").is_none() && decode_uri("%FF").is_none());

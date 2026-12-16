@@ -207,7 +207,7 @@ impl BrokerIssueFiler {
         let mut request = self.http.request(method, &self.api.at(&path)).header(header::AUTHORIZATION, format!("Bearer {}", credential.token))
             .header(header::ACCEPT, "application/vnd.github+json").header("X-GitHub-Api-Version", "2022-11-28");
         if let Some(body) = body {
-            request = request.header(header::CONTENT_TYPE, "application/json").body(js::stringify(&body));
+            request = request.header(header::CONTENT_TYPE, "application/json").body(js::Utf8::into_utf8(js::stringify(&body)));
         }
         let answer = async {
             let response = send(request).await?;

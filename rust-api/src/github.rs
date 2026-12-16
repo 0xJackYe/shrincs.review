@@ -182,7 +182,7 @@ impl HttpGitHubClient {
             Operation::DeviceStart => self.web.at("/login/device/code"), Operation::DevicePoll | Operation::OauthExchange => self.web.at("/login/oauth/access_token"),
             Operation::Graphql => self.api.at("/graphql"),
         };
-        let request = self.http.request(Method::POST, &url).header(header::CONTENT_TYPE, "application/json").body(js::stringify(&body));
+        let request = self.http.request(Method::POST, &url).header(header::CONTENT_TYPE, "application/json").body(js::Utf8::into_utf8(js::stringify(&body)));
         let request = match token { None => request.header(header::ACCEPT, "application/json"), Some(t) => request.header(header::AUTHORIZATION, format!("bearer {t}")) };
         let answer = within(self.timeout, async {
             let response = send(request).await?;

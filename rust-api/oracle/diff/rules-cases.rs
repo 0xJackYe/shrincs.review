@@ -15,7 +15,7 @@ fn main() {
     let (mut bad, mut n): (BTreeMap<String, usize>, BTreeMap<String, usize>) = Default::default();
     for file in std::env::args().skip(1) {
         for (line, l) in std::io::BufReader::new(std::fs::File::open(&file).unwrap()).lines().enumerate() {
-            let c = js::parse(&l.unwrap()).unwrap();
+            let c = js::parse(&js::from_utf8(l.unwrap().as_bytes())).unwrap();
             let f = &c["facts"];
             let mut policy = base.clone();
             for e in c["patch"].as_array().unwrap() {
@@ -90,6 +90,24 @@ fn main() {
                 let proofs = set(&f["proofs"]);
                 let b = pts::object_points(&repo, &dctx, pp, ObjectPointsFacts { points_locked: if f["locked"].is_null() { None } else { Some(&locked) }, finding_outcomes: (f["passOutcomes"] == true).then_some(&outcomes), history: &history, paid: &paid, accepted_proof_subjects: proofs.as_ref() })?;
                 Ok(json!([a, b]))
+            })());
+            check("assessments", repo.nodes.iter().chain(&repo.graveyard).map(|x| { let a = d::derive_node_assessment(x, &repo.reviews, &dctx, &[], &repo.decisions)?; Ok(json!([a.status, a.basis, a.counted_reviews, a.disputed])) }).collect());
+            check("evidence", (|| {
+                use shrincs_api::checker::research_evidence::{GraveyardEvidence, finding_evidence};
+                let all = d::derive_all(&repo, &dctx, &[])?;
+                // With what derive_all found, as the atlas asks, and derived again.
+                let (known, own) = (GraveyardEvidence::of(&repo, Some(&dctx), Some(&all.assessments)), GraveyardEvidence::of(&repo, Some(&dctx), None));
+                let mut out = vec![];
+                for g in &repo.graveyard {
+                    let status = all.nodes[g.id()].as_str();
+                    let e = json!(known.evidence(g, status)?);
+                    assert_eq!(e, json!(own.evidence(g, status)?));
+                    out.push(e);
+                }
+                for g in &repo.graveyard { out.push(json!(own.evidence(g, None)?)); }
+                out.extend(repo.findings.iter().zip(&all.findings).map(|(b, o)| json!(finding_evidence(b, Some(o)))));
+                out.extend(repo.findings.iter().map(|b| json!(finding_evidence(b, None))));
+                Ok(out.into())
             })());
             check("rounds", Ok(repo.findings.iter().map(|b| json!(d::current_round(b))).collect()));
         }

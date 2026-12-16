@@ -1,5 +1,5 @@
 //! Public board occupancy without the full snapshot, per-task queries or lease identifiers. Mirrors api/src/board.ts.
-use crate::{context::Ctx, js, task_catalog::Loose, tasks::{LIVE_LEASE_SQL, MERGED_LEASE_SQL, SlotCounts, live_state}, util::{Error, Res, string_array}};
+use crate::{context::Ctx, js, ledger_reads::read_ledger_watermark, task_catalog::Loose, tasks::{LIVE_LEASE_SQL, MERGED_LEASE_SQL, SlotCounts, live_state}, util::{Error, Res, string_array}};
 use serde_json::{Value, json};
 
 /// `readPublicBoard`. Only login names identify active holders.
@@ -20,5 +20,6 @@ pub fn public_board(ctx: &Ctx) -> Res<Value> {
         let holders = string_array(js::parse(&logins).as_ref()).ok_or_else(|| Error::Internal(format!("board: logins of {id}")))?;
         Ok(json!({ "id": id, "state": state, "slots": slots.to_json(), "active": active, "fulfilled": fulfilled, "holders": holders }))
     }).collect::<Res<Vec<Value>>>()?;
-    Ok(json!({ "schema": "shrincs-board/1", "generated_at": now, "tasks": tasks }))
+    let (count, max_seq) = read_ledger_watermark(ctx)?;
+    Ok(json!({ "schema": "shrincs-board/1", "generated_at": now, "ledger_entry_count": count, "ledger_max_seq": max_seq, "tasks": tasks }))
 }

@@ -1,6 +1,6 @@
 //! Follow-up questions raised to the swarm (ADR 0016). Mirrors checker/src/follow-ups.ts.
 //! Not ported: `validateFollowUps` and the gate's checks (part 3).
-use super::{envelope::envelope, model::{RecordFile, RepoContent}, policy::Policy, text::{locale_cmp, tokens}};
+use super::{envelope::envelope, issues::{Issue, err}, model::{RecordFile, RepoContent}, policy::Policy, text::{locale_cmp, tokens}};
 use crate::{context::Ctx, js, util::{Res, numbers, strings}};
 use serde_json::{Value, json};
 use std::{collections::{HashMap, HashSet}, sync::{Arc, LazyLock}};
@@ -179,4 +179,32 @@ pub fn similar(a: &str, b: &str, p: &FollowUpPolicy) -> bool {
         return false;
     }
     jaccard(&ta, &tb) >= p.similarity
+}
+
+/// `follow_up_min` / `follow_up_max` of each task that has one, by task ID.
+pub fn follow_up_task_bounds(tasks: &[Arc<RecordFile>]) -> HashMap<&str, (Option<f64>, Option<f64>)> {
+    let number = |t: &RecordFile, key: &str| t.get(key).and_then(Value::as_f64);
+    tasks.iter().map(|t| (t.id(), (number(t, "follow_up_min"), number(t, "follow_up_max")))).filter(|(_, b)| b.0.is_some() || b.1.is_some()).collect()
+}
+
+/// Check one deliverable's front-matter `follow_ups` count against its task's `follow_up_min` / `follow_up_max`. Findings,
+/// graveyards (including a `TASK-` subject fallback) and coverage notes answer tasks; duplicate and out-of-scope graveyards
+/// are exempt from the minimum.
+pub fn check_follow_up_task_bounds(path: &str, kind: &str, data: &Value, bounds: &HashMap<&str, (Option<f64>, Option<f64>)>) -> Vec<Issue> {
+    if !matches!(kind, "finding" | "graveyard" | "coverage") {
+        return vec![];
+    }
+    let text = |key: &str| data.get(key).and_then(Value::as_str);
+    let Some(id) = text("task").or_else(|| text("subject").filter(|s| kind == "graveyard" && s.starts_with("TASK-"))) else { return vec![] };
+    let Some((min, max)) = bounds.get(id) else { return vec![] };
+    let count = data.get("follow_ups").and_then(Value::as_array).map_or(0, Vec::len);
+    let mut out = vec![];
+    if let Some(max) = max.filter(|max| count as f64 > *max) {
+        out.push(err(path, "follow-up.max", format!("follow_ups: task {id} allows at most {} follow-ups (has {count})", js::number_text(max))));
+    }
+    let exempt = kind == "graveyard" && matches!(text("reason_code"), Some("duplicate" | "out-of-scope"));
+    if let Some(min) = min.filter(|min| !exempt && *min > 0.0 && (count as f64) < *min) {
+        out.push(err(path, "follow-up.min", format!("follow_ups: task {id} requires at least {} follow-ups in front matter (has {count})", js::number_text(min))));
+    }
+    out
 }

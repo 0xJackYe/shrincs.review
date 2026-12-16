@@ -91,6 +91,8 @@ for (let n = 0; n < Number(process.argv[2]); n++) {
   const out: Record<string, unknown> = {}, put = (k: string, g: () => unknown) => { try { out[k] = g(); } catch (e: any) { out[k] = "throws"; count(k + " throws: " + e.message); } };
   put("derive", () => C.deriveAll(r, ctx)); put("sup", () => [...C.supersessions(r, ctx)]); put("supNoCtx", () => [...C.supersessions(r)]);
   put("acceptedAt", () => [...r.nodes, ...r.graveyard].map((x: any) => C.nodeAcceptedAt(x, r.reviews, ctx, r.decisions) ?? null));
+  put("assessments", () => [...r.nodes, ...r.graveyard].map((x: any) => { const a = C.deriveNodeAssessment(x, r.reviews, ctx, [], r.decisions); return [a.status, a.basis, a.counted_reviews, a.disputed]; }));
+  put("evidence", () => { const of = C.graveyardEvidenceForRepo(r, ctx), all = C.deriveAll(r, ctx); return [...r.graveyard.map((x: any) => of(x, all.nodes[x.data.id])), ...r.graveyard.map((x: any) => of(x)), ...r.findings.map((b: any, i: number) => C.findingEvidence(b, all.findings[i])), ...r.findings.map((b: any) => C.findingEvidence(b))]; });
   put("rounds", () => r.findings.map((b: any) => C.currentRound(b)));
   const sp = C.strataPolicy(policy), pp = policy.points, ix = (() => { try { return C.buildLocusIndex(r, sp); } catch { return undefined; } })()!;
   put("locus", () => ({ meta: [...ix.nodeMeta], inherited: [...ix.inheritedStratum], targets: [...ix.taskTargets], tasks: ix.taskIdSet.size }));

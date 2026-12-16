@@ -12,18 +12,23 @@ use crate::{
     audit::{AuditInput, append_audit}, autoreview::designations_fingerprint,
     checker::{
         follow_ups::{derive_follow_ups, follow_up_policy, similar},
-        knowledge_web::{BuildAtlasOptions, KnowledgeAtlas, WebRecordInput, build_knowledge_atlas, compute_inputs_merkle_root, plan_digest_shards, record_content_sha256},
+        knowledge_web::{BuildAtlasOptions, DigestShardPlan, KnowledgeAtlas, WebRecordInput, build_knowledge_atlas, compute_inputs_merkle_root, plan_digest_shards, record_content_sha256},
         model::{RecordFile, RepoContent},
         replenish::{Area, AreaMention, ReplenishPolicy, batch_pay, pick_area, plain_question_issue, rank_areas, replenish_policy, sourcing_tasks_needed},
     },
     context::Ctx, controls::paused_scopes, db::Args, js, ops::{LedgerInput, post_ledger},
-    tasks::{ANSWERABLE_KINDS, SlotCounts, SynthSpec, Restore, TaskRow, all_slot_counts, answered_or_pending_task_ids, derive_ctx, ensure_synthetic, live_state, task_row},
+    tasks::{
+        ANSWERABLE_KINDS, DIGEST_IMPORTED, SlotCounts, SynthSpec, Restore, TaskRow, all_slot_counts, answered_or_pending_task_ids, derive_ctx, digest_arrived, digest_fingerprint,
+        digest_task_input_root, ensure_synthetic, live_state, memoized_reads, published_digests, task_row, withheld_sets,
+    },
     util::{ApiError, Category, Ms, Object, Res, fail, invalid, not_found, parse_json, strings}, window::{backlog_count, task_window},
 };
+use indexmap::IndexMap;
 use parking_lot::Mutex;
+use regex::Regex;
 use rusqlite::params;
 use serde_json::{Value, json};
-use std::{collections::{HashMap, HashSet}, sync::Arc};
+use std::{collections::{HashMap, HashSet}, sync::{Arc, LazyLock}};
 
 /// Synthetic-task subject suffix of a question-sourcing task: `<area node ID>#sourcing`.
 pub const SOURCING_SUFFIX: &str = "#sourcing";
@@ -36,7 +41,8 @@ pub const SOURCING_NOT_NEEDED: &str = "sourcing-not-needed";
 pub const SOURCING_OFF: &str = "sourcing-off";
 pub const DIGEST_FRESH: &str = "digest-fresh";
 pub const DIGEST_OFF: &str = "digest-off";
-pub const SOURCING_CLOSE_REASONS: [&str; 6] = [SOURCING_COMPLETE, SOURCING_EXHAUSTED, SOURCING_NOT_NEEDED, SOURCING_OFF, DIGEST_FRESH, DIGEST_OFF];
+pub const DIGEST_CHANGED: &str = "digest-inputs-changed";
+pub const SOURCING_CLOSE_REASONS: [&str; 7] = [SOURCING_COMPLETE, SOURCING_EXHAUSTED, SOURCING_NOT_NEEDED, SOURCING_OFF, DIGEST_FRESH, DIGEST_OFF, DIGEST_CHANGED];
 /// `implementer_entries.subject` of a question sent under a sourcing lease: `sourcing:<lease ID>`.
 pub const SOURCED_SUBJECT_PREFIX: &str = "sourcing:";
 
@@ -259,10 +265,10 @@ type BuiltAtlas = (Arc<RepoContent>, String, Arc<KnowledgeAtlas>);
 fn digest_atlas(ctx: &Ctx, repo: &Arc<RepoContent>) -> Res<Arc<KnowledgeAtlas>> {
     let fingerprint = designations_fingerprint(ctx)?;
     let cache = ctx.app.state.get(DigestAtlas::default);
-    if let Some((of, f, atlas)) = &*cache.0.lock() && Arc::ptr_eq(of, repo) && *f == fingerprint {
+    if let Some((of, f, atlas)) = &*cache.0.lock() && Arc::ptr_eq(of, repo) && *f == fingerprint && Arc::ptr_eq(&atlas.policy, &ctx.policy) {
         return Ok(atlas.clone());
     }
-    let dctx = derive_ctx(ctx, Some(repo))?;
+    let dctx = memoized_reads(derive_ctx(ctx, Some(repo))?);
     let atlas = Arc::new(build_knowledge_atlas(repo, BuildAtlasOptions { policy: Some(ctx.policy.clone()), dctx: Some(&dctx), ..Default::default() })?);
     *cache.0.lock() = Some((repo.clone(), fingerprint, atlas.clone()));
     Ok(atlas)
@@ -276,24 +282,109 @@ fn task_of_round(ctx: &Ctx, kind: &str, subject: &str, round: i64) -> Res<Option
     ctx.db.get("SELECT id FROM tasks WHERE synthetic = 1 AND kind = ? AND subject = ? AND subject_round = ? LIMIT 1", params![kind, subject, round])
 }
 
+crate::row! {
+    struct DigestTask {
+        id: String, subject: Option<String>, base_state: String, scope: String, scope_by_maintainer: i64,
+        /// The data of its first `task.synthesize` entry.
+        synthesis_data: Option<String>,
+    }
+}
+
+impl DigestTask {
+    fn shard(&self) -> &str {
+        self.subject.as_deref().and_then(|s| s.strip_suffix(DIGEST_SUFFIX)).unwrap_or("")
+    }
+}
+
+/// Keep paused assignments and merged-but-not-yet-imported digests reserved. A stale import after pr.merged
+/// can record task.answered before the merged web-digest file actually arrives in ctx.repo. Once an import has seen the
+/// file (DIGEST_IMPORTED), removing it frees the records for a replacement.
+fn digest_assignments(ctx: &Ctx) -> Res<Vec<DigestTask>> {
+    let mut rows = ctx.db.all::<DigestTask>(
+        "SELECT t.id, t.subject, t.base_state, t.scope, t.scope_by_maintainer,
+        (SELECT data FROM audit WHERE object = t.id AND op = 'task.synthesize' ORDER BY seq LIMIT 1) AS synthesis_data
+        FROM tasks t WHERE kind = 'graph-curation' AND synthetic = 1 AND subject LIKE ?
+        AND (base_state IN ('open', 'paused') OR (
+          base_state = 'done'
+          AND (SELECT json_extract(data, '$.rule') FROM audit WHERE object = t.id AND op = 'task.state' ORDER BY seq DESC LIMIT 1) = 'answered-merged'
+          AND NOT EXISTS (SELECT 1 FROM audit WHERE object = t.id AND op = ?)
+          AND NOT EXISTS (
+            SELECT 1 FROM tasks later
+            WHERE later.synthetic = 1 AND later.kind = 'graph-curation'
+              AND later.subject = t.subject AND later.subject_round > t.subject_round
+          )
+        )) ORDER BY id", [&format!("%{DIGEST_SUFFIX}"), DIGEST_IMPORTED],
+    )?;
+    if let Some(repo) = &ctx.repo {
+        let digests = published_digests(repo);
+        rows.retain(|t| t.base_state != "done" || !digest_arrived(t.synthesis_data.as_deref(), t.subject.as_ref().and_then(|s| digests.get(s)).copied()));
+    }
+    Ok(rows)
+}
+
+/// What a digest task was made from.
+struct DigestAssignment {
+    ids: Vec<String>,
+    root: String,
+}
+
+/// Older audit entries have only the exact, server-generated task scope. Never parse contributor prose.
+fn digest_assignment(t: &DigestTask) -> Option<DigestAssignment> {
+    static ROOT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"inputs_merkle_root: "([0-9a-f]{64})""#).unwrap());
+    static IDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Member records: ([^.]+)\.").unwrap());
+    static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:FND|GRV)-[0-9]{6,}$").unwrap());
+    if t.scope_by_maintainer == 0 {
+        return None;
+    }
+    let data = parse_json(t.synthesis_data.as_deref());
+    let root = match data.get("inputs_merkle_root").filter(|v| !v.is_null()) {
+        Some(v) => v.as_str()?.to_owned(),
+        None => ROOT.captures(&t.scope)?[1].to_owned(),
+    };
+    let ids = match data.get("record_ids").filter(|v| !v.is_null()) {
+        Some(v) => v.as_array()?.iter().map(|id| id.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>()?,
+        None => IDS.captures(&t.scope)?[1].split(", ").map(str::to_owned).collect(),
+    };
+    let hash = root.len() == 64 && root.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let distinct = ids.iter().collect::<HashSet<_>>().len() == ids.len();
+    (hash && (1..=100).contains(&ids.len()) && ids.iter().all(|id| ID.is_match(id)) && distinct).then_some(DigestAssignment { ids, root })
+}
+
+/// Digest tasks that may not be closed: those that are held, reserved, in review or paused.
+/// Consult the same live reservations, leases and pending submissions as dispatch, inside
+/// the write transaction. Only load the sets if a task is actually eligible for retirement.
+#[derive(Default)]
+struct Protected(Option<HashSet<String>>);
+
+impl Protected {
+    fn can_close(&mut self, ctx: &Ctx, t: &DigestTask) -> Res<bool> {
+        if t.base_state != "open" {
+            return Ok(false);
+        }
+        if self.0.is_none() {
+            let sets = withheld_sets(ctx, answered_or_pending_task_ids(ctx)?)?;
+            // A pause on this task ID would not follow a replacement into the next round.
+            self.0 = Some(sets.held.iter().chain(&sets.in_review).cloned().chain(paused_scopes(ctx)?.tasks).collect());
+        }
+        Ok(!self.0.as_ref().is_some_and(|p| p.contains(&t.id)))
+    }
+}
+
 /// Closed-loop Knowledge Web synthesis: automatically open `graph-curation` tasks (`<DIG-id>#digest`) for deterministic
 /// shards (`plan_digest_shards`) that have at least `min_records_per_digest` findings/graveyard records and either lack
-/// an authored `web/digests/<DIG-id>.md` or have a stale one (`!fresh`), up to `max_open_digest_tasks`.
+/// an authored `web/digests/<DIG-id>.md` or have a stale one (`!fresh`), up to `max_open_digest_tasks`. A generation is
+/// the shard's persisted `inputs_merkle_root`: an answered or in-review task suppresses only its own generation, while
+/// a changed shard mints a new refresh and repeated identical generations do not re-mint (`#41660`).
 pub fn replenish_digests(ctx: &Ctx, request_id: &str) -> Res<DigestReplenishResult> {
     let mut res = DigestReplenishResult::default();
+    let mut protected = Protected::default();
     let key = |k| ["strata", "synthesis", k];
-    let open = ctx.db.all::<(String, String)>(
-        "SELECT id, subject FROM tasks WHERE kind = 'graph-curation' AND synthetic = 1 AND subject LIKE ? AND base_state = 'open' ORDER BY id", [format!("%{DIGEST_SUFFIX}")],
-    )?;
     if !ctx.policy.on(&key("auto_dispatch_digests")) {
-        if open.is_empty() {
-            return Ok(res);
-        }
         return ctx.db.tx(|| {
-            for (t, _) in open {
-                if !has_active_lease(ctx, &t)? {
-                    close_task(ctx, &t, DIGEST_OFF, request_id, json!({}))?;
-                    res.closed.push(t);
+            for t in digest_assignments(ctx)? {
+                if protected.can_close(ctx, &t)? {
+                    close_task(ctx, &t.id, DIGEST_OFF, request_id, json!({}))?;
+                    res.closed.push(t.id);
                 }
             }
             Ok(res)
@@ -301,65 +392,107 @@ pub fn replenish_digests(ctx: &Ctx, request_id: &str) -> Res<DigestReplenishResu
     }
     let Some(repo) = &ctx.repo else { return Ok(res) };
     let atlas = digest_atlas(ctx, repo)?;
-    let plans = plan_digest_shards(&atlas)?;
-    let plan_by_id: HashMap<&str, _> = plans.iter().map(|p| (p.shard_id.as_str(), p)).collect();
     let setting = |k, default| ctx.policy.at(&key(k)).and_then(Value::as_f64).unwrap_or(default);
-    let (min_records, max_open, priority) = (setting("min_records_per_digest", 10.0), setting("max_open_digest_tasks", 8.0), setting("digest_priority", 52.0));
+    let (max_open, priority) = (setting("max_open_digest_tasks", 8.0), setting("digest_priority", 52.0));
     let baseline = &repo.baseline_current;
     let raw: HashMap<&str, &RecordFile> = repo.findings.iter().map(|b| &b.finding).chain(&repo.graveyard).map(|r| (r.id(), &**r)).collect();
-    ctx.db.tx(|| {
-        let mut still_open: HashSet<String> = HashSet::new();
-        for (t, subject) in open {
-            let shard = &subject[..subject.len() - DIGEST_SUFFIX.len()];
-            let done = plan_by_id.get(shard).is_some_and(|p| p.existing_digest_id.is_some() && p.fresh);
-            if done && !has_active_lease(ctx, &t)? {
-                close_task(ctx, &t, DIGEST_FRESH, request_id, json!({ "shard_id": shard }))?;
-                res.closed.push(t);
-            } else {
-                still_open.insert(shard.to_owned());
-            }
+    // Hash lazy records only for work being checked or offered. Never substitute a partial membership.
+    let exact_root = |p: &DigestShardPlan| -> Option<String> {
+        if let Some(root) = p.inputs_merkle_root.as_ref().filter(|r| !r.is_empty()) {
+            return Some(root.clone());
         }
+        let inputs = p.record_ids.iter().map(|id| {
+            let (fact, rec) = (atlas.records.get(id)?, raw.get(id.as_str())?);
+            let sha256 = if fact.sha256.is_empty() { record_content_sha256(rec) } else { fact.sha256.clone() };
+            Some(WebRecordInput { id: id.clone(), sha256, state: fact.state.clone(), severity: fact.severity.clone().filter(|s| !s.is_empty()) })
+        }).collect::<Option<Vec<_>>>()?;
+        Some(compute_inputs_merkle_root(&inputs))
+    };
+    ctx.db.tx(|| {
+        // Read reservations inside the same write transaction as the slot count and allocations.
+        let assignments: Vec<(DigestTask, Option<DigestAssignment>)> = digest_assignments(ctx)?.into_iter().map(|t| { let a = digest_assignment(&t); (t, a) }).collect();
+        // Only an answered or in-review prior digest task for the same shard generation settles that generation. Tasks
+        // whose published digest was already imported stay replaceable when the file is later removed.
+        let taken = answered_or_pending_task_ids(ctx)?;
+        let prior = ctx.db.all::<(String, String, String, String)>(
+            "SELECT t.id, t.subject, t.title, t.scope FROM tasks t
+          WHERE t.kind = 'graph-curation' AND t.synthetic = 1 AND t.subject LIKE ?
+            AND NOT EXISTS (SELECT 1 FROM audit WHERE object = t.id AND op = ?)
+          ORDER BY t.id", [&format!("%{DIGEST_SUFFIX}"), DIGEST_IMPORTED],
+        )?;
+        let settled: HashSet<(String, String)> = prior.into_iter().filter(|t| taken.answered.contains(&t.0) || taken.pending.contains(&t.0))
+            .filter_map(|(_, subject, title, scope)| Some((subject.strip_suffix(DIGEST_SUFFIX)?.to_owned(), digest_task_input_root(&title, &scope)?))).collect();
+        let reserved: IndexMap<String, Vec<String>> = assignments.iter().map(|(t, a)| (t.shard().to_owned(), a.as_ref().map(|a| a.ids.clone()).unwrap_or_default())).collect();
+        let mut plans = plan_digest_shards(&atlas, &reserved)?;
+        let plan_by_id: HashMap<&str, &DigestShardPlan> = plans.iter().map(|p| (p.shard_id.as_str(), p)).collect();
+        let mut still_open: HashSet<String> = HashSet::new();
+        let mut busy: HashSet<String> = HashSet::new();
+        let mut unknown: Vec<&str> = vec![];
+        let mut active = 0;
+        for (t, assignment) in &assignments {
+            let plan = plan_by_id.get(t.shard()).filter(|p| {
+                p.fresh || assignment.as_ref().is_some_and(|a| p.blocked_reason.is_some() || exact_root(p).as_ref() != Some(&a.root))
+            });
+            if let Some(p) = plan && protected.can_close(ctx, t)? {
+                close_task(ctx, &t.id, if p.fresh { DIGEST_FRESH } else { DIGEST_CHANGED }, request_id, json!({ "shard_id": t.shard() }))?;
+                res.closed.push(t.id.clone());
+                continue;
+            }
+            active += i64::from(t.base_state == "open" || t.base_state == "paused");
+            still_open.insert(t.shard().to_owned());
+            match assignment { Some(a) => busy.extend(a.ids.iter().cloned()), None => unknown.push(t.shard()) }
+        }
+        if active as f64 >= max_open {
+            return Ok(res);
+        }
+        // A changed assignment gets a new round on its original records. Prioritize urgent refreshes next.
+        plans.sort_by_key(|p| {
+            if reserved.contains_key(&p.shard_id) { 0 } else if atlas.web_freshness.get(&p.shard_id).is_some_and(|f| f.needs_refresh) { 1 } else { 2 }
+        });
         for p in &plans {
-            if still_open.len() as f64 >= max_open {
+            if active as f64 >= max_open {
                 break;
             }
-            if (p.record_ids.len() as f64) < min_records || (p.existing_digest_id.is_some() && p.fresh) || still_open.contains(&p.shard_id) {
+            if p.blocked_reason.is_some() || p.fresh || still_open.contains(&p.shard_id) {
                 continue;
             }
-            // Compute exact SHA-256 over only this shard's ~40 member records so `inputs_merkle_root` validates cleanly.
-            let inputs: Vec<WebRecordInput> = p.record_ids.iter().filter_map(|id| {
-                let (fact, rec) = (atlas.records.get(id)?, raw.get(id.as_str())?);
-                let sha256 = if fact.sha256.is_empty() { record_content_sha256(rec) } else { fact.sha256.clone() };
-                Some(WebRecordInput { id: id.clone(), sha256, state: fact.state.clone(), severity: fact.severity.clone().filter(|s| !s.is_empty()) })
-            }).collect();
-            if (inputs.len() as f64) < min_records {
+            if unknown.iter().any(|id| id.starts_with(&format!("DIG-{}-", p.stratum))) || p.record_ids.iter().any(|id| busy.contains(id)) {
                 continue;
             }
-            let merkle_root = compute_inputs_merkle_root(&inputs);
+            let Some(merkle_root) = exact_root(p) else { continue };
+            if settled.contains(&(p.shard_id.clone(), merkle_root.clone())) {
+                continue;
+            }
             let targets: Vec<String> = Some(p.primary_anchor.clone()).filter(|a| atlas.curated_node_ids.contains(a)).into_iter().collect();
             let subject = format!("{}{DIGEST_SUFFIX}", p.shard_id);
             let round = next_round(ctx, "graph-curation", &subject)?;
+            let prior_digest = repo.nodes.iter().find(|n| n.id() == p.shard_id).map(|n| digest_fingerprint(n));
             let refresh = p.existing_digest_id.is_some();
             let title = format!("{} Knowledge Web digest {} ({})", if refresh { "Refresh" } else { "Synthesize" }, p.shard_id, p.stratum);
             let deliverable = format!("web/digests/{}.md", p.shard_id);
             let scope = [
                 format!(
                     "{} the Knowledge Web digest {deliverable} (type: \"web-digest\", stratum: \"{}\", inputs_merkle_root: \"{merkle_root}\") covering {} merged swarm records.",
-                    if refresh { "Refresh" } else { "Write" }, p.stratum, inputs.len(),
+                    if refresh { "Refresh" } else { "Write" }, p.stratum, p.record_ids.len(),
                 ),
-                format!("Member records: {}.", inputs.iter().map(|r| r.id.as_str()).collect::<Vec<_>>().join(", ")),
+                format!("Member records: {}.", p.record_ids.join(", ")),
                 "Inspect each member record in your clone or via MCP (`get`, `topic_synthesis`), then synthesize them in neutral specification-conformance and invariant-verification language (avoid offensive terms like 'vulnerability' or 'exploit').".into(),
                 "Include sections `## Scope`, `## Confirmed discrepancies` (every bullet citing `[FND-...]`), `## Verified invariants` (every bullet citing `[GRV-...]` or `[COV-...]`, stating the exact assumptions under which the invariant held), and `## Unverified boundaries` (open edge conditions for future leases). Follow protocol/templates/graph-curation.md.".into(),
             ].join(" ");
             ensure_synthetic(ctx, &SynthSpec {
                 kind: "graph-curation".into(), subject: subject.clone(), round, slots: 1.0, min_tier: "T1".into(), track: "general".into(), baseline: baseline.clone(), pins: Some(vec![]),
                 priority: Some(priority),
-                audit: object(json!({ "title": title, "scope": scope, "deliverable": deliverable, "targets": targets, "baseline": baseline, "priority": js::num(priority) })),
+                audit: object(json!({
+                    "title": title, "scope": scope, "deliverable": deliverable, "targets": targets, "baseline": baseline, "priority": js::num(priority),
+                    "record_ids": p.record_ids, "inputs_merkle_root": merkle_root, "prior_digest": prior_digest,
+                })),
                 title, targets, scope: Some(scope), deliverable: Some(deliverable), ..Default::default()
             }, request_id, "system:replenish")?;
             if let Some(id) = task_of_round(ctx, "graph-curation", &subject, round)? {
                 res.opened.push(id);
                 still_open.insert(p.shard_id.clone());
+                busy.extend(p.record_ids.iter().cloned());
+                active += 1;
             }
         }
         Ok(res)

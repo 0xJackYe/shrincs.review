@@ -98,7 +98,7 @@ async fn monitor(log: &Log, stage: &str, operation: Option<&str>, work: impl FnO
 
 /// Waits, unless the server stops first.
 async fn pause(stop: &Stop, until: Instant) -> bool {
-    tokio::select! { () = sleep_until(until) => true, () = stop.wait() => false }
+    tokio::select! { biased; () = stop.wait() => false, () = sleep_until(until) => true }
 }
 
 /// Starts a pass at every whole interval from now. A pass that takes longer than one is followed by the next at once, and passes
@@ -140,7 +140,8 @@ pub fn start_api_workers(jobs: Jobs, listener: Arc<dyn Listener>, (hooks, mut ki
     if let Some(dispatch) = jobs.dispatch.clone() {
         let (stop, log) = (stop.clone(), log.clone());
         tasks.push(tokio::spawn(async move {
-            while !stop.stopped() && tokio::select! { k = kicks.0.recv() => k.is_some(), () = stop.wait() => false } {
+            // The stop comes first, also when a result arrives with it: a pass starts paid reviews.
+            while tokio::select! { biased; () = stop.wait() => false, k = kicks.0.recv() => k.is_some() } {
                 monitor(&log, "dispatch", None, || dispatch()).await;
             }
         }));
@@ -150,7 +151,7 @@ pub fn start_api_workers(jobs: Jobs, listener: Arc<dyn Listener>, (hooks, mut ki
         let (stop, log, hooks) = (stop.clone(), log.clone(), hooks.clone());
         tasks.push(tokio::spawn(async move {
             loop {
-                tokio::select! { () = hooks.0.scheduled.notified() => {}, () = stop.wait() => return }
+                tokio::select! { biased; () = stop.wait() => return, () = hooks.0.scheduled.notified() => {} }
                 // A permit of a result that the last flush took already.
                 if hooks.0.resettle.lock().is_none() {
                     continue;

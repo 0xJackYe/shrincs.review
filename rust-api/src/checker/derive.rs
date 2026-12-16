@@ -157,6 +157,9 @@ pub struct DerivedAll {
     pub findings: Vec<FindingOutcome>,
     /// Status per curated node, deliverable node and submitted GRV- entry, keyed by ID.
     pub nodes: Object,
+    /// How each status of `nodes` was reached. Not in TypeScript, which derives it again for the atlas.
+    #[serde(skip)]
+    pub assessments: HashMap<String, NodeAssessment>,
     pub graveyard: Vec<DerivedGraveyardEntry>,
 }
 
@@ -191,7 +194,7 @@ pub fn raw_authors(record: &RecordFile) -> Vec<i64> {
     record.get("authors").and_then(Value::as_array).map(|a| a.iter().map(|x| js::integer(Some(x)).unwrap_or(-1)).collect()).unwrap_or_default()
 }
 
-fn review_round(r: &RecordFile) -> i64 {
+pub fn review_round(r: &RecordFile) -> i64 {
     js::integer(r.get("review_round")).unwrap_or(1)
 }
 
@@ -707,24 +710,47 @@ fn needs_badge(node: &RecordFile, dctx: &DeriveContext) -> bool {
 /// Rounds: only reviews in the latest round present count (a reopened node starts fresh).
 /// `superseded_by` and `decisions` default to empty lists.
 pub fn derive_node_status(node: &RecordFile, reviews: &[Arc<RecordFile>], dctx: &DeriveContext, superseded_by: &[String], decisions: &[Arc<RecordFile>]) -> Res<&'static str> {
-    if js::truthy(node.get("deprecated")) || !superseded_by.is_empty() || is_amnesty_promoted_graveyard(node) {
-        return Ok("deprecated");
-    }
+    Ok(derive_node_assessment(node, reviews, dctx, superseded_by, decisions)?.status)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NodeAssessment {
+    /// A `NodeStatus`.
+    pub status: &'static str,
+    /// "maintainer" | "designation" | "reviews" | "merge" | "none"
+    pub basis: &'static str,
+    pub counted_reviews: usize,
+    pub disputed: bool,
+}
+
+/// Preserve how status was reached. A null result merged without review is an author report.
+pub fn derive_node_assessment(
+    node: &RecordFile, reviews: &[Arc<RecordFile>], dctx: &DeriveContext, superseded_by: &[String], decisions: &[Arc<RecordFile>],
+) -> Res<NodeAssessment> {
     let id = node.id();
+    let mine = with_subject(reviews, id);
+    let round = if mine.is_empty() { 1 } else { latest_round(&mine) };
+    let authors = raw_authors(node);
+    let classified = if mine.is_empty() { vec![] } else { classify_reviews(id, &authors, &mine, round, dctx)? };
+    let t = tally(&classified);
+    let disputed = t.disputed();
+    let result = |status, basis| Ok(NodeAssessment { status, basis, counted_reviews: t.total(), disputed });
+    if js::truthy(node.get("deprecated")) || !superseded_by.is_empty() || is_amnesty_promoted_graveyard(node) {
+        return result("deprecated", "none");
+    }
     if let Some(d) = node_decision_outcome(id, decisions) {
-        return Ok(d.status);
+        return result(d.status, "maintainer");
     }
     let auto_null = is_auto_accepted_null_result(node, dctx);
-    let mine = with_subject(reviews, id);
     let des = designation_of(id, dctx)?;
     let dn = des.as_ref().and_then(designation_node_status);
     if mine.is_empty() {
-        return Ok(dn.unwrap_or(if auto_null { "accepted" } else { "draft" }));
+        return match dn {
+            Some(dn) => result(dn, "designation"),
+            None if auto_null => result("accepted", "merge"),
+            None => result("draft", "none"),
+        };
     }
-    let round = latest_round(&mine);
-    let authors = raw_authors(node);
-    let classified = classify_reviews(id, &authors, &mine, round, dctx)?;
-    let t = tally(&classified);
     let (need_accept, need_reject) = (quorum(dctx, &["curated_node", "accept_supporting"]), quorum(dctx, &["curated_node", "reject_refuting"]));
     let accepted = t.s.len() as f64 >= need_accept && (!needs_badge(node, dctx) || human(&t.s));
     let rejected = t.r.len() as f64 >= need_reject;
@@ -735,18 +761,18 @@ pub fn derive_node_status(node: &RecordFile, reviews: &[Arc<RecordFile>], dctx: 
         let in_window: Vec<Arc<RecordFile>> = mine.iter().filter(|r| js::cmp(&js::slice(text(r, "created"), 0, 10), &window_end).is_le()).cloned().collect();
         let classified = classify_reviews(id, &authors, &in_window, round, dctx)?;
         let w = tally(&classified);
-        return Ok(match dn {
-            "accepted" if w.r.len() as f64 >= need_reject => "rejected",
-            "rejected" if w.s.len() as f64 >= need_accept => "accepted",
-            _ => dn,
-        });
+        return match dn {
+            "accepted" if w.r.len() as f64 >= need_reject => result("rejected", "reviews"),
+            "rejected" if w.s.len() as f64 >= need_accept => result("accepted", "reviews"),
+            _ => result(dn, "designation"),
+        };
     }
-    Ok(match (accepted, rejected) {
-        (false, true) => "rejected",
-        (true, false) => "accepted",
-        _ if auto_null && !rejected && !t.disputed() && dn != Some("rejected") => "accepted",
-        _ => "draft", // ADR-1002: both thresholds met → stays draft for a maintainer decision.
-    })
+    match (accepted, rejected) {
+        (false, true) => result("rejected", "reviews"),
+        (true, false) => result("accepted", "reviews"),
+        _ if auto_null && !rejected && !disputed && dn != Some("rejected") => result("accepted", "merge"),
+        _ => result("draft", "none"), // Both thresholds met → stays draft for a maintainer decision.
+    }
 }
 
 /// When an accepted node or deliverable was accepted (issue #584): the earliest of the automatic designation that
@@ -982,15 +1008,16 @@ pub fn derive_all(repo: &RepoContent, dctx: &DeriveContext, released: &[Released
     let findings = repo.findings.iter().map(|b| derive_finding(b, dctx)).collect::<Res<Vec<_>>>()?;
     let sup = supersessions(repo, Some(dctx))?;
     let (reviews, decisions) = (by_subject(&repo.reviews), by_subject(&repo.decisions));
-    let mut nodes = Object::new();
+    let (mut nodes, mut assessments) = (Object::new(), HashMap::new());
     for n in repo.nodes.iter().chain(&repo.graveyard) {
         let id = n.id();
         let of = |m: &'_ HashMap<&str, Vec<Arc<RecordFile>>>| m.get(id).cloned().unwrap_or_default();
-        let status = derive_node_status(n, &of(&reviews), dctx, sup.get(id).map_or(&[], Vec::as_slice), &of(&decisions))?;
-        nodes.insert(id.to_owned(), status.into());
+        let a = derive_node_assessment(n, &of(&reviews), dctx, sup.get(id).map_or(&[], Vec::as_slice), &of(&decisions))?;
+        nodes.insert(id.to_owned(), a.status.into());
+        assessments.insert(id.to_owned(), a);
     }
     let graveyard = derive_graveyard(repo, &findings, released)?;
-    Ok(DerivedAll { rule_version: rule_version(dctx), findings, nodes, graveyard })
+    Ok(DerivedAll { rule_version: rule_version(dctx), findings, nodes, assessments, graveyard })
 }
 
 /// Order of records by `created`, then `id`.

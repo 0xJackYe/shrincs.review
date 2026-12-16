@@ -48,9 +48,7 @@ fn main() {
     warm("duplicate index", "duplicate_check", json!({ "title": "counter" }));
     let mut tally: BTreeMap<String, (u32, u32, u32, Vec<f64>)> = BTreeMap::new();
     for line in std::io::BufReader::new(std::fs::File::open(Path::new(out).join("calls.jsonl")).unwrap()).lines() {
-        // JavaScript writes half of an emoji that a limit cut in two, Rust a replacement character.
-        static HALF: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\\+ud[89a-f][0-9a-f]{2}").unwrap());
-        let c = js::parse(&HALF.replace_all(&line.unwrap(), "\u{fffd}")).unwrap();
+        let c = js::parse(&js::from_utf8(line.unwrap().as_bytes())).unwrap();
         let t = Instant::now();
         let (what, got, want, input) = if let Some(name) = c["name"].as_str() {
             // What an anonymous caller gets on a reading connection must not write.
@@ -68,7 +66,7 @@ fn main() {
             let request = TaskRequest { raw: RawRequest { method: "POST".into(), path: String::new(), query: String::new(), headers, body: vec![] }, path: String::new(), query: vec![], request_id: "req_x".into(), params: vec![] };
             let body = &c["rpc"]["body"];
             let r = handle_mcp(&ctx, &request, body, &McpAuth { person: None, request_id: "req_x".into() }).unwrap();
-            let got = json!({ "ok": format!("{} {} {}", r.status, r.headers.iter().find(|h| h.0 == "content-type").map_or("null", |h| h.1.as_str()), String::from_utf8_lossy(&r.body)) });
+            let got = json!({ "ok": format!("{} {} {}", r.status, r.headers.iter().find(|h| h.0 == "content-type").map_or("null", |h| h.1.as_str()), js::from_utf8(&r.body)) });
             let want = json!({ "ok": format!("{} {} {}", c["status"], c["type"].as_str().unwrap_or("null"), c["text"].as_str().unwrap()) });
             (format!("rpc {}", body["method"].as_str().unwrap_or("-")), got, want, &c["rpc"])
         };

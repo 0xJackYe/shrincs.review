@@ -6,9 +6,9 @@
 use crate::{js, migrations::MIGRATIONS, util::{Error, Res}};
 use parking_lot::{ArcMutexGuard, Mutex, RawMutex};
 pub use rusqlite::{params, types::{FromSql, ToSql, ValueRef}};
-use rusqlite::{Connection, OpenFlags, Params, Row, types::Value as Sql};
+use rusqlite::{Connection, OpenFlags, RowIndex, Statement, types::{ToSqlOutput, Value as Sql}};
 use serde_json::{Map, Value};
-use std::{cell::{Cell, RefCell}, path::Path, sync::Arc, time::Duration};
+use std::{borrow::Cow, cell::{Cell, RefCell}, path::Path, sync::Arc, time::Duration};
 
 pub type Shared = Arc<Mutex<Connection>>;
 
@@ -70,16 +70,21 @@ impl Db {
     pub fn all<T: FromRow>(&self, sql: &str, params: impl Params) -> Res<Vec<T>> {
         self.with(|c| {
             let mut s = c.prepare_cached(sql)?;
-            let rows = s.query_map(params, T::from_row)?.collect::<rusqlite::Result<_>>()?;
-            Ok(rows)
+            params.bind(&mut s)?;
+            let (mut rows, mut out) = (s.raw_query(), vec![]);
+            while let Some(r) = rows.next()? {
+                out.push(T::from_row(&Row(r))?);
+            }
+            Ok(out)
         })
     }
     /// The first row.
     pub fn get<T: FromRow>(&self, sql: &str, params: impl Params) -> Res<Option<T>> {
         self.with(|c| {
             let mut s = c.prepare_cached(sql)?;
-            let mut rows = s.query(params)?;
-            Ok(rows.next()?.map(T::from_row).transpose()?)
+            params.bind(&mut s)?;
+            let mut rows = s.raw_query();
+            Ok(rows.next()?.map(|r| T::from_row(&Row(r))).transpose()?)
         })
     }
     /// The first column of the first row of a `COUNT(*)` or similar; 0 without a row or for NULL.
@@ -87,11 +92,19 @@ impl Db {
         Ok(self.get::<Option<i64>>(sql, params)?.flatten().unwrap_or(0))
     }
     pub fn exists(&self, sql: &str, params: impl Params) -> Res<bool> {
-        self.with(|c| Ok(c.prepare_cached(sql)?.exists(params)?))
+        self.with(|c| {
+            let mut s = c.prepare_cached(sql)?;
+            params.bind(&mut s)?;
+            Ok(s.raw_query().next()?.is_some())
+        })
     }
     /// A write; returns the number of rows changed. The rusqlite error is kept so that callers can look for a constraint.
     pub fn try_run(&self, sql: &str, params: impl Params) -> rusqlite::Result<usize> {
-        self.with(|c| c.prepare_cached(sql)?.execute(params))
+        self.with(|c| {
+            let mut s = c.prepare_cached(sql)?;
+            params.bind(&mut s)?;
+            s.raw_execute()
+        })
     }
     pub fn run(&self, sql: &str, params: impl Params) -> Res<usize> {
         Ok(self.try_run(sql, params)?)
@@ -137,6 +150,83 @@ impl Drop for Db {
     }
 }
 
+// ---- text in and out ----------------------------------------------------------------------------------------------
+//
+// rusqlite's own `Params`, `params_from_iter` and `Row` know nothing of the halves of `js`. These take their place.
+
+/// Parameters of a statement: `params![...]`, an array or `params_from_iter`. Text is stored as Bun stores it: half of a
+/// character as U+FFFD.
+pub trait Params {
+    fn bind(self, s: &mut Statement) -> rusqlite::Result<()>;
+}
+
+fn bind_all<T: ToSql>(s: &mut Statement, values: impl IntoIterator<Item = T>) -> rusqlite::Result<()> {
+    let mut n = 0;
+    for v in values {
+        n += 1;
+        let v = v.to_sql()?;
+        let text = match &v {
+            ToSqlOutput::Borrowed(ValueRef::Text(t)) => std::str::from_utf8(t).ok(),
+            ToSqlOutput::Owned(Sql::Text(t)) => Some(t.as_str()),
+            _ => None,
+        };
+        match text.map(js::to_utf8) {
+            Some(Cow::Owned(t)) => s.raw_bind_parameter(n, t)?,
+            _ => s.raw_bind_parameter(n, &v)?,
+        }
+    }
+    if n == s.parameter_count() { Ok(()) } else { Err(rusqlite::Error::InvalidParameterCount(n, s.parameter_count())) }
+}
+
+impl Params for &[&dyn ToSql] {
+    fn bind(self, s: &mut Statement) -> rusqlite::Result<()> {
+        bind_all(s, self)
+    }
+}
+// For `[]` as for any other array, the compiler must find one type: hence no `const N: usize`.
+impl Params for [&dyn ToSql; 0] {
+    fn bind(self, s: &mut Statement) -> rusqlite::Result<()> {
+        bind_all(s, self)
+    }
+}
+macro_rules! arrays {
+    ($($n:literal)*) => { $(impl<T: ToSql> Params for [T; $n] { fn bind(self, s: &mut Statement) -> rusqlite::Result<()> { bind_all(s, self) } })* };
+}
+arrays!(1 2 3 4 5 6 7 8);
+
+#[derive(Clone)]
+pub struct ParamsFromIter<I>(I);
+pub fn params_from_iter<I: IntoIterator<Item: ToSql>>(values: I) -> ParamsFromIter<I> {
+    ParamsFromIter(values)
+}
+impl<I: IntoIterator<Item: ToSql>> Params for ParamsFromIter<I> {
+    fn bind(self, s: &mut Statement) -> rusqlite::Result<()> {
+        bind_all(s, self.0)
+    }
+}
+
+/// A row whose text has the form that `js` describes.
+pub struct Row<'a>(&'a rusqlite::Row<'a>);
+
+impl Row<'_> {
+    pub fn get<I: RowIndex + Copy, T: FromSql>(&self, i: I) -> rusqlite::Result<T> {
+        let v = self.0.get_ref(i)?;
+        let bytes = match v { ValueRef::Text(t) => t, _ => b"" };
+        let read = match js::from_utf8(bytes) {
+            // Halves, or what is no UTF-8: `json_extract` makes three such bytes of "\ud83d".
+            Cow::Owned(t) => T::column_result(ValueRef::Text(t.as_bytes())),
+            Cow::Borrowed(_) => T::column_result(v),
+        };
+        // rusqlite knows how to word the error.
+        read.or_else(|_| self.0.get(i))
+    }
+}
+impl<'a> AsRef<Statement<'a>> for Row<'a> {
+    fn as_ref(&self) -> &Statement<'a> {
+        self.0.as_ref()
+    }
+}
+
 /// A result row. Implemented for single values, tuples (by position), `Value` (an object with every column, in order)
 /// and the structs made with `row!` (by column name).
 pub trait FromRow: Sized {
@@ -166,14 +256,14 @@ impl FromRow for Value {
         let s = r.as_ref();
         let mut o = Map::with_capacity(s.column_count());
         for i in 0..s.column_count() {
-            o.insert(s.column_name(i)?.to_owned(), cell(r.get_ref(i)?));
+            o.insert(s.column_name(i)?.to_owned(), r.get::<_, AnyCell>(i)?.0);
         }
         Ok(o.into())
     }
 }
 
 /// A column value as JavaScript sees it.
-pub fn cell(v: ValueRef) -> Value {
+fn cell(v: ValueRef) -> Value {
     match v {
         ValueRef::Null | ValueRef::Blob(_) => Value::Null,
         ValueRef::Integer(n) => n.into(),
@@ -193,7 +283,7 @@ macro_rules! row {
         #[serde(default)]
         $v struct $name { $($(#[$fm])* $fv $f: $t),* }
         impl $crate::db::FromRow for $name {
-            fn from_row(r: &rusqlite::Row) -> rusqlite::Result<Self> {
+            fn from_row(r: &$crate::db::Row) -> rusqlite::Result<Self> {
                 Ok(Self { $($f: r.get(stringify!($f).trim_start_matches("r#"))?),* })
             }
         }
@@ -239,7 +329,7 @@ impl Args {
         format!("({})", v.into_iter().map(|x| self.put(x)).collect::<Vec<_>>().join(","))
     }
     pub fn params(self) -> impl Params {
-        rusqlite::params_from_iter(self.0)
+        params_from_iter(self.0)
     }
     /// The values, to use them for more than one statement.
     pub fn into_inner(self) -> Vec<Sql> {
@@ -315,6 +405,23 @@ mod tests {
         let shared = open_db(None).unwrap();
         let v = Db::hold(&shared).get::<(String, String)>("SELECT sqlite_version(), sqlite_source_id()", []).unwrap().unwrap();
         assert_eq!(v, ("3.54.1".into(), "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76".into()));
+    }
+
+    /// What node:sqlite under Bun 1.4.5 stores and gives back.
+    #[test]
+    fn halves() {
+        let shared = open_db(None).unwrap();
+        let db = Db::hold(&shared);
+        let high = js::slice("😀", 0, 1).into_owned();
+        let hex = |t: &str| db.get::<(String, String)>("SELECT hex(?1), ?1", [t]).unwrap().unwrap();
+        assert_eq!(hex(&format!("a{high}")), ("61EFBFBD".into(), "a\u{fffd}".into()));
+        assert_eq!(hex(&format!("{high}{}", js::slice("😀", 1, 2))).1, "😀");
+        let real = js::from_utf8("\u{10fffe}".as_bytes()).into_owned();
+        assert_eq!((hex(&real), js::len(&real)), (("F48FBFBE".into(), real.clone()), 2));
+        assert_eq!(db.get::<Value>("SELECT ? AS x", params![real]).unwrap().unwrap()["x"], *real);
+        let json = r#"{"a":"x\ud83d"}"#;
+        assert_eq!(db.get::<String>("SELECT json_extract(?, '$.a')", [json]).unwrap().unwrap(), "x\u{fffd}\u{fffd}\u{fffd}");
+        assert!(db.get::<i64>("SELECT ?", params![high]).is_err() && db.get::<i64>("SELECT ?, ?", [1]).is_err() && db.run("DELETE FROM meta", [1]).is_err());
     }
 
     #[test]

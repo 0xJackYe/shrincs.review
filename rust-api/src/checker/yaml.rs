@@ -216,13 +216,19 @@ impl<'a> Parser<'a> {
 struct Disguise {
     /// A private-use character that the text does not have, for each line end of YAML 1.1 that it does have.
     breaks: Vec<(char, char)>,
-    /// `\U0001F600` and the two escapes it replaces. They are put back where a backslash is no escape.
+    /// `\U0001F600` and the two escapes it replaces; for half of a character, its escape in the form of `js`. They are put
+    /// back where a backslash is no escape.
     pairs: Vec<(String, String)>,
 }
 
 impl Disguise {
     fn new(text: &str) -> (Cow<'_, str>, Disguise) {
-        static PAIR: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\\u([dD][89abAB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2})").unwrap());
+        static PAIR: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(concat!(
+            r"\\\\", // An escaped backslash, so that what follows is no escape.
+            r"|\\u([dD][89abAB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2})",
+            r"|\\(?:u|U0000)[dD]([89a-fA-F][0-9a-fA-F]{2})",
+            r"|\\U(0010[fF][89a-fA-F][0-9a-fA-F]{2})",
+        )).unwrap());
         let (mut text, mut d) = (Cow::Borrowed(text), Disguise::default());
         let mut free = '\u{e000}'..='\u{f8ff}';
         for c in ['\u{85}', '\u{2028}', '\u{2029}'] {
@@ -231,13 +237,28 @@ impl Disguise {
                 d.breaks.push((stand_in, c));
             }
         }
-        if text.contains("\\u") && PAIR.is_match(&text) {
+        if (text.contains("\\u") || text.contains("\\U")) && PAIR.is_match(&text) {
             text = Cow::Owned(PAIR.replace_all(&text, |m: &regex::Captures| {
-                let half = |i: usize| u32::from_str_radix(&m[i], 16).unwrap() & 0x3ff;
-                let one = format!("\\U{:08X}", 0x10000 + (half(1) << 10) + half(2));
+                let code = |s: &str| u32::from_str_radix(s, 16).unwrap();
+                let whole = match (m.get(1), m.get(3), m.get(4)) {
+                    (Some(high), ..) => 0x10000 + ((code(high.as_str()) & 0x3ff) << 10) + (code(&m[2]) & 0x3ff),
+                    // The same digits, so that `\uD83D` and `\ud83d` can both be put back.
+                    (_, Some(half), _) => {
+                        let f = if m[0][..m[0].len() - 3].ends_with('d') { 'f' } else { 'F' };
+                        let one = format!("\\U0010{f}{}", half.as_str());
+                        d.pairs.push((one.clone(), m[0].to_owned()));
+                        return one;
+                    }
+                    (.., Some(real)) => code(real.as_str()),
+                    _ => return m[0].to_owned(),
+                };
+                let whole = char::from_u32(whole).expect("a character");
+                let one: String = js::from_utf8(whole.to_string().as_bytes()).chars().map(|c| format!("\\U{:08X}", u32::from(c))).collect();
                 d.pairs.push((one.clone(), m[0].to_owned()));
                 one
             }).into_owned());
+            // A character written as two halves goes before either half.
+            d.pairs.sort_by_key(|p| std::cmp::Reverse(p.0.len()));
         }
         (text, d)
     }
@@ -328,6 +349,16 @@ mod tests {
         assert_eq!(js::stringify(&parse("1: a\n\"1\": b\n<<: c").unwrap()), r#"{"1":"b","<<":"c"}"#);
         assert_eq!((one(r#""\uD83D\ude00""#), one(r#"'\ud83d\ude00'"#), one("\"a\u{2028} b\"")), ("\"😀\"".into(), r#""\\ud83d\\ude00""#.into(), "\"a\u{2028} b\"".into()));
         assert_eq!(parse("# nothing"), Ok(Value::Null));
+        // Halves of characters, from Bun 1.4.5.
+        for (text, json) in [
+            (r#""x\\ud83d""#, r#""x\\ud83d""#), (r#""x\\\ud83d y""#, r#""x\\\ud83d y""#), (r#""\\ud83d\ude00""#, r#""\\ud83d\ude00""#), (r"\ud83d \uD83D", r#""\\ud83d \\uD83D""#),
+            (r#""\ude00\ud83d""#, r#""\ude00\ud83d""#), (r#""\U0000d83d""#, r#""\ud83d""#), (r#"["\ud83d", "\uD83D\uD83D\uDE00", &x "\udc00", '\udbff\udfff']"#, r#"["\ud83d","\ud83d😀","\udc00","\\udbff\\udfff"]"#),
+        ] {
+            assert_eq!(one(text), json, "{text}");
+        }
+        for text in [r#""\udbff\udfff""#, r#""\U0010ffff""#, &js::from_utf8("\u{10ffff}".as_bytes())] {
+            assert_eq!(js::to_utf8(&one(text)), "\"\u{10ffff}\"", "{text}");
+        }
     }
 
     #[test]

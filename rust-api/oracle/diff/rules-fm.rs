@@ -5,7 +5,7 @@ fn main() {
     let (mut n, mut kinds): (usize, BTreeMap<&str, usize>) = Default::default();
     let show: usize = std::env::args().nth(1).map_or(3, |x| x.parse().unwrap());
     for l in std::io::BufReader::new(std::fs::File::open("/srv/shrincs-port/diff-a/fm.jsonl").unwrap()).lines() {
-        let Some(c) = js::parse(&l.unwrap()) else { continue };
+        let Some(c) = js::parse(&js::from_utf8(l.unwrap().as_bytes())) else { continue };
         let t = c[0].as_str().unwrap();
         let got = match parse_front_matter(t, "P") { Ok((data, body)) => json!({ "data": data, "body": body }), Err(e) => json!({ "error": if e.contains("invalid YAML") { "P: invalid YAML".to_owned() } else { e } }) };
         n += 1;

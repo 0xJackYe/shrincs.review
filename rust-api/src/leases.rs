@@ -4,19 +4,19 @@
 use crate::{
     audit::{AuditInput, append_audit}, autoreview::designations_fingerprint,
     checker::{
-        derive::current_round, envelope::{envelope, new_boundary}, follow_ups::{DerivedLead, FOLLOW_UP_SUBJECT_PREFIX, derive_follow_ups, follow_up_policy, similar},
+        derive::current_round, envelope::{envelope, new_boundary}, follow_ups::{DerivedLead, FOLLOW_UP_SUBJECT_PREFIX, derive_follow_ups, follow_up_policy},
         knowledge_web::{BuildAtlasOptions, KnowledgeAtlas, LeaseKnowledgeInput, build_knowledge_atlas, build_lease_knowledge_context},
-        model::{AUTONOMY, MAX_SUBAGENTS, Member, RecordFile, RepoContent}, text::{locale_cmp, tokens},
+        model::{AUTONOMY, MAX_SUBAGENTS, Member, RecordFile, RepoContent}, research_methods::research_method, text::{locale_cmp, tokens},
     },
-    context::Ctx, controls::{clusters, is_paused, mode, paused_scopes}, db::{Args, is_unique_violation, number}, dedup::TitleIndex,
+    context::Ctx, controls::{clusters, is_paused, mode, paused_scopes}, db::{Args, is_unique_violation, number}, question_match::{QuestionMatchIndex, QuestionScope},
     graveyard_mission::{is_misalignment_task, record_misalignment_guardrail_release},
     guardrail::{guardrail_held_task_ids, held_from_agent, is_guardrail_held, settle_guardrail_release}, issue_map::{CallerFilterInput, suggest_alternatives}, js, lint::lint_text,
-    people::{PersonRow, effective_tier, is_badge, is_conflicted, limits, new_account_allowance, person_row, probation, require_person, sync_exception},
+    people::{PersonRow, effective_tier, is_badge, is_conflicted, limits, new_account_allowance, on_probation, person_row, require_person, sync_exception},
     replenish::{is_sourcing, replenish, sourcing_progress, sourcing_refusal},
     tasks::{
         answered_duplicates, LIVE_LEASE_SQL, SlotCounts, TaskRow, UNBOUNDED, UNSOLICITED, Withheld, WithheldSets, all_slot_counts, answer_of, answer_record_authors,
-        answer_record_lease, answered_duplicate_index, answered_or_pending_task_ids, derive_ctx, has_pending_answer, live_state, next_id, question_pick_embargo, record_review_history,
-        settle_answered, single_answer_kinds, task_display_title, task_duplicate_texts, task_row, withheld, withheld_sets,
+        answer_record_lease, answered_duplicate_index, answered_or_pending_task_ids, derive_ctx, has_pending_answer, live_state, memoized_reads, next_id, question_pick_embargo, record_review_history,
+        settle_answered, single_answer_kinds, task_display_title, task_duplicate_texts, task_row, unique_pin_ids, withheld, withheld_sets,
     },
     throughput::{is_schnitzel, throughput},
     util::{
@@ -148,6 +148,19 @@ impl AttentionItem {
 /// Newest advisory items returned per kind; `total` gives the full count (the table only grows).
 pub const ADVISORY_ITEMS_PER_KIND: i64 = 100;
 
+/// Effective heartbeat time for expiry, extend silence and stale-lease warnings: the later of the holder's stored
+/// heartbeat and the lease's meta `outage_grace` recovery time, capped at `now` so no future heartbeat is reported.
+/// The heartbeat rate limit uses the stored actual `last_heartbeat_at` only.
+pub fn effective_last_heartbeat_at(stored: &str, outage_grace_at: Option<&str>, now: Ms) -> String {
+    let at = js::parse_date(stored).max(outage_grace_at.filter(|g| !g.is_empty()).and_then(js::parse_date));
+    at.map_or_else(|| stored.to_owned(), |at| iso(at.min(now)))
+}
+
+/// Meta outage-grace recovery time stored for a lease, or None before any outage grace has applied.
+fn lease_outage_grace_at(ctx: &Ctx, id: &str) -> Res<Option<String>> {
+    ctx.db.get_meta(&format!("outage_grace:{id}"))
+}
+
 /// What blocks or needs the person's attention now.
 pub fn blocking_obligations(ctx: &Ctx, person: i64) -> Res<Vec<AttentionItem>> {
     let now = ctx.now();
@@ -161,11 +174,12 @@ pub fn blocking_obligations(ctx: &Ctx, person: i64) -> Res<Vec<AttentionItem>> {
     let interval = js::number_of(ctx.policy.at(&["leases", "heartbeat_interval_minutes"])) * MIN as f64;
     for l in ctx.db.all::<LeaseRow>("SELECT * FROM leases WHERE holder = ? AND state = 'active'", [person])? {
         let due = if l.expires_at < l.hard_deadline { &l.expires_at } else { &l.hard_deadline };
+        let heartbeat_at = effective_last_heartbeat_at(&l.last_heartbeat_at, lease_outage_grace_at(ctx, &l.id)?.as_deref(), now);
         if *due <= iso(now) {
             items.push(AttentionItem { kind: "overdue-lease", object: l.id.clone(), since: due.clone(), blocks_leasing: overdue(due), detail: Some("finish or release".into()) });
-        } else if js::parse_date(&l.last_heartbeat_at).is_some_and(|t| (now - t) as f64 > 2.0 * interval) {
+        } else if js::parse_date(&heartbeat_at).is_some_and(|t| (now - t) as f64 > 2.0 * interval) {
             items.push(AttentionItem {
-                kind: "stale-lease", object: l.id.clone(), since: l.last_heartbeat_at.clone(), blocks_leasing: false, detail: Some("heartbeat or release".into()),
+                kind: "stale-lease", object: l.id.clone(), since: heartbeat_at, blocks_leasing: false, detail: Some("heartbeat or release".into()),
             });
         } else if let Some(st) = stuck_state(ctx, &l, now)?.filter(|st| st.attention) {
             let what = if st.blocked { "last note is an obstacle that says blocked or waiting" } else { "no note or submission progress" };
@@ -315,12 +329,16 @@ pub fn stuck_state(ctx: &Ctx, l: &LeaseRow, now: Ms) -> Res<Option<StuckState>> 
         None => {
             // A question accepted under a question-sourcing lease is progress too (ADR 0040): it stands in for a note.
             // Outage-recovery grace (`applyWorkerOutageGrace`, issue #28884) also advances the no-progress baseline.
-            let grace = ctx.db.get_meta(&format!("outage_grace:{}", l.id))?.filter(|g| !g.is_empty());
+            let grace = lease_outage_grace_at(ctx, &l.id)?.filter(|g| !g.is_empty());
             let last = std::iter::once(l.issued_at.clone()).chain(grace).chain(notes.iter().map(|n| n.2.clone())).chain(sourcing_progress(ctx, &l.id)?).max();
             last.and_then(|at| js::parse_date(&at)).map(|at| at + minutes("no_progress_minutes"))
         }
     };
-    let Some(since) = since.filter(|s| now >= *s) else { return Ok(None) };
+    // `toISOString` of an unreadable date throws.
+    let since = since.ok_or_else(|| Error::Internal(format!("{}: RangeError: Invalid Date", l.id)))?;
+    if now < since {
+        return Ok(None);
+    }
     let release_at = since + minutes("release_after_minutes");
     Ok(Some(StuckState {
         blocked: says_blocked.is_some(), since: iso(since), attention: now >= since + minutes("attention_after_minutes"), release: now >= release_at, release_at: iso(release_at),
@@ -493,17 +511,16 @@ pub fn free_slots(ctx: &Ctx, t: &TaskRow) -> Res<Vec<i64>> {
 
 // ---- duplicates of answered and held work --------------------------------------------------------
 
-/// Per-kind O(tokens) semantic duplicate lookup for `rank_candidates`. Strictly scoped by task `kind` so holding or
-/// answering one kind (e.g. `lead-research`) never blocks another kind (e.g. `proof-new`). Answered tasks come from
-/// the cached `answered_duplicate_index` (0 SQL rows in steady state / on repo answers), while in-review and
+/// Per-kind exact duplicate-question lookup for `rank_candidates`, scoped by task `kind`, baseline and target set so
+/// holding or answering one kind (e.g. `lead-research`) never blocks another kind (e.g. `proof-new`) or a different
+/// question/scope. Answered tasks come from the cached `answered_duplicate_index` (0 SQL rows in steady state / on repo answers), while in-review and
 /// held tasks are indexed directly from the active tasks in memory. This is the second half: held and in review.
-fn live_duplicate_index(ctx: &Ctx, tasks: &[TaskRow], strict_kinds: &[String], strict: &WithheldSets) -> Res<HashMap<String, TitleIndex>> {
-    let mut out: HashMap<String, TitleIndex> = HashMap::new();
+fn live_duplicate_index(ctx: &Ctx, tasks: &[TaskRow], strict_kinds: &[String], strict: &WithheldSets) -> Res<HashMap<String, QuestionMatchIndex>> {
+    let mut out: HashMap<String, QuestionMatchIndex> = HashMap::new();
     for t in tasks.iter().filter(|t| is_strict(strict_kinds, t) && !strict.answered.contains(&t.id) && (strict.in_review.contains(&t.id) || strict.held.contains(&t.id))) {
         let texts = task_duplicate_texts(ctx, t)?;
         if !texts.is_empty() {
-            let idx = out.entry(t.kind.clone()).or_insert_with(|| TitleIndex::new(&ctx.policy));
-            texts.iter().for_each(|x| { idx.add(&t.id, x); });
+            out.entry(t.kind.clone()).or_insert_with(|| QuestionMatchIndex::new(&ctx.policy)).add(&t.id, &texts, &QuestionScope::of_row(t));
         }
     }
     Ok(out)
@@ -524,7 +541,7 @@ pub fn org_admin_entry<'a>(ctx: &'a Ctx, p: &PersonRow) -> Option<&'a Member> {
 pub const ORG_ADMIN_REFUSAL: &str = "org-admin-account: protocol F10 forbids working with an organisation owner or admin GitHub account, so this account can never submit. \
     Sign in with a separate non-admin GitHub account and declare it in governance/conflicts.yaml (relationship: second account of this login) before claiming tasks.";
 
-pub fn preflight(ctx: &Ctx, p: &PersonRow, want_research: bool) -> Res {
+pub fn preflight(ctx: &Ctx, p: &PersonRow, want_research: bool, on_probation: bool) -> Res {
     // Behind policy leases.refuse_org_admin_claims, default off (owner decision 2026-12-11; protocol 0.3.3 draft).
     if ctx.policy.on(&["leases", "refuse_org_admin_claims"]) && org_admin_entry(ctx, p).is_some() {
         return fail(Category::NotEligible, ORG_ADMIN_REFUSAL);
@@ -543,11 +560,11 @@ pub fn preflight(ctx: &Ctx, p: &PersonRow, want_research: bool) -> Res {
             return fail(Category::AttentionRequired, blocking.join(","));
         }
     }
-    let lim = limits(ctx, p)?;
+    let lim = limits(ctx, p, Some(on_probation))?;
     if ctx.db.count("SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'active'", [p.id])? as f64 >= lim.leases {
         return fail(Category::LimitReached, "concurrent-leases");
     }
-    if let Some(a) = new_account_allowance(ctx, p)?.filter(|a| a.used >= a.total) {
+    if let Some(a) = new_account_allowance(ctx, p, Some(on_probation))?.filter(|a| a.used >= a.total) {
         return fail(Category::LimitReached, format!(
             "new-account-leases: a GitHub account under {} days old can take {} leases in all. The limit ends when one of your outputs is accepted (tier T2) or a maintainer extends it: file an eligibility exception request.",
             js::number_text(a.under_days), js::number_text(a.total),
@@ -668,20 +685,41 @@ pub struct Candidate {
     directed: bool,
 }
 
+/// Per-track active-window task counts used to explain a no-work reply (track mismatch vs window starvation).
+#[derive(Default)]
+pub struct TrackDiagnostics {
+    active: HashMap<String, usize>,
+    track_excluded: HashMap<String, usize>,
+    excluded_reasons: HashMap<String, HashMap<String, usize>>,
+}
+
+impl TrackDiagnostics {
+    fn exclude(&mut self, track: &str, reason: &str) {
+        if reason == "track" {
+            *self.track_excluded.entry(track.to_owned()).or_default() += 1;
+        }
+        *self.excluded_reasons.entry(track.to_owned()).or_default().entry(reason.to_owned()).or_default() += 1;
+    }
+}
+
+fn track_of(t: &TaskRow) -> &str {
+    if t.skill_track.is_empty() { "general" } else { &t.skill_track }
+}
+
 #[derive(Default)]
 pub struct Ranked {
     /// Best first (REQ-591 order).
     pub eligible: Vec<Candidate>,
     /// How many tasks each rule excluded, in the order the rules first applied.
     pub reasons: IndexMap<String, usize>,
+    pub tracks: TrackDiagnostics,
 }
 
 /// Eligible open tasks for `p`, best first, plus exclusion counts. Takes no lease. `fams`: `declared_families` of the caller.
 /// `guardrail_held`: tasks on hold from the caller's model (ADR 0043).
-pub fn rank_candidates(ctx: &Ctx, p: &PersonRow, cap: &Capability, fams: &[String], guardrail_held: Option<&HashSet<String>>) -> Res<Ranked> {
+pub fn rank_candidates(ctx: &Ctx, p: &PersonRow, cap: &Capability, fams: &[String], guardrail_held: Option<&HashSet<String>>, on_probation: bool) -> Res<Ranked> {
     let mut out = Ranked::default();
     let degraded = mode(ctx)? == "degraded-no-leases";
-    let on_probation = probation(ctx, p)?.is_some();
     let newcomer = !ctx.db.exists("SELECT 1 FROM leases WHERE holder = ? AND state = 'fulfilled'", [p.id])?;
     let newcomer_track = ctx.policy.str(&["dispatch", "newcomer_first_track"]).unwrap_or("general");
     let mut agents: HashMap<String, Vec<Value>> = HashMap::new();
@@ -723,7 +761,12 @@ pub fn rank_candidates(ctx: &Ctx, p: &PersonRow, cap: &Capability, fams: &[Strin
         if degraded && !review {
             continue;
         }
-        let mut exclude = |why: &str| *out.reasons.entry(why.to_owned()).or_insert(0) += 1;
+        let track = track_of(&t).to_owned();
+        *out.tracks.active.entry(track.clone()).or_default() += 1;
+        let mut exclude = |why: &str| {
+            *out.reasons.entry(why.to_owned()).or_insert(0) += 1;
+            out.tracks.exclude(&track, why);
+        };
         if declined.contains(&t.id) {
             exclude("released-before");
             continue;
@@ -735,6 +778,7 @@ pub fn rank_candidates(ctx: &Ctx, p: &PersonRow, cap: &Capability, fams: &[Strin
         }
         let counts = counts_map.get(&t.id).copied().unwrap_or(SlotCounts::default());
         if t.slots != UNBOUNDED && (counts.active + counts.fulfilled) as f64 >= t.slots {
+            out.tracks.exclude(&track, "slots-full");
             continue;
         }
         // Strict issue rule (dispatch-5) + active 3-minute reservations: a task with a live reservation is never offered by next-task.
@@ -754,12 +798,12 @@ pub fn rank_candidates(ctx: &Ctx, p: &PersonRow, cap: &Capability, fams: &[Strin
             continue;
         }
         if check && is_strict(&strict_kinds, &t) {
-            let texts = task_duplicate_texts(ctx, &t)?;
-            if answered.as_ref().and_then(|a| a.get(&t.kind)).is_some_and(|i| i.find_any(&texts, Some(&t.id)).is_some()) {
+            let (texts, scope) = (task_duplicate_texts(ctx, &t)?, QuestionScope::of_row(&t));
+            if answered.as_ref().and_then(|a| a.get(&t.kind)).is_some_and(|i| i.find(&texts, &scope, Some(&t.id)).is_some()) {
                 exclude("duplicate-answered");
                 continue;
             }
-            if live.get(&t.kind).is_some_and(|i| i.find_any(&texts, Some(&t.id)).is_some()) {
+            if live.get(&t.kind).is_some_and(|i| i.find(&texts, &scope, Some(&t.id)).is_some()) {
                 exclude("duplicate-in-progress");
                 continue;
             }
@@ -790,7 +834,14 @@ pub fn rank_candidates(ctx: &Ctx, p: &PersonRow, cap: &Capability, fams: &[Strin
     if review_debt_withholds(ctx, p, open_slots)? {
         let before = out.eligible.len();
         let mut keep = out.eligible.iter().map(|c| Ok(!is_finding_kind(ctx, &c.t.kind)? || c.directed)).collect::<Res<Vec<bool>>>()?.into_iter();
-        out.eligible.retain(|_| keep.next() == Some(true));
+        let tracks = &mut out.tracks;
+        out.eligible.retain(|c| {
+            let keep = keep.next() == Some(true);
+            if !keep {
+                tracks.exclude(track_of(&c.t), "review-debt");
+            }
+            keep
+        });
         if before != out.eligible.len() {
             out.reasons.insert("review-debt".into(), before - out.eligible.len());
         }
@@ -809,12 +860,13 @@ pub const FIRST_TASK_KINDS: [&str; 2] = ["explainer-module", "graph-curation"];
 /// FIRST_TASK_KINDS. Takes no lease, no randomness; None when nothing is eligible or the person can't lease now.
 pub fn peek_first_task(ctx: &Ctx, p: &PersonRow) -> Res<Option<TaskRow>> {
     let peek = || {
-        preflight(ctx, p, false)?;
+        let on_probation = on_probation(ctx, p)?;
+        preflight(ctx, p, false, on_probation)?;
         check_cooldown(ctx, p)?;
         if is_conflicted(ctx, p)? {
             return Ok(None);
         }
-        let mut eligible = rank_candidates(ctx, p, &capability_of(p, None), &[], None)?.eligible;
+        let mut eligible = rank_candidates(ctx, p, &capability_of(p, None), &[], None, on_probation)?.eligible;
         let first = eligible.iter().position(|c| FIRST_TASK_KINDS.contains(&c.t.kind.as_str())).unwrap_or(0);
         Ok((!eligible.is_empty()).then(|| eligible.swap_remove(first).t))
     };
@@ -824,6 +876,79 @@ pub fn peek_first_task(ctx: &Ctx, p: &PersonRow) -> Res<Option<TaskRow>> {
     }
 }
 
+/// `trackCountText`
+fn track_count_text<'a>(m: impl IntoIterator<Item = (&'a String, &'a usize)>) -> String {
+    let mut entries: Vec<_> = m.into_iter().filter(|e| *e.1 > 0).collect();
+    entries.sort_by(|a, b| b.1.cmp(a.1).then_with(|| locale_cmp(a.0, b.0)));
+    if entries.is_empty() {
+        return "none".into();
+    }
+    let mut shown: Vec<String> = entries.iter().take(8).map(|(track, n)| format!("{track} ({n})")).collect();
+    if entries.len() > 8 {
+        shown.push(format!("+{} more", entries.len() - 8));
+    }
+    shown.join(", ")
+}
+
+/// Open backlog tasks by skill track, read only to explain the rare no-work reply; the active window path never calls it.
+fn open_backlog_counts_by_track(ctx: &Ctx) -> Res<HashMap<String, usize>> {
+    if !task_window(ctx).enabled {
+        return Ok(HashMap::new());
+    }
+    let rows = ctx.db.all::<(String, i64)>(
+        "SELECT skill_track, COUNT(*) AS n FROM tasks INDEXED BY tasks_backlog_kind WHERE base_state = 'open' AND backlog = 1 AND available_at <= ? GROUP BY skill_track", [ctx.now_iso()],
+    )?;
+    Ok(rows.into_iter().map(|(track, n)| (if track.is_empty() { "general".into() } else { track }, n as usize)).collect())
+}
+
+fn track_reason_text(tracks: &TrackDiagnostics) -> String {
+    let mut by_track: Vec<_> = tracks.excluded_reasons.iter().collect();
+    if by_track.is_empty() {
+        return "none".into();
+    }
+    by_track.sort_by(|a, b| locale_cmp(a.0, b.0));
+    by_track.into_iter().map(|(track, reasons)| {
+        let mut reasons: Vec<_> = reasons.iter().collect();
+        reasons.sort_by(|a, b| b.1.cmp(a.1).then_with(|| locale_cmp(a.0, b.0)));
+        format!("{track}: {}", reasons.into_iter().map(|(reason, n)| format!("{reason} ({n})")).collect::<Vec<_>>().join(", "))
+    }).collect::<Vec<_>>().join("; ")
+}
+
+/// The no-work reason, with track diagnostics and profile/backlog hints when track eligibility is an exclusion.
+/// `from_request`: the request sent its own tracks; otherwise the stored ones count.
+fn no_work_reason(ctx: &Ctx, top: Option<&str>, cap: &Capability, from_request: bool, stored_tracks: &[String], tracks: &TrackDiagnostics) -> Res<Option<String>> {
+    let base = top.map(|top| format!("no eligible task (most common exclusion: {top})"));
+    if top != Some("track") && tracks.track_excluded.is_empty() {
+        return Ok(base);
+    }
+    let with_general = |tracks: &[String]| std::iter::once("general".to_owned()).chain(tracks.iter().filter(|t| *t != "general").cloned()).collect::<Vec<_>>();
+    let eligible = with_general(&cap.tracks);
+    let profile = if from_request {
+        format!("resolved from per-call profile tracks [{}] (stored profile tracks [{}])", eligible.join(", "), with_general(stored_tracks).join(", "))
+    } else {
+        format!("resolved from stored profile tracks [{}]{}", eligible.join(", "), if stored_tracks.is_empty() { " (empty; general is always eligible)" } else { "" })
+    };
+    let backlog = open_backlog_counts_by_track(ctx)?;
+    let total: usize = backlog.values().sum();
+    let missing = |track: &String| !eligible.contains(track);
+    let missing_active: Vec<_> = tracks.track_excluded.iter().filter(|e| missing(e.0)).collect();
+    let (missing_backlog, eligible_backlog): (Vec<_>, Vec<_>) = backlog.iter().partition(|e| missing(e.0));
+    let mut hint = vec![
+        format!("profile: {profile}; a per-call \"profile\":{{\"tracks\":[...],\"tools\":[...]}} on POST /leases/next replaces the stored profile for that call, while PUT /me/profile saves it"),
+        format!("active-window tasks by track: {}", track_count_text(&tracks.active)),
+        format!("excluded by track: {}", track_count_text(&tracks.track_excluded)),
+        format!("active-window exclusion reasons by track: {}", track_reason_text(tracks)),
+        format!("open backlog tasks: {total}{}", if total > 0 { format!(" ({})", track_count_text(&backlog)) } else { String::new() }),
+    ];
+    if !eligible_backlog.is_empty() {
+        hint.push(format!("backlog for eligible tracks: {}", track_count_text(eligible_backlog)));
+    }
+    if !missing_active.is_empty() || !missing_backlog.is_empty() {
+        hint.push(format!("tracks missing from profile (active {}; backlog {}); add them to your profile", track_count_text(missing_active), track_count_text(missing_backlog)));
+    }
+    hint.push("windowed backlog tasks are not offered by /leases/next; requesting a named task by ID is the protocol 5.3b flow and needs operator approval".into());
+    Ok(Some(format!("{}; {}", base.as_deref().unwrap_or("no eligible task"), hint.join("; "))))
+}
 
 // ---- agent declaration ------------------------------------------------------------------------------------------------
 
@@ -855,7 +980,7 @@ pub fn parse_guardrail_note(v: Option<&Value>, encountered: Option<bool>, at: &s
         Some(Value::String(s)) if s.is_empty() && !required => Ok(None),
         Some(Value::String(s)) => {
             let note = js::trim(s);
-            if note.is_empty() || note.chars().count() > 500 { bad(want) } else { Ok(Some(note.to_owned())) }
+            if note.is_empty() || js::points(note) > 500 { bad(want) } else { Ok(Some(note.to_owned())) }
         }
         Some(_) => bad("a string of 1-500 characters"),
     }
@@ -869,7 +994,7 @@ fn parse_subagents(v: Option<&Value>) -> Res<Vec<Value>> {
         Some(_) => return bad_input(format!("agent.subagents: a list of at most {MAX_SUBAGENTS}")),
     };
     // Code points, like the checker's maxLen.
-    let short = |v: &Value| v.as_str().is_some_and(|s| !js::trim(s).is_empty() && s.chars().count() <= 100);
+    let short = |v: &Value| v.as_str().is_some_and(|s| !js::trim(s).is_empty() && js::points(s) <= 100);
     list.iter().enumerate().map(|(i, s)| {
         let Some(e) = s.as_object() else { return bad_input(format!("agent.subagents[{i}]")) };
         if e.keys().any(|k| !matches!(k.as_str(), "model" | "tool" | "role")) {
@@ -952,7 +1077,7 @@ pub fn in_grace(ctx: &Ctx, l: &LeaseRow, now: Ms) -> bool {
 pub fn has_active_lease_room(ctx: &Ctx, holder: i64) -> Res<bool> {
     let Some(p) = person_row(ctx, holder)? else { return Ok(false) };
     let active = ctx.db.count("SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'active'", [holder])?;
-    Ok((active as f64) < limits(ctx, &p)?.leases)
+    Ok((active as f64) < limits(ctx, &p, None)?.leases)
 }
 
 // ---- issuance -------------------------------------------------------------------------------------------------------------
@@ -1031,17 +1156,18 @@ impl DuplicateWithheld {
     }
 }
 
-/// Single-task duplicate check for `claim_task` / `issue_lease`, strictly scoped to `t.kind`.
-/// Short titles (< min_tokens) return None with zero SQL. Answered tasks use the cached per-kind index (0 SQL rows on
-/// cache hit), and only the bounded set of currently held or in-review tasks of the same kind is queried by PK.
+/// Single-task duplicate check for `claim_task` / `issue_lease`, strictly scoped to `t.kind`, its baseline, its target
+/// set and its exact question text (operators, punctuation and case preserved). Short titles (< min_tokens) return None
+/// with zero SQL. Answered tasks use the cached per-kind index (0 SQL rows on cache hit), and only the bounded set of currently held or in-review tasks of the same kind is queried by PK.
 pub fn duplicate_withheld(ctx: &Ctx, t: &TaskRow) -> Res<Option<DuplicateWithheld>> {
     let strict_kinds = single_answer_kinds(ctx);
     if !is_strict(&strict_kinds, t) {
         return Ok(None);
     }
-    let pol = follow_up_policy(&ctx.policy);
+    let min_tokens = follow_up_policy(&ctx.policy).min_tokens;
+    let scope = QuestionScope::of_row(t);
     let mut texts = task_duplicate_texts(ctx, t)?;
-    texts.retain(|x| tokens(x).len() as f64 >= pol.min_tokens);
+    texts.retain(|x| tokens(x).len() as f64 >= min_tokens);
     if texts.is_empty() {
         return Ok(None);
     }
@@ -1049,7 +1175,7 @@ pub fn duplicate_withheld(ctx: &Ctx, t: &TaskRow) -> Res<Option<DuplicateWithhel
     if !strict.answered.is_empty() {
         let cache = answered_duplicates(ctx);
         let index = answered_duplicate_index(ctx, &cache, &strict_kinds, &strict.answered, &[])?;
-        if let Some(hit) = index.get(&t.kind).and_then(|i| i.find_any(&texts, Some(&t.id))) {
+        if let Some(hit) = index.get(&t.kind).and_then(|i| i.find(&texts, &scope, Some(&t.id))) {
             return Ok(Some(DuplicateWithheld { kind: "duplicate-answered", other_id: hit.to_owned() }));
         }
     }
@@ -1060,12 +1186,11 @@ pub fn duplicate_withheld(ctx: &Ctx, t: &TaskRow) -> Res<Option<DuplicateWithhel
     let rows = ctx.db.all::<TaskRow>(
         "SELECT * FROM tasks WHERE id IN (SELECT value FROM json_each(?)) AND kind = ? AND base_state = 'open' ORDER BY id", params![js::stringify(&json!(live)), t.kind],
     )?;
+    let mut index = QuestionMatchIndex::new(&ctx.policy);
     for r in rows.iter().filter(|r| !is_sourcing(r) && !is_misalignment_task(r)) {
-        if task_duplicate_texts(ctx, r)?.iter().any(|a| texts.iter().any(|b| similar(a, b, &pol))) {
-            return Ok(Some(DuplicateWithheld { kind: "duplicate-in-progress", other_id: r.id.clone() }));
-        }
+        index.add(&r.id, &task_duplicate_texts(ctx, r)?, &QuestionScope::of_row(r));
     }
-    Ok(None)
+    Ok(index.find(&texts, &scope, Some(&t.id)).map(|hit| DuplicateWithheld { kind: "duplicate-in-progress", other_id: hit.to_owned() }))
 }
 
 /// A task that one person at a time may hold.
@@ -1187,17 +1312,22 @@ pub fn next_task(ctx: &Ctx, person: i64, body: &Object, request_id: &str) -> Res
     let agent = parse_agent(body.get("agent"))?;
     let declared = Value::Object(agent.clone());
     let p = require_person(ctx, person)?;
-    preflight(ctx, &p, false)?;
+    let on_probation = on_probation(ctx, &p)?;
+    preflight(ctx, &p, false, on_probation)?;
     check_cooldown(ctx, &p)?;
     if is_conflicted(ctx, &p)? {
         return fail(Category::NotEligible, "conflict");
     }
     let held: Option<HashSet<String>> = if held_from_agent(ctx, &declared) { Some(guardrail_held_task_ids(ctx)?.into_iter().collect()) } else { None };
-    let Ranked { mut eligible, reasons } = rank_candidates(ctx, &p, &capability_of(&p, body.get("profile")), &declared_families(&declared), held.as_ref())?;
+    let cap = capability_of(&p, body.get("profile"));
+    let Ranked { mut eligible, reasons, tracks } = rank_candidates(ctx, &p, &cap, &declared_families(&declared), held.as_ref(), on_probation)?;
     if eligible.is_empty() {
         // The first of the most common ones.
         let top = reasons.iter().rev().max_by_key(|r| *r.1);
-        return Err(ApiError { reason: top.map(|(why, _)| format!("no eligible task (most common exclusion: {why})")), ..ApiError::bare(Category::NoWork) }.into());
+        let from_request = string_array(body.get("profile").and_then(|p| p.get("tracks"))).is_some();
+        let stored = string_array(parse_object(&p.capability).get("tracks")).unwrap_or_default();
+        let reason = no_work_reason(ctx, top.map(|t| t.0.as_str()), &cap, from_request, &stored, &tracks)?;
+        return Err(ApiError { reason, ..ApiError::bare(Category::NoWork) }.into());
     }
     let k = ctx.policy.number(&["dispatch", "random_top_candidates"], 3.0).max(1.0);
     let best = eligible[0].class;
@@ -1254,7 +1384,7 @@ pub fn pick_cooldown(ctx: &Ctx, person: i64, now: Ms) -> Res<Option<(f64, String
 pub const ABANDONED_LEASE_SQL: &str = "((state = 'expired' AND ended_at >= ?2)
     OR (state = 'released' AND COALESCE(release_reason, '') NOT IN ('submitted', 'guardrail') AND ended_at >= ?2))";
 
-fn check_self_pick_quotas_and_cooldowns(ctx: &Ctx, p: &PersonRow, t: &TaskRow, now: Ms, replacing_other_reservation: bool) -> Res {
+fn check_self_pick_quotas_and_cooldowns(ctx: &Ctx, p: &PersonRow, t: &TaskRow, now: Ms, replacing_other_reservation: bool, on_probation: bool) -> Res {
     if let Some(e) = question_pick_embargo(ctx, t, now)? {
         let why = format!("question-queue-window: newly asked questions are reserved for random POST /api/v1/leases/next assignment until {}", e.unlock_at);
         return Err(ApiError::new(Category::NotEligible, why).retry(e.retry_after_seconds).into());
@@ -1262,7 +1392,7 @@ fn check_self_pick_quotas_and_cooldowns(ctx: &Ctx, p: &PersonRow, t: &TaskRow, n
     if !is_counted_self_pick_task(t) {
         return Ok(());
     }
-    let lim = limits(ctx, p)?;
+    let lim = limits(ctx, p, Some(on_probation))?;
     let picked = ctx.db.count("SELECT COUNT(*) AS n FROM leases WHERE holder = ? AND state = 'active' AND picked = 1", [p.id])?;
     let pending = if replacing_other_reservation { 0 } else {
         ctx.db.count("SELECT COUNT(*) AS n FROM lease_reservations WHERE holder = ? AND state = 'pending' AND expires_at > ? AND task != ?", params![p.id, iso(now), t.id])?
@@ -1323,6 +1453,7 @@ struct Pick<'a> {
     /// A browser reservation without a profile passes: the terminal agent sends its own with the claim.
     any_capability: bool,
     replacing_other_reservation: bool,
+    on_probation: bool,
 }
 
 /// `paused`, then backlog.
@@ -1340,13 +1471,13 @@ fn check_pickable(ctx: &Ctx, t: &TaskRow) -> Res {
 fn check_pick(ctx: &Ctx, c: &Pick) -> Res {
     let (p, t) = (c.p, c.t);
     let conflicted = is_conflicted(ctx, p)?;
-    let on_probation = probation(ctx, p)?.is_some();
+    let on_probation = c.on_probation;
     if let Some(why) = ineligible(ctx, p, t, &c.cap, on_probation, conflicted, &preload_eligibility(ctx, p.id)?)?
         && !(c.any_capability && matches!(why.as_str(), "track" | "tools"))
     {
         return fail(Category::NotEligible, why);
     }
-    check_self_pick_quotas_and_cooldowns(ctx, p, t, c.now, c.replacing_other_reservation)?;
+    check_self_pick_quotas_and_cooldowns(ctx, p, t, c.now, c.replacing_other_reservation, on_probation)?;
     check_other_reservation(ctx, &t.id, p.id, c.now)?;
     // Strict issue rule (dispatch-5): refused with its own reason (answered, answer-in-review, in-progress) before
     // review debt is looked at. Running in the same BEGIN IMMEDIATE transaction as insert_lease avoids checking twice.
@@ -1412,7 +1543,8 @@ pub fn reserve_task(ctx: &Ctx, person: i64, body: &Object) -> Res<Value> {
         let now_iso = iso(now);
         evict_expired_reservations(ctx, &now_iso)?;
         let p = require_person(ctx, person)?;
-        preflight(ctx, &p, true)?;
+        let on_probation = on_probation(ctx, &p)?;
+        preflight(ctx, &p, true, on_probation)?;
         let t = task_of(ctx, &named.id)?;
         check_pickable(ctx, &t)?;
         let reserved = |id: &str, created_at: &str, expires_at: &str, ttl: f64| json!({
@@ -1435,6 +1567,7 @@ pub fn reserve_task(ctx: &Ctx, person: i64, body: &Object) -> Res<Value> {
         // task so the terminal agent can pass its capability profile at confirm/claim time; validate all other rules strictly.
         check_pick(ctx, &Pick {
             p: &p, t: &t, cap: capability_of(&p, profile), now, agent: agent.as_ref(), any_capability: profile.is_none() && agent.is_none(), replacing_other_reservation: replace,
+            on_probation,
         })?;
         if choose_slot(ctx, &t, is_badge(ctx, p.id))?.is_none() {
             return Err(ApiError::bare(Category::SlotTaken).into());
@@ -1472,8 +1605,13 @@ pub fn confirm_reservation(ctx: &Ctx, person: i64, body: &Object, request_id: &s
         let now_iso = iso(now);
         let p = require_person(ctx, person)?;
         let res = ctx.db.get::<ReservationRow>("SELECT * FROM lease_reservations WHERE id = ? AND holder = ? LIMIT 1", params![id, p.id])?.ok_or_else(|| not_found(id))?;
-        if res.state == "confirmed" && let Some(lease) = res.lease_id.as_deref().filter(|l| !l.is_empty()) && let Some(existing) = lease_row(ctx, lease)? {
-            return Ok(existing);
+        if res.state == "confirmed" {
+            let existing = match res.lease_id.as_deref().filter(|l| !l.is_empty()) { Some(lease) => lease_row(ctx, lease)?, None => None };
+            return match existing {
+                Some(l) if l.state == "active" => Ok(l),
+                Some(l) => fail(Category::TaskNotOpen, format!("reservation-already-confirmed: lease-{}", l.state)),
+                None => fail(Category::TaskNotOpen, "reservation-already-confirmed"),
+            };
         }
         if res.state == "cancelled" {
             return fail(Category::TaskNotOpen, "reservation-cancelled");
@@ -1487,10 +1625,11 @@ pub fn confirm_reservation(ctx: &Ctx, person: i64, body: &Object, request_id: &s
         let agent = parse_agent(sent("agent", &res.agent).as_ref())?;
         let profile = sent("profile", &res.profile);
         let t = named_task(ctx, &res.task)?;
-        preflight(ctx, &p, true)?;
+        let on_probation = on_probation(ctx, &p)?;
+        preflight(ctx, &p, true, on_probation)?;
         check_pickable(ctx, &t)?;
         check_pick(ctx, &Pick {
-            p: &p, t: &t, cap: capability_of(&p, profile.as_ref()), now, agent: Some(&agent), any_capability: false, replacing_other_reservation: false,
+            p: &p, t: &t, cap: capability_of(&p, profile.as_ref()), now, agent: Some(&agent), any_capability: false, replacing_other_reservation: false, on_probation,
         })?;
         promote_backlog_on_claim_if_needed(ctx, &t, p.id, &now_iso, request_id)?;
         let created = insert_lease(ctx, &p, &t, &agent, request_id, now, true)?;
@@ -1523,10 +1662,13 @@ pub fn claim_task(ctx: &Ctx, person: i64, body: &Object, request_id: &str) -> Re
         let now_iso = iso(now);
         evict_expired_reservations(ctx, &now_iso)?;
         let p = require_person(ctx, person)?;
-        preflight(ctx, &p, true)?;
+        let on_probation = on_probation(ctx, &p)?;
+        preflight(ctx, &p, true, on_probation)?;
         let t = task_of(ctx, &named.id)?;
         check_pickable(ctx, &t)?;
-        check_pick(ctx, &Pick { p: &p, t: &t, cap: capability_of(&p, profile), now, agent: Some(&agent), any_capability: false, replacing_other_reservation: false })?;
+        check_pick(ctx, &Pick {
+            p: &p, t: &t, cap: capability_of(&p, profile), now, agent: Some(&agent), any_capability: false, replacing_other_reservation: false, on_probation,
+        })?;
         promote_backlog_on_claim_if_needed(ctx, &t, p.id, &now_iso, request_id)?;
         let created = insert_lease(ctx, &p, &t, &agent, request_id, now, true)?;
         // Automatically transition any pending browser/CLI reservation owned by this person on this task to confirmed.
@@ -1575,9 +1717,32 @@ fn read_evidence_capped(root: &str, rel: &str) -> (Object, String) {
     let (fields, text) = match read {
         None => (json!({ "size_bytes": 0, "omitted": "missing" }), String::new()),
         Some((size, None)) => (json!({ "size_bytes": size, "omitted": "exceeds-packet-cap", "cap_bytes": EVIDENCE_PACKET_CAP }), String::new()),
-        Some((size, Some(bytes))) => (json!({ "size_bytes": size }), String::from_utf8_lossy(&bytes).into_owned()),
+        Some((size, Some(bytes))) => (json!({ "size_bytes": size }), js::from_utf8(&bytes).into_owned()),
     };
     (match fields { Value::Object(o) => o, _ => unreachable!() }, text)
+}
+
+/// Trusted protocol template text read from the content checkout, with its declared version and SHA-256: the fields of a task.
+fn protocol_template(root: &str, kind: &str) -> Object {
+    static HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^Template version:\s*([^\s(]+)(?:\s*\(protocol\s+([^)]+)\))?").unwrap());
+    let mut out = Object::new();
+    let plain = Path::new(kind).components().all(|c| matches!(c, Component::Normal(_)));
+    let read = checkout_file(root, &format!("protocol/templates/{kind}.md")).filter(|_| plain).and_then(|(path, _)| std::fs::read(path).ok());
+    let Some(bytes) = read else {
+        out.insert("template_omitted".into(), "missing".into());
+        return out;
+    };
+    let text = js::from_utf8(&bytes);
+    let header = HEADER.captures(&text);
+    let part = |i: usize| header.as_ref().and_then(|h| h.get(i)).map(|m| Value::from(m.as_str()));
+    out.insert("template_text".into(), text.as_ref().into());
+    out.insert("template_sha256".into(), sha256(&bytes).into());
+    for (key, v) in [("template_version", part(1)), ("template_protocol_version", part(2))] {
+        if let Some(v) = v {
+            out.insert(key.into(), v);
+        }
+    }
+    out
 }
 
 fn git_blob_sha1(root: &str, rel: &str) -> Option<String> {
@@ -1597,6 +1762,41 @@ fn notes_for(ctx: &Ctx, task: &str, after: f64, boundary: &str) -> Res<Vec<(Stri
         let note = json!({ "seq": n.seq, "lease": n.lease, "type": n.r#type, "at": n.at, "flags": parse_json_or(&n.flags, json!([])), "content": content });
         (n.lease, note)
     }).collect())
+}
+
+/// Newest outcome per closed attempt, even when the task's notes extend beyond the first page.
+fn recent_outcomes(ctx: &Ctx, t: &TaskRow, boundary: &str) -> Res<Value> {
+    let rows = ctx.db.all::<(i64, String, String, i64, String, String, String, i64)>(
+        "SELECT n.seq, n.lease, state, n.author, n.content, n.at, n.flags, COUNT(*) OVER () AS total
+      FROM (
+        SELECT MAX(n.seq) AS seq, l.state FROM notes n JOIN leases l ON l.id = n.lease AND l.task = n.task
+        WHERE n.task = ? AND n.type = 'outcome' AND l.kind = ?
+          AND l.state IN ('released', 'expired', 'fulfilled')
+        GROUP BY n.lease, l.state
+      ) latest JOIN notes n USING (seq) ORDER BY n.seq DESC LIMIT 3", [&t.id, &t.kind],
+    )?;
+    Ok(json!({
+        "total": rows.first().map_or(0, |r| r.7),
+        "items": rows.iter().map(|(seq, lease, state, author, content, at, flags, _)| json!({
+            "seq": seq, "lease": lease, "state": state, "at": at, "flags": parse_json_or(flags, json!([])),
+            "content": envelope(ctx, content, &format!("{lease}#note-{seq}"), Some(*author), Some(boundary)),
+        })).collect::<Vec<_>>(),
+    }))
+}
+
+/// Task record (`tasks/<TASK-id>.md`) projection from the loaded content checkout for the work packet.
+/// Maintainer-authored records keep trusted raw text; contributor task text is wrapped in an untrusted envelope.
+fn task_record_fields(ctx: &Ctx, t: &TaskRow, boundary: &str) -> Object {
+    let Some(record) = ctx.repo.as_ref().and_then(|r| r.tasks.iter().find(|r| r.id() == t.id)) else { return Object::new() };
+    let trusted = t.scope_by_maintainer == 1 && t.synthetic == 0;
+    let author = record.get("authors").and_then(|a| a.get(0)).and_then(Value::as_i64);
+    let mut out = Object::new();
+    out.insert("record_path".into(), record.path.as_str().into());
+    out.insert("record_url".into(), format!("https://github.com/{}/blob/main/{}", ctx.config.content_repo, record.path).into());
+    out.insert("record_trusted".into(), trusted.into());
+    out.insert("record_sha256".into(), sha256(&record.body).into());
+    out.insert("record_text".into(), if trusted { record.body.as_str().into() } else { envelope(ctx, &record.body, &t.id, author, Some(boundary)) });
+    out
 }
 
 /// `String(v ?? "")` of a front matter value.
@@ -1671,10 +1871,11 @@ crate::row! {
 }
 
 /// What a task is about: its record, what implementers said of it, and the question it answers.
-fn packet_subject(ctx: &Ctx, t: &TaskRow, boundary: &str) -> Res<Object> {
+/// `id`: the record. `independent`: a review, which is not told why it was asked for.
+fn packet_subject(ctx: &Ctx, t: &TaskRow, id: Option<&str>, independent: bool, boundary: &str) -> Res<Object> {
     let mut out = Object::new();
-    let Some(subject) = t.subject.as_deref().filter(|s| !s.is_empty()) else { return Ok(out) };
-    let id = subject.split('#').next().unwrap();
+    let Some(id) = id.filter(|id| !id.is_empty()) else { return Ok(out) };
+    let subject = t.subject.as_deref().filter(|_| !independent).unwrap_or("");
     if let Some(repo) = &ctx.repo && let Some((key, record)) = subject_record(ctx, repo, t, id, boundary) {
         out.insert(key.into(), record);
     }
@@ -1714,39 +1915,21 @@ fn packet_subject(ctx: &Ctx, t: &TaskRow, boundary: &str) -> Res<Object> {
 }
 
 /// The atlas of the last work packet, kept while the content and the designations stay the same.
-type LeaseAtlas = Mutex<Option<(Arc<RepoContent>, String, Arc<KnowledgeAtlas>)>>;
+type LeaseAtlas = Mutex<Option<(Arc<RepoContent>, String, (Arc<KnowledgeAtlas>, String))>>;
 
-fn lease_atlas(ctx: &Ctx) -> Res<Option<Arc<KnowledgeAtlas>>> {
+/// The atlas, and when it was built.
+fn lease_atlas(ctx: &Ctx) -> Res<Option<(Arc<KnowledgeAtlas>, String)>> {
     let Some(repo) = &ctx.repo else { return Ok(None) };
     let fingerprint = designations_fingerprint(ctx)?;
     let cache = ctx.app.state.get(LeaseAtlas::default);
     if let Some((r, f, atlas)) = &*cache.lock() && Arc::ptr_eq(r, repo) && *f == fingerprint {
         return Ok(Some(atlas.clone()));
     }
-    let dctx = derive_ctx(ctx, ctx.repo.as_ref())?;
-    let atlas = Arc::new(build_knowledge_atlas(repo, BuildAtlasOptions { policy: Some(ctx.policy.clone()), dctx: Some(&dctx), ..Default::default() })?);
+    let dctx = memoized_reads(derive_ctx(ctx, ctx.repo.as_ref())?);
+    let built = build_knowledge_atlas(repo, BuildAtlasOptions { policy: Some(ctx.policy.clone()), dctx: Some(&dctx), ..Default::default() })?;
+    let atlas = (Arc::new(built), ctx.now_iso());
     *cache.lock() = Some((repo.clone(), fingerprint, atlas.clone()));
     Ok(Some(atlas))
-}
-
-fn knowledge_context(ctx: &Ctx, t: &TaskRow, boundary: &str) -> Res<Value> {
-    let targets = strings(Some(&parse_json(Some(&t.targets))));
-    let origin = &ctx.config.site_origin;
-    if let Some(atlas) = lease_atlas(ctx)? {
-        let pins = strings(Some(&parse_json(Some(&t.pins))));
-        let input = LeaseKnowledgeInput { task_id: &t.id, targets: &targets, pins: &pins, subject: t.subject.as_deref(), site_origin: origin };
-        return build_lease_knowledge_context(ctx, &atlas, &input, boundary);
-    }
-    let first = targets.first();
-    let mut calls: Vec<Value> = first.filter(|t| !t.is_empty()).map(|t| json!({ "tool": "context_pack", "args": { "target": t } })).into_iter().collect();
-    calls.push(json!({ "tool": "atlas_map", "args": {} }));
-    calls.push(json!({ "tool": "lineage_tree", "args": { "id": first.unwrap_or(&t.id) } }));
-    Ok(json!({
-        "atlas_url": format!("{origin}/atlas/"),
-        "mcp_endpoint": format!("{origin}/api/v1/mcp"),
-        "guidance": "Consult the Knowledge Web before and during your analysis: inspect prior specification discrepancies, verified null-result invariants, and follow-up lineage on your targets via MCP (topic_synthesis, context_pack, lineage_tree, duplicate_check) or /atlas/ so you build on established work and avoid duplicates.",
-        "recommended_mcp_calls": calls,
-    }))
 }
 
 /// The follow-ups a campaign task asks for or forbids. None for a task without such rules.
@@ -1775,17 +1958,41 @@ pub fn work_packet(ctx: &Ctx, l: &LeaseRow) -> Res<Value> {
     let t = task_of(ctx, &l.task)?;
     let boundary = new_boundary(ctx);
     let wrap = |text: &str| envelope(ctx, text, &t.id, None, Some(&boundary));
+    let targets = parse_json_or(&t.targets, json!([]));
+    let independent = needs_review_id(ctx, &t.kind);
+    let target_ids = strings(Some(&targets));
+    let sid = match t.subject.as_deref() { Some(s) => s.split('#').next(), None => target_ids.first().map(String::as_str).filter(|_| independent) };
+    // The dispatch suffix, generated title and scope would otherwise disclose why a new review was requested.
+    let routed = sid.filter(|sid| {
+        independent && t.synthetic == 1 && t.scope_by_maintainer == 1 && !sid.is_empty() && t.subject.as_ref().is_some_and(|s| s.contains('#'))
+    });
     let trusted = t.scope_by_maintainer != 0;
-    let scope = if trusted { t.scope.as_str().into() } else { wrap(&t.scope) };
-    let subject = packet_subject(ctx, &t, &boundary)?;
+    let scope: Value = match routed {
+        Some(sid) => format!("Assigned {kind} of {sid}. Follow protocol/templates/{kind}.md.", kind = t.kind).into(),
+        None => if trusted { t.scope.as_str().into() } else { wrap(&t.scope) },
+    };
+    let title: Value = match routed {
+        Some(sid) => format!("Review {sid} (round {})", t.subject_round.unwrap_or(1)).into(),
+        None => if trusted { task_display_title(&t).into() } else { wrap(&t.title) },
+    };
+    let subject = packet_subject(ctx, &t, sid, independent, &boundary)?;
     let reserved = ctx.db.all::<String>("SELECT id FROM lease_ids WHERE lease = ? ORDER BY id", [&l.id])?;
-    let knowledge = knowledge_context(ctx, &t, &boundary)?;
+    let pins = unique_pin_ids(&strings(Some(&parse_json(Some(&t.pins)))));
+    let atlas = lease_atlas(ctx)?;
+    let knowledge = build_lease_knowledge_context(ctx, atlas.as_ref().map(|a| &*a.0), &LeaseKnowledgeInput {
+        task_id: &t.id, targets: &target_ids, pins: &pins, subject: t.subject.as_deref(), site_origin: &ctx.config.site_origin, independent, built_at: atlas.as_ref().map(|a| a.1.as_str()),
+    }, &boundary)?;
     let lease = lease_public(ctx, l, Some(&boundary))?;
     let mut task = json!({
-        "id": t.id, "kind": t.kind, "title": if trusted { task_display_title(&t).into() } else { wrap(&t.title) }, "scope": scope, "scope_trusted": t.scope_by_maintainer == 1,
-        "targets": parse_json_or(&t.targets, json!([])), "baseline": t.baseline, "pins": parse_json_or(&t.pins, json!([])), "deliverable": t.deliverable,
-        "template": format!("protocol/templates/{}.md", t.kind), "skill_track": t.skill_track, "subject": t.subject,
+        "id": t.id, "kind": t.kind, "title": title, "scope": scope, "scope_trusted": t.scope_by_maintainer == 1,
+        "targets": targets, "baseline": t.baseline, "pins": pins, "deliverable": t.deliverable,
     });
+    let fields = task.as_object_mut().unwrap();
+    fields.extend(task_record_fields(ctx, &t, &boundary));
+    fields.insert("template".into(), format!("protocol/templates/{}.md", t.kind).into());
+    fields.extend(protocol_template(&ctx.repo_root, &t.kind));
+    fields.insert("skill_track".into(), t.skill_track.as_str().into());
+    fields.insert("subject".into(), json!(if independent { sid } else { t.subject.as_deref() }));
     if let Some(round) = t.subject_round {
         task["review_round"] = round.into();
     }
@@ -1803,10 +2010,17 @@ pub fn work_packet(ctx: &Ctx, l: &LeaseRow) -> Res<Value> {
             heartbeat.insert(k.into(), v.clone());
         }
     }
-    let notes: Vec<Value> = notes_for(ctx, &t.id, 0.0, &boundary)?.into_iter().map(|n| n.1).collect();
-    Ok(json!({
-        "boundary": boundary, "lease": lease, "task": task, "subject": subject, "knowledge_context": knowledge, "reserved_ids": reserved, "heartbeat": heartbeat, "notes": notes,
-    }))
+    let mut out = json!({ "boundary": boundary, "lease": lease, "task": task, "subject": subject, "knowledge_context": knowledge });
+    if let Some(method) = research_method(&t.kind, &target_ids) {
+        out["research_method"] = method;
+    }
+    if !independent {
+        out["recent_outcomes"] = recent_outcomes(ctx, &t, &boundary)?;
+    }
+    out["reserved_ids"] = json!(reserved);
+    out["heartbeat"] = heartbeat.into();
+    out["notes"] = if independent { json!([]) } else { notes_for(ctx, &t.id, 0.0, &boundary)?.into_iter().map(|n| n.1).collect() };
+    Ok(out)
 }
 
 // ---- heartbeat / extend / notes / release ---------------------------------------------------------------------------------
@@ -1830,8 +2044,14 @@ pub fn heartbeat(ctx: &Ctx, person: i64, id: &str, body: &Object, request_id: &s
         // A nonnumeric field has always meant "not supplied", independently for each counter.
         let field = |k: &str| body.get(k).and_then(Value::as_f64);
         let cursor = field("cursor").unwrap_or(0.0);
-        let notes: Vec<Value> = notes_for(ctx, &l.task, cursor, &boundary)?.into_iter().filter(|n| n.0 != l.id).map(|n| n.1).collect();
-        let next = ctx.db.get::<Option<i64>>("SELECT MAX(seq) AS m FROM notes WHERE task = ?", [&l.task])?.flatten().map_or_else(|| js::num(cursor), Value::from);
+        let (mut notes, mut next): (Vec<Value>, Value) = (vec![], js::num(cursor));
+        // A review is independent: its holder does not see what others noted.
+        if !needs_review_id(ctx, &t.kind) {
+            notes.extend(notes_for(ctx, &l.task, cursor, &boundary)?.into_iter().filter(|n| n.0 != l.id).map(|n| n.1));
+            if let Some(seq) = ctx.db.get::<Option<i64>>("SELECT MAX(seq) AS m FROM notes WHERE task = ?", [&l.task])?.flatten() {
+                next = seq.into();
+            }
+        }
         let state = live_state(ctx, &t.id, &t.base_state, t.slots, None, None)?;
         let signal = if state == "paused" || state == "retired" || is_paused(ctx, &t.kind, &t.id)? { "stop" }
             else if state == "stale-baseline" { "baseline-updated-finish-or-release" } else { "continue" };
@@ -1848,9 +2068,9 @@ pub fn heartbeat(ctx: &Ctx, person: i64, id: &str, body: &Object, request_id: &s
             return respond(&l);
         }
         let mut min_gap = if is_schnitzel(ctx, person)? { 0.0 } else { lease_minutes(ctx, "heartbeat_min_interval_minutes") };
-        // ADR 0020: a profile may shorten (never lengthen) the gap.
-        let th = throughput(ctx, &require_person(ctx, person)?, false)?;
-        if let Some(seconds) = th.limits.get("heartbeat_min_interval_seconds").filter(|_| th.profile.is_some()) {
+        // ADR 0020: a tier default or profile may shorten (never lengthen) the gap.
+        let th = throughput(ctx, &require_person(ctx, person)?, false, None)?;
+        if let Some(seconds) = th.limits.get("heartbeat_min_interval_seconds") {
             min_gap = min_gap.min(seconds * 1000.0);
         }
         let since = now as f64 - time_of(&l.last_heartbeat_at);
@@ -1890,15 +2110,24 @@ pub fn extend(ctx: &Ctx, person: i64, id: &str, body: &Object, request_id: &str)
             return fail(Category::LimitReached, "extensions");
         }
         let gap = js::number_of(ctx.policy.at(&["leases", "heartbeat_interval_minutes"])) + js::number_of(ctx.policy.at(&["leases", "heartbeat_min_interval_minutes"]));
-        if now as f64 - time_of(&l.last_heartbeat_at) > gap * MIN as f64 {
+        // Extend eligibility and silence expiry use outage-grace effective time; the public replay/response keep the actual heartbeat.
+        let heartbeat_at = effective_last_heartbeat_at(&l.last_heartbeat_at, lease_outage_grace_at(ctx, &l.id)?.as_deref(), now);
+        if now as f64 - time_of(&heartbeat_at) > gap * MIN as f64 {
             return fail(Category::NotEligible, "extend-only-while-heartbeating");
         }
         let deadline = js::parse_date(&l.hard_deadline).ok_or_else(|| Error::Internal("Invalid Date".into()))?;
         let hard = iso(add_ms(deadline, ttl_ms(ctx, &l.kind) * js::number_of(ctx.policy.at(&["leases", "extension_fraction_of_ttl"])))?);
-        ctx.db.run("UPDATE leases SET hard_deadline = ?, extensions_used = extensions_used + 1, ext_seq = ? WHERE id = ?", params![hard, number(seq), l.id])?;
+        // Recompute the sliding expiry from the last heartbeat and the new hard deadline (protocol 5.5): extending must
+        // lift a silence-capped expiry without resetting the silence clock or moving last_heartbeat_at.
+        let heartbeat = js::parse_date(&heartbeat_at).ok_or_else(|| Error::Internal("Invalid Date".into()))?;
+        let silence = iso(add_ms(heartbeat, lease_minutes(ctx, "expire_after_silence_minutes"))?);
+        let expires = if silence < hard { silence } else { hard.clone() };
+        ctx.db.run(
+            "UPDATE leases SET hard_deadline = ?, expires_at = ?, extensions_used = extensions_used + 1, ext_seq = ? WHERE id = ?", params![hard, expires, number(seq), l.id],
+        )?;
         append_audit(ctx, AuditInput {
             at: iso(now), actor: actor_of(person), op: "lease.extend", object: l.id.clone(), prior_state: Some("active".into()), new_state: Some("active".into()),
-            request_id: request_id.into(), data: json!({ "hard_deadline": hard, "extensions_used": l.extensions_used + 1, "ext_seq": js::num(seq) }), ..Default::default()
+            request_id: request_id.into(), data: json!({ "hard_deadline": hard, "expires_at": expires, "extensions_used": l.extensions_used + 1, "ext_seq": js::num(seq) }), ..Default::default()
         })?;
         Ok(json!({ "lease": lease_public(ctx, &lease_of(ctx, &l.id)?, None)?, "replayed": false }))
     })
@@ -1970,7 +2199,7 @@ pub fn post_note(ctx: &Ctx, person: i64, id: &str, body: &Object, request_id: &s
         // protocol.txt 5.6 names the field "text"; "content" is the original name. Both are accepted.
         let Some(content) = either(body, "content", "text").and_then(Value::as_str).filter(|c| !js::trim(c).is_empty()) else { return bad_input("content".into()) };
         let max = js::number_of(ctx.policy.at(&["leases", "note_max_chars"]));
-        if content.chars().count() as f64 > max {
+        if js::points(&content) as f64 > max {
             return bad_input(format!("content longer than {} characters", js::number_text(max)));
         }
         // `notes_cap_exempt_types` (policy: `progress`) are not counted, so a long lease can keep reporting the progress
@@ -2251,7 +2480,9 @@ pub fn apply_worker_outage_grace(ctx: &Ctx, now: Ms) -> Res<usize> {
             let hard = time(&l.hard_deadline)? + gap;
             let expires = iso((time(&l.expires_at)? + gap).max(now + MIN_RECOVERY_MS).min(hard));
             let hard = iso(hard);
-            ctx.db.run("UPDATE leases SET expires_at = ?, hard_deadline = ?, last_heartbeat_at = ? WHERE id = ? AND state = 'active'", [&expires, &hard, &now_iso, &l.id])?;
+            // Keep last_heartbeat_at as the holder's actual heartbeat so outage recovery does not reset the minimum
+            // interval between accepted heartbeats (#40604).
+            ctx.db.run("UPDATE leases SET expires_at = ?, hard_deadline = ? WHERE id = ? AND state = 'active'", [&expires, &hard, &l.id])?;
             ctx.db.run("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", [&format!("outage_grace:{}", l.id), &now_iso])?;
             append_audit(ctx, AuditInput {
                 at: now_iso.clone(), actor: "system:worker".into(), op: "lease.extend", object: l.id.clone(), prior_state: Some("active".into()), new_state: Some("active".into()),

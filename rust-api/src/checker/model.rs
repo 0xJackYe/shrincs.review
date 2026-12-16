@@ -13,6 +13,8 @@ pub type Stratum = &'static str;
 pub const STRATA: [Stratum; 4] = ["core-protocol", "core-consensus", "core-node", "auxiliary-apps"];
 pub const AUTONOMY: [&str; 3] = ["autopilot", "supervised", "manual"];
 pub const MAX_SUBAGENTS: usize = 8;
+/// The methods of an evidence receipt.
+pub const EVIDENCE_METHODS: [&str; 4] = ["source", "derivation", "runner", "proof"];
 pub const SEVERITIES: [&str; 5] = ["informational", "low", "medium", "high", "critical"];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

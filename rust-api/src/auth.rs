@@ -380,6 +380,17 @@ pub fn refresh_session(ctx: &Ctx, refresh_token: &str, request_id: &str) -> Res<
             let s = session_by_id(ctx, r.body.get("session_id").and_then(Value::as_str).unwrap_or(""))?;
             // Only once, and only while the tokens it hands back are still the session's current ones (not rotated again).
             if still_current(&r, s.as_ref()) {
+                let s = s.as_ref().unwrap();
+                let refuse = |why: &str| {
+                    replays.lock().delete(&key);
+                    fail(Category::Unauthenticated, why)
+                };
+                if s.refresh_expires.as_ref().is_none_or(|e| e.is_empty() || *e <= iso(now)) {
+                    return refuse("refresh-token-expired");
+                }
+                if person_row(ctx, s.person)?.is_some_and(|p| p.suspended_reason.is_some_and(|r| !r.is_empty())) {
+                    return refuse("account-suspended");
+                }
                 replays.lock().mark(&key);
                 return Ok(Some(r.body.clone()));
             }

@@ -4,7 +4,7 @@ use crate::{
 };
 use serde_json::json;
 
-/// All of them can write: authenticating applies an exception that was granted or expired, and standing can start probation.
+/// All of them can write: authenticating applies an exception that was granted or expired, and reading limits can write a throughput audit entry.
 pub const ROUTES: &[Route] = &[
     plain("GET", "/api/v1/me", Lane::Write, me),
     plain("GET", "/api/v1/me/attention", Lane::Write, my_attention),

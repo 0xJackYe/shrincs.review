@@ -32,7 +32,8 @@ pub fn brief(ctx: &Ctx, e: Live, boundary: &str) -> Object {
     brief_of(ctx, &e, e.state, e.severity, boundary)
 }
 
-fn brief_of(ctx: &Ctx, e: &Entry, state: Option<&str>, severity: Option<&str>, boundary: &str) -> Object {
+/// For an entry outside a corpus.
+pub fn brief_of(ctx: &Ctx, e: &Entry, state: Option<&str>, severity: Option<&str>, boundary: &str) -> Object {
     let mut out = Object::new();
     let mut put = |k: &str, v: Value| drop(out.insert(k.to_owned(), v));
     put("id", e.id.as_str().into());

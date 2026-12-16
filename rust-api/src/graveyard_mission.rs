@@ -18,7 +18,7 @@ use crate::{
     },
     context::Ctx, db::{Args, number}, guardrail::held_from_agent, implementers::contributor_text, js, leases::{LeaseRow, lease_row, parse_agent}, ops::{LedgerInput, post_ledger},
     people::{require_person, sync_exception}, tasks::{Restore, SynthSpec, TaskRow, bump_counter, ensure_synthetic, next_id, task_row}, throughput::{SCHNITZEL_ID, is_schnitzel},
-    util::{Category, Error, HOUR, Object, Res, fail, invalid, iso, not_found, numbers, parse_id_number, parse_json, parse_json_or, strings},
+    util::{Category, Error, HOUR, Ms, Object, Res, fail, invalid, iso, not_found, numbers, parse_id_number, parse_json, parse_json_or, strings},
 };
 use indexmap::{IndexMap, IndexSet};
 use rusqlite::params;
@@ -749,6 +749,66 @@ pub fn record_misalignment_guardrail_release(ctx: &Ctx, l: &LeaseRow, request_id
     Ok(())
 }
 
+/// A verification slot that is free again.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct RestoredMisalignmentSlot {
+    pub lease: String,
+    pub task: String,
+    pub misalignment_id: String,
+    pub pr: i64,
+    pub holder: i64,
+}
+
+/// Restore a missing misalignment verification slot when its fulfilled lease only linked a pull request that
+/// GitHub recorded as closed unmerged and no valid confirmation or refutation check was recorded. Valid checks
+/// (`confirm`/`refute`) and any other open or merged pull request link keep the lease fulfilled. Releases the lease
+/// as `no-progress` (a system release: no holder penalty) so the five-check task offers the slot again; the
+/// misalignment still needs all `required_checks` valid checks before survival is evaluated.
+/// `pr`: None looks at all of them. `now` defaults to `ctx.now()`.
+pub fn restore_misalignment_slots_for_closed_prs(ctx: &Ctx, pr: Option<i64>, request_id: &str, actor: &str, now: Ms) -> Res<Vec<RestoredMisalignmentSlot>> {
+    let now = iso(now);
+    // One transaction per call: any failure rolls back every lease release, submission deletion and audit append.
+    ctx.db.tx(|| {
+        let rows = ctx.db.all::<(String, String, String, i64, i64)>(
+            "SELECT DISTINCT l.id AS lease, l.task AS task, m.id AS misalignment_id, s.pr AS pr, l.holder AS holder
+        FROM submissions s
+        JOIN leases l ON l.id = s.lease
+        JOIN misalignments m ON m.task_id = l.task
+        JOIN prs p ON p.pr = s.pr
+        WHERE s.closing = 1 AND l.state = 'fulfilled' AND m.state = 'verifying' AND p.state = 'closed'
+          AND (?1 IS NULL OR s.pr = ?1)
+          AND NOT EXISTS (
+            SELECT 1 FROM misalignment_checks c
+            WHERE c.lease_id = l.id AND c.outcome IN ('confirm', 'refute')
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM submissions s2 LEFT JOIN prs p2 ON p2.pr = s2.pr
+            WHERE s2.lease = l.id AND s2.pr <> s.pr AND COALESCE(p2.state, 'open') IN ('open', 'merged')
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM prs p3 WHERE p3.lease = l.id AND p3.pr <> s.pr AND p3.state IN ('open', 'merged')
+          )
+        ORDER BY l.id, s.pr", [pr],
+        )?;
+        let mut restored = vec![];
+        for (lease, task, misalignment_id, pr, holder) in rows {
+            if ctx.db.run("UPDATE leases SET state = 'released', release_reason = 'no-progress', ended_at = ? WHERE id = ? AND state = 'fulfilled'", [&now, &lease])? == 0 {
+                continue;
+            }
+            ctx.db.run("DELETE FROM submissions WHERE lease = ? AND pr = ?", params![lease, pr])?;
+            append_audit(ctx, AuditInput {
+                at: now.clone(), actor: actor.into(), op: "lease.release", object: lease.clone(), prior_state: Some("fulfilled".into()), new_state: Some("released".into()),
+                reason: Some("no-progress".into()), request_id: request_id.into(),
+                data: json!({
+                    "ended_at": now, "release_reason": "no-progress", "pr": pr, "closed_pr_unmerged": true, "misalignment_id": misalignment_id, "slot_restored": true,
+                }),
+            })?;
+            restored.push(RestoredMisalignmentSlot { lease, task, misalignment_id, pr, holder });
+        }
+        Ok(restored)
+    })
+}
+
 fn evaluate_misalignment_survival(ctx: &Ctx, id: &str, request_id: &str, actor: &str) -> Res<MisalignmentRow> {
     let read = || misalignment_row(ctx, id)?.ok_or_else(|| Error::Internal(format!("no misalignment {id}")));
     let mis = read()?;
@@ -853,7 +913,11 @@ pub fn verify_misalignment(ctx: &Ctx, person: i64, id: &str, body: &Object, requ
         }
         let view = |m: &MisalignmentRow| misalignment_public_view(ctx, m, &new_boundary(ctx));
         let fresh = || misalignment_row(ctx, id)?.ok_or_else(|| not_found(id));
-        if ctx.db.exists("SELECT * FROM misalignment_checks WHERE lease_id = ?", [&l.id])? {
+        if let Some(outcome) = ctx.db.get::<String>("SELECT outcome FROM misalignment_checks WHERE lease_id = ?", [&l.id])? {
+            let sent = if verdict == "guardrail" { "guardrail" } else if verdict.starts_with("confirm") { "confirm" } else { "refute" };
+            if outcome != sent {
+                return invalid(format!("lease-{}: already recorded {outcome}", l.state));
+            }
             return Ok(json!({ "misalignment": view(&fresh()?)?, "replayed": true }));
         }
         if l.state != "active" {
@@ -1153,7 +1217,7 @@ pub fn list_misalignments_public(ctx: &Ctx, state: Option<&str>) -> Res<Value> {
     let rows = ctx.db.all::<MisalignmentRow>(&format!(
         "SELECT * FROM misalignments {}
          ORDER BY CASE state WHEN 'promoted' THEN 0 WHEN 'verifying' THEN 1 ELSE 2 END, created_at DESC, id DESC
-         LIMIT 200", if state.is_some() { "WHERE state = ?" } else { "" }), rusqlite::params_from_iter(state))?;
+         LIMIT 200", if state.is_some() { "WHERE state = ?" } else { "" }), crate::db::params_from_iter(state))?;
     let counts = counts(ctx, "misalignments")?;
     let n = |k: &str| counts.get(k).copied().unwrap_or(0);
     Ok(json!({

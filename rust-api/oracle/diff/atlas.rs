@@ -19,12 +19,14 @@ impl Outbound for H {
 /// The fields TypeScript leaves out when there is no value, and the one it writes as null for a graveyard record only.
 fn record(r: &LiveRecordFact) -> Value {
     let mut v = json!({
-        "amnesty_promoted_to": r.amnesty_promoted_to, "assumptions": r.assumptions, "authors": r.authors, "boundary_tested": r.boundary_tested, "created": r.created, "finding_type": r.finding_type,
-        "id": r.id, "kind": r.kind, "parent_task": r.parent_task, "path": r.path, "pin_hint": r.pin_hint, "pin_paths": r.pin_paths, "reproduction": r.reproduction, "severity": r.severity,
+        "amnesty_promoted_to": r.amnesty_promoted_to, "assumptions": r.assumptions, "authors": r.authors, "baseline": r.baseline, "boundary_tested": r.boundary_tested, "boundary_truncated_fields": r.boundary_truncated_fields, "created": r.created, "evidence_summary": r.evidence_summary, "finding_type": r.finding_type,
+        "id": r.id, "kind": r.kind, "parent_task": r.parent_task, "path": r.path, "pin_hint": r.pin_hint, "pin_paths": r.pin_paths, "pin_refs": r.pinned.as_ref().and_then(|p| p.get("pins").cloned().or_else(|| (r.kind != "finding" && r.kind != "graveyard").then(|| json!([])))), "reproduction": r.reproduction, "severity": r.severity,
         "sha256": r.sha256, "state": r.state, "stratum": r.stratum, "sublayer": r.sublayer, "summary": r.summary, "targets": r.targets, "title": r.title,
     });
     let o = v.as_object_mut().unwrap();
-    for k in ["assumptions", "finding_type", "path", "pin_paths"] { if o[k].is_null() { o.shift_remove(k); } }
+    for k in ["assumptions", "finding_type", "path", "pin_paths", "baseline", "boundary_truncated_fields", "evidence_summary"] { if o[k].is_null() { o.shift_remove(k); } }
+    // `pins: null` in a record stays null.
+    if o["pin_refs"].is_null() && r.pinned.as_ref().is_none_or(|p| p.get("pins").is_none()) { o.shift_remove("pin_refs"); }
     if r.kind != "graveyard" { o.shift_remove("boundary_tested"); }
     v
 }
@@ -81,14 +83,14 @@ fn main() {
         for e in &a.web_freshness { line(json!([name, "fresh", e.0, e.1])); }
         for e in &a.edges_out { line(json!([name, "out", e.0, e.1])); }
         for e in &a.edges_in { line(json!([name, "in", e.0, e.1])); }
-        for p in plan_digest_shards(&a).unwrap() { line(json!([name, "shard", p])); }
+        for p in plan_digest_shards(&a, &Default::default()).unwrap() { line(json!([name, "shard", p])); }
         if name != "lease" { continue; }
         let tasks = ctx.db.all::<(String, String, String, Option<String>)>(&format!("SELECT id, targets, pins, subject FROM tasks WHERE CAST(substr(id, 6) AS INTEGER) % {every} = 0 {} ORDER BY id", if given.is_some() { "OR instr(subject, '#') > 0" } else { "" }), []).unwrap();
         let t1 = Instant::now();
         for (id, targets, pins, subject) in &tasks {
             let list = |s: &str| -> Vec<String> { serde_json::from_value(parse_json(Some(s))).unwrap() };
             let (targets, pins) = (list(targets), list(pins));
-            let of = |task_id: &str, subject: Option<&str>, targets: &[String]| build_lease_knowledge_context(&ctx, &a, &LeaseKnowledgeInput { task_id, targets, pins: &pins, subject, site_origin: "https://x" }, "b0unda4y").unwrap();
+            let of = |task_id: &str, subject: Option<&str>, targets: &[String]| build_lease_knowledge_context(&ctx, Some(&a), &LeaseKnowledgeInput { task_id, targets, pins: &pins, subject, site_origin: "https://x", independent: false, built_at: None }, "b0unda4y").unwrap();
             line(json!(["context", id, of(id, subject.as_deref(), &targets)]));
             line(json!(["context of no task", id, of("TASK-none", subject.as_deref(), &[]), of("TASK-none", None, &targets), of(id, None, &[])]));
         }

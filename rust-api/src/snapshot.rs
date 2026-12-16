@@ -2,11 +2,11 @@
 //! intake page (REQ-1211), the protocol and the status. Mirrors api/src/snapshot.ts.
 use crate::{
     audit::{AuditRow, all_audit, audit_tail, verify_chain}, autoreview::{all_designations, replay_auto_review},
-    checker::{follow_ups::{derive_follow_ups, follow_up_views}, minisign::{MinisignKey, effective_keyring, minisign_verify_keyring, protocol_date}, model::RepoContent, render::render_markdown},
+    checker::{follow_ups::{DerivedLead, derive_follow_ups, follow_up_views}, minisign::{MinisignKey, effective_keyring, minisign_verify_keyring, protocol_date}, model::RepoContent},
     context::Ctx, controls::{mode, pauses}, db::{Args, FromRow, bind, number}, graveyard_mission::{MISALIGNMENT_SUFFIX, replay_graveyard_mission_audit, restore_misalignment_task},
-    guardrail::guardrail_stats, implementers::{FOCUS_SUFFIX, QUESTION_OP, QUESTION_SUFFIX, SECOND_LOOK_SUFFIX, restore_ask_task, restore_second_look, snapshot_section}, js, leases::{LeaseRow, lease_fields},
-    ops::ledger_entries, people::{PersonRow, public_person}, questions::{QUEUE_OP, REVIEW_OP, question_views},
-    replenish::{DIGEST_SUFFIX, SOURCING_CLOSE_REASONS, SOURCING_SUFFIX, restore_digest_task, restore_sourcing_task}, task_catalog::read_task_summaries,
+    guardrail::guardrail_stats, implementers::{FOCUS_SUFFIX, QUESTION_OP, QUESTION_SUFFIX, SECOND_LOOK_SUFFIX, restore_ask_task, restore_second_look, snapshot_section}, js::{self, Utf8}, leases::{LeaseRow, lease_fields},
+    ledger_reads::read_ledger_entries, people::{PersonRow, public_person}, questions::{QUEUE_OP, REVIEW_OP, question_views},
+    replenish::{DIGEST_SUFFIX, SOURCING_CLOSE_REASONS, SOURCING_SUFFIX, restore_digest_task, restore_sourcing_task}, research::read_research_board, task_catalog::read_task_summaries,
     tasks::{ANSWER_REVERTED, ANSWERED_RETIRED, ESCALATION_SUFFIX, FOLLOW_UP_RESTORED, ROUND_SUPERSEDED, bump_counter, closed_escalations, import_repo, repair_task_counters, require_final_auto_review},
     throughput::preload_earned_activity, util::{DAY, Error, Object, Res, iso, parse_id_number, parse_json, sha256}, window::{replay_placement, replay_window, window_status},
 };
@@ -62,7 +62,7 @@ pub fn protocol_info(ctx: &Ctx, version: &str) -> Res<Option<ProtocolInfo>> {
             continue;
         }
         let bytes = read(&path)?;
-        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let text = js::from_utf8(&bytes).into_owned();
         let named = protocol_text_version(&text);
         let v = if latest { named.clone().unwrap_or_else(|| ctx.config.protocol_version.clone()) } else { version.to_owned() };
         // Never serve another release's text under this version's name.
@@ -174,9 +174,24 @@ pub fn status_object(ctx: &Ctx) -> Res<Value> {
     Ok(out.into())
 }
 
+/// The follow-ups of one content. Only its records decide them, so they are derived once and not for each snapshot.
+struct FollowUps(Vec<DerivedLead>);
+
+fn follow_ups(repo: &RepoContent) -> Arc<FollowUps> {
+    repo.memo.get(|| FollowUps(derive_follow_ups(repo)))
+}
+
 /// Every follow-up, enveloped. `boundary`: None draws one, when there is content.
 pub fn follow_up_items(ctx: &Ctx, boundary: Option<&str>) -> Vec<Value> {
-    ctx.repo.as_ref().map(|repo| follow_up_views(ctx, &derive_follow_ups(repo), boundary)).unwrap_or_default()
+    ctx.repo.as_ref().map(|repo| follow_up_views(ctx, &follow_ups(repo).0, boundary)).unwrap_or_default()
+}
+
+/// One opt-in page of derived follow-ups: envelopes are built for its rows only.
+pub fn follow_up_items_page(ctx: &Ctx, offset: usize, limit: usize) -> Vec<Value> {
+    let Some(repo) = &ctx.repo else { return vec![] };
+    let leads = &follow_ups(repo).0;
+    let page = &leads[offset.min(leads.len())..];
+    follow_up_views(ctx, &page[..limit.min(page.len())], None)
 }
 
 // ---- leases ----------------------------------------------------------------------------------------------------------------
@@ -198,7 +213,7 @@ struct PublicLease {
     login: Option<String>,
 }
 impl FromRow for PublicLease {
-    fn from_row(r: &rusqlite::Row) -> rusqlite::Result<PublicLease> {
+    fn from_row(r: &crate::db::Row) -> rusqlite::Result<PublicLease> {
         Ok(PublicLease {
             lease: LeaseRow {
                 id: r.get(0)?, task: r.get(1)?, slot: r.get(2)?, holder: r.get(3)?, kind: r.get(4)?, agent: r.get(5)?, issued_at: r.get(6)?, last_heartbeat_at: r.get(7)?,
@@ -235,7 +250,7 @@ pub fn read_leases(ctx: &Ctx, selection: LeaseSelection) -> Res<Vec<Value>> {
         LeaseSelection::All => "lease IS NOT NULL".to_owned(),
         _ => format!("lease IN (SELECT value FROM json_each({}))", a.put(js::stringify(&json!(rows.iter().map(|r| &r.lease.id).collect::<Vec<_>>())))),
     };
-    let p = rusqlite::params_from_iter(a.into_inner());
+    let p = crate::db::params_from_iter(a.into_inner());
     let mut ids: HashMap<String, Vec<String>> = HashMap::new();
     for (lease, id) in ctx.db.all::<(String, String)>(&format!("SELECT lease, id FROM lease_ids WHERE {selected} ORDER BY lease, id"), p.clone())? {
         ids.entry(lease).or_default().push(id);
@@ -284,10 +299,16 @@ fn segments(ctx: &Ctx, history: Option<i64>, all_tasks: bool) -> Res<Object> {
     out.insert("leases".into(), read_leases(ctx, if history.is_none() { LeaseSelection::All } else { LeaseSelection::RecentSince(&week_ago) })?.into());
     let audit = match history { None | Some(0) => vec![], Some(n) => audit_tail(&ctx.db, n)? };
     out.insert("audit".into(), audit.iter().map(AuditRow::to_json).collect());
-    out.insert("ledger".into(), ledger_entries(ctx)?.into());
+    out.insert("ledger".into(), read_ledger_entries(ctx, None)?.into());
     out.insert("people".into(), people.into());
     out.insert("intake".into(), intake_items(ctx)?.into());
     Ok(out)
+}
+
+/// How many ledger entries the segments hold, and the number of the last one.
+fn ledger_watermark(segments: &Object) -> (Value, Value) {
+    let ledger = segments.get("ledger").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    (ledger.len().into(), ledger.last().map_or(Value::Null, |e| e["seq"].clone()))
 }
 
 /// `buildSnapshot(ctx, auditTailSize, { allTasks })`. One instant for status, lease cutoffs and time-dependent public profiles.
@@ -297,7 +318,11 @@ pub fn build_snapshot(source: &Ctx, audit_tail_size: i64, all_tasks: bool) -> Re
     let mut out = Object::new();
     out.insert("schema".into(), "shrincs-api-snapshot/1".into());
     out.insert("generated_at".into(), ctx.now_iso().into());
-    out.extend(segments(ctx, Some(audit_tail_size), all_tasks)?);
+    let segments = segments(ctx, Some(audit_tail_size), all_tasks)?;
+    let (count, max_seq) = ledger_watermark(&segments);
+    out.insert("ledger_entry_count".into(), count);
+    out.insert("ledger_max_seq".into(), max_seq);
+    out.extend(segments);
     let runs = ctx.db.all::<String>("SELECT data FROM orchestrator_runs ORDER BY at", [])?;
     let runs = runs.iter().map(|r| js::parse(r).ok_or_else(|| Error::Internal("orchestrator_runs: data is not JSON".into()))).collect::<Res<Vec<_>>>()?;
     let mut put = |k: &str, v: Value| drop(out.insert(k.to_owned(), v));
@@ -308,6 +333,7 @@ pub fn build_snapshot(source: &Ctx, audit_tail_size: i64, all_tasks: bool) -> Re
     put("implementer", snapshot_section(ctx)?);
     put("designations", all_designations(ctx)?.into());
     put("questions", question_views(ctx, None)?.into());
+    put("research", read_research_board(ctx, None)?);
     put("guardrails", guardrail_stats(ctx)?);
     Ok(out.into())
 }
@@ -325,15 +351,16 @@ pub fn export_data(ctx: &Ctx, dir: &Path, segment_size: usize) -> Res<Value> {
         let snap = segments(view, None, true)?;
         Ok((snap, all_audit(&ctx.db)?, follow_up_items(view, None), question_views(view, None)?))
     })?;
+    let (ledger_count, ledger_max_seq) = ledger_watermark(&snap);
     let mut files: Vec<Value> = vec![];
     let mut put = |kind: &str, value: &Value, seqs: Option<(i64, i64)>| -> Res {
         let text = js::stringify(value) + "\n";
         let h = sha256(&text);
         let path = format!("api/{kind}-{h}.json");
         if !dir.join(&path).exists() {
-            fs::write(dir.join(&path), &text).map_err(io)?;
+            fs::write(dir.join(&path), text.utf8()).map_err(io)?;
         }
-        let mut file = json!({ "kind": kind, "path": path, "sha256": h, "bytes": text.len() });
+        let mut file = json!({ "kind": kind, "path": path, "sha256": h, "bytes": js::byte_len(&text) });
         if let Some((first, last)) = seqs {
             file["first_seq"] = first.into();
             file["last_seq"] = last.into();
@@ -354,10 +381,10 @@ pub fn export_data(ctx: &Ctx, dir: &Path, segment_size: usize) -> Res<Value> {
     put("status", &status, None)?;
     let chain = verify_chain(&audit);
     let manifest = json!({
-        "schema": "shrincs-api-manifest/1", "generated_at": status["generated_at"], "audit_head": chain.head, "audit_entries": audit.len(), "chain_ok": chain.ok, "files": files,
+        "schema": "shrincs-api-manifest/1", "generated_at": status["generated_at"], "ledger_entry_count": ledger_count, "ledger_max_seq": ledger_max_seq, "audit_head": chain.head, "audit_entries": audit.len(), "chain_ok": chain.ok, "files": files,
     });
     let path = dir.join("api-manifest.json");
-    fs::write(&path, js::stringify_indented(&manifest, 2) + "\n").map_err(io)?;
+    fs::write(&path, (js::stringify_indented(&manifest, 2) + "\n").utf8()).map_err(io)?;
     Ok(json!({ "manifest": path.to_string_lossy(), "files": files }))
 }
 
@@ -648,6 +675,13 @@ fn esc(s: &str) -> String {
     })
 }
 
+/// Unreviewed text as it was written, escaped and in paragraphs.
+fn plain_text(s: &str) -> String {
+    static BLANK_LINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\r?\n[ \t]*){2,}").unwrap());
+    static NEW_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\r?\n").unwrap());
+    BLANK_LINES.split(s).map(js::trim).filter(|p| !p.is_empty()).map(|p| format!("<p>{}</p>", NEW_LINE.replace_all(&esc(p), "<br>\n"))).collect::<Vec<_>>().join("\n")
+}
+
 /// Link-preview tags matching the static site's layout (site/src/layouts/Base.astro): canonical, Open Graph, Twitter, icons.
 fn share_meta(site_origin: &str, title: &str, description: &str, path: &str) -> String {
     let origin = site_origin.trim_end_matches('/');
@@ -683,7 +717,7 @@ crate::row! {
     }
 }
 
-/// The status and the page of an intake item. Everything in it is contributor text: escaped, or Markdown that is made safe.
+/// The status and the page of an intake item. Everything in it is contributor text, escaped.
 pub fn render_intake(ctx: &Ctx, id: &str) -> Res<(u16, String)> {
     static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^FND-[0-9]{6,}$").unwrap());
     static PR_URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+$").unwrap());
@@ -720,8 +754,8 @@ pub fn render_intake(ctx: &Ctx, id: &str) -> Res<(u16, String)> {
 <dt>Pull request</dt><dd>{pr}</dd></dl>
 <section><h2>Claim</h2>{}</section>
 <section><h2>Body</h2>{}</section></article>"#,
-        esc(&row.state), esc(&row.id), esc(&row.title), esc(&row.finding_type), esc(&row.claimed_severity), row.author, esc(&login), esc(&row.received_at), render_markdown(&row.claim)?,
-        render_markdown(&row.body)?,
+        esc(&row.state), esc(&row.id), esc(&row.title), esc(&row.finding_type), esc(&row.claimed_severity), row.author, esc(&login), esc(&row.received_at), plain_text(&row.claim),
+        plain_text(&row.body),
     );
     Ok((200, page(&format!("[UNVERIFIED CLAIM] {}", row.id), &main)))
 }

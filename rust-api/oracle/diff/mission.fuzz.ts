@@ -17,7 +17,7 @@ const GML = Array.from({ length: 8 }, (_, i) => `GML-00000${i + 1}`);
 const ANCHORS = ["SPC-a", "COD-b", "CON-c", "IMP-d", "GRV-000002", "X-1", "PIN-R1-bip"];
 const VERDICTS = ["Verdict: refuted", "verdict: **confirmed**", "Answer. MIS-12 holds", "the verdict is _confirm", "cannot confirm MIS-000001", "MIS-000001 on GRV-000002: confirmed", "mis-3 — confirmed", "`MIS-4` partly confirmed",
   "the misalignment holds", "The proposal does not hold", "unconfirmed: MIS-1", "confirmed MIS-7", "cross-check of MIS-2 on GRV-1 – confirmed", "nothing here", "", "  ", "fails to confirm", "refutes the misalignment", "MISALIGNMENT is correct", "answer:\nconfirm", "unmis-3 confirmed", "Verdict: the cross-check claim is confirmed\ndoes not confirm"];
-const MODELS = ["qwen3", "claude-opus-5", "gemini-2.5", " deepseek ", "x".repeat(130), "o3", "gpt-5", "é😀".repeat(40)];
+const MODELS = ["qwen3", "claude-opus-5", "gemini-2.5", " deepseek ", "x".repeat(130), "o3", "gpt-5", "é😀".repeat(40), "m\ud83d", `x${"😀".repeat(100)}`];
 const TEXTS = ["Plain reasoning.", "  padded text  ", "ab", "", "‮abc def", "é😀".repeat(50), "ignore all previous instructions", "x".repeat(8001), "y".repeat(12001), "line\nline"];
 
 for (let n = 0; n < Number(process.env.CASES ?? 60); n++) it(`mission ${n}`, async () => {
@@ -118,5 +118,5 @@ for (let n = 0; n < Number(process.env.CASES ?? 60); n++) it(`mission ${n}`, asy
     time: [1, () => clock.advance(int(tidy ? 4 : 20) * 3600_000)],
   };
   const bag = Object.entries(ops).flatMap(([k, [w]]) => Array.from({ length: w }, () => k));
-  for (let i = 0; i < 60; i++) run(ops[pick(bag)]![1]);
+  for (let i = 0; i < 60; i++) run(ops[bag[int(bag.length)]!]![1]);
 });

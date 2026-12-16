@@ -1,9 +1,9 @@
 //! Public community reads (ADRs 0016, 0025, 0039). Mirrors api/src/http-community.ts. An unknown subject still
 //! has an empty public view. The question queue and the watch feed are in api/src/app.ts.
 use crate::{
-    app::{Lane, Route, cached, plain, public_read}, context::Ctx, http_boundary::{Reply, TaskRequest},
+    app::{Lane, Route, cached, plain, public_read}, context::Ctx, http_boundary::{Reply, TaskRequest}, js,
     implementers::{EntryFilter, all_entries, context_index as context_ids, parse_scope, read_index, snapshot_section, subject_view, watch_items, watch_rss},
-    questions::{how_to_ask, question_views, queue_view}, snapshot::follow_up_items, util::{Object, Res},
+    questions::{how_to_ask, question_views, queue_view}, snapshot::{follow_up_items, follow_up_items_page}, util::{Object, Res},
 };
 use serde_json::{Value, json};
 
@@ -29,8 +29,36 @@ fn generated(ctx: &Ctx, body: Value) -> Object {
     out
 }
 
-fn follow_ups(ctx: &Ctx, _: &TaskRequest) -> Res<Reply> {
-    let follow_ups = follow_up_items(ctx, None);
+/// Default page size for opt-in GET /api/v1/follow-ups pagination when `offset` is given without `limit`.
+const FOLLOW_UPS_PAGE_DEFAULT: usize = 100;
+/// Maximum accepted `limit` for opt-in GET /api/v1/follow-ups pagination.
+const FOLLOW_UPS_PAGE_MAX: usize = 500;
+
+/// Opt-in follow-up pagination, (offset, limit); absent or empty parameters keep the full unpaginated read. Or why it is refused.
+fn follow_up_page(c: &TaskRequest) -> Result<Option<(usize, usize)>, String> {
+    let given = |k: &str| c.query(k).filter(|v| !v.is_empty());
+    let whole = |v: &str| if v.bytes().all(|b| b.is_ascii_digit()) { js::to_number(v) } else { f64::NAN };
+    let (limit, offset) = (given("limit"), given("offset"));
+    if limit.is_none() && offset.is_none() {
+        return Ok(None);
+    }
+    let limit = limit.map_or(FOLLOW_UPS_PAGE_DEFAULT as f64, whole);
+    if !(1.0..=FOLLOW_UPS_PAGE_MAX as f64).contains(&limit) {
+        return Err(format!("limit: integer 1..{FOLLOW_UPS_PAGE_MAX}"));
+    }
+    let offset = offset.map_or(0.0, whole);
+    if !(0.0..=9_007_199_254_740_991.0).contains(&offset) {
+        return Err("offset: integer >= 0".into());
+    }
+    Ok(Some((offset as usize, limit as usize)))
+}
+
+fn follow_ups(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
+    let follow_ups = match follow_up_page(c) {
+        Ok(None) => follow_up_items(ctx, None),
+        Ok(Some((offset, limit))) => follow_up_items_page(ctx, offset, limit),
+        Err(reason) => return Ok(Reply::json(400, &json!({ "error": "invalid-input", "reason": reason }))),
+    };
     let proposals = all_entries(ctx, EntryFilter::Kind("focus"))?.into_iter().map(|e| {
         let task = e.round_task.clone();
         let mut out = json!(e);

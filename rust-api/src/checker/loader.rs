@@ -47,7 +47,7 @@ impl<'a> Checkout<'a> {
         p.canonicalize().ok().filter(|real| self.real.as_ref().is_some_and(|root| real.starts_with(root)))
     }
     fn text(&self, p: &Path) -> Result<String, String> {
-        std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| format!("{}: {e}", self.path(p)))
+        std::fs::read(p).map(|b| js::from_utf8(&b).into_owned()).map_err(|e| format!("{}: {e}", self.path(p)))
     }
     fn record(&self, p: &Path) -> Result<Arc<RecordFile>, String> {
         let path = self.path(p);

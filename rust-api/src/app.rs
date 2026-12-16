@@ -15,7 +15,7 @@ use std::{collections::{BTreeMap, HashMap}, sync::{Arc, LazyLock}};
 pub enum Lane {
     /// A read-only connection from the pool. A write fails ("attempt to write a readonly database"), in the replay too.
     Read,
-    /// The one writer. Also for a GET that can write: standing, probation, throughput audit entries, settling a lease.
+    /// The one writer. Also for a GET that can write: standing, throughput audit entries, settling a lease.
     Write,
     /// A read that writes only when it recognizes its caller (standing, throughput): the writer for a request with credentials, a
     /// reader for the others. Those go on during an import.
@@ -211,12 +211,11 @@ pub fn optional_person(ctx: &Ctx, c: &TaskRequest) -> Res<Option<i64>> {
 
 // ---- limits --------------------------------------------------------------------------------------------------------
 
-/// A per-person throughput limit: the policy default unless the person's profile is in force (ADR 0020).
+/// A per-person rate limit: the resolved tier and profile default, so T4/T5/M tier rates apply without a profile (ADR 0020).
 /// `key` is contributor_mutations_per_minute or next_task_min_interval_seconds.
 pub fn person_limit(ctx: &Ctx, person: i64, key: &str, fallback: f64) -> Res<f64> {
     let Some(p) = person_row(ctx, person)? else { return Ok(fallback) };
-    let th = throughput(ctx, &p, false)?;
-    Ok(if th.profile.is_some() { th.limits.get(key).unwrap_or(fallback) } else { fallback })
+    Ok(throughput(ctx, &p, false, None)?.limits.get(key).unwrap_or(fallback))
 }
 
 /// Spends one token of the person's mutation bucket, shared by HTTP and MCP.
@@ -263,9 +262,10 @@ const VALID_TASK_STATES: [&str; 9] = ["proposed", "open", "backlog", "full", "aw
 /// Route path plus only the parameters this route reads, in a fixed order, so ignored query strings share one entry.
 pub fn cache_key(c: &TaskRequest) -> String {
     let allowed: &[&str] = match c.path.as_str() {
-        "/api/v1/tasks" => &["claimable", "kind", "state"],
+        "/api/v1/tasks" => &["claimable", "kind", "state", "limit", "cursor"],
         "/api/v1/audit" => &["after", "limit", "object", "op"],
         "/api/v1/misalignments" => &["state"],
+        "/api/v1/follow-ups" => &["limit", "offset"],
         _ => &[],
     };
     let parts: Vec<String> = allowed.iter().filter_map(|p| {
@@ -382,6 +382,10 @@ fn snapshot_cache(ctx: &Ctx, c: &TaskRequest, handler: Handler) -> Res<Reply> {
         return handler(ctx, c);
     }
     public_read(ctx, c)?;
+    // A single-lease read always reflects the latest write; the list and every other public read stay cached (REQ-604).
+    if http::is_lease_detail_path(&c.path) {
+        return handler(ctx, c);
+    }
     if c.path == SNAPSHOT_PATH && ctx.app.snapshots.get().is_some() {
         // A build takes one of the connections, perhaps this one.
         if let Some(s) = ctx.db.released(|| Ok(SnapshotService::get(&ctx.app)))? {

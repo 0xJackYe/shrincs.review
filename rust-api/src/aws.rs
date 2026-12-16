@@ -4,7 +4,7 @@
 //!
 //! Credentials are the ones the configuration names: fixed keys, or the instance role from a metadata service whose address is
 //! set. Nothing looks for them in `~/.aws`, and no address has a default (http_client.rs).
-use crate::{http_client::{Base, Fault, Http, read, send, within}, js::{self, Ms}, util::hex};
+use crate::{http_client::{Base, Fault, Http, read, send, within}, js::{self, Ms, Utf8}, util::hex};
 use hmac::{Hmac, Mac};
 use parking_lot::Mutex;
 use reqwest::Method;
@@ -35,7 +35,7 @@ impl KeySource {
         if let Some((keys, until)) = &*cached.lock() && system_now() < *until {
             return Ok(keys.clone());
         }
-        let text = |r| async { Ok::<_, Fault>(String::from_utf8_lossy(&read(r).await?).into_owned()) };
+        let text = |r| async { Ok::<_, Fault>(js::from_utf8(&read(r).await?).into_owned()) };
         let fetched = within(Duration::from_secs(5), async {
             let ok = |r: reqwest::Response| if r.status().is_success() { Ok(r) } else { Err(Fault::Body) };
             let token = http.request(Method::PUT, &metadata.at("/latest/api/token")).header("x-aws-ec2-metadata-token-ttl-seconds", "21600");
@@ -103,7 +103,7 @@ struct Answer {
 pub type InvokeError = Value;
 
 impl Lambda {
-    async fn send(&self, function: &str, kind: &str, payload: String) -> Result<Answer, InvokeError> {
+    async fn send(&self, function: &str, kind: &str, payload: Vec<u8>) -> Result<Answer, InvokeError> {
         let keys = self.keys.get(&self.http).await.map_err(|()| json!({ "name": "CredentialsProviderError", "message": "Could not load credentials" }))?;
         let path = format!("/2015-03-31/functions/{}/invocations", js::encode_uri_component(function));
         let iso = js::iso(system_now());
@@ -141,19 +141,19 @@ impl Lambda {
 
     /// Runs the function and gives its answer (InvocationType RequestResponse).
     pub async fn call(&self, function: &str, payload: &Value) -> Result<Value, InvokeError> {
-        let a = self.send(function, "RequestResponse", js::stringify(payload)).await?;
+        let a = self.send(function, "RequestResponse", js::stringify(payload).into_utf8()).await?;
         if let Some(e) = a.function_error {
             return Err(json!({ "name": "Error", "message": format!("{function}: {e}") }));
         }
         if a.body.is_empty() {
             return Ok(Value::Null);
         }
-        js::parse(&String::from_utf8_lossy(&a.body)).ok_or_else(|| json!({ "name": "SyntaxError", "message": "the function's answer is not JSON" }))
+        js::parse(&js::from_utf8(&a.body)).ok_or_else(|| json!({ "name": "SyntaxError", "message": "the function's answer is not JSON" }))
     }
 
     /// Queues the event and does not wait for the function (InvocationType Event): `asyncLambdaInvoker` of api/src/autoreview.ts.
     pub async fn queue(&self, function: &str, payload: &Value) -> Result<(), InvokeError> {
-        let a = self.send(function, "Event", js::stringify(payload)).await?;
+        let a = self.send(function, "Event", js::stringify(payload).into_utf8()).await?;
         if a.status != 202 {
             return Err(json!({ "name": "Error", "message": format!("{function}: async invoke status {}", a.status), "$metadata": { "httpStatusCode": a.status, "attempts": 1 } }));
         }
@@ -164,7 +164,7 @@ impl Lambda {
 /// How the SDK reads a refusal: the name from the header or the body, without a namespace or an address behind it.
 fn service_error(status: u16, header: Option<String>, body: &[u8]) -> InvokeError {
     let metadata = json!({ "httpStatusCode": status, "attempts": 1 });
-    let text = String::from_utf8_lossy(body);
+    let text = js::from_utf8(body);
     let parsed = if text.is_empty() { Some(json!({})) } else { js::parse(&text) };
     let Some(parsed) = parsed else {
         let first = text.trim_start().chars().next().unwrap_or(' ');

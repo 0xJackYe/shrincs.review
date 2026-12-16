@@ -1,6 +1,6 @@
 //! Front-matter schemas per record type (01 §3, §11.2, §11.4; 02 §7.1, §7.4). Mirrors checker/src/schema.ts, with the field
 //! checks of fields.ts and the patterns of ids.ts. Rule codes are stable (schema.*).
-use super::{frontmatter::has_forbidden_chars, issues::{Issue, err, flag}, model::{AUTONOMY, MAX_SUBAGENTS, SEVERITIES, STRATA, TIERS}};
+use super::{frontmatter::has_forbidden_chars, issues::{Issue, err, flag}, model::{AUTONOMY, EVIDENCE_METHODS, MAX_SUBAGENTS, SEVERITIES, STRATA, TIERS}};
 use crate::{js, util::Object};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -14,8 +14,9 @@ const TASK_KINDS: &[&str] = &[
 const SKILL_TRACKS: &[&str] = &["general", "engineering", "cryptography", "formal-methods", "writing"];
 const VERDICTS: &[&str] = &["valid", "valid-narrower", "invalid", "not-reproducible", "out-of-scope", "duplicate-of"];
 const REPRODUCTION: &[&str] = &["reproduced", "not-reproduced", "not-attempted", "not-applicable"];
+const EVIDENCE_RESULTS: &[&str] = &["supports", "contradicts", "inconclusive"];
 const GRAVEYARD_KINDS: &[&str] = &["refuted-finding", "abandoned-approach", "null-result", "failed-refutation", "withdrawn"];
-const GRAVEYARD_REASONS: &[&str] = &[
+pub const GRAVEYARD_REASONS: &[&str] = &[
     "wrong-assumption", "outside-model", "not-reproducible", "arithmetic-error", "misread-spec", "already-known", "blocked-tool", "blocked-knowledge", "time-exhausted",
     "claim-survived", "other",
 ];
@@ -77,7 +78,7 @@ impl Check<'_> {
 
     fn value(&mut self, v: &Value, check: &V, f: &str) {
         let s = v.as_str();
-        let characters = |s: &str| s.chars().count();
+        let characters = |s: &str| js::points(s);
         match check {
             V::Str => {
                 if s.is_none_or(|s| js::trim(s).is_empty()) {
@@ -325,6 +326,14 @@ fn common(kind: &str, id: V, pins_required: bool, pin_ref: V) -> Spec {
     ])
 }
 
+/// Contributor observations. These never establish a verdict, reproduction or proof verification.
+fn receipts() -> Field {
+    opt("evidence_receipts", V::Array(Box::new(V::Closed(spec(vec![
+        req("claim", V::MaxLen(300)), req("pin_index", int(0)), req("method", V::OneOf(&EVIDENCE_METHODS)), req("result", V::OneOf(EVIDENCE_RESULTS)), req("limitations", V::MaxLen(300)),
+        opt("evidence_path", V::SafePinPath),
+    ]))), 1, 8))
+}
+
 fn web_inputs(max: usize) -> V {
     V::Array(Box::new(V::Closed(spec(vec![
         req("id", target_id()), req("sha256", hash("a 64-hex SHA-256 digest")), req("state", V::Line), opt("severity", V::OneOf(&SEVERITIES)),
@@ -351,7 +360,7 @@ static SCHEMAS: LazyLock<HashMap<&'static str, Spec>> = LazyLock::new(|| {
     HashMap::from([
         ("finding", extend(common("finding", ids("FND"), false, unchecked_pin()), vec![
             req("baseline", baseline()), req("finding_type", V::OneOf(FINDING_TYPES)), req("claim", V::Str), req("targets", array(target_id(), 1)), req("claimed_severity", severity()),
-            opt("severity_argument", V::Str), req("assumptions", any_of("a list of strings or a string", vec![array(V::Str, 0), V::Str])), req("evidence", V::Str), req("finder_confidence", V::Prob),
+            opt("severity_argument", V::Str), req("assumptions", any_of("a list of strings or a string", vec![array(V::Str, 0), V::Str])), req("evidence", V::Str), receipts(), req("finder_confidence", V::Prob),
             req("prior_art", V::Str), req("task", any_of("a TASK- ID or unsolicited-finding", vec![ids("TASK"), literal("unsolicited-finding")])), req("lease", ids("LSE")), req("links", array(link(), 1)),
             opt("co_finder_shares", V::Record(r"^\d+$", Box::new(V::Prob), "a numeric GitHub ID")),
             opt("upstream_status", pattern(format!(r"^(?:unknown|acknowledged|disputed-by-author|fixed-at PIN-(?:R\d+|EXT)-{PIN_KEY})$"), "unknown, acknowledged, disputed-by-author or fixed-at <PIN>")),
@@ -363,7 +372,7 @@ static SCHEMAS: LazyLock<HashMap<&'static str, Spec>> = LazyLock::new(|| {
             req("authors", V::Array(Box::new(int(1)), 1, 1)), req("subject", target_id()), req("subject_blob_sha", hex()), req("review_round", int(1)), opt("task", ids("TASK")), req("lease", ids("LSE")),
             req("verdict", V::OneOf(VERDICTS)), opt("duplicate_of", ids("FND")), opt("narrower_claim", V::Str),
             opt("severity_assessment", V::Closed(spec(vec![req("level", severity()), req("definition", severity())]))), req("reproduction", V::OneOf(REPRODUCTION)),
-            opt("reproduction_logs", array(V::Url, 0)), req("reviewer_confidence", V::Prob), opt("human_confirmed", V::Bool),
+            opt("reproduction_logs", array(V::Url, 0)), receipts(), req("reviewer_confidence", V::Prob), opt("human_confirmed", V::Bool),
             // ADR 0025: every implementer context entry on the subject, acknowledged (reviewers may disagree, not ignore).
             opt("implementer_context", array(V::Closed(spec(vec![
                 req("id", pattern(r"^IMN-\d{6}$", "an IMN-NNNNNN implementer context ID")), req("response", V::OneOf(&["agree", "disagree", "partly"])), req("note", V::Str),
@@ -538,6 +547,19 @@ fn semantic_checks(kind: &str, d: &Object, path: &str, out: &mut Vec<Issue>) {
         }
     }
     let mut error = |rule: &str, message: String| out.push(err(path, rule, message));
+    if matches!(kind, "finding" | "review") {
+        let subject = text(if kind == "finding" { "id" } else { "subject" });
+        for (i, receipt) in d.get("evidence_receipts").and_then(Value::as_array).into_iter().flatten().enumerate() {
+            if receipt.get("pin_index").and_then(Value::as_f64).is_some_and(|n| n >= items("pins") as f64) {
+                error("receipt.pin-index", format!("evidence_receipts[{i}].pin_index must refer to this record's pins, starting at 0"));
+            }
+            if let Some(file) = receipt.get("evidence_path").and_then(Value::as_str)
+                && (!subject.is_some_and(|s| matches(r"^FND-\d{6,}$", s) && file.starts_with(&format!("findings/{s}/evidence/"))) || file.split('/').any(|s| matches!(s, "" | "." | "..")))
+            {
+                error("receipt.path", format!("evidence_receipts[{i}].evidence_path must name a file in this finding's evidence directory"));
+            }
+        }
+    }
     match kind {
         "finding" => {
             if text("claimed_severity").is_some_and(|s| s != "informational") && text("severity_argument").is_none_or(|s| js::trim(s).is_empty()) {

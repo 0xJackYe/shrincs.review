@@ -1,8 +1,9 @@
 // For the fuzz files of part 8 (events, admin, autoreview).
+import { halved } from "./random.ts";
 export function rng(seed: number) {
   let s = seed * 7919 + 11;
   const rnd = () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; };
-  const pick = <T,>(a: readonly T[]): T => a[Math.floor(rnd() * a.length)]!;
+  const pick = <T,>(a: readonly T[]): T => halved(a[Math.floor(rnd() * a.length)]!, rnd);
   const chance = (p: number) => rnd() < p;
   return { rnd, pick, chance, int: (n: number) => Math.floor(rnd() * n) };
 }

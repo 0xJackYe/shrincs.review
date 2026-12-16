@@ -52,8 +52,6 @@ rayon = "1"
 regex = "1"
 # JavaScript regular expressions: policy patterns and literals with lookaround.
 regress = "0.11"
-# Markdown of contributors, by the author of the parser in remark.
-markdown = "=1.0.0"
 # JavaScript number formatting.
 ryu-js = "1"
 parking_lot = { version = "0.12", features = ["arc_lock"] }

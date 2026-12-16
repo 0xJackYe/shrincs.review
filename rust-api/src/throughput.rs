@@ -8,7 +8,7 @@
 //! productive contributor is never bottlenecked below either their manual grant or their earned velocity.
 use crate::{
     audit::{AuditInput, append_audit}, checker::throughput::{THROUGHPUT_KEYS, ThroughputLimits, resolve_throughput, throughput_grant}, context::Ctx,
-    controls::get_control, js, people::{PersonRow, limits_key}, util::{HOUR, Object, Res, iso, parse_object, tier_rank},
+    controls::get_control, js, people::{PersonRow, effective_tier, limits_key, on_probation}, util::{HOUR, Object, Res, iso, parse_object, tier_rank},
 };
 use rusqlite::params;
 use serde_json::{Value, json};
@@ -194,10 +194,10 @@ struct Earned {
 /// Self-driving reputation & dynamic high-clip ceiling expansion.
 /// Never grants eligibility at T0, never applies while on probation or within 30 days of a reversal, and throttles
 /// high-clip velocity boosts whenever failing open PRs exceed the clean-quality threshold.
-fn earned_throughput_of(ctx: &Ctx, p: &PersonRow, limits_key: &str) -> Res<Earned> {
+fn earned_throughput_of(ctx: &Ctx, p: &PersonRow, limits_key: &str, earned_tier: &str, on_probation: bool) -> Res<Earned> {
     let mut out = Earned::default();
     let Some(auto) = auto_climb(ctx).filter(|_| limits_key != "T0") else { return Ok(out) };
-    if p.suspended_reason.is_some() || p.probation_started.is_some() {
+    if p.suspended_reason.is_some() || on_probation {
         return Ok(out);
     }
     let inputs = parse_object(&p.tier_inputs);
@@ -219,7 +219,7 @@ fn earned_throughput_of(ctx: &Ctx, p: &PersonRow, limits_key: &str) -> Res<Earne
     for r in list(auto.get("rungs")) {
         let n = |k: &str| r.get(k).and_then(Value::as_f64);
         let Some(profile) = r.get("profile").and_then(Value::as_str).filter(|p| known(ctx, p)) else { continue };
-        let fits = r.get("min_tier").and_then(Value::as_str).is_none_or(|t| tier_rank(limits_key) >= tier_rank(t))
+        let fits = r.get("min_tier").and_then(Value::as_str).is_none_or(|t| tier_rank(earned_tier) >= tier_rank(t))
             && accepted >= n("accepted_outputs").unwrap_or(0.0)
             && matched >= n("matched_reviews").unwrap_or(0.0)
             && (n("matched_reviews").unwrap_or(0.0) <= 0.0 || match_rate >= n("min_match_rate").unwrap_or(0.0))
@@ -278,13 +278,25 @@ fn earned_throughput_of(ctx: &Ctx, p: &PersonRow, limits_key: &str) -> Res<Earne
 }
 
 /// `throughput(ctx, p)` of people.ts: the person's profile (if any, unexpired) and resolved limits for their limits key.
-/// It can write one audit entry per grant and expiry.
-pub fn throughput(ctx: &Ctx, p: &PersonRow, suppress_earned: bool) -> Res<PersonThroughput> {
-    throughput_of(ctx, p, &limits_key(ctx, p), suppress_earned)
+/// It can write one audit entry per grant and expiry. `probation`: whether the person is on probation; None reads it.
+pub fn throughput(ctx: &Ctx, p: &PersonRow, suppress_earned: bool, probation: Option<bool>) -> Res<PersonThroughput> {
+    let probation = probation.map_or_else(|| on_probation(ctx, p), Ok)?;
+    throughput_of(ctx, p, &limits_key(ctx, p), &EarnedOptions { suppress: suppress_earned, tier: Some(effective_tier(ctx, p)), on_probation: Some(probation) })
+}
+
+/// The options of `throughputOf` about earned limits.
+#[derive(Default)]
+pub struct EarnedOptions<'a> {
+    /// `suppressEarned`
+    pub suppress: bool,
+    /// `earnedTier`, which defaults to the limits key.
+    pub tier: Option<&'a str>,
+    /// `onProbation`. None: a stored start counts, over or not.
+    pub on_probation: Option<bool>,
 }
 
 /// `throughputOf`: the same for a given limits key.
-pub fn throughput_of(ctx: &Ctx, p: &PersonRow, limits_key: &str, suppress_earned: bool) -> Res<PersonThroughput> {
+pub fn throughput_of(ctx: &Ctx, p: &PersonRow, limits_key: &str, opts: &EarnedOptions) -> Res<PersonThroughput> {
     let id = p.id;
     let now = ctx.now();
     let mut manual: Option<ThroughputProfile> = None;
@@ -312,7 +324,9 @@ pub fn throughput_of(ctx: &Ctx, p: &PersonRow, limits_key: &str, suppress_earned
         return Ok(PersonThroughput { profile: None, limits: resolve_throughput(&ctx.policy, limits_key, None) });
     }
     let limits = resolve_throughput(&ctx.policy, limits_key, manual.as_ref().map(|p| p.name.as_str()));
-    let earned = if suppress_earned { Earned::default() } else { earned_throughput_of(ctx, p, limits_key)? };
+    let earned = if opts.suppress { Earned::default() } else {
+        earned_throughput_of(ctx, p, limits_key, opts.tier.unwrap_or(limits_key), opts.on_probation.unwrap_or(p.probation_started.is_some()))?
+    };
     if earned.profile.is_none() && earned.overrides.is_empty() {
         return Ok(PersonThroughput { profile: manual, limits });
     }
@@ -327,7 +341,7 @@ pub fn throughput_of(ctx: &Ctx, p: &PersonRow, limits_key: &str, suppress_earned
 }
 
 /// Public view of a throughput profile (ADR 0020): name, expiry and the limits it sets; null when none is in force.
-pub fn public_throughput(ctx: &Ctx, p: &PersonRow) -> Res<Value> {
-    let th = throughput(ctx, p, false)?;
+pub fn public_throughput(ctx: &Ctx, p: &PersonRow, probation: Option<bool>) -> Res<Value> {
+    let th = throughput(ctx, p, false, probation)?;
     Ok(th.profile.map_or(Value::Null, |f| json!({ "profile": f.name, "expires": f.expires, "source": f.source, "limits": th.limits.to_json() })))
 }

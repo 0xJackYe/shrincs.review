@@ -6,12 +6,12 @@
 pub use crate::util::GUARDRAIL_REASON;
 use crate::{
     checker::text::locale_cmp, context::Ctx, db::AnyCell, graveyard_mission::MISALIGNMENT_SUFFIX, js, leases::LeaseRow, ops::{LedgerInput, post_ledger},
-    util::{Res, parse_json, parse_json_or},
+    people::{on_probation, person_row}, util::{Res, parse_json, parse_json_or},
 };
 use indexmap::{IndexMap, IndexSet};
 use rusqlite::params;
 use serde_json::{Value, json};
-use std::{collections::HashSet, sync::{Arc, LazyLock}};
+use std::{collections::{HashMap, HashSet}, sync::{Arc, LazyLock}};
 
 /// Ledger event of a paid guardrail release; the subject is the lease. Not an accepted output for tiers.
 pub const GUARDRAIL_EVENT: &str = "guardrail-release";
@@ -78,19 +78,31 @@ const RELEASES_SQL: &str = "SELECT l.task, l.holder, l.agent, p.probation_starte
     LEFT JOIN people p ON p.id = l.holder
     WHERE l.state = 'released' AND l.release_reason = 'guardrail'";
 
-pub fn release_qualifies_for_hold(pol: &GuardrailPolicy, r: &GuardrailReleaseHolderRow) -> bool {
-    let set = |v: &Option<String>| v.as_ref().is_some_and(|v| !v.is_empty());
-    !set(&r.probation_started) && !set(&r.suspended_reason) && (pol.held_from.is_none() || pol.matches(&parse_json(r.agent.as_deref())))
+/// `on_probation`: whether the holder is on probation now, whatever start is stored.
+pub fn release_qualifies_for_hold(pol: &GuardrailPolicy, r: &GuardrailReleaseHolderRow, on_probation: bool) -> bool {
+    !on_probation && r.suspended_reason.as_ref().is_none_or(String::is_empty) && (pol.held_from.is_none() || pol.matches(&parse_json(r.agent.as_deref())))
 }
 
-pub fn held_task_ids_from_releases(pol: &GuardrailPolicy, rows: &[GuardrailReleaseHolderRow]) -> IndexSet<String> {
+/// `heldTaskIdsFromReleases` of `withEffectiveGuardrailProbation`: the probation in force counts, not the stored start.
+pub fn held_task_ids_from_releases(ctx: &Ctx, pol: &GuardrailPolicy, rows: &[GuardrailReleaseHolderRow]) -> Res<IndexSet<String>> {
     let mut by_task: IndexMap<&str, HashSet<i64>> = IndexMap::new();
+    let mut probation: HashMap<i64, bool> = HashMap::new();
     if pol.hold_after_releases > 0.0 {
-        for r in rows.iter().filter(|r| release_qualifies_for_hold(pol, r)) {
-            by_task.entry(&r.task).or_default().insert(r.holder);
+        for r in rows {
+            let on = match probation.get(&r.holder) {
+                Some(on) => *on,
+                None => {
+                    let on = person_row(ctx, r.holder)?.map_or(Ok(r.probation_started.is_some()), |p| on_probation(ctx, &p))?;
+                    probation.insert(r.holder, on);
+                    on
+                }
+            };
+            if release_qualifies_for_hold(pol, r, on) {
+                by_task.entry(&r.task).or_default().insert(r.holder);
+            }
         }
     }
-    by_task.into_iter().filter(|(_, holders)| holders.len() as f64 >= pol.hold_after_releases).map(|(task, _)| task.to_owned()).collect()
+    Ok(by_task.into_iter().filter(|(_, holders)| holders.len() as f64 >= pol.hold_after_releases).map(|(task, _)| task.to_owned()).collect())
 }
 
 /// Tasks on hold: at least `hold_after_releases` distinct non-probation/non-suspended holders whose declared agent
@@ -103,7 +115,7 @@ pub fn guardrail_held_task_ids(ctx: &Ctx) -> Res<IndexSet<String>> {
         out.extend(ctx.db.all::<String>("SELECT id AS task FROM tasks WHERE synthetic = 1 AND subject LIKE '%#misalignment'", [])?);
     }
     if pol.hold_after_releases > 0.0 {
-        out.extend(held_task_ids_from_releases(&pol, &ctx.db.all(RELEASES_SQL, [])?));
+        out.extend(held_task_ids_from_releases(ctx, &pol, &ctx.db.all(RELEASES_SQL, [])?)?);
     }
     Ok(out)
 }
@@ -116,7 +128,9 @@ pub fn is_guardrail_held(ctx: &Ctx, task: &str) -> Res<bool> {
     if pol.held_from.is_some() && ctx.db.exists("SELECT 1 AS x FROM tasks WHERE id = ? AND synthetic = 1 AND subject LIKE '%#misalignment'", [task])? {
         return Ok(true);
     }
-    Ok(pol.hold_after_releases > 0.0 && !held_task_ids_from_releases(&pol, &ctx.db.all(&format!("{RELEASES_SQL} AND l.task = ?"), [task])?).is_empty())
+    // Oddity: TypeScript compares the number of holders, then 0, with `hold_after_releases`. With holds off every task is held here,
+    // and none in `guardrail_held_task_ids`.
+    Ok(pol.hold_after_releases <= 0.0 || !held_task_ids_from_releases(ctx, &pol, &ctx.db.all(&format!("{RELEASES_SQL} AND l.task = ?"), [task])?)?.is_empty())
 }
 
 struct HeldTask {

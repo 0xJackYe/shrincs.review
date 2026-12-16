@@ -2,38 +2,48 @@
 //! Not ported: `checkPinCitations` and `checkBaselineCurrent`, which read the whole repository for the gate.
 use super::issues::{Issue, err, flag};
 use crate::{js, util::Object};
+use indexmap::IndexMap;
 use serde_json::Value;
-use std::{collections::HashMap, sync::LazyLock};
+use std::{collections::HashMap, sync::{Arc, LazyLock}};
 
-pub struct IndexedPin<'a> {
-    data: &'a Value,
-    paths: Option<&'a Object>,
+/// Owns its data: the atlas keeps the pins of its content.
+pub struct IndexedPin {
+    pub data: Value,
     /// Verified path blobs from another baseline's pin of the exact same `(key, repo, commit)` (issue #28806).
-    same_commit_paths: HashMap<&'a str, &'a str>,
+    pub same_commit_paths: Arc<IndexMap<String, String>>,
+}
+
+impl IndexedPin {
+    pub fn paths(&self) -> Option<&Object> {
+        self.data.get("paths").and_then(Value::as_object)
+    }
+    pub fn str(&self, key: &str) -> Option<&str> {
+        self.data.get(key)?.as_str()
+    }
 }
 
 /// The front matter of pins, by ID.
-pub fn build_pin_map<'a>(pins: &[&'a Value]) -> HashMap<&'a str, IndexedPin<'a>> {
+pub fn build_pin_map<'a>(pins: impl IntoIterator<Item = &'a Value> + Clone) -> HashMap<String, IndexedPin> {
     let commit_key = |d: &'a Value| { let text = |k: &str| d.get(k).and_then(Value::as_str); Some((text("key")?, text("repo")?, text("commit")?)) };
-    let paths = |d: &'a Value| d.get("paths").and_then(Value::as_object);
-    let mut by_commit: HashMap<_, HashMap<&str, &str>> = HashMap::new();
-    for d in pins {
+    let mut by_commit: HashMap<_, IndexMap<String, String>> = HashMap::new();
+    for d in pins.clone() {
         let Some(key) = commit_key(d) else { continue };
         let merged = by_commit.entry(key).or_default();
-        for (p, blob) in paths(d).into_iter().flatten().filter_map(|(p, b)| Some((p, b.as_str()?))) {
-            if merged.get(p.as_str()).is_none_or(|b| *b == "unverified") {
-                merged.insert(p, blob);
+        for (p, blob) in d.get("paths").and_then(Value::as_object).into_iter().flatten().filter_map(|(p, b)| Some((p, b.as_str()?))) {
+            if merged.get(p).is_none_or(|b| b == "unverified") {
+                merged.insert(p.clone(), blob.to_owned());
             }
         }
     }
-    pins.iter().filter_map(|d| {
+    let by_commit: HashMap<_, Arc<_>> = by_commit.into_iter().map(|(k, paths)| (k, Arc::new(paths))).collect();
+    pins.into_iter().filter_map(|d| {
         let same_commit_paths = commit_key(d).and_then(|k| by_commit.get(&k)).cloned().unwrap_or_default();
-        Some((d.get("id")?.as_str()?, IndexedPin { data: d, paths: paths(d), same_commit_paths }))
+        Some((d.get("id")?.as_str()?.to_owned(), IndexedPin { data: d.clone(), same_commit_paths }))
     }).collect()
 }
 
 /// Check one node's `pins[]` citations (the entries that are objects) against the pre-indexed baseline pin map.
-pub fn check_node_pin_citations(path: &str, baseline: Option<&str>, refs: &[&Value], pins: &HashMap<&str, IndexedPin>) -> Vec<Issue> {
+pub fn check_node_pin_citations(path: &str, baseline: Option<&str>, refs: &[&Value], pins: &HashMap<String, IndexedPin>) -> Vec<Issue> {
     static PIN_ID: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new("^PIN-(R[0-9]+|EXT)-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$").unwrap());
     static GITHUB_FILE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^https://github\.com/[^/]+/[^/]+/(?:blob|tree)/").unwrap());
     let mut issues = vec![];
@@ -50,12 +60,12 @@ pub fn check_node_pin_citations(path: &str, baseline: Option<&str>, refs: &[&Val
         }
         let (file, blob) = (r.get("path").and_then(Value::as_str), r.get("blob"));
         let written = js::text_of(blob);
-        if let Some(file) = file.filter(|_| pin.paths.is_some_and(|p| !p.is_empty()) || !pin.same_commit_paths.is_empty()) {
-            let listed = pin.paths.and_then(|paths| {
+        if let Some(file) = file.filter(|_| pin.paths().is_some_and(|p| !p.is_empty()) || !pin.same_commit_paths.is_empty()) {
+            let listed = pin.paths().and_then(|paths| {
                 // Directory entries (`dir/`, value `unverified`) cover every path below them.
                 paths.get(file).or_else(|| paths.iter().find(|(dir, _)| dir.ends_with('/') && file.starts_with(dir.as_str())).map(|(_, v)| v))
             });
-            let recorded = listed.map(|v| js::text_of(Some(v))).or_else(|| pin.same_commit_paths.get(file).map(|b| (*b).into()));
+            let recorded = listed.map(|v| js::text_of(Some(v))).or_else(|| pin.same_commit_paths.get(file).map(|b| b.into()));
             match recorded.as_deref() {
                 None => issues.push(err(path, "pin.path-unknown", format!("{at}: path {file} is not listed in {id}"))),
                 Some("unverified") if blob.is_some() => {

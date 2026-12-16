@@ -6,6 +6,8 @@ import { it } from "vitest";
 import { allAudit, appendAudit } from "../../../api/src/audit.ts";
 import { publicBoard } from "../../../api/src/board.ts";
 import { buildSnapshot, exportData, intakeItems, protocolInfo, rebuildFromAudit, renderIntake, snapshotLeases } from "../../../api/src/snapshot.ts";
+import { readResearchBoard } from "../../../api/src/research.ts";
+import { runSqlRead } from "../../../api/src/sqlite-reads.ts";
 import { allTasksPublic, taskPublic } from "../../../api/src/tasks.ts";
 import { signInternal } from "../../../checker/src/internal-hmac.ts";
 import { AGENT, makeEnv, POLICY, REAL_ROOT } from "../../../api/test/helpers.ts";
@@ -81,7 +83,7 @@ for (let n = 0; n < Number(process.env.CASES ?? 40); n++) it(`reads ${n}`, async
   for (const id of [...LSE, ...new Set(leasesInContent)]) {
     const state = pick(["active", "active", "active", "fulfilled", "fulfilled", "released", "released", "expired", "revoked"]);
     put("leases", { id, task: chance(0.8) ? pick(TASK.slice(0, 16)) : pick([...everyTask, "TASK-000999"]), slot: 1 + int(5), holder: pick(PEOPLE), kind: pick(KINDS), agent: pick([JSON.stringify({ ...AGENT, model: pick(MODELS) }), JSON.stringify({ model: "q", subagents: [{ model: pick(MODELS) }] }), "{}", badAgent, '{"z":1,"2":3,"a":null}']),
-      issued_at: at(), last_heartbeat_at: pick([at(), at(), "bad"]), expires_at: soon(), hard_deadline: soon(), extensions_used: int(3), points_locked: pick([null, 100, 2.5]), state, release_reason: state === "released" ? pick(["guardrail", "guardrail", "submitted", "other"]) : null,
+      issued_at: at(), last_heartbeat_at: pick([at(), at(), "bad"]), expires_at: soon(), hard_deadline: soon(), extensions_used: int(3), points_locked: pick([null, 100, 2.5]), state, release_reason: state === "released" ? pick(["guardrail", "guardrail", "submitted", "other", "blocked-tool", "blocked-knowledge", "premise-doubtful"]) : null,
       ended_at: state === "active" ? null : at(), last_checkpoint_at: at(), public_reason: pick([null, null, "", "a <reason> & more"]), hb_seq: int(4), exclusive: pick([0, 0, 1]), picked: pick([0, 1]) });
     for (let k = int(3); k > 0; k--) put("submissions", { lease: id, pr: 1 + int(22), pr_url: `https://github.com/a/b/pull/${int(99)}`, claim_hash: "h", receipt_time: at(), closing: pick([0, 1, 1]), finding_id: pick([null, null, "FND-000001"]), at: chance(0.5) ? tie : at() });
     for (let k = int(3); k > 0; k--) put("notes", { lease: id, task: "T", author: 11, type: pick(["progress", "obstacle"]), content: pick(["we are blocked on x", "progress: 1 of 2", "é <b>"]), at: at() });
@@ -102,26 +104,41 @@ for (let n = 0; n < Number(process.env.CASES ?? 40); n++) it(`reads ${n}`, async
     effect: pick(["decides", "provisional", "provisional"]), confirmed_by: pick([null, null, "u1"]), confirmed_at: pick([null, at()]), at: pick([at(), tie]), proof_related: pick([0, 1]), prover_verified_by: pick([null, "u1"]), prover_verified_at: null, finding_hash: null });
   for (let k = 0; k < 24; k++) put("reports", { id: `RPT-${k}`, kind: pick(["prior-work", "content-concern"]), reporter: 11, object: `FND-${k}`, note: "private note", at: pick([at(), tie]), state: pick(["open", "open", "closed"]) });
   for (let k = 0; k < 12; k++) { put("merges", { subject: `S-${k}`, merged_at: at() }); put("deliveries", { id: `D-${k}`, at: at() }); put("bug_reports", { id: `B-${k}`, reporter: 11, day: pick([day(0), day(-1)]), component: "api", severity: "minor", title: "t", outcome: pick(["filed", "plus-one", "manual"]), at: at() }); }
-  for (let k = 0; k < 20; k++) put("ledger", { seq: 100 + k, person: pick(PEOPLE), centipoints: pick([100, -50, 12.5, 0]), event: pick(["review", "reversal"]), subject: "s", policy_version: "p", at: at(), agent: pick([null, '{"model":"x"}', "bad"]), reverses: pick([null, 3]) });
+  for (let k = 0; k < 20; k++) put("ledger", { seq: 100 + k, person: pick(PEOPLE), centipoints: pick([100, -50, 12.5, 0]), event: pick(["review", "reversal", "reconcile-adjust"]), subject: "s", policy_version: "p", at: at(), agent: pick([null, '{"model":"x"}', "bad"]), reverses: pick([null, 3, 101, 105]) });
   for (let k = 0; k < 3; k++) put("orchestrator_runs", { id: `R-${k}`, at: pick([tie, at()]), data: `{"b":${k},"a":[2.50]}` });
   for (const scope of some(["pause:global", "pause:kind:lead-research", "mode"], 0.12)) put("controls", { scope, value: scope === "mode" ? '{"mode":"degraded-no-leases"}' : "{}", reason: "why <b>", by: "u12", at: at() });
   if (chance(0.3)) put("implementer_accepted", { person: 11, scope: '["bip"]', at: at() });
   for (let k = int(30); k > 0; k--) appendAudit(ctx.db, { at: at(), actor: pick(["u11", "u12", "u999", "u00011", "system:x", "u1x"]), op: pick(["content.sync", "content.sync", "x.y"]), object: pick(["a".repeat(40), "FND-000001", "TASK-000510"]), new_state: pick(["imported", "failed", null as any]), request_id: "r", data: chance(0.5) ? { k, "2": "é", "1": [1.5] } : undefined } as any);
 
+  // Outage grace, seen by the live status. Runs of the scheduler: proposals, and answers to the board as it is now or was.
+  for (const id of some(LSE, 0.3)) put("meta", { key: `outage_grace:${id}`, value: pick([at(), near(T), iso(T + HOUR), "bad", ""]) });
+  const board = JSON.parse(JSON.stringify(runSqlRead(ctx.db, readResearchBoard(ctx)))) as any;
+  const asked = [...board.questions.map((q: any) => q.task), "TASK-000999"];
+  const pass = () => {
+    const actions = some([0, 1, 2], 0.6).map(() => ({ type: pick(["pr.task-split", "pr.task-merge", "issue.open"]), status: pick(["done", "done", "failed", undefined]), object: pick([`${pick(everyTask)},${pick(everyTask)}`, pick(asked), 5, "x"]), inverse: "i" }));
+    const assessments = some(["scope", "evidence", "coverage", "x"], 0.7).map((role) => ({ role, selection: pick([null, { task: pick(asked), reason: pick(["clarify-scope", "seek-controls", "z"]) }]) }));
+    return { at: pick([iso(T - HOUR), iso(T - 23 * HOUR), iso(T - DAY), iso(T + HOUR), undefined]), dry_run: pick([false, false, true, undefined]), actions: pick([actions, actions, "x"]), council: pick([undefined, { revision: pick([board.revision, board.revision, "x"]), assessments }]) };
+  };
+  for (let k = 0; k < 6; k++) put("orchestrator_runs", { id: `P-${k}`, at: pick([near(T), near(T - DAY), iso(T - HOUR), iso(T - 5 * HOUR)]), data: JSON.stringify(pass()) });
+
   const ids = [...some(TASK, 0.35), ...some(own, 0.2), "TASK-999999", "x%20y", "%ZZ"];
-  const PATHS = ["/api/v1/tasks", "/api/v1/tasks?claimable=1", "/api/v1/tasks?claimable=true&kind=lead-research", "/api/v1/tasks?claimable=no&state=backlog", "/api/v1/tasks?state=open&kind=", "/api/v1/tasks?state=nope", "/api/v1/tasks?kind=area-review&kind=lead-research&x=1", ...ids.map((id) => `/api/v1/tasks/${id}`),
+  const PATHS = ["/api/v1/tasks",
+    ...some(["limit=3", "limit=1&cursor=c2", "cursor=c1", "limit=", "cursor=", "limit=0", "limit=501", "limit=500", "limit=2.0", "limit=0x2", "limit=1e2", "limit=%202", "limit=x", "cursor=c9999999", "cursor=c999999", "cursor=1", "limit=2&state=open", "limit=2&claimable=1&cursor=c1", "limit=4&kind=lead-research", "limit=2&limit=3", "state=open&claimable=1"], 0.5).map((q) => `/api/v1/tasks?${q}`),
+    ...some(["limit=1", "limit=2&offset=1", "offset=1", "offset=9999", "limit=0", "limit=x", "offset=-1", "limit=&offset=", "limit=1.0"], 0.4).map((q) => `/api/v1/follow-ups?${q}`), "/api/v1/tasks?claimable=1", "/api/v1/tasks?claimable=true&kind=lead-research", "/api/v1/tasks?claimable=no&state=backlog", "/api/v1/tasks?state=open&kind=", "/api/v1/tasks?state=nope", "/api/v1/tasks?kind=area-review&kind=lead-research&x=1", ...ids.map((id) => `/api/v1/tasks/${id}`),
     "/api/v1/queue", "/api/v1/status", "/api/v1/designations", `/api/v1/designations/${pick(objects)}`, "/api/v1/protocol/latest", "/api/v1/protocol/0.3.9", "/api/v1/protocol/a%2Fb", "/api/v1/board", "/api/v1/leases", "/api/v1/leases?include_grace=0", ...some(LSE, 0.2).map((id) => `/api/v1/leases/${id}`), "/api/v1/leases/none",
     "/api/v1/audit", `/api/v1/audit?after=${pick(["0", "3", "-1", "2.9", "1e300", "x", "", "0x3", " 4 "])}&limit=${pick(["1", "0", "500", "501", "500.9", "x", "", "3.9", "1e300", "-2"])}`, `/api/v1/audit?op=${pick(["content.sync", "", "task.import"])}&object=${pick(["FND-000001", ""])}&limit=2&limit=9`, "/api/v1/audit/verify", "/api/v1/snapshot", "/api/v1/status/live", "/api/v1/guardrails",
     ...some(Array.from({ length: 34 }, (_, i) => `FND-0001${i + 10}`), 0.25).flatMap((id) => [`/findings/${id}`, `/findings/${id}/`, `/findings/${id}/index.html`]), "/findings/x%22%3E", "/findings/FND-1", "/api/v1/me", "/api/v1/me/attention", "/api/v1/me/ledger", "/api/v1/auth/sessions", "/api/v1/follow-ups", "/api/v1/questions", "/api/v1/questions/queue", "/api/v1/implementer"];
   const signed = async (path: string, change: Record<string, string> = {}) => env.req("GET", path, { headers: { ...signInternal(env.hmacKey, String(Math.floor(clock.t / 1000)), `dlv-${int(1e9)}`, "", { method: "GET", pathWithQuery: path }) as any, ...change } });
   for (const path of PATHS) {
     for (const [, headers] of some(callers, chance(0.25) ? 1 : 0.3)) {
-      await env.req(chance(0.04) && !path.endsWith("/live") ? "HEAD" : "GET", path, { headers: { ...headers, ...(chance(0.2) ? { "x-forwarded-for": pick(["2001:db8::1", "::ffff:1.2.3.4", "a, 9.9.9.9", ""]) } : {}) } });
+      await env.req(chance(0.04) && !path.endsWith("/live") ? "HEAD" : "GET", path, { headers: { ...headers, ...(chance(0.2) ? { "x-forwarded-for": ["2001:db8::1", "::ffff:1.2.3.4", "a, 9.9.9.9", ""][int(4)]! } : {}) } });
       if (chance(0.5)) clock.advance(pick([1, 1_000, 1_999, 2_000, 14_999, 15_000, 16_000]));
     }
   }
   const grace = "/api/v1/leases?include_grace=1";
   await signed(grace);
+  await signed("/internal/orchestrator/research");
+  await env.req("GET", "/internal/orchestrator/research");
   await signed(`${grace}&include_grace=0`);
   await env.req("GET", grace);
   for (const change of [{ "x-shrincs-timestamp": "1" }, { "x-shrincs-signature-v2-256": `sha256=${"0".repeat(64)}` }, { "x-shrincs-signature-256": "" }, { "x-shrincs-delivery": "" }]) await signed(grace, change);

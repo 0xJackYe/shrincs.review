@@ -3,11 +3,11 @@
 **Goal:** a Rust server that answers every request as the TypeScript API does and leaves the same rows in the database.
 **Status:** experiment. Nothing here is deployed. Do not deploy it, and do not copy production data off its host.
 
-**Ported commit: `2e1720d27`.** `main` changes hourly: port this commit only, and list later API changes at the end instead of following them.
+**Ported commit: `bb028bea4e`** (first `2e1720d27`, then the 22 commits up to this one that change `api/src` or `checker/src`). `main` changes hourly: port this commit only, and list later API changes at the end instead of following them.
 
 ## What "done" means
 
-1. **Recorded tests.** `oracle/` runs the TypeScript API's own tests and records 842 traces with 10,380 steps: 6,332 HTTP requests and 4,048 direct calls of 201 API functions. 5,979 steps write. Each step holds the request, clock, outbound calls, state the test changed itself, the response, and every table that changed. A step passes when status, body, headers and tables are all equal, byte for byte.
+1. **Recorded tests.** `oracle/` runs the TypeScript API's own tests and records 958 traces with 11,759 steps: 7,143 HTTP requests and 4,616 direct calls of 207 API functions. 6,867 steps write. Each step holds the request, clock, outbound calls, state the test changed itself, the response, and every table that changed. A step passes when status, body, headers and tables are all equal, byte for byte.
 2. **Real content.** Import five real commits in turn with both versions and compare every table. The test fixtures are small and miss scale and odd records.
 3. **Mock traffic with writes.** Sign-in, next, claim, heartbeat, submissions, events, a sync and a sweep against both, then compare the database. Then speed.
 
@@ -49,12 +49,14 @@ The steps are listed in `UNPLAYABLE` in `src/bin/replay/main.rs`:
 - 2 bug reports: two more requests overlap the recorded one, and the trace counts the draws of their request IDs. Everything else of the step is equal.
 - 6 sign-in steps: the test aborts a request, shuts the app down, overlaps requests, or starts a poll outside the recorder.
 - 6 passes of `autoreview.dispatch`: two passes overlap, the server shuts down or the job's result arrives during the outbound call, or reading a field of the thrown error throws. `tests/dispatch.rs` checks these cases against the port.
+- 3 requests overlap others of the same test: the trace counts the draws of all, and holds one answer.
+- 2 work packets read a template from a temporary directory that is gone. `PACKETS=20` with the generator `changes` compares packets with the templates of this checkout.
 - 2 searches have no seed for their order and take the real time.
 - 6 steps read signed protocol releases, 3 a copy of `protocol/protocol.txt`, 1 a finding file and 2 evidence files from a temporary directory that is gone. The recorder does not store files that a step reads outside an import. About 30 traces run in such a directory: a step of parts 7, 9 or 10 that needs `protocol/` there will fail too. Check the trace's `pre.repoRoot` before you look for a fault, and add the step to the list with its reason.
 
 **Not compared:** the files `snapshot.exportData` writes (their hashes are), the sizes of memory in the live status (the replay answers with the recorded ones), and the bytes of a gzip body (its content is). JSON cannot hold an infinity: the recorder wrote `null`, and the replay loads a `null` in a NOT NULL column as infinity.
 
-Seven tests fail while recording, because they count database reads or milliseconds and the recorder adds its own. Their traces end at the failure.
+Eight tests fail while recording, because they count database reads or milliseconds and the recorder adds its own. Their traces end at the failure.
 
 **Issue searches:** the tests' issue filer answers `searchOpenBugs` with its own list, and the recorder wrote that list down after `create` had added to it. The replay takes the issue that the same step creates later out of the answer. It also reads `createEffect` as `create`: one operation that a filer can offer in two forms.
 
@@ -93,9 +95,10 @@ One Rust module per TypeScript file of `api/src`, with the same name; functions 
 **Choices that affect every part**
 
 - **Handlers are plain synchronous functions.** `Ctx` holds the connection. There is one writer; a request of `Lane::Write` holds it from start to end, so everything between two outbound calls is atomic, as between two `await`s in TypeScript.
-- **Choose the lane by what the code can write.** Authenticating can apply an exception; `throughput` and `probation` can write too. In the replay a `Lane::Read` route runs with `query_only`, so a wrong choice fails with "attempt to write a readonly database".
+- **Choose the lane by what the code can write.** Authenticating can apply an exception, and `throughput` can write an audit entry. `probation` only reads. In the replay a `Lane::Read` route runs with `query_only`, so a wrong choice fails with "attempt to write a readonly database".
 - **Outbound calls go through `ctx.call(dep, function, args)`,** with the names the trace uses. The writer is released during the call. A call inside `tx` is an error. `ctx.tell` is for `autoReview.log`, which is allowed there. `CallError::Pending` means that no answer came.
 - **Content is replaced, not changed.** Load it through `ctx.app.loader`, and put it in force with `ctx.replace_content(...)`, which returns a context with the new content. Shadow `ctx` with it. A caller that goes on after an import takes `ctx.current()`.
+- **Half of an emoji.** JavaScript strings can hold half of a surrogate pair: a cut leaves one, and `"\ud83d"` is valid JSON. `src/js.rs` ("halves of characters") says how Rust strings hold them. A text takes that form where bytes come in and loses it where they go out, so most code needs nothing. Do this: read bytes with `js::from_utf8`, not `String::from_utf8_lossy`. Send a string with `js::Utf8` or `Reply`, not `into_bytes`. Count with `js::len`, `js::points` (`[...s].length`) and `js::byte_len` (`Buffer.byteLength`). Use `db::Params`, `db::params_from_iter` and `db::Row`, not those of rusqlite. Give `js::to_utf8(s)` to a crate that makes bytes or a URL of it.
 - **Three kinds of error.** `Error::Api` is an `ApiError`. `Error::Internal` is any other exception. `Error::NotPorted` is 501. Where TypeScript has `if (e instanceof ApiError)`, match `Error::Api` only, or a gap will look like an answer.
 - **`json_reply` or `json`.** `Reply::json_reply` is `jsonReply`. `Reply::json` is for values that an `HttpApi` handler returns, `jsonUnsafe` and `publicProjectionJson`: only those are stored by the 15 s cache.
 - **Policy, governance extras and front matter stay JSON.** Read them with `ctx.policy.num(&["leases", "grace_minutes"])` and the like. Absent and wrongly typed values must do what TypeScript does.
@@ -146,6 +149,10 @@ These are ported. Call them; do not write a second version.
 | `leases` | all; often needed: `lease_row`, `parse_agent`, `parse_guardrail_flag`, `parse_guardrail_note`, `lease_fields`, `lease_public`, `in_grace`, `has_active_lease_room`, `stuck_state` |
 | `guardrail` | all |
 | `lint` | all |
+| `people` | `probation`, `on_probation`, `limits`, `new_account_allowance`. The argument `on_probation` of the last two and of `throughput::throughput` spares reading it again: None reads it |
+| `question_match` | `QuestionMatchIndex`, `QuestionScope`: which question repeats another, by exact text, baseline and targets. `dedup::TitleIndex` (similar titles) is left to the task window |
+| `ledger_reads` | `read_ledger_entries` with the reason of each adjustment, `read_ledger_watermark` |
+| `research` | `read_research_board`, `read_research_brief` |
 | `implementers` | all |
 | `questions` | all |
 | `bugreport`, `ops_community` | all |
@@ -156,9 +163,12 @@ These are ported. Call them; do not write a second version.
 | `http_internal` | every route; `verify_request` for a signed GET elsewhere (`GET /leases?include_grace=1`, part 9) |
 | `release` | `release_version` |
 | `snapshot` | `protocol_info`, `last_signed_protocol_version`, `status_object`, `follow_up_items`, `read_leases`, `build_snapshot`, `export_data`, `rebuild_from_audit` |
-| `checker::knowledge_web`, `finding_web` | `build_knowledge_atlas`, `build_lease_knowledge_context`, `plan_digest_shards`, `build_finding_web`, `lineage_tree` |
+| `checker::knowledge_web`, `finding_web` | `build_knowledge_atlas`, `build_lease_knowledge_context`, `plan_digest_shards`, `research_source_preview`, `compare_source_pin`, `is_current_topic`, `build_finding_web`, `lineage_tree`, `synthetic_task_lineage_tree` |
+| `checker::research_evidence`, `research_methods`, `research_whiteboard`, `ledger_reasons` | how a status was reached, the methods of an assignment, the shortlist of questions, the note of a ledger adjustment |
+| `research`, `ledger_reads` | `read_research_board`, `read_research_brief`, `read_ledger_entries`, `read_ledger_watermark` |
+| `mcp::related_records` | `rank_related_records`: its index is kept with the content, only derived and retired records are counted again |
 | `mcp::corpus` | `corpus`: every record with its live state, search, duplicates and the atlas; built once per content and state of the designations, and shared |
-| `task_catalog` | `task_public`, `all_tasks_public`, `one_task_public`, `read_task_summaries`; `Loose` for `slots` and `priority` that hold text |
+| `task_catalog` | `task_public`, `all_tasks_public`, `one_task_public`, `read_task_catalog_page`, `read_research_catalog`, `read_task_summaries`; `Loose` for `slots` and `priority` that hold text |
 | `checker` | `envelope`, `lint_content`, `internal_hmac`, `minisign`, `campaigns` (lookups), `auto_review`, `derive`, `points`, `follow_ups`, `locus` (strata, sublayers, mission tiers; with many records make one `Strata`), `schema::{validate_record, node_kind_of}`, `yaml`, `loader`, `knowledge_web::{record_content_sha256, compute_inputs_merkle_root}`, `text::neutralize` (= `neutralizeForContext`) |
 
 ### Functions that another part will port
@@ -196,7 +206,7 @@ They exist with their final signature and return the not-ported error, so you ca
 
 The tests leave many rules at one value. `oracle/diff/*.fuzz.ts` makes random databases, calls the API under Bun with the recorder on, and the replay checks the traces: the same answers, rows and draws.
 
-    ORACLE_OUT=<dir> CASES=200 SEED=1 bun x --bun vitest run -c rust-api/oracle/diff/vitest.config.ts leases   # or mission, events, admin, autoreview
+    ORACLE_OUT=<dir> CASES=200 SEED=1 bun x --bun vitest run -c rust-api/oracle/diff/vitest.config.ts leases   # or mission, events, admin, autoreview, community, changes
     target/release/replay --dir <dir>
 
 `bunx vitest`, without `--bun`, runs under Node. Where the two differ, Bun is right: production runs it.
@@ -214,10 +224,13 @@ The tests leave many rules at one value. `oracle/diff/*.fuzz.ts` makes random da
 | `load`, `fm` | every record of a checkout; damaged front matter |
 | `schema`, `parse`, `fu`, `regex`, `folded` | `validate_record`, `parse_auto_review_output`, follow-ups and similarity, `js::regex`, the fixed patterns |
 - `events` sends webhook events in random order, twice and late, with the reads of the gate and passes of `reconcilePrs` between them. `admin` tries every role, session and signature on every admin and internal route, then random controls, quotas and caps. `autoreview` mixes passes, provider errors, results, changed content, timeouts, caps and maintainer actions, and rebuilds the tables from the audit log. `CASES` is the last seed of `events` and `autoreview`, `FROM` the first.
+- `changes` covers the rules that came with `bb028bea4e`: probation, tier rates, exact duplicate questions and changed task files on import, digest tasks from claim to publication, freed verification slots. `PACKETS=<n>` adds n work packets of each kind on the content of this checkout.
 - `atlas.ts` and `atlas.rs` write the whole atlas of a content tree, built in the four ways the API builds it, with digest shards and the knowledge context of one task in EVERY: `cmp` the two files, some 350 MB each. `atlas-gen.ts` and `atlas-gen.rs` do it for random small trees, with finding webs and lineage.
+- `listing.ts` writes `src/mcp/listing.json` from the TypeScript server. Run it when a tool, resource or prompt changes.
 - `mcp.ts` and `mcp.rs` call every MCP tool on a content tree with random arguments, damaged drafts and raw JSON-RPC requests. `mcp.ts` also checks that the word index of the read worker gives what `score()` gives.
 - `reviews.ts` and `reviews.rs` run automatic reviews on a whole content tree: the payloads and the databases must be equal.
-- Do not cut a text in the middle of an emoji: the replay cannot read half of one.
+- `random.ts` changes three of ten texts so that cuts leave half of an emoji, or the text holds such halves. `community`, `mission`, `leases`, `reads`, `events`, `admin`, `autoreview` and `mcp` use it.
+- `audit.ts` and `audit.rs` write the same entries with such halves in every field, and verify each other's chain.
 
 ## Running the server
 
@@ -261,7 +274,7 @@ A route with an `Idempotency-Key` is a `mutation(...)`. Its function only return
 
 ## Adding a direct call
 
-4,048 steps call a TypeScript function straight from a test, as `people.limits(ctx, person)`. They need an entry in `src/bin/replay/calls/<file>.rs`: the name in the trace, and a closure that decodes the arguments and encodes the result.
+4,616 steps call a TypeScript function straight from a test, as `people.limits(ctx, person)`. They need an entry in `src/bin/replay/calls/<file>.rs`: the name in the trace, and a closure that decodes the arguments and encodes the result.
 
     ("people.limits", |ctx, a| Ok(people::limits(ctx, &a.get(0)?)?.to_json())),
     ("people.projectInputs", |ctx, a| Ok(people::project_inputs(ctx, a.get(0)?, a.date(1).unwrap())?.to_object().into())),
@@ -279,24 +292,26 @@ Status is `steps passing / steps`, from `replay -s`, for requests and for direct
 | # | Part | TypeScript | Requests | Calls | Ported |
 |---|---|---|---|---|---|
 | 1 | Foundation: replay tool, state, clock, random, outbound calls, migrations, `tx`, canonical JSON, audit log, errors, HTTP boundary, idempotency, rate limits | `context` `db` `audit` `util` `http-boundary` `mutation-boundary` `ratelimit` `controls` | 62 / 62 | 31 / 31 | **done** |
-| 2 | Sign-in, sessions, people, tiers, throughput | `auth` `http-session-writes` `people` `throughput` `onboarding`, checker `governance` `throughput` | 2,465 / 2,471 | 954 / 954 | **done**; the other 6 cannot be replayed |
+| 2 | Sign-in, sessions, people, tiers, throughput | `auth` `http-session-writes` `people` `throughput` `onboarding`, checker `governance` `throughput` | 2,785 / 2,792 | 1,133 / 1,133 | **done**; the other 7 cannot be replayed |
 | 3 | Content: loader, policy, governance, schema | checker `loader` `frontmatter` `policy` `schema` | none | none | **done** for what the API uses: refusals, links, `validate_record`. Not ported: what only the command-line tools use (`validateGovernance`, `validatePointsPolicy`, campaign validation) |
 | 4 | Decisions and points | checker `derive` `points` `follow-ups` `auto-review` | none | none | **done** for what the API uses. Not ported: `answerPoints`, `validateFollowUps`, the panel and prompts of the Lambda |
-| 5 | Import and settlement | `tasks` `settle` `window` `replenish` `dedup` `linked-accounts` | none | 919 / 919 | **done**. Five real commits give the same database as TypeScript |
-| 6 | Leases and dispatch | `leases` `http-lease-writes` `guardrail` `issue-map` `lint` | 1,706 / 1,707 | 753 / 758 | **done**; the other 6 cannot be replayed |
-| 7 | Questions, implementers, reports, missions | `implementers` `questions` `bugreport` `issuefiler` `http-community*` `graveyard-mission` | 533 / 535 | 112 / 112 | **done**, without the client that reaches GitHub (part 11); the other 2 cannot be replayed |
-| 8 | Events, admin, auto-review | `ops` `autoreview` `internal` `pr-reconcile` `http-admin*` `http-internal` | 958 / 958 | 520 / 526 | **done**; the other 6 cannot be replayed. The clients behind `autoReview.invoke` and `pullReader`, and the timers that call `dispatch` and `reconcile_prs`, belong to part 11 |
-| 9 | Reads: snapshot, board, live status, catalog, history | `snapshot` `snapshot-service` `live-status` `board` `http-catalog` `http-leases` | 350 / 353 | 696 / 702 | **done** except the Markdown of the intake page, which differs for some texts (see "Differences kept"); the other 9 read signed releases from a directory that is gone |
-| 10 | Atlas and MCP | checker `knowledge-web`, `mcp/*`, and what `validate_draft` uses: `pins` `plain-writing` `lint-quotes` `validate` | 241 / 246 | 36 / 46 | **done**; the other 15 cannot be replayed. Not ported: `validateKnowledgeWeb`, `rankGraveyardForReverification`, the gate's checks over the whole repository |
+| 5 | Import and settlement | `tasks` `settle` `window` `replenish` `question-match` `dedup` `linked-accounts` | none | 1,224 / 1,224 | **done**. Five real commits give the same database as TypeScript, from an empty database and from one that the port of `2e1720d27` had written (2,047 tasks rewritten by the first import) |
+| 6 | Leases and dispatch | `leases` `http-lease-writes` `guardrail` `issue-map` `lint` | 1,955 / 1,957 | 744 / 749 | **done**; the other 7 cannot be replayed |
+| 7 | Questions, implementers, reports, missions | `implementers` `questions` `bugreport` `issuefiler` `http-community*` `graveyard-mission` | 605 / 608 | 120 / 120 | **done**, without the client that reaches GitHub (part 11); the other 3 cannot be replayed |
+| 8 | Events, admin, auto-review | `ops` `autoreview` `internal` `pr-reconcile` `http-admin*` `http-internal` | 1,025 / 1,025 | 543 / 549 | **done**; the other 6 cannot be replayed. The clients behind `autoReview.invoke` and `pullReader`, and the timers that call `dispatch` and `reconcile_prs`, belong to part 11 |
+| 9 | Reads: snapshot, board, live status, catalog, history | `snapshot` `snapshot-service` `live-status` `board` `http-catalog` `http-leases` | 413 / 417 | 708 / 714 | **done**; the other 10 cannot be replayed, 9 of them because they read signed releases from a directory that is gone |
+| 10 | Atlas and MCP | checker `knowledge-web`, `mcp/*`, and what `validate_draft` uses: `pins` `plain-writing` `lint-quotes` `validate` | 277 / 282 | 84 / 94 | **done**; the other 15 cannot be replayed. Not ported: `validateKnowledgeWeb`, `rankGraveyardForReverification`, the gate's checks over the whole repository |
 | 11 | Runtime: content sync, GitHub client, workers, shutdown | `contentsync` `github` `api-workers` `server` | none | none | **written and tested** over HTTP against fake servers on 127.0.0.1 (`tests/clients.rs`, `contentsync.rs`, `workers.rs`, `config.rs`, `server.rs`). No client ever ran against the real services |
 
-All: 10,336 / 10,380, the other 44 cannot be replayed, on the traces recorded on 2026-12-15 with the repaired recorder.
+All: 11,711 / 11,759, the other 48 cannot be replayed, on the traces of `bb028bea4e` recorded on 2026-12-16.
 
 Part 2 reaches into parts 5 and 6: signing in and `GET /me` name a first task, so they run the whole ranking of next-task without taking a lease. `next_task` can start from `rank_candidates`.
 
 ## Oddities
 
 TypeScript behavior that looks wrong and was copied.
+
+- **An audit entry with half an emoji in a column** (`reason`, `actor`, `object`, a state) does not verify: its hash is made of the half, but SQLite stores U+FFFD. `verifyDbChain` then names it as `bad_seq` although nobody changed it. Reasons of administrators (1,000 units) and of automatic reviews (300 and 500) are cut this way. A half in `data` is fine: JSON keeps it.
 
 - **Dates:** JavaScriptCore reads 2026-02-30 as 2 March. An unreadable `authenticated_at` is never too old for a maintainer check, and an unreadable OAuth state time never expires.
 - **Search order without a seed:** `searchOpenTasks` without `viewerSeed`, cursor or person seeds its order with the real time, not with the clock of `ctx`. The routes always give a seed, and the MCP tools the person or the request ID.
@@ -305,11 +320,11 @@ TypeScript behavior that looks wrong and was copied.
 - **Public task list and task detail can disagree:** a record that names no task but a lease of this one answers the task in `GET /tasks` whoever wrote it (`readCatalogWithheldSets`). `GET /tasks/:id` and dispatch count it only when the lease's holder is an author.
 - **Reservations in the task list:** a reserved task outside `single_answer_kinds` is `in-progress` in the detail, and not in the list, unless `single_answer_kinds` is empty.
 - **Live status:** what it derives from the content is kept until the number or the latest time of the designations changes. A change of people, reviews' confirmations or policy does not show before that.
+- **Holds switched off:** with `guardrail.hold_after_releases: 0`, `isGuardrailHeld` compares 0 holders with 0 and says that every task is held: no model that the hold covers can claim by name, and one task by itself reads `guardrail-held`. `guardrailHeldTaskIds`, which next-task and the lists use, holds none. The policy has 2.
 - **Throughput audit:** reading a person's limits can write an audit entry (`throughput.apply`, `throughput.expire`), also on a GET.
 
 - **Bug reports:** a field that is named like a member of every JavaScript object (`toString`, `constructor`, ...) is not refused as unknown, and is ignored.
 
-- **`draft_question` finds no targets:** `candidate_targets` is always empty. It reads `items` of the search result, whose list is named `results`.
 - **Rate limit of `ask_question`:** over MCP the caller sees "internal error" when the allowance for writes is spent; `report_bug` says what it is.
 - **`defaultContext`:** the atlas of the task map derives states at the real time, not at the clock of `ctx`. No state reaches the map, so nothing shows it.
 
@@ -319,19 +334,18 @@ Behavior that is not copied. Only some of the steps that cannot be replayed show
 
 - **Cancellation:** TypeScript stops an outbound call when the client disconnects or the server shuts down. These handlers finish.
 - **Output checks:** TypeScript checks some answers against a schema and turns a mismatch into a 503 (`checkedOutput`, `AuditPage`). Rust does not.
-- **JSON:** nesting deeper than 2,000 levels and lone surrogates (`"\ud800"`) are refused. JavaScript accepts both. A cut that splits a pair (`slice`) leaves half of it in JavaScript, which JSON writes as `\ud83d`; here it is U+FFFD. In an audit entry that changes the hash of this row and of all later ones. Cuts of part 7 that reach JSON: release reason (80), model of a verdict or check (100), title of a misalignment task (120), note of a reservation (1,000), summary of a +1 comment (800).
+- **JSON:** nesting deeper than 2,000 levels is refused. JavaScript accepts it.
 - **Row types:** a column read as a number fails with a 503 when it holds text, and one read as a person ID when it holds a fraction. `tasks.slots` can, in some tests of the board and catalog: read it there as `AnyCell`.
 - **Policy patterns:** `js::regex` folds case as JavaScript does (`ſ`, `ı` and the Kelvin sign match no ASCII letter). Only a pattern that itself names a character from U+0131 up (as itself or as `\u....`) still folds as `regress` does; no policy file has one. Characters above U+FFFF count as one character, in JavaScript as two.
 - **Refused policy patterns:** `regress` can take all memory on a pattern that repeats too much (`(?:(?:a{5}){5}){5}`, deeper) or repeats what can match nothing (`(a?)*`). `load_policy` stops at such a pattern, and `js::regex` answers None. JavaScript takes it. Other patterns can still be slow, as in JavaScript: `regress` backtracks.
-- **YAML:** refused here and taken by TypeScript: a list or mapping as a key, a value that starts with a comma, half of a surrogate pair. `.inf` and `.nan` are null. The text after "invalid YAML:" is libyaml's, so a draft check (`validate_draft`, part 10) words it differently.
+- **YAML:** refused here and taken by TypeScript: a list or mapping as a key, a value that starts with a comma. `.inf` and `.nan` are null. The text after "invalid YAML:" is libyaml's, so a draft check (`validate_draft`, part 10) words it differently.
 - **Governance files:** an entry without a required field stops the load. TypeScript loads it; CI refuses it before it is merged.
 - **Authors that are no whole number** count as nobody. The schema refuses them.
-- **Half an emoji:** the one-line titles and excerpts of the task map are cut at 180 and 280 UTF-16 units. So are the model name of an automatic review (200 units) and other values that go into audit data, and with them the entry's hash. When that cuts an emoji in two, JavaScript writes half of it as `\ud83d`, Rust writes `\ufffd`.
 - **Model names that are not ASCII:** `text::locale_cmp` knows the order of ASCII only. `GET /guardrails` shows model labels, which are ASCII.
 - **YAML errors:** `validate_draft` and the loader refuse what TypeScript refuses, but libyaml words most errors in its own way. A repeated key, 84% of the errors in damaged real records, reads the same unless its value is empty. In all, 1 of 5 malformed drafts gets another text after "invalid YAML:"; rule and verdict are the same.
 - **Where MCP searches run:** TypeScript answers 13 tools on a read worker, with an SQLite FTS5 index on disk. Rust answers them on a reading connection when the call has no token, with two indexes in memory (some 150 MB for 65,000 records, 500 MB while they are built), and holds the writer otherwise. The first call after an import builds the corpus (1 s) and, for a search, the index (1.5 s): part 11 should build both before new content goes live.
 - **IDs outside ASCII** in the targets of a record sort differently in digest shards. The schema allows none.
-- **Markdown of the intake page:** the crate `markdown` (the same author's port of micromark) differs from the pinned version in a few rules: which `*` and `_` pair up beside each other, a list that starts above 1 after a paragraph, `# ## x`, a line break after `- [ ]`. 5 of 38,045 texts of real records come out different, and 5% of random ones made of markup. For 8 of 20,000 random texts the crate panics, and the page is a 503; so is a text nested deeper than 2,000 levels, which Bun still renders at 5,000. Tags and links are sanitized after parsing: the pages of all 58,045 texts hold no tag, attribute or link scheme that the schema does not allow.
+- **Stored times that are no date** (`2026-13-01` in `review_history`, text in `outage_grace:`) make TypeScript throw in some functions. Rust goes on without them. The schema and the API write none.
 - **Memory in the live status:** Rust has no JavaScript heap. Both heap values are the anonymous resident memory.
 - **Large bodies:** both set `Content-Length` from 1 MiB up. Bun's server then drops it and sends chunks; hyper sends it.
 - **Slow and failed query warnings** (`sqlite.read_slow` and others) are not written.
@@ -341,4 +355,4 @@ Behavior that is not copied. Only some of the steps that cannot be replayed show
 
 ## API changes on `main` since the ported commit
 
-Not followed here.
+None in the copy of `main` this was ported from. Later ones are not followed here.

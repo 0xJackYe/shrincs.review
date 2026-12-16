@@ -1,9 +1,11 @@
 //! Public catalog reads, including cacheable resource misses. Mirrors api/src/http-catalog.ts.
 use crate::{
     app::{Lane, Route, cached}, autoreview::{all_designations, claimed_severity_of, designation_row, public_designation}, context::Ctx, http_boundary::{Reply, TaskRequest},
-    internal::queue_snapshot, snapshot::{protocol_info, status_object}, task_catalog::{all_tasks_public, one_task_public}, util::{Error, Res},
+    internal::queue_snapshot, snapshot::{protocol_info, status_object}, js, task_catalog::{TaskCatalogQuery, all_tasks_public, one_task_public, read_task_catalog_page}, util::{Error, Res},
 };
+use regex::Regex;
 use serde_json::{Value, json};
+use std::sync::LazyLock;
 
 pub const ROUTES: &[Route] = &[
     cached("/api/v1/tasks", Lane::Read, tasks),
@@ -15,21 +17,37 @@ pub const ROUTES: &[Route] = &[
     cached("/api/v1/designations/:id", Lane::Read, designation),
 ];
 
-/// The cache key and the filters both take the first occurrence of a parameter, including an empty value.
+/// Default page size for opt-in GET /api/v1/tasks pagination when `limit` is omitted or empty.
+pub const TASKS_PAGE_DEFAULT: usize = 100;
+/// Maximum accepted `limit` for opt-in GET /api/v1/tasks pagination.
+pub const TASKS_PAGE_MAX: usize = 500;
+
+/// The cache key and the filters both take the first occurrence of a parameter, including an empty value. A `limit` or
+/// `cursor` asks for one page.
 fn tasks(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
+    static CURSOR: LazyLock<Regex> = LazyLock::new(|| Regex::new("^c([0-9]{1,6})$").unwrap());
     let given = |k| c.query(k).filter(|v| !v.is_empty());
-    let (kind, state) = (given("kind"), given("state"));
-    let claimable = matches!(c.query("claimable"), Some("true" | "1"));
-    let review_kinds = if claimable { ctx.policy.strings(&["leases", "review_kinds"]) } else { vec![] };
-    let mut tasks = all_tasks_public(ctx, true)?;
-    if kind.is_some() || state.is_some() || claimable {
-        tasks.retain(|t| {
-            let is = |k: &str, want: &str| t[k].as_str() == Some(want);
-            kind.is_none_or(|k| is("kind", k)) && state.is_none_or(|s| is("state", s))
-                && (!claimable || (is("state", "open") && !t.contains_key("withheld") && !review_kinds.iter().any(|k| is("kind", k))))
-        });
+    let mut query = TaskCatalogQuery {
+        kind: given("kind").map(str::to_owned), state: given("state").map(str::to_owned), claimable: matches!(c.query("claimable"), Some("true" | "1")), offset: 0, limit: None,
+    };
+    let (limit, cursor) = (given("limit"), given("cursor"));
+    let invalid = |reason: String| Ok(Reply::json(400, &json!({ "error": "invalid-input", "reason": reason })));
+    if limit.is_none() && cursor.is_none() {
+        let tasks = if query.kind.is_some() || query.state.is_some() || query.claimable { read_task_catalog_page(ctx, &query)?.1 } else { all_tasks_public(ctx, true)? };
+        return Ok(Reply::json(200, &json!({ "generated_at": ctx.now_iso(), "tasks": tasks })));
     }
-    Ok(Reply::json(200, &json!({ "generated_at": ctx.now_iso(), "tasks": tasks })))
+    query.limit = Some(match limit.map(js::to_number) {
+        None => TASKS_PAGE_DEFAULT,
+        Some(n) if n.fract() == 0.0 && (1.0..=TASKS_PAGE_MAX as f64).contains(&n) => n as usize,
+        Some(_) => return invalid(format!("limit: integer 1..{TASKS_PAGE_MAX}")),
+    });
+    if let Some(cursor) = cursor {
+        let Some(m) = CURSOR.captures(cursor) else { return invalid("cursor: c<offset> from next_cursor".into()) };
+        query.offset = m[1].parse().unwrap_or(0);
+    }
+    let (total, tasks) = read_task_catalog_page(ctx, &query)?;
+    let next = query.offset + tasks.len();
+    Ok(Reply::json(200, &json!({ "generated_at": ctx.now_iso(), "total": total, "next_cursor": (next < total).then(|| format!("c{next}")), "tasks": tasks })))
 }
 
 fn task(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {

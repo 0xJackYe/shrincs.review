@@ -65,8 +65,8 @@ pub struct Reply {
 }
 
 impl Reply {
-    pub fn new(status: u16, content_type: &str, body: impl Into<Vec<u8>>) -> Reply {
-        let r = Reply { status, headers: vec![], body: body.into().into(), encoded: false };
+    pub fn new(status: u16, content_type: &str, body: impl js::Utf8) -> Reply {
+        let r = Reply { status, headers: vec![], body: body.into_utf8().into(), encoded: false };
         if content_type.is_empty() { r } else { r.header("content-type", content_type) }
     }
     /// `jsonReply(body)`: no implicit Content-Length or charset. Never stored by the 15 s cache.
@@ -130,7 +130,7 @@ pub fn read_body(c: &TaskRequest, limit: usize) -> Res<String> {
     // TextDecoder drops a byte order mark.
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     // Invalid UTF-8 can expand to three-byte replacement characters.
-    if text.len() > limit { Err(too_large().into()) } else { Ok(text.to_owned()) }
+    if text.len() > limit { Err(too_large().into()) } else { Ok(js::from_utf8(text.as_bytes()).into_owned()) }
 }
 
 /// Blank bodies mean {}; preserve unknown keys for alias conflicts and domain diagnostics.
@@ -141,11 +141,17 @@ pub fn parse_json_object(text: &str) -> Res<Object> {
     match js::parse(text) { Some(Value::Object(o)) => Ok(o), _ => invalid("body must be a JSON object") }
 }
 
+/// True for the public single-lease detail path (`GET /api/v1/leases/:id`), which bypasses the snapshot cache.
+pub fn is_lease_detail_path(path: &str) -> bool {
+    path.strip_prefix("/api/v1/leases/").is_some_and(|id| !id.is_empty() && !id.contains('/'))
+}
+
 /// Headers of every reply, by path.
 pub fn response_headers(c: &TaskRequest, reply: Reply) -> Reply {
     let path = c.path.as_str();
     let private = ["/api/v1/auth", "/auth", "/internal", "/api/v1/missions/graveyard"].iter().any(|p| path.starts_with(p))
-        || (path == "/api/v1/leases" && c.query("include_grace") == Some("1"));
+        || (path == "/api/v1/leases" && c.query("include_grace") == Some("1"))
+        || (c.raw.method == "GET" && is_lease_detail_path(path));
     let mut r = reply.header("x-request-id", c.request_id.as_str()).header("x-content-type-options", "nosniff");
     if private || path.starts_with("/api/v1/me") || path.starts_with("/api/v1/admin") {
         r = r.header("cache-control", "no-store").header("x-frame-options", "DENY").header("referrer-policy", "no-referrer");

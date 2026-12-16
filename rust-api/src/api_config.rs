@@ -35,7 +35,7 @@ fn required(env: &Env, name: &str) -> Result<String, String> {
 /// shorter list is an invalid file.
 fn read_keyring(root: &Path) -> Result<Vec<MinisignKey>, String> {
     let text = match std::fs::read(root.join("protocol/signing-keys.json")) {
-        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Ok(b) => js::from_utf8(&b).into_owned(),
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(vec![]),
         Err(_) => return Err("cannot read protocol/signing-keys.json".into()),
     };
@@ -57,7 +57,7 @@ impl ProjectReader {
     }
     fn read(&self, root: &Path) -> Result<ApiConfig, String> {
         let text = std::fs::read(root.join("config/project.json")).map_err(|_| "cannot read config/project.json")?;
-        let Some(Value::Object(file)) = js::parse(&String::from_utf8_lossy(&text)) else { return Err("invalid config/project.json".into()) };
+        let Some(Value::Object(file)) = js::parse(&js::from_utf8(&text)) else { return Err("invalid config/project.json".into()) };
         let invalid = |key: &str| format!("invalid config/project.json: {key}");
         // `overrides[key] ?? file[key]`
         let value = |i: usize| self.0[i].clone().map_or_else(|| file.get(PROJECT[i].1).cloned().unwrap_or_default(), Value::from);

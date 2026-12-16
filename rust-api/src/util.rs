@@ -125,12 +125,12 @@ pub fn hex(b: &[u8]) -> String {
         s
     })
 }
-pub fn sha256(s: impl AsRef<[u8]>) -> String {
-    hex(&Sha256::digest(s))
+pub fn sha256(s: impl js::Utf8) -> String {
+    hex(&Sha256::digest(s.utf8()))
 }
-pub fn hmac_hex(key: &str, s: impl AsRef<[u8]>) -> String {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).unwrap();
-    mac.update(s.as_ref());
+pub fn hmac_hex(key: &str, s: impl js::Utf8) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(&js::Utf8::utf8(key)).unwrap();
+    mac.update(&s.utf8());
     hex(&mac.finalize().into_bytes())
 }
 pub fn base64url(b: &[u8]) -> String {
@@ -138,6 +138,7 @@ pub fn base64url(b: &[u8]) -> String {
 }
 /// Constant-time comparison.
 pub fn safe_equal(a: &str, b: &str) -> bool {
+    let (a, b) = (js::to_utf8(a), js::to_utf8(b));
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 

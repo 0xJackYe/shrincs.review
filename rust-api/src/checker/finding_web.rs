@@ -1,13 +1,13 @@
 //! What the MCP tools read from the atlas: the connected web of confirmed findings and the lineage of a record. Mirrors
-//! `lineageTree` and part 4 of checker/src/knowledge-web.ts ("Swarm-Awareness Finding Web").
+//! `lineageTree`, `syntheticTaskLineageTree` and part 4 of checker/src/knowledge-web.ts ("Swarm-Awareness Finding Web").
 use super::{
     envelope::envelope, knowledge_web::{KnowledgeAtlas, LineageEdge, LiveRecordFact, TopicCluster, count_severity, empty_sev_counts, extract_themes, fact_severity, is_active_hold, is_in_review, is_open_task, newest_first, sev_order},
-    locus::SUBLAYERS, model::{SEVERITIES, STRATA, Stratum}, text::{locale_cmp, neutralize},
+    locus::{LocusInput, SUBLAYERS, Strata, classify_sublayer}, model::{SEVERITIES, STRATA, Stratum}, text::{locale_cmp, neutralize},
 };
-use crate::{context::Ctx, js, util::Object};
+use crate::{context::Ctx, js, util::{Object, Res, sha256}};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Value, json};
-use std::{cmp::Ordering, collections::{HashMap, HashSet}, sync::Arc};
+use std::{borrow::Cow, cmp::Ordering, collections::{HashMap, HashSet}, sync::Arc};
 
 // ---- lineage ------------------------------------------------------------------------------------------------------
 
@@ -18,7 +18,7 @@ pub struct LineageTreeNode<'a> {
 }
 
 pub struct LineageTree<'a> {
-    pub root: &'a LiveRecordFact,
+    pub root: Cow<'a, LiveRecordFact>,
     pub ancestors: Vec<LineageTreeNode<'a>>,
     pub descendants: Vec<LineageTreeNode<'a>>,
     pub matching_topics: Vec<&'a str>,
@@ -30,33 +30,84 @@ fn edges<'a>(atlas: &'a KnowledgeAtlas, id: &str, out: bool) -> &'a [Arc<Lineage
 
 /// Traverse upstream provenance, downstream consequences, reviews, and ticket citations around any record ID.
 pub fn lineage_tree<'a>(atlas: &'a KnowledgeAtlas, id: &str, max_depth: i64) -> Option<LineageTree<'a>> {
+    Some(tree_from_root(atlas, Cow::Borrowed(atlas.records.get(id)?), max_depth, None))
+}
+
+/// `parent`: the record above a root that is not in the atlas, and the relation.
+fn tree_from_root<'a>(atlas: &'a KnowledgeAtlas, root: Cow<'a, LiveRecordFact>, max_depth: i64, parent: Option<(&'a LiveRecordFact, &'static str)>) -> LineageTree<'a> {
     /// `path`: the records above, which a branch does not visit again.
-    fn children<'a>(atlas: &'a KnowledgeAtlas, id: &'a str, out: bool, depth: i64, path: &mut Vec<&'a str>) -> Vec<LineageTreeNode<'a>> {
+    fn children<'a>(atlas: &'a KnowledgeAtlas, id: &str, above: Option<(&'a LiveRecordFact, &'static str)>, out: bool, depth: i64, path: &mut Vec<String>) -> Vec<LineageTreeNode<'a>> {
         if depth <= 0 {
             return vec![];
         }
-        path.push(id);
+        path.push(id.to_owned());
         let mut found = vec![];
-        for e in edges(atlas, id, out).iter().take(30) {
-            let peer = if out { &e.to } else { &e.from };
-            if path.contains(&peer.as_str()) {
+        let own = edges(atlas, id, out).iter().map(|e| (if out { &e.to } else { &e.from }, e.relation));
+        let above = above.map(|(r, relation)| (&r.id, relation)).filter(|a| !own.clone().any(|e| e == *a));
+        for (peer, relation) in above.into_iter().chain(own).take(30) {
+            if path.contains(peer) {
                 continue;
             }
             if let Some(record) = atlas.records.get(peer) {
-                found.push(LineageTreeNode { record, relation_from_parent: e.relation, children: children(atlas, peer, out, depth - 1, path) });
+                found.push(LineageTreeNode { record, relation_from_parent: relation, children: children(atlas, peer, None, out, depth - 1, path) });
             }
         }
         path.pop();
         found
     }
-    let root = atlas.records.get(id)?;
     let (id, depth) = (root.id.as_str(), max_depth.clamp(1, 5));
     let by_target = std::iter::once(id).chain(root.targets.iter().map(String::as_str)).flat_map(|t| atlas.topics_by_target.get(t).into_iter().flatten()).map(String::as_str);
     let holding = atlas.topics.values().filter(|t| [&t.finding_ids, &t.hold_ids, &t.task_ids].iter().any(|l| l.iter().any(|x| x == id))).map(|t| t.id.as_str());
     let topics: IndexSet<&str> = by_target.chain(holding).collect();
-    Some(LineageTree {
-        root, ancestors: children(atlas, id, false, depth, &mut vec![]), descendants: children(atlas, id, true, depth, &mut vec![]), matching_topics: topics.into_iter().take(10).collect(),
-    })
+    let (ancestors, descendants) = (children(atlas, id, parent, false, depth, &mut vec![]), children(atlas, id, None, true, depth, &mut vec![]));
+    LineageTree { matching_topics: topics.into_iter().take(10).collect(), ancestors, descendants, root }
+}
+
+/// The public projection of a task that only the API has.
+pub struct SyntheticTask<'a> {
+    pub id: &'a str,
+    pub kind: &'a str,
+    pub title: &'a str,
+    pub state: &'a str,
+    pub subject: Option<&'a str>,
+    pub targets: Vec<String>,
+}
+
+/// The indexed record a synthetic task's subject points at: direct ID, `#suffix` base, or derived follow-up source.
+fn synthetic_parent<'a>(atlas: &'a KnowledgeAtlas, subject: &str) -> Option<&'a LiveRecordFact> {
+    let record = |id: &str| atlas.records.get(id).filter(|_| !id.is_empty());
+    let source = || {
+        let (id, n) = subject.strip_prefix("LEAD-auto-")?.rsplit_once('-')?;
+        record(id).filter(|_| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    record(subject).or_else(|| record(subject.split_once('#')?.0)).or_else(source)
+}
+
+/// Traverse lineage for an API-only synthetic task (for example a follow-up lead task) from its trusted public projection.
+/// The task's subject resolves to an indexed record (follow-up, record or graph node); raw task text and private columns
+/// never enter the atlas.
+pub fn synthetic_task_lineage_tree<'a>(atlas: &'a KnowledgeAtlas, task: &SyntheticTask, max_depth: i64) -> Res<LineageTree<'a>> {
+    if let Some(indexed) = lineage_tree(atlas, task.id, max_depth) {
+        return Ok(indexed);
+    }
+    let subject = js::trim(task.subject.unwrap_or(""));
+    let parent = synthetic_parent(atlas, subject);
+    let (stratum, sublayer) = match parent {
+        Some(p) => (p.stratum, p.sublayer.clone()),
+        None => {
+            let locus = LocusInput { targets: &task.targets, subject: Some(subject).filter(|s| !s.is_empty()), ..Default::default() };
+            let stratum = Strata::of(&atlas.policy)?.resolve_locus_stratum(locus, &IndexMap::new(), &IndexMap::new()).primary;
+            (stratum, classify_sublayer(stratum, Some(task.id), &task.targets, &[]).to_owned())
+        }
+    };
+    let root = LiveRecordFact {
+        id: task.id.into(), kind: "task".into(), path: None, finding_type: None, stratum, sublayer,
+        sha256: sha256(format!("{}|{}|{}|{}|{subject}|{}", task.id, task.kind, task.title, task.state, task.targets.join(","))), state: task.state.into(), severity: None,
+        amnesty_promoted_to: None, reproduction: None, parent_task: None, pin_hint: None, pin_paths: None, pinned: None, baseline: None, targets: task.targets.clone(),
+        title: task.title.into(), summary: String::new(), assumptions: None, boundary_tested: None, boundary_truncated_fields: None, evidence_summary: None, authors: vec![], created: String::new(),
+    };
+    let above = parent.map(|p| (p, if p.kind == "follow-up" { "follow-up-task" } else { "related-ticket" }));
+    Ok(tree_from_root(atlas, Cow::Owned(root), max_depth, above))
 }
 
 // ---- the web of findings ------------------------------------------------------------------------------------------
@@ -65,8 +116,11 @@ pub fn is_sublayer(id: &str) -> bool {
     SUBLAYERS.iter().any(|s| s.id == id)
 }
 
+/// Current task occupancy by task or derived follow-up ID: the task's ID and state.
+pub type QuestionTasks = HashMap<String, (String, String)>;
+
 /// An empty string counts as absent.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Default)]
 pub struct FindingWebOptions<'a> {
     pub target: Option<&'a str>,
     pub topic: Option<&'a str>,
@@ -79,6 +133,8 @@ pub struct FindingWebOptions<'a> {
     pub max_invariants: Option<i64>,
     pub max_open_questions: Option<i64>,
     pub site_origin: &'a str,
+    /// Looks `QuestionTasks` up in one batch.
+    pub resolve_question_tasks: Option<&'a dyn Fn(&[&str]) -> QuestionTasks>,
 }
 
 const MAX_EDGES: usize = 120;
@@ -201,7 +257,7 @@ fn put(v: &mut Value, key: &str, text: Option<&str>) {
 
 /// Build a compact, context-bounded connected web of confirmed (`accepted`) findings for a slice of the knowledge graph
 /// (by target + curated hops, topic, sublayer, or stratum), together with finding-to-finding edges, shared-anchor /
-/// shared-file hubs, connected components, adjacent verified invariants (`GRV-*`), unprobed 1-hop graph neighbors,
+/// shared-file hubs, connected components, adjacent checks (`GRV-*`), unprobed 1-hop graph neighbors,
 /// cross-stratum bridges, and open questions to support higher-value, compositional question generation.
 ///
 /// All contributor-written text is neutralized and wrapped in Part 8 untrusted envelopes. Full finding bodies are
@@ -398,63 +454,43 @@ pub fn build_finding_web(ctx: &Ctx, atlas: &KnowledgeAtlas, opts: FindingWebOpti
     components.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| highest(b).cmp(&highest(a))).then_with(|| locale_cmp(&a[0].id, &b[0].id)));
     let component_of: HashMap<&str, usize> = components.iter().enumerate().flat_map(|(i, c)| c.iter().map(move |f| (f.id.as_str(), i))).collect();
 
-    // 5. Collect adjacent verified invariants (`GRV-*`), unprobed 1-hop neighbors, cross-stratum bridges, themes, and open questions
+    // 5. Collect adjacent checks (`GRV-*`), unprobed 1-hop neighbors, cross-stratum bridges, themes, and open questions
     let web_anchors: IndexSet<&str> = anchors.iter().chain(by_anchor.keys()).copied().collect();
     let specific_anchors: IndexSet<&str> = web_anchors.iter().copied().filter(|a| !is_broad_hub(a)).collect();
     let no_specific = specific_anchors.is_empty();
     let context_anchors = if no_specific { &web_anchors } else { &specific_anchors };
-    // One pass over the records instead of three:
-    // 5a. Adjacent verified invariants (`GRV-*`) sharing an anchor or pinned file with >= 1 selected finding
+    // 5a. Adjacent checks (`GRV-*`) sharing an anchor or pinned file with >= 1 selected finding
     let (mut holds_by_anchor, mut holds_by_path): (HashMap<&str, i64>, HashMap<&str, i64>) = Default::default();
     let mut invariants: Vec<(&LiveRecordFact, Vec<&str>, bool)> = vec![];
-    // 5b. Accepted findings and open tasks per anchor, in the entire atlas
-    let (mut accepted_at, mut open_tasks_at): (HashSet<&str>, HashMap<&str, i64>) = Default::default();
-    // 5e. Open questions / tasks / leads / follow-ups touching these anchors (dedup awareness)
-    let mut open_questions: Vec<&LiveRecordFact> = vec![];
+    // 5b. Anchors with accepted findings, in the entire atlas
+    let mut accepted_at: HashSet<&str> = HashSet::new();
     for r in atlas.records.values() {
-        let state = r.state.as_str();
-        let open = match r.kind.as_str() {
-            "graveyard" if is_active_hold(r) => {
-                let mut overlap: HashSet<&str> = HashSet::new();
-                let mut pin_overlap = false;
-                for p in r.pin_paths.iter().flatten() {
-                    if let Some(ids) = by_path.get(p.as_str()) {
-                        pin_overlap = true;
-                        *holds_by_path.entry(p).or_default() += 1;
-                        overlap.extend(ids);
-                    }
-                }
-                for t in &r.targets {
-                    if let Some(ids) = by_anchor.get(t.as_str()).filter(|_| is_specific(t) || no_specific) {
-                        *holds_by_anchor.entry(t).or_default() += 1;
-                        overlap.extend(ids);
-                    }
-                }
-                if !overlap.is_empty() {
-                    invariants.push((r, sorted(overlap), pin_overlap));
-                }
-                false
+        if r.kind == "finding" && r.state == "accepted" {
+            accepted_at.extend(targets(r));
+        }
+        if !is_active_hold(r) {
+            continue;
+        }
+        let mut overlap: HashSet<&str> = HashSet::new();
+        let mut pin_overlap = false;
+        for p in r.pin_paths.iter().flatten() {
+            if let Some(ids) = by_path.get(p.as_str()) {
+                pin_overlap = true;
+                *holds_by_path.entry(p).or_default() += 1;
+                overlap.extend(ids);
             }
-            "finding" if state == "accepted" => {
-                accepted_at.extend(targets(r));
-                false
+        }
+        for t in &r.targets {
+            if let Some(ids) = by_anchor.get(t.as_str()).filter(|_| is_specific(t) || no_specific) {
+                *holds_by_anchor.entry(t).or_default() += 1;
+                overlap.extend(ids);
             }
-            "task" if is_open_task(state) => {
-                for t in &r.targets {
-                    *open_tasks_at.entry(t).or_default() += 1;
-                }
-                true
-            }
-            "lead" => matches!(state, "proposed" | "open" | "investigating"),
-            "follow-up" => matches!(state, "open" | "promoted"),
-            _ => false,
-        };
-        if open && r.targets.iter().any(|t| context_anchors.contains(t.as_str())) {
-            open_questions.push(r);
+        }
+        if !overlap.is_empty() {
+            invariants.push((r, sorted(overlap), pin_overlap));
         }
     }
     invariants.sort_by(|a, b| b.2.cmp(&a.2).then(b.1.len().cmp(&a.1.len())).then_with(|| newest_first(a.0, b.0)));
-    open_questions.sort_by(|a, b| locale_cmp(&b.created, &a.created).then_with(|| locale_cmp(&a.id, &b.id)));
 
     // Unprobed 1-hop curated graph neighbors (0 accepted findings in the entire atlas)
     let mut unprobed: IndexMap<&str, (&LiveRecordFact, IndexSet<&str>)> = IndexMap::new();
@@ -467,7 +503,50 @@ pub fn build_finding_web(ctx: &Ctx, atlas: &KnowledgeAtlas, opts: FindingWebOpti
     }
     let mut unprobed: Vec<(&LiveRecordFact, IndexSet<&str>)> = unprobed.into_values().collect();
     unprobed.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| locale_cmp(&a.0.id, &b.0.id)));
-    let unprobed: Vec<Value> = unprobed.into_iter().take(10).map(|(r, connected)| {
+    unprobed.truncate(10);
+
+    // 5e. Open questions / tasks / leads / follow-ups touching these anchors (dedup awareness). A proposed follow-up can
+    // already have an assigned task. Keep the proposal's state separate and suppress closed tasks, including those closed
+    // since the last import.
+    let (mut candidates, mut task_keys): (Vec<&LiveRecordFact>, Vec<&str>) = Default::default();
+    let on_anchor = |r: &LiveRecordFact| r.targets.iter().any(|t| context_anchors.contains(t.as_str()));
+    for r in atlas.records.values() {
+        let has_task = matches!(r.kind.as_str(), "task" | "follow-up");
+        if !(has_task || matches!(r.kind.as_str(), "question" | "lead")) || !(on_anchor(r) || (has_task && r.targets.iter().any(|t| unprobed.iter().any(|(n, _)| n.id == *t)))) {
+            continue;
+        }
+        // A promoted lead supersedes the old assignment. Keep the source on its original anchors if triage changed the
+        // targets and the lead falls outside this view.
+        let promotion = if matches!(r.kind.as_str(), "follow-up" | "question") { edges(atlas, &r.id, true).iter().find(|e| e.relation == "promoted-lead") } else { None };
+        if promotion.and_then(|e| atlas.records.get(&e.to)).is_some_and(on_anchor) {
+            continue;
+        }
+        candidates.push(r);
+        if has_task && promotion.is_none() {
+            task_keys.push(&r.id);
+        }
+    }
+    let tasks = if task_keys.is_empty() { QuestionTasks::new() } else { opts.resolve_question_tasks.map(|f| f(&task_keys)).unwrap_or_default() };
+    let mut open_tasks_at: HashMap<&str, i64> = HashMap::new();
+    let mut open_questions: Vec<(&LiveRecordFact, &str)> = vec![];
+    for r in candidates {
+        let task = tasks.get(&r.id).map(|(_, state)| state.as_str());
+        let state = task.filter(|_| r.kind == "task").unwrap_or(&r.state);
+        if r.kind == "task" || task.is_some() {
+            if !is_open_task(task.unwrap_or(state)) {
+                continue;
+            }
+            for t in &r.targets {
+                *open_tasks_at.entry(t).or_default() += 1;
+            }
+        }
+        let open = match r.kind.as_str() { "question" => state == "unanswered", "lead" | "follow-up" => matches!(state, "proposed" | "open" | "investigating"), _ => true };
+        if open && on_anchor(r) {
+            open_questions.push((r, state));
+        }
+    }
+    open_questions.sort_by(|a, b| locale_cmp(&b.0.created, &a.0.created).then_with(|| locale_cmp(&a.0.id, &b.0.id)));
+    let unprobed: Vec<Value> = unprobed.into_iter().map(|(r, connected)| {
         let mut v = json!({ "id": r.id, "kind": r.kind, "stratum": r.stratum, "sublayer": r.sublayer });
         put(&mut v, "path", r.path.as_deref());
         put(&mut v, "pin_hint", r.pin_hint.as_deref());
@@ -547,6 +626,7 @@ pub fn build_finding_web(ctx: &Ctx, atlas: &KnowledgeAtlas, opts: FindingWebOpti
         v["stratum"] = f.stratum.into();
         v["sublayer"] = f.sublayer.as_str().into();
         v["reproduction"] = json!(f.reproduction);
+        v["conflicting_verdicts"] = f.evidence_summary.as_ref().and_then(|e| e.conflicting_verdicts).unwrap_or(false).into();
         put(&mut v, "path", f.path.as_deref());
         put(&mut v, "pin_hint", f.pin_hint.as_deref());
         if let Some(p) = &f.pin_paths {
@@ -565,7 +645,11 @@ pub fn build_finding_web(ctx: &Ctx, atlas: &KnowledgeAtlas, opts: FindingWebOpti
         v
     }).collect();
     let invariant_views: Vec<Value> = invariants.iter().take(max_invariants).map(|(r, overlap, pin_overlap)| {
-        let mut v = json!({ "id": r.id, "stratum": r.stratum });
+        let e = r.evidence_summary.as_ref();
+        let mut v = json!({
+            "id": r.id, "stratum": r.stratum, "evidence_status": e.map_or("reported", |e| e.group), "basis": e.map_or("none", |e| e.basis),
+            "reason_code": e.and_then(|e| e.reason_code).unwrap_or("other"),
+        });
         put(&mut v, "path", r.path.as_deref());
         put(&mut v, "pin_hint", r.pin_hint.as_deref());
         v["targets"] = first(&r.targets, 8);
@@ -573,12 +657,21 @@ pub fn build_finding_web(ctx: &Ctx, atlas: &KnowledgeAtlas, opts: FindingWebOpti
         v["adjacent_findings"] = first(overlap, 12);
         v["title"] = title(r, 180);
         if let Some(tested) = r.boundary_tested.as_deref().filter(|t| !t.is_empty()) {
-            v["boundary_tested"] = wrap(tested, &format!("{}#boundary", r.id), r, 220);
+            v["boundary_tested"] = wrap(tested, &format!("{}#boundary", r.id), r, 240);
+            v["boundary_truncated_fields"] = json!(r.boundary_truncated_fields.as_deref().unwrap_or(&[]));
         }
         v
     }).collect();
     let question_views: Vec<Value> = open_questions.iter().take(max_open_questions)
-        .map(|q| json!({ "id": q.id, "kind": q.kind, "state": q.state, "targets": first(&q.targets, 8), "title": title(q, 160) })).collect();
+        .map(|(q, state)| {
+            let mut v = json!({ "id": q.id, "kind": q.kind, "state": state });
+            if let Some((id, state)) = tasks.get(&q.id).filter(|_| q.kind == "follow-up") {
+                v["task"] = json!({ "id": id, "state": state });
+            }
+            v["targets"] = first(&q.targets, 8);
+            v["title"] = title(q, 160);
+            v
+        }).collect();
 
     let mut scope = json!({});
     put(&mut scope, "target", target);

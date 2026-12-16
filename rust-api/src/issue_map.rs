@@ -9,19 +9,19 @@ use crate::{
         locus::{LocusIndex, MissionInput, SUBLAYERS, SublayerDef, build_locus_index, classify_record_mission}, model::{RepoContent, STRATA, Stratum}, schema::is_lead_auto_id,
         text::{locale_cmp, neutralize, tokens},
     },
-    context::Ctx, controls::{mode, paused_scopes}, dedup::TitleIndex, graveyard_mission::is_misalignment_task,
+    context::Ctx, controls::{mode, paused_scopes}, db::Args, question_match::{QuestionMatchIndex, QuestionScope}, graveyard_mission::is_misalignment_task,
     guardrail::{guardrail_held_task_ids, held_from_agent, is_guardrail_held}, js,
     leases::{
         ABANDONED_LEASE_SQL, Capability, EligibilityPreload, ORG_ADMIN_REFUSAL, allow_backlog_claim, blocking_obligations, capability_of, claim_command, declined_tasks, duplicate_withheld,
         ineligible, is_counted_self_pick_task, is_directed, is_exclusive_lease_task, is_finding_kind, open_review_slots_for, org_admin_entry, pick_cooldown,
         preload_eligibility, review_debt_withholds, seconds_left, tool_key,
     },
-    people::{PersonRow, effective_tier, is_conflicted, limits, new_account_allowance, person_row, probation}, replenish::is_sourcing,
+    people::{PersonRow, effective_tier, is_conflicted, limits, new_account_allowance, on_probation, person_row}, replenish::is_sourcing,
     tasks::{
-        answered_duplicates, LIVE_LEASE_SQL, SlotCounts, TaskRow, UNBOUNDED, UNSOLICITED, answered_duplicate_index, answered_or_pending_task_ids, live_state, question_pick_embargo,
+        answered_duplicates, digest_task_duplicate_text, LIVE_LEASE_SQL, SlotCounts, TaskRow, UNBOUNDED, UNSOLICITED, answered_duplicate_index, answered_or_pending_task_ids, live_state, question_pick_embargo,
         single_answer_kinds, task_display_title, task_row,
     },
-    throughput::{is_schnitzel, throughput}, util::{MIN, Ms, Res, iso, numbers, parse_json, strings, tier_rank}, window::{is_backlogged, task_window},
+    throughput::{is_schnitzel, throughput}, util::{MIN, Ms, Object, Res, iso, numbers, parse_json, strings, tier_rank}, window::{is_backlogged, task_window},
 };
 use indexmap::{IndexMap, IndexSet};
 use parking_lot::Mutex;
@@ -272,7 +272,8 @@ fn index_task(ctx: &Ctx, row: TaskRow, meta: &RepoTaskMeta, entries: &HashMap<St
     let generated = generated_texts(&row, author, meta, entries);
     let trusted = generated.is_none() && is_trusted(&row);
     let t = generated.unwrap_or_else(|| Texts {
-        title: row.title.clone(), excerpt: first_line_summary(&row.scope, 280), author, direct_question: false, duplicates: vec![row.title.clone()],
+        title: row.title.clone(), excerpt: first_line_summary(&row.scope, 280), author, direct_question: false,
+        duplicates: vec![digest_task_duplicate_text(&row).filter(|t| !t.is_empty()).unwrap_or_else(|| row.title.clone())],
     });
     let mission = classify_record_mission(
         &MissionInput {
@@ -374,7 +375,7 @@ struct LiveOverlay {
     fulfilled: HashMap<String, i64>,
     reservations: IndexMap<String, LiveReservation>,
     answered: Arc<AnsweredMemo>,
-    live_duplicates: HashMap<String, TitleIndex>,
+    live_duplicates: HashMap<String, QuestionMatchIndex>,
 }
 
 impl LiveOverlay {
@@ -442,16 +443,15 @@ fn live_overlay(ctx: &Ctx, index: &StaticOpenTaskIndex) -> Res<LiveOverlay> {
     )?.into_iter().map(|(id, task, holder, expires_at, login)| (task, LiveReservation { id, holder, holder_login: login.unwrap_or_default(), expires_at })).collect();
     let open = ctx.db.all::<String>("SELECT id FROM tasks INDEXED BY tasks_active_available WHERE base_state = 'open' AND backlog = 0", [])?;
 
-    // Build O(tokens) semantic duplicate index over answered strict tasks (cached per answered set). `Evaluator` reads it: the
+    // Build exact duplicate-question index over answered strict tasks (cached per answered set). `Evaluator` reads it: the
     // lock must not be held here.
     drop(answered_duplicate_index(ctx, &answered_duplicates(ctx), &strict_kinds, &answered.answered, &[])?);
 
-    // Build O(tokens) live semantic sibling duplicate index over active, reserved, and in-review strict tasks.
-    let mut live_duplicates: HashMap<String, TitleIndex> = HashMap::new();
+    // Build exact duplicate-question sibling index over active, reserved, and in-review strict tasks.
+    let mut live_duplicates: HashMap<String, QuestionMatchIndex> = HashMap::new();
     let busy: IndexSet<&String> = holders.keys().chain(reservations.keys()).chain(&answered.in_review).filter(|id| !answered.answered.contains(*id)).collect();
     for item in busy.into_iter().filter_map(|id| index.get(id)).filter(|i| strict_kinds.contains(&i.row.kind) && !i.dup_texts.is_empty()) {
-        let titles = live_duplicates.entry(item.row.kind.clone()).or_insert_with(|| TitleIndex::new(&ctx.policy));
-        item.dup_texts.iter().for_each(|t| { titles.add(&item.row.id, t); });
+        live_duplicates.entry(item.row.kind.clone()).or_insert_with(|| QuestionMatchIndex::new(&ctx.policy)).add(&item.row.id, &item.dup_texts, &QuestionScope::of_row(&item.row));
     }
     let delay = ctx.policy.number(&["dispatch", "question_pick_delay_minutes"], 0.0);
     Ok(LiveOverlay {
@@ -526,10 +526,10 @@ fn caller_overlay(ctx: &Ctx, live: &LiveOverlay, input: &CallerFilterInput) -> R
 
     let base = capability_of(&p, profile);
     let cap = Capability { tools: input.tools.clone().unwrap_or(base.tools), tracks: input.tracks.clone().unwrap_or(base.tracks) };
-    let on_probation = probation(ctx, &p)?.is_some();
+    let on_probation = on_probation(ctx, &p)?;
     let conflicted = is_conflicted(ctx, &p)?;
-    let lim = limits(ctx, &p)?;
-    let th = throughput(ctx, &p, false)?;
+    let lim = limits(ctx, &p, Some(on_probation))?;
+    let th = throughput(ctx, &p, false, Some(on_probation))?;
     let tier = effective_tier(ctx, &p);
     let schnitzel = is_schnitzel(ctx, p.id)?;
     let cooldown = pick_cooldown(ctx, p.id, live.now)?;
@@ -561,7 +561,7 @@ fn caller_overlay(ctx: &Ctx, live: &LiveOverlay, input: &CallerFilterInput) -> R
             blocked = Some(format!("attention-required:{}", items.join(",")));
         }
     }
-    let allowance = new_account_allowance(ctx, &p)?;
+    let allowance = new_account_allowance(ctx, &p, Some(on_probation))?;
     let remaining = (lim.max_picked_leases - picked as f64).max(0.0);
     let blocked = blocked.or_else(|| {
         Some(if active as f64 >= lim.leases { "concurrent-leases" }
@@ -611,7 +611,7 @@ fn needed_tier(ctx: &Ctx, min_tier: &str) -> i64 {
 }
 
 /// Availability of one task now, without the caller: with when it unlocks and the task it repeats.
-fn availability(item: &IndexedOpenTask, live: &LiveOverlay, answered_duplicates: &HashMap<String, TitleIndex>) -> (&'static str, Option<String>, Option<String>) {
+fn availability(item: &IndexedOpenTask, live: &LiveOverlay, answered_duplicates: &HashMap<String, QuestionMatchIndex>) -> (&'static str, Option<String>, Option<String>) {
     let (id, kind, slots) = (item.row.id.as_str(), item.row.kind.as_str(), item.row.slots);
     let active = live.holders(id).len() as i64;
     let fulfilled = live.fulfilled.get(id).copied().unwrap_or(0);
@@ -643,7 +643,8 @@ fn availability(item: &IndexedOpenTask, live: &LiveOverlay, answered_duplicates:
         return ("leased", None, None);
     }
     if strict && !item.dup_texts.is_empty() {
-        let find = |index: &HashMap<String, TitleIndex>| index.get(kind)?.find_any(&item.dup_texts, Some(id)).map(str::to_owned);
+        let scope = QuestionScope::of_row(&item.row);
+        let find = |index: &HashMap<String, QuestionMatchIndex>| index.get(kind)?.find(&item.dup_texts, &scope, Some(id)).map(str::to_owned);
         if let Some(other) = find(answered_duplicates) {
             return ("done", None, Some(other));
         }
@@ -741,7 +742,7 @@ fn evaluate<'a>(
 // ---- Deterministic Viewer-Seeded Hash & Cursor Helpers --------------------------------------------------------------------
 
 fn fnv1a32(s: &str, seed: u32) -> u32 {
-    s.encode_utf16().fold(seed, |h, unit| (h ^ u32::from(unit)).wrapping_mul(0x0100_0193))
+    js::units(s).fold(seed, |h, unit| (h ^ u32::from(unit)).wrapping_mul(0x0100_0193))
 }
 
 /// Eight hexadecimal digits. Without a seed it is the real time, also where the application's clock is another one.
@@ -804,6 +805,29 @@ fn serialize_search_item(ctx: &Ctx, item: &IndexedOpenTask, ev: &EvaluatedTaskSt
         out["caller_block_reason"] = why.as_str().into();
     }
     out
+}
+
+/// Global dispatcher-only review workload by review kind for the Open Tasks Map: open tasks and unfilled slots at
+/// the map's generated_at. It reads only counts, omits subjects and identities, and never enters claimable totals.
+fn review_counts(ctx: &Ctx, live: &LiveOverlay) -> Res<Value> {
+    let mut kinds = ctx.policy.strings(&["leases", "review_kinds"]);
+    kinds.sort_by(|a, b| js::cmp(a, b));
+    let mut counts: IndexMap<String, (i64, f64)> = kinds.iter().map(|k| (k.clone(), (0, 0.0))).collect();
+    if !kinds.is_empty() {
+        let mut a = Args::default();
+        let sql = format!("SELECT id, kind, slots FROM tasks WHERE base_state = 'open' AND kind IN {}", a.list(counts.keys().cloned()));
+        for (id, kind, slots) in ctx.db.all::<(String, String, f64)>(&sql, a.params())? {
+            let Some(entry) = counts.get_mut(&kind) else { continue };
+            let used = (live.holders(&id).len() as i64 + live.fulfilled.get(&id).copied().unwrap_or(0)) as f64;
+            if slots == UNBOUNDED {
+                entry.0 += 1;
+            } else if used < slots {
+                *entry = (entry.0 + 1, entry.1 + slots - used);
+            }
+        }
+    }
+    let kinds: Object = counts.into_iter().map(|(kind, (open, unfilled))| (kind, json!({ "open_tasks": open, "unfilled_slots": js::num(unfilled) }))).collect();
+    Ok(json!({ "generated_at": live.now_iso, "global": true, "dispatcher_only": true, "kinds": kinds }))
 }
 
 // ---- 1. Open Tasks Map (`GET /api/v1/tasks/map` & MCP `open_issues_map`) ----------------------------------------------------
@@ -949,7 +973,7 @@ pub fn build_open_tasks_map(ctx: &Ctx, caller: &CallerFilterInput, boundary: Opt
             "kinds": kinds.into_iter().map(|(kind, (available, leased, reserved))| json!({ "kind": kind, "available": available, "leased": leased, "reserved": reserved })).collect::<Vec<_>>(),
             "tools": facet("tool", &tools), "skill_tracks": facet("skill_track", &tracks),
         },
-        "areas": STRATA.iter().map(area_json).collect::<Vec<_>>(),
+        "areas": STRATA.iter().map(area_json).collect::<Vec<_>>(), "review_counts": review_counts(ctx, &live)?,
     });
     caller.add_standing(&mut out);
     Ok(out)
