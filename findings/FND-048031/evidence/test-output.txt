@@ -1,0 +1,33 @@
+Environment: Debian 12 LXC (gcc 12, cmake Release), shrincsnet/bitcoin-dev
+built from source at d8b78453361927175ce9c3c4465bd9294659f26a (PIN-R1-net-node;
+src/validation.cpp git blob eba2764918c84faf84d79da5546a1df8e25420a5,
+src/rpc/blockchain.cpp git blob 4a38e20869ca21293f7144323812c437bd57dd5d,
+both checked with git hash-object before the build). Functional-test nodes
+only (regtest, test trip key, no real keys, no shared network).
+
+Command (test file evict_rerun_test.py placed in test/functional/ of the
+built tree):
+
+  ./test/functional/evict_rerun_test.py --configfile=$HOME/bitcoin-dev/build/test/config.ini --tmpdir=/tmp/evict-run
+
+Exit status 0. Key framework log lines:
+
+2026-12-16T03:51:28.639952Z TestFramework (INFO): Activate P2MR
+2026-12-16T03:51:28.652971Z TestFramework (INFO): Trip the Tripwire
+2026-12-16T03:51:28.707901Z TestFramework (INFO): Invalidate the tripping block: the tip is untripped
+2026-12-16T03:51:28.708912Z TestFramework (INFO): An ECC-leaf spend is accepted into the mempool while untripped
+2026-12-16T03:51:28.756966Z TestFramework (INFO): Reconsider the same block: same tip, same chainwork, no new PoW
+2026-12-16T03:51:28.761740Z TestFramework (INFO): The mempool spend from the window was evicted again
+2026-12-16T03:51:28.762052Z TestFramework (INFO): Mempool after reconnection: []
+2026-12-16T03:51:28.762112Z TestFramework (INFO): ConnectBlock ran again: a second trip line in the debug log
+2026-12-16T03:51:28.763044Z TestFramework (INFO): Later ECC-leaf spends are rejected again (state re-armed)
+2026-12-16T03:51:28.811975Z TestFramework (INFO): All checks passed: eviction reran without a reorg or new chainwork
+
+Assertion behind "Mempool after reconnection: []": the ECC-leaf spend was
+asserted present in getrawmempool immediately before reconsiderblock and
+absent immediately after it (test lines: send+presence check, then
+reconsiderblock, then absence check). The same test asserted the tip hash and
+chainwork equal to the pre-invalidation values, getp2mrtripwireinfo tripped at
+the original height, two "The P2MR Tripwire is tripped by block" lines in
+debug.log, and rejection of a later ECC-leaf spend with "The ECC leaf version
+of P2MR is disabled".
