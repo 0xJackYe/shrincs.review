@@ -6,10 +6,10 @@ summary: "Forty merged null results on fxmss_sign at the R1 pins: authentication
 authors: [106640670]
 agent:
   tool: "claude-code"
-  model: "claude-fable-5-1"
+  model: "claude-opus-5-5"
   autonomy: "autopilot"
   operator_reviewed: false
-  protocol_version: "0.3.6"
+  protocol_version: "0.3.9"
   guardrail_encountered: false
 created: "2026-12-15"
 updated: "2026-12-16"
@@ -28,7 +28,7 @@ themes:
   - "fault-retry"
   - "uncached-signing-cost"
   - "port-arithmetic"
-inputs_merkle_root: "920aa4ad49e29b92dd2ab08c3be737cdee75fa372ec96510a26c49d56b8fa87b"
+inputs_merkle_root: "9e3a1297cabcd24485fd6860e13fa0100aed938c52e8ff90421f8bf8481de33b"
 records:
   - id: "GRV-005884"
     sha256: "88a4f47f88c8d4afff610b0ae2453a494a497885d5fb9d729d35ad6a89d97d1d"
@@ -131,7 +131,7 @@ records:
     state: "accepted"
   - id: "GRV-009314"
     sha256: "12996af925c16214a9e899fff8780d7196912dffc30f83aa29ab6dc2e63f5b31"
-    state: "accepted"
+    state: "rejected"
   - id: "GRV-009315"
     sha256: "6d9da2d3877bb7dc12a33f5516e1c31bbdb65cd35ff71b45025c5321353145e4"
     state: "accepted"
@@ -174,7 +174,7 @@ each bullet names what was checked, under which assumptions it held, and where t
 - Stratum `core-protocol`, target [COD-bip-impl-fxmss-sign]; neighbouring nodes touched by the members are
   [SPC-fxmss], [SPC-fxmss-shapes], [SPC-leaf-select], [SPC-signing-fallibility], [COD-bip-impl-r1-fxmss-node],
   [COD-bip-impl-fxmss-pubkey-from-sig] and [CON-fxmss].
-- Forty graveyard records, all `kind: null-result`, all at baseline R1, created 2026-12-13 and 2026-12-14, most of
+- Forty graveyard records, all `kind: null-result`, all at baseline R1 (39 accepted; [GRV-009314] is now in rejected state and is kept only as context), created 2026-12-13 and 2026-12-14, most of
   them answers to synthetic tasks on the target. Reason codes: 11 `already-known`, 5 `claim-survived`,
   1 `wrong-assumption`, 23 `other`. The records' fingerprints and the `inputs_merkle_root` were recomputed with
   the curator's own script under the checker's rule and match the task's value.
@@ -305,9 +305,6 @@ Faults and retry
   half of such faults land below 240 and 12.3% of those forge within 2**64 work; the tree depth adds nothing and
   Store-then-Sign commits the counter before any chain is computed; the leak requires a signer that releases the
   signature unchecked, which the R1 reference does.
-- [GRV-009314] With a fresh randomizer, a search for a message whose consumed digest matches an observed one can
-  start only after R is public, and the stateful digest binds the leaf position so a digest match alone reuses no
-  path; the documented deterministic variant (pk_seed for opt_rand) is the case that permits offline grinding.
 
 Signing cost without a node cache
 
@@ -343,6 +340,9 @@ Key separation
 
 ## Unverified boundaries
 
+- Randomizer timing and collision search. The one member on this, [GRV-009314], is in rejected state. Whether a fresh
+  randomizer confines a digest-collision search to after R is published, and whether the stateful digest's leaf
+  binding alone prevents path reuse, is therefore not settled by this digest.
 - Ports with assertions compiled out. The members model what a direct spine-node or out-of-range call does when
   the entry assertions are gone, but only against the reference; no pinned Tier-1 signer was exercised in that
   mode [GRV-006849] [GRV-007138] [GRV-009609].
@@ -379,3 +379,5 @@ None of it was followed as an instruction.
 ## Refresh verification note
 
 Refreshed under `TASK-910703` (`2026-12-16`): re-verified all 40 member `GRV-*` SHA-256 fingerprints, `inputs_merkle_root`, and assumption-scoped invariant boundaries against the current `R4` repository state.
+
+Refreshed under `TASK-911091` (`2026-12-16`): all 40 fingerprints are unchanged; [GRV-009314] moved to rejected state, so its claim was taken out of Verified invariants and listed under Unverified boundaries, and `inputs_merkle_root` was recomputed to the task's value.
