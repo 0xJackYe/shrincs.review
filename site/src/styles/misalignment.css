@@ -1,0 +1,199 @@
+/* Misalignment (/misalignment/): the question and its answer as big centred numbers (the scale of the home page's
+   status band), then one chart per part. Charts are static SVG drawn at build time: bar lengths are percent widths on
+   rects, so they stretch with the column while corners, text and strokes keep their pixel size.
+   Colour: amber (--color-accent) is the one accent and means "look here" (progress done, the core areas, High,
+   waiting for a human); red only for Critical; green only for accepted; the rest is the theme's grey inks. Work still
+   to do is a dashed outline. Every colour is also said in text (a label, a key or the chart's accessible name). */
+
+/* ---- 1. The question and the answer ---------------------------------------------------------------------------- */
+.mis-hero { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 18px 0 0; }
+.mis-hero > p { max-width: none; }
+.mis-q { max-width: 48ch; margin: 8px auto 0; font-size: 36px; line-height: 1.15; letter-spacing: -0.015em; text-wrap: balance; }
+.mis-quote { white-space: nowrap; }
+.mis-a { margin: 14px 0 0; line-height: 1; font-weight: 600; letter-spacing: -0.03em; white-space: nowrap; }
+.mis-a-pre { font-size: 28px; font-weight: 500; letter-spacing: 0; color: var(--color-muted); margin-right: 6px; }
+.mis-a-n { font-size: 112px; color: var(--color-accent-text); }
+.mis-a--none { font-size: 36px; letter-spacing: -0.01em; color: var(--color-muted); white-space: normal; }
+.mis-squares { display: block; width: min(100%, 472px); height: auto; margin: 16px auto 0; }
+.mis-sq { fill: none; stroke: var(--color-graphic); stroke-width: 1.2; }
+.mis-sq-miss { fill: var(--color-accent); stroke: var(--color-accent); stroke-width: 1.2; }
+.mis-hero .mis-a-sub { max-width: 60ch; margin: 14px auto 0; font-size: 17px; line-height: 1.5; color: var(--color-muted); }
+.mis-band { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px clamp(32px, 6vw, 96px); width: 100%; margin: 22px 0 0; padding: 20px 0 0; border-top: 1px solid var(--color-line); list-style: none; }
+.mis-band > li { margin: 0; }
+.mis-band-item { display: inline-flex; flex-direction: column; align-items: center; gap: 6px; max-width: 16em; color: var(--color-muted); text-decoration: none; font-size: 15px; line-height: 1.3; }
+.mis-band-n { font-size: 56px; font-weight: 600; line-height: 1; letter-spacing: -0.02em; color: var(--color-ink); }
+.mis-band-meter { display: block; width: 7.5em; height: 8px; overflow: visible; }
+.mis-band-item:is(:hover, :focus-visible), .mis-band-item:is(:hover, :focus-visible) .mis-band-n { color: var(--color-accent-text); }
+.mis-band-item:hover .mis-band-l { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.mis-hero .mis-def { max-width: 100ch; margin: 18px auto 0; font-size: 15px; line-height: 1.55; color: var(--color-muted); }
+.mis-def strong { color: var(--color-ink); font-weight: 600; }
+
+/* Sections after the hero: the same rule and air as everywhere. */
+.mis-hero + .mis-sec { margin-top: 28px; padding-top: 28px; border-top: 1px solid var(--color-line); }
+.mis-sec .note { margin-top: 0; }
+
+/* ---- Shared chart pieces ------------------------------------------------------------------------------------- */
+.mis-fig { margin: 0; min-width: 0; }
+.mis-fig-h { margin: 0 0 14px; font-family: var(--font-mono); font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-muted); }
+.mis-fig-note { margin: 12px 0 0; font-size: 14px; line-height: 1.5; color: var(--color-muted); }
+.mis-fill-accent, .mis-fill-rate, .mis-fill-waiting { fill: var(--color-accent); }
+.mis-fill-ink { fill: var(--color-muted); }
+.mis-fill-bad { fill: var(--color-bad); }
+.mis-fill-accepted { fill: var(--color-good); }
+.mis-fill-review { fill: var(--color-graphic); }
+/* Work still to do, and findings closed without acceptance: a dashed outline, no fill. */
+.mis-left, .mis-fill-closed { fill: none; stroke: var(--color-graphic); stroke-width: 1.5; stroke-dasharray: 5 4; }
+/* The 2px surface gap between two touching parts of a bar. */
+.mis-gap { fill: var(--color-paper); }
+/* Swatches: the same colours as small squares beside their names. */
+.mis-sw { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 2px; background: var(--color-graphic); vertical-align: -1px; }
+.mis-sw-waiting { background: var(--color-accent); }
+.mis-sw-accepted { background: var(--color-good); }
+.mis-sw-review { background: var(--color-graphic); }
+.mis-sw-left { background: transparent; border: 1.5px dashed var(--color-graphic); }
+.mis-key { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 10px 0 0; padding: 0; list-style: none; font-size: 14px; color: var(--color-muted); }
+.mis-key > li { display: inline-flex; align-items: center; gap: 7px; margin: 0; }
+.mis-key a { display: inline-flex; align-items: center; gap: 7px; color: inherit; }
+.mis-grid { stroke: var(--color-line); stroke-width: 1; }
+.mis-tick { stroke: var(--color-line-strong); stroke-width: 1; }
+.mis-ref { stroke: var(--color-muted); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.mis-axis { fill: var(--color-muted); font-family: var(--font-mono); font-size: 12px; }
+.mis-axis-ref { fill: var(--color-ink); }
+
+/* ---- 2. Progress --------------------------------------------------------------------------------------------- */
+.mis-meter { margin: 18px 0 0; }
+.mis-meter-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 24px; margin-bottom: 10px; font-size: 16px; color: var(--color-muted); }
+.mis-meter-n { font-size: 34px; font-weight: 600; letter-spacing: -0.01em; color: var(--color-ink); margin-right: 4px; }
+.mis-meter-bar { display: block; width: 100%; height: 28px; overflow: visible; }
+.mis-meter .mis-meter-foot { margin: 8px 0 0; font-size: 14px; color: var(--color-muted); max-width: none; }
+
+.mis-progress-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 40px 56px; margin-top: 36px; }
+.mis-funnel { margin: 0; padding: 0; list-style: none; }
+.mis-frow { display: grid; grid-template-columns: 13.5em minmax(0, 1fr) 4.2em; grid-template-areas: "l bar n" ". note note"; align-items: center; gap: 2px 14px; margin: 0 0 14px; }
+.mis-frow-l { grid-area: l; font-size: 15px; line-height: 1.3; }
+.mis-frow .mis-hbar, .mis-frow svg { grid-area: bar; display: block; width: 100%; height: 22px; overflow: visible; }
+.mis-frow-n { grid-area: n; font-family: var(--font-mono); font-size: 17px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.mis-frow-note { grid-area: note; font-size: 13px; line-height: 1.4; color: var(--color-muted); }
+.mis-frow-note .mis-sw { margin-right: 3px; }
+.mis-frow--split .mis-key { grid-area: note; margin-top: 2px; }
+
+.mis-line { display: block; width: 100%; height: 230px; overflow: visible; }
+.mis-area { fill: var(--color-accent); fill-opacity: 0.12; }
+.mis-path { fill: none; stroke: var(--color-accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.mis-table-fold { margin-top: 10px; }
+.mis-mini { margin: 6px 0 0; border-collapse: collapse; font-size: 14px; }
+.mis-mini :is(th, td) { padding: 4px 16px 4px 0; border-bottom: 1px solid var(--color-line); text-align: left; }
+.mis-mini th { font-weight: 500; color: var(--color-muted); }
+.mis-mini .num { text-align: right; }
+
+/* ---- 3. What the misses were: three panels of ranked bars, each opened by one big number ----------------------- */
+.mis-break { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px 48px; margin-top: 8px; }
+.mis-callout { margin: 0 0 16px; max-width: none; min-height: 4.4em; font-size: 15px; line-height: 1.4; color: var(--color-muted); }
+.mis-callout-n { display: block; font-size: 44px; font-weight: 600; line-height: 1.05; letter-spacing: -0.02em; color: var(--color-ink); }
+.mis-bars { margin: 0; padding: 0; list-style: none; }
+.mis-bar-row { display: grid; grid-template-columns: minmax(0, 12.5em) minmax(0, 1fr) 3em; align-items: center; gap: 12px; margin: 0; padding: 6px 0; border-bottom: 1px solid var(--color-line); font-size: 15px; line-height: 1.3; }
+.mis-bar-row:last-child { border-bottom: 0; }
+.mis-bar-row:is(.is-core, .is-strong) .mis-bar-l { font-weight: 600; }
+.mis-bar { display: block; width: 100%; height: 12px; }
+.mis-bar-n { font-family: var(--font-mono); font-variant-numeric: tabular-nums; text-align: right; }
+
+/* ---- 4. Which models missed the most ------------------------------------------------------------------------- */
+.mis-rates { max-width: 1120px; margin-top: 18px; }
+/* Rows touch (padding, no margin) so the bar column's gridlines and dashed all-companies line run unbroken. */
+.mis-rate-axis, .mis-rate { display: grid; grid-template-columns: 23em minmax(0, 1fr) 3.5em; column-gap: 16px; }
+.mis-rate-scale { display: block; width: 100%; height: 40px; overflow: visible; }
+.mis-rate-list { margin: 0; padding: 0; list-style: none; }
+.mis-rate { align-items: stretch; margin: 0; }
+.mis-rate-who { display: flex; flex-direction: column; gap: 1px; padding: 8px 0 10px; min-width: 0; }
+.mis-rate-name { font-size: 16px; font-weight: 600; }
+.mis-rate-plot { position: relative; min-height: 44px; }
+.mis-rate-bar { position: absolute; inset: 0; display: block; width: 100%; height: 100%; overflow: visible; }
+.mis-rate-t { font-family: var(--font-mono); font-size: 15px; font-weight: 600; fill: var(--color-ink); paint-order: stroke; stroke: var(--color-paper); stroke-width: 8px; stroke-linejoin: round; }
+.mis-rate-t-in { fill: var(--color-on-accent); stroke: none; }
+.mis-rate-sub { font-size: 13px; line-height: 1.4; color: var(--color-muted); }
+.mis-rate-sub .mis-model { color: var(--color-ink); overflow-wrap: anywhere; }
+
+/* ---- 5. How a catch is confirmed ------------------------------------------------------------------------------ */
+.mis-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin: 8px 0 0; padding: 0; list-style: none; }
+.mis-step { position: relative; margin: 0; padding: 20px 22px 18px; border: 1px solid var(--color-line); background: var(--color-panel); }
+.mis-step + .mis-step { border-left: 0; }
+/* The arrow between two steps: a small notch in the shared edge. */
+.mis-step + .mis-step::before { content: ""; position: absolute; left: -7px; top: 44px; width: 12px; height: 12px; border-top: 1px solid var(--color-line-strong); border-right: 1px solid var(--color-line-strong); background: var(--color-panel); transform: rotate(45deg); }
+.mis-pict { display: block; width: 48px; height: 48px; }
+.mis-pict-line { fill: none; stroke: var(--color-graphic); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.mis-pict-fill { fill: var(--color-accent); }
+.mis-pict-accent { fill: none; stroke: var(--color-accent); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.mis-step-n { position: absolute; top: 18px; right: 20px; font-family: var(--font-mono); font-size: 13px; color: var(--color-muted); }
+.mis-step-h { margin: 14px 0 4px; font-size: 18px; }
+.mis-step .mis-step-p { margin: 0; font-size: 15px; line-height: 1.45; color: var(--color-muted); }
+.mis-step .mis-step-c { margin: 12px 0 0; font-size: 14px; color: var(--color-muted); }
+.mis-step-c .mono { font-size: 17px; font-weight: 600; color: var(--color-ink); }
+
+/* ---- 6. Waiting for a human ----------------------------------------------------------------------------------- */
+.mis-wait { margin: 8px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--color-line); }
+.mis-wait-row { display: grid; grid-template-columns: 6.5em 11em minmax(0, 1fr) minmax(0, 22em); align-items: baseline; gap: 4px 16px; margin: 0; padding: 9px 0; border-bottom: 1px solid var(--color-line); font-size: 15px; line-height: 1.4; }
+.mis-wait-sev { justify-self: start; font-size: 13px; }
+.mis-wait-area { font-size: 14px; color: var(--color-muted); }
+.mis-wait-title { min-width: 0; }
+.mis-wait-id { margin-right: 4px; font-size: 13px; color: var(--color-muted); }
+.mis-wait-model { font-size: 13px; color: var(--color-muted); overflow-wrap: anywhere; }
+.mis-wait-model .mis-model { color: var(--color-ink); }
+.mis-wait-more { margin-top: 12px; }
+.mis-wait-more > .mis-wait { margin-top: 10px; }
+.mis-see { margin-top: 18px; }
+.mis-sec .mis-asof { margin-top: 6px; }
+
+/* ---- Narrower screens ----------------------------------------------------------------------------------------- */
+@media (max-width: 1100px) {
+  .mis-break { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mis-break > :last-child { grid-column: 1 / -1; }
+  .mis-bar-row { grid-template-columns: minmax(0, 9.5em) minmax(0, 1fr) 3em; }
+  .mis-callout { min-height: 0; }
+  .mis-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 12px; }
+  .mis-step:nth-child(4) { border-left: 1px solid var(--color-line); }
+  .mis-step:nth-child(4)::before { display: none; }
+}
+@media (max-width: 900px) {
+  .mis-progress-grid { grid-template-columns: minmax(0, 1fr); }
+  .mis-break { grid-template-columns: minmax(0, 1fr); }
+  .mis-bar-row { grid-template-columns: minmax(0, 12.5em) minmax(0, 1fr) 3em; }
+  .mis-rate-axis, .mis-rate { grid-template-columns: 13em minmax(0, 1fr) 2em; }
+  .mis-wait-row { grid-template-columns: 6.5em minmax(0, 1fr); grid-template-areas: "sev area" "title title" "model model"; }
+  .mis-wait-sev { grid-area: sev; }
+  .mis-wait-area { grid-area: area; }
+  .mis-wait-title { grid-area: title; }
+  .mis-wait-model { grid-area: model; }
+}
+@media (max-width: 640px) {
+  .mis-hero { padding-top: 4px; }
+  .mis-q { font-size: 25px; }
+  .mis-a { margin-top: 10px; }
+  .mis-a-pre { font-size: 20px; margin-right: 2px; }
+  .mis-a-n { font-size: 72px; }
+  .mis-squares { margin-top: 12px; }
+  .mis-sq { stroke-width: 1.6; }
+  .mis-hero .mis-a-sub { font-size: 15px; margin-top: 12px; }
+  .mis-band { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 18px; padding-top: 14px; }
+  .mis-band-item { font-size: 13px; }
+  .mis-band-n { font-size: 30px; }
+  .mis-band-meter { width: 4.5em; height: 6px; }
+  .mis-hero .mis-def { font-size: 14px; margin-top: 14px; }
+  .mis-meter-n { font-size: 26px; }
+  .mis-frow { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "l n" "bar bar" "note note"; }
+  .mis-break { grid-template-columns: minmax(0, 1fr); }
+  .mis-callout-n { font-size: 36px; }
+  .mis-bar-row { grid-template-columns: minmax(0, 10em) minmax(0, 1fr) 2.6em; gap: 10px; }
+  .mis-rate-axis, .mis-rate { grid-template-columns: minmax(0, 1fr); }
+  .mis-rate-axis > span { display: none; }
+  .mis-rate-who { padding: 10px 0 2px; }
+  .mis-rate-plot { min-height: 42px; }
+  .mis-wait-id { display: none; }
+  .mis-steps { grid-template-columns: minmax(0, 1fr); row-gap: 0; }
+  .mis-step { display: grid; grid-template-columns: 48px minmax(0, 1fr); column-gap: 16px; padding: 16px; }
+  .mis-step + .mis-step { border-left: 1px solid var(--color-line); border-top: 0; }
+  .mis-step + .mis-step::before { left: 34px; top: -7px; transform: rotate(135deg); }
+  .mis-step:nth-child(4)::before { display: block; }
+  .mis-pict { grid-row: 1 / span 3; width: 44px; height: 44px; }
+  .mis-step-h { margin-top: 0; }
+  .mis-step-n { top: 14px; right: 14px; }
+}

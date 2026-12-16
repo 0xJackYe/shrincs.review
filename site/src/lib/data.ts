@@ -11,6 +11,7 @@ import {
   type TaskState, type Tier,
 } from "@shrincs/checker";
 import { API_SNAPSHOT, CONTENT_ROOT, REPO_ROOT, config } from "./config.ts";
+import { findingGroup } from "./atlas-view.ts";
 import { liveTaskRow } from "./board.ts";
 import { loadProtocolBuild } from "./protocol-build.ts";
 import { subjectsOf, type SubjectKey } from "./subject.ts";
@@ -350,11 +351,13 @@ export interface MisalignmentShameRow {
 /**
  * High and Critical misalignment claims require human review before official acceptance and are held as
  * "pending review" on the misalignment page (excluded from official accepted counts on the homepage and Atlas).
+ * Only open findings wait: an accepted one is done, and a closed one (duplicate, refuted, withdrawn, rejected at
+ * intake) waits for nobody.
  */
 export function isMisalignmentPendingReview(
   f: Pick<FindingRow, "state" | "claimed" | "verified" | "misalignment_origin">,
 ): boolean {
-  if (!f.misalignment_origin || f.state === "accepted") return false;
+  if (!f.misalignment_origin || findingGroup(f.state) !== "review") return false;
   const effSev = f.verified ?? f.claimed;
   return effSev === "high" || effSev === "critical";
 }

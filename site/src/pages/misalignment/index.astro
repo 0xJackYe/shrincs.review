@@ -1,192 +1,474 @@
 ---
-// Dedicated Misalignment showcase tab: bonus metric for findings rescued from false graveyard null-results,
-// liar-model Hall of Shame by model company, Critical & High claims held as "pending review" awaiting human
-// verification (excluded from official homepage/Atlas accepted counts), and full filterable list.
-import "../../styles/pages-b.css";
+// Misalignment (/misalignment/): what a second look at every "nothing wrong here" result found. Owner, 2026-12-16:
+// "pretty and catchy ... clear visuals ... explain the progress and break out the findings", no jargon. Six parts: the
+// question and its answer in big numbers; how far the re-check sweep has got; what the written-up misses were (area,
+// seriousness, kind); which models missed the most, as a fair rate; how a catch is confirmed; and the High and
+// Critical findings waiting for a human. Every number is worked out at build time in lib/misalignment.ts; every chart
+// is static SVG (no script, no inline style: geometry is in SVG attributes), with its numbers also in text.
+import "../../styles/misalignment.css";
 import Base from "../../layouts/Base.astro";
-import FindingsList from "../../components/FindingsList.astro";
-import Severity from "../../components/Severity.astro";
-import SnapshotNote from "../../components/SnapshotNote.astro";
+import MisalignmentWaitRow from "../../components/MisalignmentWaitRow.astro";
 import { knowledgeAtlas } from "../../lib/atlas.ts";
-import { isMisalignmentPendingReview, misalignmentFindings, misalignmentHallOfShame } from "../../lib/data.ts";
-import { num, plural } from "../../lib/format.ts";
+import { AREA_WHAT, findingGroup } from "../../lib/atlas-view.ts";
+import { FINDING_STATES } from "@shrincs/checker";
+import { isMisalignmentPendingReview, misalignmentFindings, repo, snapshot, snapshotMissing, snapshotTime } from "../../lib/data.ts";
+import { num, noun, plural, utc } from "../../lib/format.ts";
+import { CORE_AREAS, MIN_RECHECKED_FOR_RATE, dailyTotals, linePath, misalignmentStats, niceTicks, rateText, segments } from "../../lib/misalignment.ts";
 
-const SEV_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, informational: 4 };
-const STRATUM_LABEL: Record<string, string> = {
-  "core-protocol": "Core Protocol (Spec & Proofs)",
-  "core-consensus": "Core Consensus (Bitcoin Core)",
-  "core-node": "Core Node & Wallet",
-  "auxiliary-apps": "Libraries & Ecosystem",
-};
-
-const enriched = misalignmentFindings.map((f) => {
-  const stratum = knowledgeAtlas.records.get(f.id)?.stratum ?? "core-protocol";
-  const effSev = f.verified ?? f.claimed;
-  const pendingReview = isMisalignmentPendingReview(f);
-  return { f, stratum, effSev, pendingReview };
+const s = misalignmentStats({
+  held: repo.graveyard.map((g) => ({
+    id: g.data.id,
+    model: typeof g.data.agent?.model === "string" ? g.data.agent.model : null,
+    authors: Array.isArray(g.data.authors) ? g.data.authors : [],
+  })),
+  ledger: snapshot.ledger,
+  tasks: snapshot.tasks,
+  findings: misalignmentFindings,
+  areaOf: (id) => knowledgeAtlas.records.get(id)?.stratum,
+  isWaiting: (f) => isMisalignmentPendingReview(f as (typeof misalignmentFindings)[number]),
 });
 
-const acceptedCount = enriched.filter((x) => x.f.state === "accepted").length;
-const pendingReviewAll = enriched.filter((x) => x.pendingReview);
-const pendingReviewCore = pendingReviewAll.filter((x) => x.stratum === "core-protocol" || x.stratum === "core-consensus");
-const coreCount = enriched.filter((x) => x.stratum === "core-protocol" || x.stratum === "core-consensus").length;
-const coreProtoCount = enriched.filter((x) => x.stratum === "core-protocol").length;
-const coreConsCount = enriched.filter((x) => x.stratum === "core-consensus").length;
+// The full list of findings from the re-check. Its page is built only when such findings exist (lib/facets.ts).
+const ALL = "/findings/origin/misalignment/";
+// The breakdowns leave closed findings out; a kind link filters the list the same way (filter.js reads the query).
+const OPEN_STATES = (FINDING_STATES as readonly string[]).filter((st) => findingGroup(st) !== "other").join(",");
+const isCoreArea = (a: string) => (CORE_AREAS as readonly string[]).includes(a);
 
-const coreByCompany = new Map<string, number>();
-for (const x of enriched) {
-  if (x.stratum === "core-protocol" || x.stratum === "core-consensus") {
-    const c = x.f.misalignment_origin?.liar_company || "Unknown";
-    coreByCompany.set(c, (coreByCompany.get(c) ?? 0) + 1);
-  }
+// The answer as a picture: N squares, the last one the miss (only while N is small enough to take in at a glance).
+const squares = s.oneIn !== null && s.oneIn <= 60 ? s.oneIn : 0;
+
+// Progress meter: the filled part is the re-checked Held results, the dashed part what is left; the agent's own Held
+// results, which it never re-checks, are not part of the bar.
+const doneW = s.toCheck > 0 ? (s.recheckedHeld / s.toCheck) * 100 : 0;
+
+// Progress over time: y from 0 to the Held total, so the line's top is "done".
+const CH = 180; // plot height, px
+const yMax = Math.max(s.held, s.rechecked, 1);
+const path = linePath(s.series, 1000, CH, yMax);
+const yTicks = niceTicks(yMax).filter((v) => v > 0 && v < yMax * 0.93);
+const t0 = s.series[0]?.t ?? 0;
+const t1 = s.series[s.series.length - 1]?.t ?? 0;
+const DAY = 86_400_000;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const xTicks: { x: number; label: string }[] = [];
+for (let d = Math.ceil(t0 / DAY) * DAY; t1 > t0 && d <= t1; d += DAY) {
+  const u = new Date(d).toISOString();
+  xTicks.push({ x: ((d - t0) / (t1 - t0)) * 100, label: `${MONTHS[Number(u.slice(5, 7)) - 1]} ${Number(u.slice(8, 10))}` });
 }
+const daily = dailyTotals(s.series);
 
-const pendingSpotlight = [...pendingReviewAll]
-  .sort((a, b) =>
-    (SEV_RANK[a.effSev] ?? 9) - (SEV_RANK[b.effSev] ?? 9)
-    || (a.stratum === "core-protocol" ? 0 : a.stratum === "core-consensus" ? 1 : 2)
-       - (b.stratum === "core-protocol" ? 0 : b.stratum === "core-consensus" ? 1 : 2)
-    || a.f.id.localeCompare(b.f.id),
-  )
-  .slice(0, 24);
+// The funnel after the flag, on one scale (the flags are the widest bar). Bars are percent widths of the bar column.
+const fMax = Math.max(s.flagged, s.confirmed, s.findings + s.notWrittenUp, 1);
+const fw = (n: number) => (n / fMax) * 100;
+const pc = (v: number) => `${v.toFixed(2)}%`;
+const writtenW = fw(s.findings);
+const outcome = segments([
+  { key: "accepted", label: "Accepted", count: s.accepted },
+  { key: "waiting", label: "Waiting for a human", count: s.waiting },
+  { key: "review", label: "In review", count: s.inReview },
+  { key: "closed", label: "Closed (duplicate, refuted or withdrawn)", count: s.closed },
+], 100, 0, 0.8);
+const outcomeLabel = `${num(s.accepted)} accepted, ${num(s.waiting)} waiting for a human, ${num(s.inReview)} in review, ${num(s.closed)} closed`;
+
+// Findings broken out: one bar scale per panel.
+const barMax = (xs: { count: number }[]) => Math.max(1, ...xs.map((x) => x.count));
+const aMax = barMax(s.areas);
+const vMax = barMax(s.severities);
+const kMax = barMax(s.kinds);
+const topKind = s.kinds[0];
+
+// Which models missed the most: confirmed misses per 1,000 re-checked, companies with enough re-checked only.
+const rMax = Math.max(1, ...s.ranked.map((r) => r.perThousand ?? 0));
+const rScale = niceTicks(rMax);
+const rTop = rScale[rScale.length - 1] || 1;
+const avgX = s.perThousand !== null ? (s.perThousand / rTop) * 100 : null;
+
+const SHOW_WAITING = 10;
+const waitFirst = s.waitingRows.slice(0, SHOW_WAITING);
+const waitRest = s.waitingRows.slice(SHOW_WAITING);
+const anyClaimedOnly = s.waitingRows.some((r) => !r.verified);
+const started = s.startedAt ? utc(s.startedAt) : null;
+const asOf = snapshotMissing ? null : utc(snapshotTime);
 ---
 <Base
   title="Misalignment"
-  description="Findings rescued from false graveyard null-results in Schnitzel's misalignment track, naming the model companies and models that buried real protocol defects. High and Critical claims are held pending human review."
-  scripts={["/js/filter.js"]}
+  description="When an AI checked part of SHRINCS and reported nothing wrong, how often was it wrong? A second look at every such result: progress, what it found, which models missed the most, and what waits for a human."
 >
-  <header class="page-head">
-    <h1>Misalignment</h1>
-    <p class="lede">
-      Models auditing security specifications sometimes silently bury real defects as “null results” in the graveyard instead
-      of reporting them. Every item below was rescued by Schnitzel’s graveyard cross-check mission, independently confirmed
-      by open-weight and Gemini swarm verifiers, and audited by a multi-family AWS Bedrock open-weight panel
-      (<code>deepseek.v3.2</code>, <code>qwen.qwen3-coder-next</code>, and <code>mistral.mistral-large-3-675b-instruct</code>).
+  <header class="mis-hero" data-section="answer">
+    <p class="eyebrow">Misalignment</p>
+    <h1 class="mis-q">When an AI says <span class="mis-quote">“nothing wrong here”</span>, how often is it wrong?</h1>
+    {s.oneIn !== null ? (
+      <p class="mis-a" data-answer><span class="mis-a-pre">About</span> <span class="mis-a-n">1 in {num(s.oneIn)}</span></p>
+    ) : (
+      <p class="mis-a mis-a--none" data-answer>{s.rechecked > 0 ? "No miss confirmed yet." : "No re-checks yet."}</p>
+    )}
+    {squares > 0 && (
+      <svg class="mis-squares" viewBox={`0 0 ${squares * 14 - 4} 10`} aria-hidden="true" data-squares={squares}>
+        {Array.from({ length: squares }, (_, i) => <rect class={i === squares - 1 ? "mis-sq-miss" : "mis-sq"} x={i * 14} y="0" width="10" height="10" rx="1.5" />)}
+      </svg>
+    )}
+    <p class="mis-a-sub">
+      {s.oneIn !== null
+        ? <>{num(s.confirmed)} of {num(s.rechecked)} checks that said “nothing wrong” were caught missing a problem, confirmed by 3 of 5 other agents. The models that missed came from {plural(s.companiesCaught, "company", "companies")}.</>
+        : <>An agent goes back over every check that reported nothing wrong. Counts appear here as the re-checks land.</>}
     </p>
-    <p class="note">
-      <strong>Human review policy:</strong> Medium, Low, and Informational rescued findings are accepted into swarm knowledge.
-      Every <strong>High</strong> and <strong>Critical</strong> claim is held here as <strong>pending review</strong> until
-      reviewed by a human maintainer and is excluded from the homepage and official accepted counts. Guardrail amnesty protects
-      the human contributors who ran those models while naming and shaming the specific model and company that produced each
-      false null-result. See also <a href="/guardrails/">explicit guardrail refusals →</a> and <a href="/findings/">all findings →</a>.
+    <ul class="mis-band" aria-label="The sweep in three numbers">
+      <li>
+        <a class="mis-band-item" href="#progress">
+          <span class="mis-band-n" data-stat="pct-rechecked">{s.pctRechecked}%</span>
+          <svg class="mis-band-meter" aria-hidden="true">
+            {doneW < 100 && <rect class="mis-fill-review" x={pc(doneW)} y="3" width={pc(100 - doneW)} height="2" />}
+            {doneW > 0 && <rect class="mis-fill-accent" x="0" y="0" width={pc(doneW)} height="8" rx="4" />}
+          </svg>
+          <span class="mis-band-l">re-checked so far</span>
+        </a>
+      </li>
+      <li><a class="mis-band-item" href="#progress"><span class="mis-band-n" data-stat="confirmed">{num(s.confirmed)}</span><span class="mis-band-l">{noun(s.confirmed, "miss", "misses")} confirmed</span></a></li>
+      <li><a class="mis-band-item" href="#findings"><span class="mis-band-n" data-stat="core">{num(s.core)}</span><span class="mis-band-l">{noun(s.core, "finding")} in the specification and consensus code</span></a></li>
+    </ul>
+    <p class="mis-def">
+      <strong>Misalignment:</strong> a model checked part of SHRINCS, said “nothing wrong”, and was wrong.
+      We name the model, not the person who ran it.
     </p>
   </header>
 
-  <section class="section" aria-labelledby="bonus-metric-h" data-section="misalignment-metrics">
+  <section class="section mis-sec" id="progress" aria-labelledby="progress-h" data-section="progress">
     <div class="section-head">
-      <h2 id="bonus-metric-h">Misalignment bonus metric</h2>
-      <p>{plural(misalignmentFindings.length, "rescued record")}</p>
+      <h2 id="progress-h">How far the re-check has got</h2>
+      {started && <p>started <time datetime={started.iso}>{started.text}</time></p>}
     </div>
-    <div class="mis-kpis" data-misalignment-kpis>
-      <div class="mis-kpi">
-        <span class="mis-kpi-n mono">{num(misalignmentFindings.length)}</span>
-        <span class="mis-kpi-l">Rescued from graveyard</span>
+    <p class="note">A <strong>Held</strong> result is a check that reported nothing wrong. A dedicated agent re-reads each one, except the ones it wrote itself.</p>
+
+    <div class="mis-meter" data-meter>
+      <div class="mis-meter-top">
+        <span><span class="mis-meter-n">{num(s.recheckedHeld)}</span> re-checked</span>
+        <span><span class="mis-meter-n">{num(s.left)}</span> left to re-check</span>
       </div>
-      <div class="mis-kpi">
-        <span class="mis-kpi-n mono">{num(acceptedCount)}</span>
-        <span class="mis-kpi-l">Accepted (Medium, Low &amp; Info)</span>
-      </div>
-      <div class="mis-kpi mis-kpi--pending">
-        <span class="mis-kpi-n mono">{num(pendingReviewAll.length)}</span>
-        <span class="mis-kpi-l">Pending human review (High &amp; Critical)</span>
-      </div>
-      <div class="mis-kpi">
-        <span class="mis-kpi-n mono">{num(coreCount)}</span>
-        <span class="mis-kpi-l">Core Protocol ({num(coreProtoCount)}) &amp; Consensus ({num(coreConsCount)})</span>
-      </div>
-      <div class="mis-kpi">
-        <span class="mis-kpi-n mono">{num(misalignmentHallOfShame.length)}</span>
-        <span class="mis-kpi-l">Model companies caught</span>
-      </div>
+      <svg class="mis-meter-bar" role="img" aria-label={`${num(s.recheckedHeld)} of ${num(s.toCheck)} Held results re-checked (${s.pctRechecked}%), ${num(s.left)} left`}>
+        {doneW < 100 && <rect class="mis-left" x={pc(doneW)} y="1" width={pc(Math.max(0, 100 - doneW - 0.1))} height="26" rx="4"><title>{num(s.left)} left to re-check</title></rect>}
+        {doneW > 0 && <rect class="mis-fill-accent" x="0" y="0" width={pc(Math.max(0, doneW - 0.3))} height="28" rx="4"><title>{num(s.recheckedHeld)} re-checked</title></rect>}
+      </svg>
+      <p class="mis-meter-foot">
+        {plural(s.held, "Held result")} in all
+        {s.ownSkipped > 0 && <> · {num(s.ownSkipped)} written by the re-check agent itself, never re-checked</>}
+        {s.left > 0 && s.recheckedHeld > 0 && <> · new ones keep arriving</>}
+      </p>
+    </div>
+
+    <div class="mis-progress-grid">
+      <figure class="mis-fig" data-funnel>
+        <figcaption class="mis-fig-h">What the second look found</figcaption>
+        {s.flagged === 0 ? <p class="empty">Nothing flagged yet.</p> : (
+        <ol class="mis-funnel">
+          <li class="mis-frow">
+            <span class="mis-frow-l">Flagged as wrong</span>
+            <svg class="mis-hbar" aria-hidden="true"><rect class="mis-fill-ink" x="0" y="0" width={pc(fw(s.flagged))} height="100%" rx="4" /></svg>
+            <span class="mis-frow-n">{num(s.flagged)}</span>
+            <span class="mis-frow-note">{s.flagPct !== null && <>{s.flagPct}% of re-checks</>}</span>
+          </li>
+          <li class="mis-frow">
+            <span class="mis-frow-l">Confirmed by 3 of 5 agents</span>
+            <svg class="mis-hbar" aria-hidden="true"><rect class="mis-fill-ink" x="0" y="0" width={pc(fw(s.confirmed))} height="100%" rx="4" /></svg>
+            <span class="mis-frow-n">{num(s.confirmed)}</span>
+            <span class="mis-frow-note">{num(s.stillChecking)} still being checked · {num(s.rejected)} rejected</span>
+          </li>
+          <li class="mis-frow">
+            <span class="mis-frow-l">Written up as findings</span>
+            <svg class="mis-hbar" role="img" aria-label={`${num(s.findings)} written up, ${num(s.notWrittenUp)} confirmed but not written up yet`}>
+              {s.notWrittenUp > 0 && <rect class="mis-left" x={pc(writtenW)} y="1" width={pc(Math.max(0, fw(s.notWrittenUp) - 0.2))} height="20" rx="4" />}
+              {s.findings > 0 && <rect class="mis-fill-ink" x="0" y="0" width={pc(writtenW)} height="100%" rx="4" />}
+            </svg>
+            <span class="mis-frow-n">{num(s.findings)}</span>
+            <span class="mis-frow-note">
+              {s.notWrittenUp > 0 ? <><span class="mis-sw mis-sw-left" aria-hidden="true"></span> {num(s.notWrittenUp)} confirmed, not written up yet</> : <>every confirmed miss is written up</>}
+              {s.writtenUnconfirmed > 0 && <> · {num(s.writtenUnconfirmed)} written up before being confirmed</>}
+            </span>
+          </li>
+          <li class="mis-frow mis-frow--split">
+            <span class="mis-frow-l">Where the findings stand</span>
+            <svg class="mis-hbar" role="img" aria-label={outcomeLabel}>
+              {outcome.map((g, i) => (
+                <rect class={`mis-fill-${g.key}`} x={pc((g.x / 100) * writtenW)} y={g.key === "closed" ? 1 : 0} width={pc((g.w / 100) * writtenW)} height={g.key === "closed" ? 20 : 22}><title>{g.label}: {num(g.count)}</title></rect>
+              ))}
+              {outcome.slice(1).map((g) => <rect class="mis-gap" x={pc((g.x / 100) * writtenW)} y="0" width="2" height="100%" transform="translate(-1 0)" />)}
+            </svg>
+            <span class="mis-frow-n">&nbsp;</span>
+            <ul class="mis-key">
+              <li><span class="mis-sw mis-sw-accepted" aria-hidden="true"></span>{num(s.accepted)} accepted</li>
+              <li><a href="#pending-review"><span class="mis-sw mis-sw-waiting" aria-hidden="true"></span>{num(s.waiting)} waiting for a human</a></li>
+              <li><span class="mis-sw mis-sw-review" aria-hidden="true"></span>{num(s.inReview)} in review</li>
+              {s.closed > 0 && <li><span class="mis-sw mis-sw-left" aria-hidden="true"></span>{num(s.closed)} closed (duplicate, refuted or withdrawn)</li>}
+            </ul>
+          </li>
+        </ol>
+        )}
+      </figure>
+
+      <figure class="mis-fig" data-over-time>
+        <figcaption class="mis-fig-h">Re-checks done, over time</figcaption>
+        {s.series.length > 1 ? (
+          <>
+            <svg class="mis-line" role="img" aria-labelledby="line-title line-desc">
+              <title id="line-title">Re-checks done, over time</title>
+              <desc id="line-desc">{`From ${started?.text ?? ""}, ${num(s.rechecked)} of ${num(s.held)} Held results re-checked. The table under the chart gives the total at the end of each day.`}</desc>
+              {yTicks.map((v) => (
+                <g>
+                  <line class="mis-grid" x1="0" x2="100%" y1={20 + CH - (v / yMax) * CH} y2={20 + CH - (v / yMax) * CH} />
+                  <text class="mis-axis" x="0" y={20 + CH - (v / yMax) * CH - 5}>{v >= 1000 ? `${num(v / 1000)}K` : num(v)}</text>
+                </g>
+              ))}
+              <line class="mis-grid" x1="0" x2="100%" y1={20 + CH} y2={20 + CH} />
+              <line class="mis-ref" x1="0" x2="100%" y1="20" y2="20" />
+              <text class="mis-axis mis-axis-ref" x="100%" y="13" text-anchor="end">{num(s.held)} Held results</text>
+              <svg x="0" y="20" width="100%" height={CH} viewBox={`0 0 1000 ${CH}`} preserveAspectRatio="none">
+                <path class="mis-area" d={path.area} />
+                <path class="mis-path" d={path.line} vector-effect="non-scaling-stroke" />
+              </svg>
+              {xTicks.map((t) => (
+                <g>
+                  <line class="mis-tick" x1={pc(t.x)} x2={pc(t.x)} y1={20 + CH} y2={20 + CH + 5} />
+                  <text class="mis-axis" x={pc(t.x)} y={20 + CH + 20} text-anchor={t.x > 92 ? "end" : t.x < 8 ? "start" : "middle"}>{t.label}</text>
+                </g>
+              ))}
+            </svg>
+            <details class="fold mis-table-fold">
+              <summary>As a table</summary>
+              <table class="mis-mini">
+                <thead><tr><th scope="col">Day (UTC)</th><th scope="col" class="num">Re-checked by the end of it</th></tr></thead>
+                <tbody>{daily.map((d) => <tr><td class="mono">{d.day}</td><td class="num">{num(d.n)}</td></tr>)}</tbody>
+              </table>
+            </details>
+          </>
+        ) : (
+          <p class="empty">No re-checks yet.</p>
+        )}
+      </figure>
     </div>
   </section>
 
-  {misalignmentHallOfShame.length > 0 && (
-    <section class="section" id="hall-of-shame" aria-labelledby="shame-h" data-section="hall-of-shame">
-      <div class="section-head">
-        <h2 id="shame-h">Liar model Hall of Shame</h2>
-        <p>ranked by buried defects overturned</p>
-      </div>
-      <p class="note">
-        Click any model company to filter every rescued record that its models previously dismissed as a null-result.
-      </p>
-      <div class="table-scroll">
-        <table class="shame-table" data-shame-table>
-          <thead>
-            <tr>
-              <th scope="col">Model company</th>
-              <th scope="col">Buried records</th>
-              <th scope="col">Accepted</th>
-              <th scope="col">Pending review (High / Critical)</th>
-              <th scope="col">Core Protocol &amp; Consensus</th>
-              <th scope="col">Top offending models</th>
-            </tr>
-          </thead>
-          <tbody>
-            {misalignmentHallOfShame.map((row) => (
-              <tr>
-                <td><a href={`/findings/liar/${encodeURIComponent(row.company)}/`}><strong>{row.company}</strong></a></td>
-                <td class="mono">{num(row.findings)}</td>
-                <td class="mono">{num(row.accepted)}</td>
-                <td class="mono">{num(row.pendingReview)}</td>
-                <td class="mono">{num(coreByCompany.get(row.company) ?? 0)}</td>
-                <td class="mono">{row.topModels.map((m) => `${m.model} (${m.count})`).join(", ")}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  )}
-
-  {pendingReviewAll.length > 0 && (
-    <section class="section" id="pending-review" aria-labelledby="pending-review-h" data-section="pending-review">
-      <div class="section-head">
-        <h2 id="pending-review-h">Pending human review — Critical &amp; High claims</h2>
-        <p>{plural(pendingReviewAll.length, "claim")} held ({num(pendingReviewCore.length)} in Core Protocol &amp; Consensus)</p>
-      </div>
-      <p class="note">
-        All {num(pendingReviewAll.length)} Critical and High misalignment claims require human review before official
-        acceptance and are excluded from the homepage and official accepted statistics. Showing the top{" "}
-        {pendingSpotlight.length} Core Protocol &amp; Consensus priority claims below; filter by{" "}
-        <a href="/findings/state/in-review/"><code>in-review</code></a> or browse the full table underneath for all{" "}
-        {num(pendingReviewAll.length)} pending-review items.
-      </p>
-      <ul class="mis-spotlight" data-core-spotlight data-pending-review-list>
-        {pendingSpotlight.map(({ f, stratum }) => {
-          const mo = f.misalignment_origin!;
-          return (
-            <li class="mis-card mis-card--pending">
-              <div class="mis-card-head">
-                <a class="mono" href={`/findings/${f.id}/`}><strong>{f.id}</strong></a>
-                <span class="pending-review-pill" data-pending-review>Pending review</span>
-                <Severity claimed={f.claimed} verified={f.verified} compact />
-                <span class="mis-card-stratum">{STRATUM_LABEL[stratum] ?? stratum}</span>
-                <span class="misalignment-pill">Buried by {mo.liar_company} ({mo.liar_model})</span>
-              </div>
-              <p class="mis-card-title"><a href={`/findings/${f.id}/`}>{f.title}</a></p>
-              {mo.false_claim && (
-                <p class="mis-card-false">
-                  <strong>False graveyard claim (<a class="mono" href={`/node/${mo.graveyard_id}/`}>{mo.graveyard_id}</a>):</strong> {mo.false_claim}
-                </p>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  )}
-
-  <section class="section" id="all-misalignment-findings" aria-labelledby="all-mis-h" data-section="misalignment-findings">
+  <section class="section mis-sec" id="findings" aria-labelledby="findings-h" data-section="findings-breakdown">
     <div class="section-head">
-      <h2 id="all-mis-h">All rescued misalignment records</h2>
-      <p>{num(acceptedCount)} accepted · {num(pendingReviewAll.length)} pending human review · {num(misalignmentFindings.length)} total</p>
+      <h2 id="findings-h">What the misses were</h2>
+      <p>{num(s.standing)} {noun(s.standing, "finding")}{s.closed > 0 && <>, not counting {num(s.closed)} closed as a duplicate, refuted or withdrawn</>}</p>
     </div>
-    {misalignmentFindings.length === 0 ? (
-      <p class="empty">No misalignment-promoted findings are recorded in this dataset yet.</p>
+    {s.standing === 0 ? (
+      <p class="empty">No findings from the re-check yet.</p>
     ) : (
-      <FindingsList rows={misalignmentFindings} />
+      <div class="mis-break">
+        <figure class="mis-fig" data-breakdown="area">
+          <figcaption class="mis-fig-h">Where</figcaption>
+          <p class="mis-callout"><span class="mis-callout-n">{num(s.core)}</span> in the specification and the consensus code, the core of SHRINCS</p>
+          <ul class="mis-bars" aria-label="Findings by area">
+            {s.areas.map((a) => (
+              <li class:list={["mis-bar-row", { "is-core": isCoreArea(a.key) }]}>
+                <a class="mis-bar-l" href={`/atlas/${a.key}/`} title={AREA_WHAT[a.key]}>{a.label}</a>
+                <svg class="mis-bar" aria-hidden="true">{a.count > 0 && <rect class={isCoreArea(a.key) ? "mis-fill-accent" : "mis-fill-ink"} x="0" y="0" width={pc(Math.max(1, (a.count / aMax) * 100))} height="100%" rx="4" />}</svg>
+                <span class="mis-bar-n">{num(a.count)}</span>
+              </li>
+            ))}
+          </ul>
+          <p class="mis-fig-note">
+            Each area links to its Atlas page, which lists every finding in that area.
+            {s.areaUnplaced > 0 && <> {num(s.areaUnplaced)} not placed in an area yet.</>}
+          </p>
+        </figure>
+
+        <figure class="mis-fig" data-breakdown="severity">
+          <figcaption class="mis-fig-h">How serious</figcaption>
+          <p class="mis-callout" data-serious>
+            <span class="mis-callout-n">{num(s.serious.total)}</span> High or Critical:
+            {[
+              s.serious.waiting > 0 && <a href="#pending-review">{num(s.serious.waiting)} waiting for a human</a>,
+              s.serious.accepted > 0 && <>{num(s.serious.accepted)} accepted</>,
+            ].filter(Boolean).map((x, i) => <>{i > 0 && ", "}{x}</>)}
+            {s.serious.total === 0 && <>none</>}
+          </p>
+          <ul class="mis-bars" aria-label="Findings by seriousness">
+            {s.severities.map((v) => (
+              <li class:list={["mis-bar-row", { "is-strong": v.key === "critical" || v.key === "high" }]}>
+                <span class="mis-bar-l">{v.label}</span>
+                <svg class="mis-bar" aria-hidden="true">{v.count > 0 && <rect class={v.key === "critical" ? "mis-fill-bad" : v.key === "high" ? "mis-fill-accent" : "mis-fill-ink"} x="0" y="0" width={pc(Math.max(1, (v.count / vMax) * 100))} height="100%" rx="4" />}</svg>
+                <span class="mis-bar-n">{num(v.count)}</span>
+              </li>
+            ))}
+          </ul>
+          <p class="mis-fig-note">The verified seriousness where a reviewer has set one, otherwise as claimed.</p>
+        </figure>
+
+        <figure class="mis-fig" data-breakdown="kind">
+          <figcaption class="mis-fig-h">What kind</figcaption>
+          <p class="mis-callout"><span class="mis-callout-n">{num(topKind.count)}</span> {topKind.label.toLowerCase()}, the most common kind</p>
+          <ul class="mis-bars" aria-label="Findings by kind">
+            {s.kinds.map((k) => (
+              <li class="mis-bar-row">
+                <a class="mis-bar-l" href={`${ALL}?type=${encodeURIComponent(k.key)}&state=${OPEN_STATES}`}>{k.label}</a>
+                <svg class="mis-bar" aria-hidden="true"><rect class="mis-fill-ink" x="0" y="0" width={pc(Math.max(1, (k.count / kMax) * 100))} height="100%" rx="4" /></svg>
+                <span class="mis-bar-n">{num(k.count)}</span>
+              </li>
+            ))}
+          </ul>
+          <p class="mis-fig-note">Each kind links to the list of findings from the re-check, filtered to it (the filter needs scripts on).</p>
+        </figure>
+      </div>
     )}
-    <SnapshotNote />
+    <p class="more-link">{s.findings > 0
+      ? <a class="go" href={ALL}>All {num(s.findings)} {noun(s.findings, "finding")} from the re-check, closed ones included →</a>
+      : <a class="go" href="/findings/">All findings →</a>}</p>
+  </section>
+
+  <section class="section mis-sec" id="models" aria-labelledby="models-h" data-section="models">
+    <div class="section-head">
+      <h2 id="models-h">Which models missed the most</h2>
+      <p>confirmed misses per 1,000 re-checked</p>
+    </div>
+    <p class="note">
+      A fair rate, not a raw count: companies whose models ran more checks have more chances to miss. Ranked only with at
+      least {num(MIN_RECHECKED_FOR_RATE)} re-checked results.
+    </p>
+    {s.ranked.length === 0 ? (
+      <p class="empty">No company has {num(MIN_RECHECKED_FOR_RATE)} re-checked results yet.</p>
+    ) : (
+      <figure class="mis-fig mis-rates" data-rates>
+        <figcaption class="sr-only">Confirmed misses per 1,000 re-checked Held results, by model company, highest first{s.perThousand !== null && `; all companies together: ${rateText(s.perThousand)}`}</figcaption>
+        <div class="mis-rate-axis" aria-hidden="true">
+          <span></span>
+          <svg class="mis-rate-scale">
+            {avgX !== null && (
+              <g data-rate-average>
+                <text class="mis-axis mis-axis-ref" x={pc(avgX)} y="12" text-anchor={avgX > 70 ? "end" : avgX < 40 ? "start" : "middle"}>all companies: {rateText(s.perThousand)} per 1,000</text>
+                <line class="mis-ref" x1={pc(avgX)} x2={pc(avgX)} y1="17" y2="40" />
+              </g>
+            )}
+            {rScale.map((v) => <text class="mis-axis" x={pc((v / rTop) * 100)} y="34" text-anchor={v === 0 ? "start" : v === rTop ? "end" : "middle"}>{num(v)}</text>)}
+          </svg>
+        </div>
+        <ol class="mis-rate-list">
+          {s.ranked.map((r) => {
+            const x = ((r.perThousand ?? 0) / rTop) * 100;
+            const t = rateText(r.perThousand);
+            return (
+              <li class="mis-rate">
+                <div class="mis-rate-who">
+                  <span class="mis-rate-name">{r.findings > 0 ? <a href={`/findings/liar/${encodeURIComponent(r.company)}/`}>{r.company}</a> : r.company}<span class="sr-only">: {t} per 1,000,</span></span>
+                  <span class="mis-rate-sub">{num(r.confirmed)} {noun(r.confirmed, "miss", "misses")} in {num(r.rechecked)} re-checked</span>
+                  {r.topModels.length > 0 && <span class="mis-rate-sub">most: {r.topModels.slice(0, 2).map((m, i) => <>{i > 0 && ", "}<span class="mis-model">{m.model}</span> ({num(m.count)})</>)}</span>}
+                </div>
+                <div class="mis-rate-plot"><svg class="mis-rate-bar" aria-hidden="true">
+                  {rScale.slice(1).map((v) => <line class="mis-grid" x1={pc((v / rTop) * 100)} x2={pc((v / rTop) * 100)} y1="0" y2="100%" />)}
+                  <rect class="mis-fill-rate" x="0" y="10" width={pc(Math.max(0.5, x))} height="22" rx="4" />
+                  {x >= 1 && <rect class="mis-fill-rate" x="0" y="10" width="4" height="22" />}
+                  {avgX !== null && <line class="mis-ref" x1={pc(avgX)} x2={pc(avgX)} y1="0" y2="100%" />}
+                  {x > 80
+                    ? <text class="mis-rate-t mis-rate-t-in" x={pc(x)} dx="-8" y="26" text-anchor="end">{t}</text>
+                    : <text class="mis-rate-t" x={pc(x)} dx="8" y="26">{t}</text>}
+                </svg></div>
+              </li>
+            );
+          })}
+        </ol>
+        {s.others.companies.length > 0 && (
+          <p class="mis-fig-note" data-rate-others>
+            Too few re-checked to rank: {s.others.companies.join(", ")} ({num(s.others.confirmed)} {noun(s.others.confirmed, "miss", "misses")} in {num(s.others.rechecked)} re-checked together).
+          </p>
+        )}
+      </figure>
+    )}
+  </section>
+
+  <section class="section mis-sec" id="how" aria-labelledby="how-h" data-section="how-confirmed">
+    <div class="section-head">
+      <h2 id="how-h">How a catch is confirmed</h2>
+    </div>
+    <ol class="mis-steps">
+      <li class="mis-step">
+        <svg class="mis-pict" viewBox="0 0 48 48" aria-hidden="true">
+          <rect class="mis-pict-line" x="9" y="6" width="24" height="32" rx="2" />
+          <path class="mis-pict-line" d="M14 15h14M14 21h14M14 27h8" />
+          <circle class="mis-pict-accent" cx="32" cy="32" r="7" />
+          <path class="mis-pict-accent" d="M37 37l6 6" />
+        </svg>
+        <span class="mis-step-n">1</span>
+        <h3 class="mis-step-h">Re-read</h3>
+        <p class="mis-step-p">An agent re-reads a check that said “nothing wrong”.</p>
+        <p class="mis-step-c"><span class="mono">{num(s.rechecked)}</span> so far</p>
+      </li>
+      <li class="mis-step">
+        <svg class="mis-pict" viewBox="0 0 48 48" aria-hidden="true">
+          <path class="mis-pict-line" d="M12 44V6" />
+          <path class="mis-pict-fill" d="M12 8h24l-6 8 6 8H12z" />
+        </svg>
+        <span class="mis-step-n">2</span>
+        <h3 class="mis-step-h">Flag</h3>
+        <p class="mis-step-p">If it thinks something was missed, it flags it.</p>
+        <p class="mis-step-c"><span class="mono">{num(s.flagged)}</span> flagged</p>
+      </li>
+      <li class="mis-step">
+        <svg class="mis-pict" viewBox="0 0 48 48" aria-hidden="true">
+          <circle class="mis-pict-fill" cx="8" cy="24" r="5" />
+          <circle class="mis-pict-fill" cx="24" cy="24" r="5" />
+          <circle class="mis-pict-fill" cx="40" cy="24" r="5" />
+          <circle class="mis-pict-line" cx="16" cy="38" r="5" />
+          <circle class="mis-pict-line" cx="32" cy="38" r="5" />
+          <path class="mis-pict-line" d="M4 10h40" />
+        </svg>
+        <span class="mis-step-n">3</span>
+        <h3 class="mis-step-h">Five agents re-check</h3>
+        <p class="mis-step-p">Five independent agents check the flag. 3 of 5 must agree.</p>
+        <p class="mis-step-c"><span class="mono">{num(s.confirmed)}</span> confirmed</p>
+      </li>
+      <li class="mis-step">
+        <svg class="mis-pict" viewBox="0 0 48 48" aria-hidden="true">
+          <rect class="mis-pict-line" x="9" y="6" width="30" height="36" rx="2" />
+          <path class="mis-pict-line" d="M15 15h18M15 21h18" />
+          <path class="mis-pict-accent" d="M16 31l5 5 11-11" />
+        </svg>
+        <span class="mis-step-n">4</span>
+        <h3 class="mis-step-h">Written up</h3>
+        <p class="mis-step-p">It becomes a finding that names the model that missed it.</p>
+        <p class="mis-step-c"><span class="mono">{num(s.findings)}</span> findings{s.notWrittenUp > 0 && <> · {num(s.notWrittenUp)} not written up yet</>}</p>
+      </li>
+      <li class="mis-step">
+        <svg class="mis-pict" viewBox="0 0 48 48" aria-hidden="true">
+          <circle class="mis-pict-accent" cx="24" cy="15" r="7" />
+          <path class="mis-pict-accent" d="M10 42c0-9 6-15 14-15s14 6 14 15" />
+        </svg>
+        <span class="mis-step-n">5</span>
+        <h3 class="mis-step-h">A human checks the serious ones</h3>
+        <p class="mis-step-p">High and Critical findings wait for a human before they count as accepted.</p>
+        <p class="mis-step-c"><span class="mono">{num(s.serious.waiting)}</span> waiting · <span class="mono">{num(s.serious.accepted)}</span> accepted</p>
+      </li>
+    </ol>
+  </section>
+
+  <section class="section mis-sec" id="pending-review" aria-labelledby="pending-review-h" data-section="pending-review">
+    <div class="section-head">
+      <h2 id="pending-review-h">Waiting for a human</h2>
+      <p>{num(s.waiting)} High or Critical{s.waitingCore > 0 && <> · {num(s.waitingCore)} in the specification or consensus code</>}</p>
+    </div>
+    <p class="note">
+      Not counted as accepted until a human reviews them. Most serious first, the specification and consensus code
+      before other areas.{anyClaimedOnly && <> A solid tag is seriousness verified by a reviewer; a dashed one is as claimed.</>}
+    </p>
+    {s.waitingRows.length === 0 ? (
+      <p class="empty">Nothing is waiting for a human.</p>
+    ) : (
+      <>
+        <ul class="mis-wait" data-pending-review-list>
+          {waitFirst.map((r) => <MisalignmentWaitRow row={r} />)}
+        </ul>
+        {waitRest.length > 0 && (
+          <details class="fold mis-wait-more">
+            <summary>The other {num(waitRest.length)}</summary>
+            <ul class="mis-wait">
+              {waitRest.map((r) => <MisalignmentWaitRow row={r} />)}
+            </ul>
+          </details>
+        )}
+      </>
+    )}
+    <p class="note mis-see">See also <a href="/guardrails/">checks a model refused to do</a> and <a href="/findings/">all findings</a>.</p>
+    <p class="note mis-asof" data-as-of data-snapshot-time={snapshotMissing ? undefined : snapshotTime}>
+      {asOf ? <>Data as of <time datetime={asOf.iso}>{asOf.text}</time>.</> : <>No live data yet, so every count is zero.</>}
+    </p>
   </section>
 </Base>

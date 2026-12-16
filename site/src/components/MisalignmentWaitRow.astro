@@ -1,0 +1,19 @@
+---
+// One row of the Misalignment page's "Waiting for a human" list: seriousness, area, finding, and the model that missed
+// it. The seriousness tag is solid when a reviewer verified it and dashed when it is the filer's claim only (the
+// site's sev-verified / sev-claimed styles); the title is the contributor's own text, shown as filed (.verbatim).
+import type { WaitingRow } from "../lib/misalignment.ts";
+import { SEVERITY_NAME } from "../lib/misalignment.ts";
+interface Props { row: WaitingRow }
+const { row: r } = Astro.props;
+const sev = SEVERITY_NAME[r.severity];
+---
+<li class="mis-wait-row" data-pending-review>
+  <span
+    class:list={["tag", "mis-wait-sev", r.verified ? "sev-verified" : "sev-claimed", { "sev-critical": r.severity === "critical" }]}
+    title={r.verified ? `${sev}, verified by a reviewer` : `${sev} as claimed, not yet verified`}
+  >{sev}<span class="sr-only">{r.verified ? " (verified)" : " (claimed)"}</span></span>
+  <span class="mis-wait-area">{r.areaName}</span>
+  <a class="mis-wait-title" href={`/findings/${r.id}/`}><span class="mis-wait-id mono">{r.id}</span> <span class="verbatim">{r.title}</span></a>
+  <span class="mis-wait-model">missed by <span class="mis-model">{r.model}</span> ({r.company})</span>
+</li>
