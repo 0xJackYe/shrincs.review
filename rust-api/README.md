@@ -1,5 +1,7 @@
 # Task API in Rust: an experiment
 
+The full port is in progress: see [PORTING.md](PORTING.md). This page describes the first slice.
+
 The busiest read routes of `api/`, rewritten to see what Rust would change. **Not deployed, and not a replacement:** it cannot write.
 
 ## Covered
