@@ -31,7 +31,7 @@ describe("sqlite-reads diagnostic table allowlist", () => {
       const schemaTables = db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
         .all() as Array<{ name: string }>;
-      expect(schemaTables).toHaveLength(44);
+      expect(schemaTables).toHaveLength(46);
 
       const warn = diag.warn;
       let now = 1_000;

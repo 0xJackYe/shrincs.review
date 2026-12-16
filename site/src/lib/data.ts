@@ -558,6 +558,42 @@ export function implementerEntriesFor(subject: string): SnapshotImplementerEntry
   return implementerBySubject.get(subject) ?? [];
 }
 
+// ---------------------------------------------------------------- clean GitHub mirror publications & feedback
+
+const mirrorPubsByFinding = new Map<string, NonNullable<ApiSnapshot["mirrors"]>["publications"]>();
+const mirrorFeedbackByFinding = new Map<string, NonNullable<ApiSnapshot["mirrors"]>["feedback"]>();
+for (const p of snapshot.mirrors?.publications ?? []) {
+  let list = mirrorPubsByFinding.get(p.finding_id);
+  if (!list) {
+    list = [];
+    mirrorPubsByFinding.set(p.finding_id, list);
+  }
+  list.push(p);
+}
+for (const e of snapshot.mirrors?.feedback ?? []) {
+  let list = mirrorFeedbackByFinding.get(e.finding_id);
+  if (!list) {
+    list = [];
+    mirrorFeedbackByFinding.set(e.finding_id, list);
+  }
+  list.push(e);
+}
+
+export interface SiteMirrorSummary {
+  publications: NonNullable<ApiSnapshot["mirrors"]>["publications"];
+  feedback: NonNullable<ApiSnapshot["mirrors"]>["feedback"];
+  classification: NonNullable<ApiSnapshot["mirrors"]>["feedback"][number] | null;
+}
+
+export function mirrorForFinding(findingId: string): SiteMirrorSummary {
+  const publications = mirrorPubsByFinding.get(findingId) ?? [];
+  const feedback = mirrorFeedbackByFinding.get(findingId) ?? [];
+  const classifying = feedback.filter((e) => e.usefulness !== null || e.disposition !== null || e.severity_signal !== null);
+  const authoritative = classifying.find((e) => e.authoritative);
+  const trusted = classifying.find((e) => e.actor_tier === "trusted");
+  return { publications, feedback, classification: authoritative ?? trusted ?? null };
+}
+
 /** Implementer focus areas and questions: priority proposed leads (ADR 0025 item 8). Body is "title\n\nquestion". */
 export const implementerFocus = implementerEntries
   .filter((e) => e.kind === "focus")
@@ -578,11 +614,20 @@ export const askedQuestions = ((snapshot as { questions?: SnapshotQuestion[] }).
   .filter((q) => q && typeof q.id === "string")
   .map((q) => ({ q, title: envelopeText(q.title) ?? "", question: envelopeText(q.question) ?? "", why: q.why ? envelopeText(q.why) : null }))
   .sort((a, b) => (a.q.at < b.q.at ? 1 : a.q.at > b.q.at ? -1 : b.q.id.localeCompare(a.q.id)));
+export type AskedQuestionView = (typeof askedQuestions)[number];
 for (const x of askedQuestions) noteLogin(x.q.asker, x.q.asker_login);
+/** Lookup of API-asked questions (`ASK-*`) by ID. */
+export const askedById = new Map<string, AskedQuestionView>(askedQuestions.map((x) => [x.q.id, x]));
 /** Questions whose task is not done or retired yet. */
 export const openAskedQuestions = askedQuestions.filter((x) => x.q.state === "open");
 /** The asked question behind a task ID: a finding written under that task answers it and names its asker (ADR 0041). */
 export const askedByTask = new Map(askedQuestions.filter((x) => x.q.task).map((x) => [x.q.task as string, x]));
+const syntheticTaskIds = new Set<string>(
+  ((snapshot as { tasks?: Array<{ id?: unknown }> }).tasks ?? [])
+    .map((t) => t?.id)
+    .filter((id): id is string => typeof id === "string" && id.startsWith("TASK-")),
+);
+const graveyardIdSet = new Set<string>(graveyard.map((g) => g.id));
 const findingsByTask = new Map<string, string[]>();
 for (const b of repo.findings) {
   const t = b.finding.data.task;
@@ -599,11 +644,78 @@ for (const list of findingsByTask.values()) list.sort();
 export const findingsOfQuestion = (task: string | null): string[] =>
   task ? (findingsByTask.get(task) ?? []) : [];
 
+export interface AskMentions {
+  findings: string[];
+  tasks: string[];
+  graveyard: string[];
+}
+const askMentionsIndex = (() => {
+  const map = new Map<string, { findings: Set<string>; tasks: Set<string>; graveyard: Set<string> }>();
+  const re = /\bASK-\d{6,}\b/g;
+  const touch = (askId: string, bucket: "findings" | "tasks" | "graveyard", recId: string) => {
+    if (!askedById.has(askId)) return;
+    let entry = map.get(askId);
+    if (!entry) {
+      entry = { findings: new Set(), tasks: new Set(), graveyard: new Set() };
+      map.set(askId, entry);
+    }
+    entry[bucket].add(recId);
+  };
+  const scan = (text: unknown, bucket: "findings" | "tasks" | "graveyard", recId: string) => {
+    if (typeof text !== "string" || !text.includes("ASK-")) return;
+    for (const m of text.matchAll(re)) touch(m[0], bucket, recId);
+  };
+  for (const b of repo.findings) {
+    const id = b.finding.data.id;
+    scan(b.finding.data.summary, "findings", id);
+    scan(b.finding.data.prior_art, "findings", id);
+    scan(b.finding.data.evidence, "findings", id);
+    scan(b.finding.body, "findings", id);
+    for (const r of b.reviews) scan(r.body, "findings", id);
+  }
+  for (const t of repo.tasks) {
+    const id = t.data.id;
+    scan(t.data.title, "tasks", id);
+    scan(t.data.summary, "tasks", id);
+    scan(t.body, "tasks", id);
+  }
+  for (const g of repo.graveyard) {
+    const id = g.data.id;
+    scan(g.data.title, "graveyard", id);
+    scan(g.data.summary, "graveyard", id);
+    scan(g.body, "graveyard", id);
+  }
+  const out = new Map<string, AskMentions>();
+  for (const [k, v] of map) {
+    out.set(k, { findings: [...v.findings].sort(), tasks: [...v.tasks].sort(), graveyard: [...v.graveyard].sort() });
+  }
+  return out;
+})();
+
+/** Records across the corpus that mention `askId` in their metadata or body. */
+export function mentionsOfAsk(askId: string): AskMentions {
+  return askMentionsIndex.get(askId) ?? { findings: [], tasks: [], graveyard: [] };
+}
+
 /** Canonical page for an ID, or null when it has none on this site. */
 export function hrefFor(id: string): string | null {
   if (id.startsWith("LEAD-auto-")) return followUpIds.has(id) ? `/leads/${id}/` : null;
   if (/^FND-\d+$/.test(id)) return findingRowById.has(id) ? `/findings/${id}/` : null;
+  if (/^ASK-\d+$/.test(id)) return askedById.has(id) ? `/questions/${id}/` : null;
+  if (/^QST-\d+$/.test(id)) return nodeIndex.has(id) ? `/questions/${id}/` : null;
   if (id.startsWith("LEAD-") && nodeIndex.has(id)) return `/leads/${id}/`;
+  if (/^TASK-\d+$/.test(id)) {
+    if (nodeIndex.has(id)) return `/node/${id}/`;
+    const asked = askedByTask.get(id);
+    if (asked) return `/questions/${asked.q.id}/`;
+    if (syntheticTaskIds.has(id)) return `/board/?task=${encodeURIComponent(id)}`;
+    return null;
+  }
+  if (id.startsWith("GRV-")) {
+    if (nodeIndex.has(id)) return `/node/${id}/`;
+    if (graveyardIdSet.has(id)) return `/graveyard/#${id}`;
+    return null;
+  }
   if (/^u\d+$/.test(id)) return personHref(Number(id.slice(1)));
   if (nodeIndex.has(id)) return `/node/${id}/`;
   if (noticeIds.has(id)) return `/notices/${id}/`;

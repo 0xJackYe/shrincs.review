@@ -1,5 +1,5 @@
 name: Eligibility exception request
-description: Ask for task access when your GitHub account does not meet the entry bar yet (GOVERNANCE.md, ADR 0019).
+description: Request contributor access if your GitHub account is new or does not yet meet the standard eligibility threshold.
 title: "exception: <GitHub username>"
 labels: ["kind:exception"]
 body:

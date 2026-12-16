@@ -1,9 +1,11 @@
 ---
 // A reference to any object ID: linked when it has a page here, plain otherwise.
-import { hrefFor, nodeIndex } from "../lib/data.ts";
+import { askedById, askedByTask, hrefFor, nodeIndex } from "../lib/data.ts";
 interface Props { id: string; withTitle?: boolean }
 const { id, withTitle = false } = Astro.props;
 const href = hrefFor(id);
-const title = withTitle ? nodeIndex.get(id)?.title : undefined;
+const title = withTitle
+  ? (nodeIndex.get(id)?.title ?? askedById.get(id)?.title ?? askedByTask.get(id)?.title)
+  : undefined;
 ---
-{href ? <a href={href} class="mono">{id}</a> : <span class="mono">{id}</span>}{title && title !== id && <span>: {title}</span>}
+{href ? <a href={href} class="mono">{id}</a> : <span class="mono">{id}</span>}{title && title !== id && <span>: <span class="verbatim">{title}</span></span>}

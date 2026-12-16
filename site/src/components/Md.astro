@@ -1,9 +1,10 @@
 ---
 // The ONLY place contributor-written text becomes HTML: through the checker's sanitised, non-MDX pipeline (REQ-579).
 import { renderMarkdown } from "@shrincs/checker";
+import { hrefFor } from "../lib/data.ts";
 interface Props { text?: unknown; class?: string }
 const { text, class: cls = "" } = Astro.props;
 const src = typeof text === "string" ? text : text === null || text === undefined ? "" : String(text);
-const html = src.trim() ? renderMarkdown(src) : "";
+const html = src.trim() ? renderMarkdown(src, { resolveHref: hrefFor }) : "";
 ---
 {html && <div class={`prose-ugc ${cls}`} set:html={html} />}

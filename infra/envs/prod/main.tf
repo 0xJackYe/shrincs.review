@@ -350,3 +350,19 @@ module "github" {
   depends_on             = [terraform_data.guards]
   require_ci_merge_group = true
 }
+
+# Clean organizational mirror bridge (`shrincsnet/review-*`, Protocol F4).
+module "mirror_bridge" {
+  count                    = var.enable_mirror_bridge ? 1 : 0
+  source                   = "../../modules/mirror-bridge"
+  name_prefix              = var.name_prefix
+  enabled                  = var.mirror_bridge_schedules_enabled
+  mirror_app_id            = var.mirror_app_id
+  mirror_installation_id   = var.mirror_installation_id
+  lambda_dist_dir          = var.lambda_dist_dir
+  task_api_base            = local.task_api
+  site_origin              = local.task_api
+  internal_hmac_secret_arn = module.github_app_broker.internal_hmac_secret_arn
+  allowed_mirror_repos     = var.mirror_allowed_repos
+  mirror_key_map           = var.mirror_key_map
+}

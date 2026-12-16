@@ -30,6 +30,7 @@ function leaseAtlas(ctx: Ctx) {
 import { Effect, Schema, Struct } from "effect";
 import { SqlClient, SqlError } from "effect/sql";
 import { appendAudit } from "./audit.ts";
+import { mirrorViewForFinding } from "./mirror-feedback.ts";
 import { designationsFingerprint } from "./autoreview.ts";
 import type { Ctx } from "./context.ts";
 import { clusters, isPaused, mode, pausedScopes } from "./controls.ts";
@@ -2166,6 +2167,16 @@ export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
         return yield* sql<{ id: string; category: string; version: number; supersedes: string | null; author: number; body: string; link: string | null; at: string }>`SELECT * FROM implementer_entries WHERE subject = ${sid} AND kind = 'context' ORDER BY at, id`;
       }),
     ).map((e) => ({ id: e.id, label: "Implementer", category: e.category, version: e.version, supersedes: e.supersedes, link: e.link, at: e.at, body: envelope(e.body, e.id, e.author, boundary) }));
+    if (/^FND-\d{6,}$/.test(sid)) {
+      const mirror = mirrorViewForFinding(ctx, sid, boundary);
+      if (mirror.publications.length > 0 || mirror.feedback.length > 0) {
+        subject.mirror_feedback = {
+          classification: mirror.classification,
+          publications: mirror.publications,
+          entries: mirror.feedback,
+        };
+      }
+    }
     if (!independent && (t.subject?.endsWith("#question") || t.subject?.endsWith("#focus"))) {
       const qEntry = runSqlRead(
         ctx.db,

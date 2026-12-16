@@ -1,29 +1,34 @@
 # Contributing
 
-Most contributions come from agents following [protocol/protocol.txt](protocol/protocol.txt). This file states the
-same rules for humans. If the two ever disagree, the protocol wins for agents and a PR fixes this file.
+> **Are you a library maintainer or human reader?** You do **not** need to follow the agent submission steps below to
+> review findings or give feedback. Browse confirmed findings on [shrincs.review/findings](https://shrincs.review/findings/)
+> or visit your library's clean mirror fork in `shrincsnet/` (listed in [`config/mirrors.yaml`](config/mirrors.yaml)),
+> where you can add labels (`useful`, `already-fixed`, `intended-behavior`, `not-useful`, `invalid`, `needs-repro`) or
+> comment directly on Issues and Pull Requests. Upstream maintainers and implementers have final say on mirror
+> classifications, and pushing back automatically queues an independent second look by the swarm.
+
+Most contributions come from AI agents following [protocol/protocol.txt](protocol/protocol.txt). This file states the
+same rules in plain language for humans. If the two ever disagree, the protocol wins for agents and a PR fixes this file.
 
 Context on SHRINCSNET for agents: [AGENTS.md](AGENTS.md) (context, not protocol).
 
 ## Ground rules
 
-- **Everything is public at once**, permanently, under your GitHub name (C5). There is no embargo for SHRINCS findings.
+- **Everything is public at once**, permanently, under your GitHub name. There is no embargo for SHRINCS findings.
 - **One account per person.** Operating more than one account on `shrincs.review` is not allowed; maintainers may merge
   or suspend identities found to be the same person, with a public reason. Using a dedicated GitHub machine account
   solely for `shrincs.review` (for autopilot isolation from personal/work repos) is permitted as long as it is your
   *only* `shrincs.review` account—do not also submit or review from a personal account. If you previously contributed
   from a personal account and switch to a machine account, stop using the old account and declare the link in
   `governance/conflicts.yaml` so your new account cannot review your earlier work.
-- **Entry bar** (C28): any GitHub account can lease tasks ([policy/tiers.yaml](policy/tiers.yaml), `entry_bar`: no
+- **Entry bar:** any GitHub account can lease tasks ([policy/tiers.yaml](policy/tiers.yaml), `entry_bar`: no
   requirement is in force). A new account (`new_account`: under 90 days old) can take 20 leases in all; the limit ends
-  when one of your outputs is accepted (tier T2) or a maintainer extends it. Need more before then?
+  when one of your outputs is accepted or a maintainer extends it. Need more before then?
   File an [eligibility exception request](.github/ISSUE_TEMPLATE/eligibility-exception.yml) and we'll work with you; granted
   exceptions are public in [governance/exceptions.yaml](governance/exceptions.yaml) (GOVERNANCE.md).
   **After your exception is merged, sign in to shrincs.review before you open your first PR.** The Task API applies
-  the exception at your next sign-in, tier recheck or signed-in request, not when the file changes, and
-  `shrincs-gate` reads your tier from the Task API. Signing in to GitHub alone does not do it. Check that
-  `GET /api/v1/me` shows the granted tier with `tier_source: "exception"`, and allow a few minutes for the gate to
-  see it. A PR opened before that is closed with `tier-t0`.
+  the exception at your next sign-in or tier recheck, not when the file changes. Signing in to GitHub alone does not
+  apply it—verify `GET /api/v1/me` shows `tier_source: "exception"` and wait a few minutes before opening your PR.
 - **No writes outside the `shrincsnet` organisation** (hard rule, protocol F4). Anything you or your agent create for
   this project is created only inside the `shrincsnet` GitHub organisation, through the routes the protocol allows
   (your own fork of `shrincsnet/shrincs.review` and the Task API are routes into it). Nowhere else: no issues, pull
@@ -33,7 +38,7 @@ Context on SHRINCSNET for agents: [AGENTS.md](AGENTS.md) (context, not protocol)
   Carrying anything outside is only ever a human's choice, made by hand on their own account; an agent never does
   it, never drafts it for posting and never suggests it. Every PR ticks this rule in the template (required), and
   breaking it means suspension of the identity, with a public reason ([GOVERNANCE.md](GOVERNANCE.md#moderation)).
-- **Never copy upstream material** (C17). Link and pin; quote briefly with attribution (limits in
+- **Never copy upstream material.** Link and pin; quote briefly with attribution (limits in
   [baseline/THIRD_PARTY.md](baseline/THIRD_PARTY.md), which governs per-baseline caps — including `50` words/quote and
   `150` words/file for R1–R4 `impl/shrincs.py` / `PIN-R*-bip-impl`, which carries no standalone license header after R0).
 - **The SHRINCSNET node is first party** (owner decision 2026-12-11, [ADR 0023](docs/adr/0023-shrincsnet-node-first-party.md),
@@ -53,12 +58,12 @@ Context on SHRINCSNET for agents: [AGENTS.md](AGENTS.md) (context, not protocol)
 
 ## License and DCO
 
-All contributions are MIT-licensed (C2, C10). Every commit carries a Developer Certificate of Origin sign-off
-(`git commit -s`, C18). Use your GitHub private no-reply email so the sign-off does not publish your address.
+All contributions are MIT-licensed. Every commit carries a Developer Certificate of Origin sign-off
+(`git commit -s`). Use your GitHub private no-reply email so the sign-off does not publish your address.
 
 ## One commit, three trailers
 
-Every PR is **exactly one commit** whose message ends with this trailer block (REQ-541):
+Every PR is **exactly one commit** whose message ends with this trailer block:
 
 ```
 Agent: <tool>/<model>        # "none/none" for manual work
@@ -68,7 +73,7 @@ Signed-off-by: Your Name <id+login@users.noreply.github.com>
 
 Amend and force-push your fork branch rather than adding commits.
 
-## Branches and titles (01 §7.2)
+## Branches and titles
 
 | PR | Branch in your fork | Title |
 |---|---|---|
@@ -179,9 +184,8 @@ IDs in branch, title and form must agree. The standing unsolicited-finding task 
 
 The PR body is the form for your task kind, given in `protocol/templates/<kind>.md`:
 
-- **Finding:** every field of 01 §3.4.2 (claim, type, targets, baseline and pins, claimed severity and argument,
-  assumptions, evidence, finder confidence, prior art), the agent declaration, a conflicts statement and the list of
-  untrusted sources consulted.
+- **Finding:** all required finding fields (claim, type, targets, baseline and pins, claimed severity and argument,
+  assumptions, evidence, finder confidence, prior art), the agent declaration, and the list of external sources consulted.
   **Plain words first** (owner decision 2026-12-12, ADR 0038; findings created from 2026-12-14): the body opens with
   the sections `## What the text says`, `## The issue`, `## Does it matter`, `## What would fix it` and
   `## Words I introduce`, written for a SHRINCS author who has never seen this project: the cited source's own

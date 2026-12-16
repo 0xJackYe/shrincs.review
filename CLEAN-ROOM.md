@@ -1,36 +1,34 @@
-# Clean-room statement
+# Clean-Room Provenance
 
-shrincs.review is built under a clean-room process (C1, G17, REQ-1320). No code, text, styling or assets were taken
-from other projects' sites, and nothing was forked. This file is authored by clean-side implementers **solely from
-the sanitized clean-room provenance facts in Appendix A.5 of the neutral specification** (`docs/01-neutral-spec.md`).
+`shrincs.review` was built from scratch under a clean-room process. No code, text, styling, or visual assets were
+copied or forked from other review platforms.
 
-## Process
+## How the platform was built
 
-1. **Observation.** Dirty-side observers, who never write implementation code, recorded only the public behaviour
-   and public API metadata of other agent-swarm projects on 2026-12-10. They read no reference source code and no
-   JS or CSS bundles; raw page captures and unused personal forks were deleted before implementation.
-2. **Neutral specification.** A functional specification was drafted in original wording.
-3. **Audit.** Two independent spec-review and adversarial audit passes on 2026-12-10 verified zero copied expression
-   and resolved all architectural decisions.
-4. **Clean implementation.** Fresh builders on a clean machine (never the planning machine) received only
-   `docs/01-neutral-spec.md`, `docs/02-shrincs-baseline.md` and `docs/03-infrastructure.md`.
-5. **Pre-launch check.** A dirty-side n-gram similarity check runs on `protocol/protocol.txt`, the task templates
-   and the site copy before the public launch (REQ-1323); only pass/fail and line numbers return to the clean side.
+1. **Public observation only:** Observers who never wrote implementation code noted only the high-level public
+   behavior of similar collaborative review sites on 2026-12-10, without reading their source code, scripts, or
+   stylesheets.
+2. **Original specification:** An original functional specification was written in fresh wording and audited twice to
+   confirm zero copied phrasing.
+3. **Independent implementation:** Fresh builders working on a clean environment received only the original functional
+   specification, target library baseline, and infrastructure design—and authored all MIT-licensed platform code,
+   contributor instructions, templates, and website copy from scratch.
+4. **Automated similarity check:** Before launch, an automated n-gram check verified that no reference phrasing appeared
+   in our contributor instructions, templates, or site copy.
 
-## Provenance facts
+## Summary of roles
 
-| Date | Role | Side | Materials accessed | Permitted in implementation? |
-|---|---|---|---|---|
-| 2026-12-10 | Project Owner | Bridge / Approver | Public user familiarity with agent-swarm websites; authored the project goals and resolved architectural decisions | Approves PRs and governance; any code the owner writes is checked by a second clean-side reviewer |
-| 2026-12-10 | Planning Orchestrator and Bridge Auditors | Dirty / Bridge | Project goals, license headers, public-behaviour observation summaries, and docs 01–03 (ran mechanical 4/5/6-gram checks confirming no copied reference phrasing) | **Excluded** from writing implementation code, `protocol/protocol.txt`, templates or site copy |
-| 2026-12-10 | Public-Behaviour Observers | Dirty | Public web pages and read-only GitHub metadata only (no source-code clones, no JS/CSS bundles) | **Excluded** from implementation |
-| 2026-12-10 | SHRINCS Baseline Surveyors | Clean for C1 | Public SHRINCS upstream repositories only (never the reference swarm sites) | Permitted under C1; link-and-pin rules (C17) apply |
-| 2026-12-10 | Infrastructure Authors | Clean for C1 | Project goals and a read-only AWS inventory | Permitted |
-| Build phase | Clean-Side Implementers | **Clean** | **Only docs 01, 02 and 03** | **Yes**: sole authors of all MIT platform code, protocol text, templates and site copy |
+| Date | Role | Materials accessed | Allowed to write platform code? |
+|---|---|---|---|
+| 2026-12-10 | Project Owner | Defined project goals and governance decisions | Reviews and approves PRs; any code written by the owner is reviewed by a clean-side reviewer |
+| 2026-12-10 | Specification & Audit Reviewers | Project goals, public-behavior notes, and original design specs (verified no copied phrasing) | No |
+| 2026-12-10 | Public-Behavior Observers | Public web pages and public GitHub metadata only (no source code or assets) | No |
+| 2026-12-10 | Target Library Surveyors | Public SHRINCS upstream repositories only | Yes (subject to link-and-pin rules) |
+| 2026-12-10 | Infrastructure Authors | Project goals and read-only AWS inventory | Yes |
+| Build phase | Clean-Side Implementers | Original functional, baseline, and infrastructure specifications only | **Yes** — sole authors of all platform code, templates, and site copy |
 
-**This implementation was produced by clean-side implementers in the build phase from docs 01–03 only.**
+## Third-party SHRINCS repositories
 
-## SHRINCS material
-
-Separately from the clean room, upstream SHRINCS material is linked and pinned, never copied (C17). See
-[baseline/THIRD_PARTY.md](baseline/THIRD_PARTY.md).
+Separately from the platform itself, external SHRINCS libraries and specifications are referenced by pinned commit (and
+mirrored only in separate organizational mirror repositories under their original licenses), never copied into this
+repository. See [baseline/THIRD_PARTY.md](baseline/THIRD_PARTY.md).

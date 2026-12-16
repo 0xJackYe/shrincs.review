@@ -32,7 +32,7 @@ import { McpRuntime } from "./mcp/runtime.ts";
 import { handleMcpEffect } from "./mcp/server.ts";
 import { parseScope, watchItems, watchRss } from "./implementers.ts";
 import { RateLimiter, WorkBudget } from "./ratelimit.ts";
-import { INTAKE_CSP, readSnapshot, renderIntake } from "./snapshot.ts";
+import { INTAKE_CSP, readSnapshot, renderAskedQuestion, renderIntake } from "./snapshot.ts";
 import { loadRepo } from "@shrincs/checker";
 import { recordThroughputChanges } from "./people.ts";
 import { ReadWorker, databaseFile } from "./read-workers.ts";
@@ -522,6 +522,17 @@ export function createApp(deps: Deps): App {
         "Cache-Control": "public, max-age=60",
       } });
     });
+    const askedFallback = taskHandler((c, { id }) => {
+      publicRead(c);
+      const r = renderAskedQuestion(ctx, id!);
+      return new Response(r.html, { status: r.status, headers: {
+        "Content-Type": "text/html; charset=UTF-8",
+        "Content-Security-Policy": INTAKE_CSP,
+        "X-Robots-Tag": "noindex, nofollow",
+        "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
+        "Cache-Control": "public, max-age=60",
+      } });
+    });
     const liveStatus = taskHandler((c) => {
       publicRead(c);
       return new Response(liveStatusBytes(ctx), {
@@ -616,6 +627,9 @@ export function createApp(deps: Deps): App {
       HttpRouter.route("GET", "/findings/:id", intake),
       HttpRouter.route("GET", "/findings/:id/", intake),
       HttpRouter.route("GET", "/findings/:id/index.html", intake),
+      HttpRouter.route("GET", "/questions/:id", askedFallback),
+      HttpRouter.route("GET", "/questions/:id/", askedFallback),
+      HttpRouter.route("GET", "/questions/:id/index.html", askedFallback),
     ]);
 
     const routes = Layer.mergeAll(

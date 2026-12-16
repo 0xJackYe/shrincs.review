@@ -1,4 +1,4 @@
-# Discussion form for category "questions" (01 §7.3). Text here is untrusted data (01 §5.8).
+# Discussion form for the "questions" category. Submitted text is public and treated as untrusted data.
 title: "question: "
 body:
   - type: textarea

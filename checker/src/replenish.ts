@@ -102,6 +102,8 @@ export interface AreaOptions {
   policy?: Partial<Policy>;
   excludedPinKeys?: readonly string[];
   excludedPathPrefixes?: readonly string[];
+  /** Optional maintainer usefulness signals per pin key from clean mirror forks (boosts useful areas, cools down noisy ones). */
+  mirrorUtilityByPin?: ReadonlyMap<string, { useful: number; not_useful: number }>;
 }
 
 /** Lines a pin's `lines` field covers ("16-25", "3,10-12"), or null when it names none (the whole file). */
@@ -212,7 +214,22 @@ export function rankAreas(repo: RepoContent, extra: AreaMention[] = [], opts: Ar
       where, existing: [...(by.get(id) ?? [])].sort(),
     });
   }
-  return out.sort((a, b) => a.existing.length - b.existing.length || a.id.localeCompare(b.id));
+  const utilityScore = (a: Area): number => {
+    if (!opts.mirrorUtilityByPin || opts.mirrorUtilityByPin.size === 0) return a.existing.length;
+    let useful = 0;
+    let notUseful = 0;
+    for (const pinId of a.pins) {
+      const s = opts.mirrorUtilityByPin.get(pinKeyOf(pinId));
+      if (!s) continue;
+      useful += s.useful;
+      notUseful += s.not_useful;
+    }
+    if (useful === 0 && notUseful === 0) return a.existing.length;
+    // Bounded adjustment: boost areas with confirmed useful findings (lower rank score), cool down noisy areas (higher score).
+    const delta = Math.max(-3, Math.min(3, notUseful - useful));
+    return a.existing.length + delta;
+  };
+  return out.sort((a, b) => utilityScore(a) - utilityScore(b) || a.existing.length - b.existing.length || a.id.localeCompare(b.id));
 }
 
 /**

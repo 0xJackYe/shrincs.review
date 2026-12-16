@@ -1,6 +1,7 @@
 // MCP tools for shrincs.review (ADR 0029). Read-only: no tool writes anything, anywhere. Input is validated strictly
 // against each tool's JSON schema (unknown properties rejected); output is JSON text, size-capped and paginated.
 import { entriesWith, subjectView } from "../implementers.ts";
+import { mirrorLearningIndex, mirrorViewForFinding } from "../mirror-feedback.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -1311,7 +1312,7 @@ function topicSynthesisTool(ctx: Ctx, a: Record<string, unknown>, boundary: stri
 function findingWebTool(ctx: Ctx, a: Record<string, unknown>, boundary: string) {
   const c = corpus(ctx);
   try {
-    return buildFindingWeb(
+    const web = buildFindingWeb(
       c.atlas,
       {
         target: a.target as string | undefined,
@@ -1329,6 +1330,18 @@ function findingWebTool(ctx: Ctx, a: Record<string, unknown>, boundary: string) 
       },
       boundary,
     );
+    const learning = mirrorLearningIndex(ctx);
+    const findingsList = (web as { findings?: Array<Record<string, unknown>> }).findings;
+    if (learning.byFinding.size > 0 && Array.isArray(findingsList)) {
+      return {
+        ...web,
+        findings: findingsList.map((f) => {
+          const mc = typeof f.id === "string" ? learning.byFinding.get(f.id) : undefined;
+          return mc ? { ...f, maintainer_classification: mc } : f;
+        }),
+      };
+    }
+    return web;
   } catch (err) {
     throw new InvalidParams(err instanceof Error ? err.message : String(err));
   }
@@ -1405,6 +1418,10 @@ export const TOOLS: ToolDef[] = [
       if (/^(FND|REV)-\d{6}$/.test(id) && r && !("error" in r)) {
         const v = subjectView(ctx, id, boundary);
         if ((v.context as unknown[]).length || (v.addressed as unknown[]).length || (v.second_looks as { requests: unknown[] }).requests.length) r.implementer = v;
+        if (id.startsWith("FND-")) {
+          const mv = mirrorViewForFinding(ctx, id, boundary);
+          if (mv.publications.length || mv.feedback.length) r.mirror = mv;
+        }
       }
       return r;
     },

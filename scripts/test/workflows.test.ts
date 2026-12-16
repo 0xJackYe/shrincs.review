@@ -388,7 +388,7 @@ const ORCH_PERMISSIONS = { metadata: "read", contents: "write", pull_requests: "
 const noWebhook = (m: Manifest) => m.hook_attributes === undefined || m.hook_attributes.active === false;
 
 describe("GitHub App manifests (03 §2.3 D)", () => {
-  const names = ["shrincs-review-login", "shrincs-review-bot", "shrincs-review-orchestrator", "shrincs-review-train"];
+  const names = ["shrincs-review-login", "shrincs-review-bot", "shrincs-review-orchestrator", "shrincs-review-train", "shrincs-mirror-bot"];
 
   it("exist with the manifest fields and the right names", () => {
     for (const n of names) {

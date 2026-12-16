@@ -1,0 +1,80 @@
+variable "name_prefix" {
+  type        = string
+  default     = "shrincs-review"
+  description = "Resource name prefix matching prod OpenTofu conventions."
+}
+
+variable "enabled" {
+  type        = bool
+  default     = false
+  description = "Enable recurring EventBridge mirror sync and reconciliation schedules after App + mirror repos are provisioned."
+}
+
+variable "mirror_app_id" {
+  type        = string
+  description = "Numeric GitHub App ID of shrincs-mirror-bot (non-secret)."
+}
+
+variable "mirror_installation_id" {
+  type        = string
+  description = "Numeric GitHub App Installation ID of shrincs-mirror-bot on the shrincsnet mirror repos (non-secret)."
+}
+
+variable "lambda_dist_dir" {
+  type        = string
+  description = "Directory containing packaged Lambda zips (broker.zip, mirror-webhook.zip, mirror-feedback-translator.zip)."
+}
+
+variable "task_api_base" {
+  type        = string
+  description = "Base URL of the Task API for signed POST /internal/events delivery."
+}
+
+variable "site_origin" {
+  type        = string
+  default     = "https://shrincs.review"
+  description = "Public origin URL of shrincs.review used in mirror feedback acknowledgement comments."
+}
+
+variable "internal_hmac_secret_arn" {
+  type        = string
+  description = "ARN of the shared shrincs-review/internal-hmac Secrets Manager secret."
+}
+
+variable "allowed_mirror_repos" {
+  type        = list(string)
+  description = "Explicit allowlist of shrincsnet/* clean mirror repositories (Protocol F4)."
+  validation {
+    condition     = length(var.allowed_mirror_repos) > 0 && alltrue([for r in var.allowed_mirror_repos : can(regex("^shrincsnet/[A-Za-z0-9_.-]+$", r))])
+    error_message = "Every mirror repo must live under shrincsnet/ (Protocol F4)."
+  }
+}
+
+variable "mirror_key_map" {
+  type        = map(string)
+  default     = {}
+  description = "Optional explicit map of mirror repo full name (`shrincsnet/review-...`) to `config/mirrors.yaml` key."
+}
+
+variable "post_ack_comments" {
+  type        = bool
+  default     = true
+  description = "Post a brief plain-English acknowledgement comment on the mirror PR/Issue when maintainer feedback queues a second-look review."
+}
+
+variable "sync_schedule" {
+  type        = string
+  default     = "rate(1 hour)"
+  description = "EventBridge schedule expression for clean mirror base-branch sync and finding publication."
+}
+
+variable "reconcile_schedule" {
+  type        = string
+  default     = "rate(15 minutes)"
+  description = "EventBridge schedule expression for missed webhook delivery replay and label reconciliation."
+}
+
+variable "tags" {
+  type    = map(string)
+  default = {}
+}

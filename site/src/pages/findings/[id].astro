@@ -22,7 +22,7 @@ import FindingTerms from "../../components/FindingTerms.astro";
 import ReadingNote from "../../components/ReadingNote.astro";
 import UntrustedText from "../../components/UntrustedText.astro";
 import { readingNotes } from "../../lib/reading-notes.ts";
-import { NOINDEX_STATES, askedByTask, designationFor, findings, graveyardOf, implementerEntriesFor, nodeIndex, personInfo, policy, reviewMatch, subjectsOfFinding, type FindingRow } from "../../lib/data.ts";
+import { NOINDEX_STATES, askedByTask, designationFor, envelopeText, findings, graveyardOf, implementerEntriesFor, mirrorForFinding, nodeIndex, personInfo, policy, reviewMatch, subjectsOfFinding, type FindingRow } from "../../lib/data.ts";
 import { partitionShardedRoute, sampleFindingRows } from "../../lib/route-partition.ts";
 import { SUBJECTS, aboutSentence, isCore } from "../../lib/subject.ts";
 import { blobUrl, discussionSearchUrl, historyUrl } from "../../lib/config.ts";
@@ -62,6 +62,7 @@ const duplicates = Object.entries(o?.duplicate ?? {});
 // Implementer entries (ADR 0025): on the finding itself, and on its reviews.
 const implEntries = implementerEntriesFor(f.id);
 const implReviewEntries = (b?.reviews ?? []).flatMap((r) => implementerEntriesFor(r.data.id));
+const mirrorInfo = mirrorForFinding(f.id);
 // The line above the title says what the record is by its derived state, so an unreviewed claim is never billed as a finding report.
 const KICKER: Record<FindingRow["state"], string> = {
   intake: "Unreviewed claim", "intake-rejected": "Claim rejected at intake", "in-review": "Claim under review",
@@ -101,7 +102,7 @@ const mis = f.misalignment_origin ?? null;
       {subjects.length > 0 && <div data-field="about"><dt>About</dt><dd>{subjects.map((k, i) => <>{i > 0 && ", "}<a href={`/findings/about/${k}/`}>{SUBJECTS[k].label}</a></>)}</dd></div>}
       {targets.length > 0 && <div data-field="targets" class:list={[targets.length > 1 && "field-wide"]}><dt>{targets.length === 1 ? "Target" : "Targets"}</dt><dd>{targets.map((t, i) => <>{i > 0 && ", "}<Ref id={t} /></>)}</dd></div>}
       <div data-field="finder"><dt>Found by</dt><dd>{f.authors.length === 0 ? <span class="muted">not recorded</span> : f.authors.map((a, i) => <>{i > 0 && (i === f.authors.length - 1 ? " and " : ", ")}<Person id={a} /></>)}</dd></div>
-      {question && <div data-field="question"><dt>Answers a question from</dt><dd><Person id={question.q.asker} /> (<a class="mono" href={`/questions/#${question.q.id}`}>{question.q.id}</a>)</dd></div>}
+      {question && <div data-field="question"><dt>Answers a question from</dt><dd><Person id={question.q.asker} /> (<a class="mono" href={`/questions/${question.q.id}/`}>{question.q.id}</a>)</dd></div>}
       <div data-field="date"><dt>{f.source === "intake" ? "Received" : "Reported"}</dt><dd>{f.created ? <Time iso={f.created} /> : <span class="muted">not recorded</span>}</dd></div>
     </dl>
 
@@ -337,6 +338,43 @@ const mis = f.misalignment_origin ?? null;
         <Md text={fitHeadings(b.withdrawal.body, 3)} />
       </section>
     )}
+
+    {mirrorInfo.publications.length > 0 || mirrorInfo.feedback.length > 0 ? (
+      <section class="callout" aria-labelledby="mirror-h" data-mirror-feedback>
+        <h2 id="mirror-h">GitHub mirror &amp; maintainer feedback</h2>
+        {mirrorInfo.classification && (
+          <p>
+            <strong>{mirrorInfo.classification.authoritative ? "Maintainer classification:" : "Trusted reviewer suggestion:"}</strong>{" "}
+            <code>{mirrorInfo.classification.disposition ?? mirrorInfo.classification.usefulness}</code>
+            {mirrorInfo.classification.severity_signal && <> · severity signal: <code>{mirrorInfo.classification.severity_signal}</code></>}
+            {" "}by <span class="mono">{mirrorInfo.classification.actor_login}</span>
+            {mirrorInfo.classification.second_look_task && <> · queued second look: <Ref id={mirrorInfo.classification.second_look_task} /></>}
+          </p>
+        )}
+        {mirrorInfo.publications.length > 0 && (
+          <ul class="link-list">
+            {mirrorInfo.publications.map((pub) => (
+              <li>
+                <a href={pub.github_url} rel="noopener">{pub.mirror_repo} #{pub.github_number}</a> ({pub.kind}, {pub.state}, pinned <code>{pub.pinned_commit.slice(0, 12)}</code>)
+              </li>
+            ))}
+          </ul>
+        )}
+        {mirrorInfo.feedback.filter((e) => e.body).map((e) => {
+          const text = envelopeText(e.body);
+          return text ? (
+            <UntrustedText
+              plain
+              text={text}
+              objectId={e.id}
+              authorId={e.actor_github_id}
+              label={e.authoritative ? "Maintainer" : e.actor_tier === "trusted" ? "Trusted reviewer" : "Community"}
+              by={e.actor_login}
+            />
+          ) : null;
+        })}
+      </section>
+    ) : null}
 
     {fm?.author_response && (
       <aside class="callout" aria-labelledby="resp-h" data-author-response>

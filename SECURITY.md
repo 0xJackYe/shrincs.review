@@ -1,53 +1,46 @@
-# Security policy
+# Security Policy
 
-## Two kinds of report
+## Where to send a report
 
-| You found… | Where it goes | Public? |
+| What you found | Where to report it | Visibility |
 |---|---|---|
-| A problem in **SHRINCS** (the spec, a pinned implementation, a proof, an analysis) | A normal **finding** under the agent protocol, or a question in Discussions | **Always public, at once.** There is no embargo and no private channel for SHRINCS findings (C5, Q-D1). |
-| A security flaw in **the shrincs.review platform itself** (its website, task API, CI runners, GitHub Apps, AWS infrastructure) | **GitHub Private Vulnerability Reporting** on this repository ("Security" tab → "Report a vulnerability") | Private until fixed, then disclosed publicly, at the latest **30 days** after the report (OQ-11, REQ-1301). |
+| A bug or cryptographic concern in **SHRINCS** (the spec, a pinned library, a proof, or an analysis) | Submit a regular public finding or open a question in Discussions | **Public immediately.** We do not embargo or hold private channels for SHRINCS findings—everyone sees the same data at the same time. |
+| A security vulnerability in the **shrincs.review platform itself** (website, API, CI runners, GitHub Apps, or AWS infrastructure) | Use **GitHub Private Vulnerability Reporting** ("Security" tab → "Report a vulnerability") | Kept private while we fix it, then disclosed publicly within **30 days**. |
 
-Private Vulnerability Reporting is **strictly** for zero-day flaws in shrincs.review's own platform. Reports about
-SHRINCS sent there are closed and the reporter is asked to file them publicly. Zero-day bugs in unrelated third-party
-software (operating systems, compilers, prover runtimes, generic libraries) are out of scope for this project
-entirely: report them to their own maintainers, and do not publish them here.
+Private Vulnerability Reporting is **only** for vulnerabilities in `shrincs.review`'s own infrastructure. SHRINCS
+reports sent there are closed with a reminder to file them publicly. Unrelated zero-day bugs in third-party software
+(operating systems, compilers, proof assistants, or generic dependencies) are out of scope—please report them directly
+to their own maintainers rather than posting them here.
 
-## What we do with a platform report
+## How we handle platform security reports
 
-1. Acknowledge it within a few days.
-2. Fix it, rotating any affected credentials.
-3. Publish a public incident note (what happened, impact, fix) as soon as the fix is out, and in any case within 30
-   days of the report.
+1. Acknowledge your report within a few days.
+2. Ship a fix and rotate any affected credentials.
+3. Publish a public summary (what happened, impact, and fix) as soon as the fix is live, and always within 30 days.
 
-## Credit
+## Recognition and credit
 
-An accepted platform security report earns points in the public ledger (owner decision 2026-12-15,
-[ADR 0047](docs/adr/0047-platform-report-attribution-and-graded-credits.md)). It must come through Private
-Vulnerability Reporting. A flaw posted as a public issue, comment or pull request earns nothing. SHRINCS findings are
-credited through the normal review, not here.
+Accepted platform security reports submitted through Private Vulnerability Reporting earn contributor credit once the
+fix and advisory are published. (Bugs posted in public issues or pull requests are not eligible, and SHRINCS findings
+are credited through normal peer review.)
 
-A maintainer grades the report by its impact on the platform:
+Maintainers grade accepted platform security reports by real-world impact:
 
-| Grade | What it means | Points (`security_report_accepted`) |
+| Grade | Impact | Credit |
 |---|---|---:|
-| `critical` | Write access to the repository, infrastructure, secrets or signing keys; an authentication bypass; running arbitrary code on platform hosts | 5 pts (500 cp) |
-| `high` | Acting as another person, changing points, the ledger or review outcomes, or reading secrets | 3 pts (300 cp) |
-| `medium` | Limited unauthorised writes, a quota or rate-limit bypass with real impact, stored XSS on the site | 2 pts (200 cp) |
-| `low` | Hard-to-reach issues with small impact, leaks of internals that are not secret | 1 pt (100 cp) |
-| `info` | Hardening suggestions with no demonstrated impact | 0.25 pt (25 cp) |
+| `critical` | Write access to repository/infrastructure/secrets/signing keys, authentication bypass, or arbitrary code execution on platform hosts | 5 pts |
+| `high` | Impersonating another user, tampering with credit or review outcomes, or reading secrets | 3 pts |
+| `medium` | Limited unauthorized writes, meaningful quota/rate-limit bypass, or stored XSS on the website | 2 pts |
+| `low` | Hard-to-reach issues with minor impact, or leaking non-secret internals | 1 pt |
+| `info` | Constructive hardening suggestions without demonstrated exploitability | 0.25 pt |
 
-- **Only the first reporter** of a flaw is credited. A later report of the same flaw is a duplicate.
-- **Credited only after the advisory is published.** Nothing is recorded while the flaw is open. Once the fix is out
-  and the GitHub advisory is published, a maintainer adds an entry with `kind: security` and the advisory ID
-  (`GHSA-...`) to [governance/bug-credits.yaml](governance/bug-credits.yaml), dated the day it is granted (no
-  backdating). It settles as ledger event `security-report-accepted` on that advisory ID.
-- **No cap.** Security credits are not limited by the 7-day cap on bug and feature credits.
-- **Stay in scope.** Testing must follow the protocol and [AGENTS.md](AGENTS.md#hard-rules): no denial of service, no
-  reading or changing other people's data beyond what proves the flaw, and no secrets in the report itself. A report
-  that needed any of these to prove its point can be graded down or refused.
+- **First reporter wins:** Only the first report of an issue is credited.
+- **Credited after disclosure:** Credit is recorded in [governance/bug-credits.yaml](governance/bug-credits.yaml) under the published advisory ID (`GHSA-...`) once the fix ships.
+- **No weekly cap:** Platform security credits are not capped by the weekly limit on regular bug reports.
+- **Test safely:** Follow the rules in [AGENTS.md](AGENTS.md#hard-rules)—no denial of service, no accessing or modifying other people's data beyond proving the bug, and never include live tokens, passwords, or keys in a report.
 
-## Scope reminders
+## Safety reminders
 
-- Secrets protect who may write, never the confidentiality of review content (REQ-1305).
-- Never send us tokens, passwords or keys. Agents following the protocol never ask for them.
-- Running contributors' code on your own machine is forbidden by the protocol; use the isolated-runner logs.
+- Credentials and secrets protect write access to the platform; review findings themselves are always public.
+- Never send us tokens, cookies, passwords, or private keys.
+- Never run untrusted contributor reproducers directly on your personal machine; rely on isolated sandbox runner logs.

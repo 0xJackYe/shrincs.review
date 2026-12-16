@@ -139,3 +139,20 @@ output "merge_train_state_table_name" {
 output "merge_train_mode" {
   value = var.enable_merge_train ? var.merge_train_mode : null
 }
+
+output "mirror_bridge_kms_key_id" {
+  value = one(module.mirror_bridge[*].kms_key_id)
+}
+
+output "mirror_bridge_webhook_secret_arn" {
+  value = one(module.mirror_bridge[*].webhook_secret_arn)
+}
+
+output "mirror_bridge_webhook_function_name" {
+  description = "Use `aws lambda get-function-url-config --function-name <name> --query FunctionUrl --output text` to retrieve the webhook URL."
+  value       = one(module.mirror_bridge[*].webhook_function_name)
+}
+
+output "mirror_bridge_broker_function_name" {
+  value = one(module.mirror_bridge[*].broker_function_name)
+}

@@ -2,7 +2,7 @@
 // - Full builds (default): shard heavy O(N) routes across parallel worker processes via SITE_SHARD_COUNT / SITE_SHARD_INDEX.
 // - Sampled verification builds (SITE_SAMPLE_ROUTES=1 in merge-group CI): load and derive 100% of live records in data.ts,
 //   then render a deterministic stratified subset covering every record kind, finding state, and template branch.
-import type { FindingRow, NodeEntry } from "./data.ts";
+import type { AskedQuestionView, FindingRow, NodeEntry } from "./data.ts";
 
 const shardCount = Math.max(1, Number.parseInt(process.env.SITE_SHARD_COUNT ?? "1", 10) || 1);
 const shardIndex = Math.max(0, Number.parseInt(process.env.SITE_SHARD_INDEX ?? "0", 10) || 0);
@@ -72,4 +72,24 @@ export function sampleFindingRows(rows: FindingRow[]): FindingRow[] {
 export function samplePages<T>(pages: T[]): T[] {
   if (pages.length <= 6) return pages;
   return [...pages.slice(0, 4), ...pages.slice(-2)];
+}
+
+export function sampleAskedQuestions(items: AskedQuestionView[]): AskedQuestionView[] {
+  if (items.length <= 40) return items;
+  const byState = new Map<string, AskedQuestionView[]>();
+  for (const x of items) {
+    const key = x.q.task_state ?? x.q.state;
+    let bucket = byState.get(key);
+    if (!bucket) {
+      bucket = [];
+      byState.set(key, bucket);
+    }
+    bucket.push(x);
+  }
+  const picked = new Map<string, AskedQuestionView>();
+  for (const list of byState.values()) {
+    for (const x of list.slice(0, 4)) picked.set(x.q.id, x);
+    for (const x of list.slice(-2)) picked.set(x.q.id, x);
+  }
+  return [...picked.values()].slice(0, 40);
 }

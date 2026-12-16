@@ -1,5 +1,5 @@
 name: Appeal
-description: Appeal a decision on a finding, review or other record (01 §7.3).
+description: Appeal a review decision on a finding, review, or other record.
 title: "appeal: <DEC- or FND-id>"
 labels: ["kind:appeal"]
 body:

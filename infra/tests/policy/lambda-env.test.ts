@@ -54,6 +54,8 @@ const sources: Record<string, () => string> = {
   "auto-reviewer": () => fnBody("modules/auto-reviewer/main.tf", "auto_reviewer"),
   "site-deployer": () => fnBody("modules/web-host/main.tf", "deployer"),
   "mail-forwarder": () => fnBody("envs/mail/main.tf", "forwarder"),
+  "mirror-webhook": () => fnBody("modules/mirror-bridge/main.tf", "mirror_webhook"),
+  "mirror-feedback-translator": () => fnBody("modules/mirror-bridge/main.tf", "mirror_translator"),
   // Lambda@Edge: REQUIRED_ENV is empty and the function must have no environment block (ADR 5072).
   "edge-not-found": () => fnBody("modules/web-host/main.tf", "edge_not_found"),
 };

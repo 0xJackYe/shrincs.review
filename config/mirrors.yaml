@@ -1,0 +1,83 @@
+# Declarative registry of clean organizational mirror forks under `shrincsnet/`.
+# Every mirror tracks an audited pinned commit (or optional source branch) without ever writing
+# to external upstream repositories (Protocol F4). Upstream maintainers and implementers have
+# final say on mirror classifications; trusted reviewers can comment and suggest tags.
+version: 1
+mirror_org: shrincsnet
+
+defaults:
+  sync_mode: pin # "pin" (exact baseline/CURRENT or campaign pin SHA) | "branch" (live pinned-fork tracking)
+  publish_states:
+    - accepted
+  issue_fallback: true
+  draft_repro_prs: true
+  auto_second_look_on:
+    - invalid
+    - intended-behavior
+    - severity-too-high
+  patch_writer:
+    enabled: false
+    max_files: 12
+    max_changed_lines: 400
+
+mirrors:
+  - key: net-node
+    pin_key: net-node
+    source_repo: shrincsnet/bitcoin-dev
+    mirror_repo: shrincsnet/review-bitcoin-dev
+    enabled: true
+    sync_mode: pin
+    upstream_maintainers: []
+    trusted_reviewers: []
+    patch_writer:
+      enabled: true
+      test_command: "ctest --test-dir build --output-on-failure -R shrincs"
+
+  - key: net-wallet
+    pin_key: net-wallet
+    source_repo: shrincsnet/bdk-dev
+    mirror_repo: shrincsnet/review-bdk-dev
+    enabled: true
+    sync_mode: pin
+    license_opt_in: "Upstream BDK is dual-licensed MIT OR Apache-2.0; baseline pin metadata currently reports NOASSERTION."
+    upstream_maintainers: []
+    trusted_reviewers: []
+    patch_writer:
+      enabled: true
+      test_command: "cargo test --workspace"
+
+  - key: net-miniscript
+    pin_key: net-miniscript
+    source_repo: shrincsnet/rust-miniscript-dev
+    mirror_repo: shrincsnet/review-rust-miniscript-dev
+    enabled: true
+    sync_mode: pin
+    upstream_maintainers: []
+    trusted_reviewers: []
+    patch_writer:
+      enabled: true
+      test_command: "cargo test --all-features"
+
+  - key: libshrincs
+    pin_key: libshrincs
+    source_repo: SHRINCS/libshrincs
+    mirror_repo: shrincsnet/review-libshrincs
+    enabled: true
+    sync_mode: pin
+    upstream_maintainers: []
+    trusted_reviewers: []
+    patch_writer:
+      enabled: true
+      test_command: "ctest --test-dir build --output-on-failure"
+
+  - key: ext-bdk-hashcover
+    pin_key: ext-bdk-hashcover
+    source_repo: SatoshiPortal/bdk-hashcover
+    mirror_repo: shrincsnet/review-bdk-hashcover
+    enabled: true
+    sync_mode: pin
+    upstream_maintainers: []
+    trusted_reviewers: []
+    patch_writer:
+      enabled: true
+      test_command: "cargo test"

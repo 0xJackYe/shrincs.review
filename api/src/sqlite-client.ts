@@ -62,6 +62,8 @@ const ALLOWLISTED_TABLES: ReadonlySet<string> = new Set([
   "ledger",
   "merges",
   "meta",
+  "mirror_feedback",
+  "mirror_publications",
   "misalignment_checks",
   "misalignments",
   "notes",

@@ -13,7 +13,7 @@ import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { GitHubClient, hookDeliveryId, type GhHookDelivery } from "../lib/github.ts";
+import { GitHubClient, assertOrgRepo, hookDeliveryId, type GhHookDelivery } from "../lib/github.ts";
 import type { FetchLike, Signer, Sleep } from "../lib/ports.ts";
 import { StaticTokenSource } from "../lib/broker-client.ts";
 
@@ -45,6 +45,8 @@ export interface BrokerConfig {
   appId: string;
   installationId: string;
   contentRepo: string; // owner/name
+  /** Optional explicit allowlist of shrincsnet/* repositories for multi-repo brokers (e.g. clean mirror bridge). */
+  allowedRepos?: string[];
   apiBase?: string;
 }
 
@@ -55,7 +57,7 @@ export interface BrokerDeps {
   now?: () => number;
 }
 
-export type BrokerEvent = { action?: unknown; ids?: unknown; since?: unknown; max_pages?: unknown; cursor?: unknown; page?: unknown; per_page?: unknown } | null | undefined;
+export type BrokerEvent = { action?: unknown; repo?: unknown; ids?: unknown; since?: unknown; max_pages?: unknown; cursor?: unknown; page?: unknown; per_page?: unknown } | null | undefined;
 
 export interface TokenResult {
   token: string;
@@ -133,6 +135,7 @@ export function withinScope(granted: Record<string, string>, scope: Record<strin
 export class Broker {
   private readonly cache = new Map<string, { value: TokenResult; at: number }>();
   private readonly now: () => number;
+  private readonly allowedRepos: Set<string> | null;
 
   constructor(
     readonly config: BrokerConfig,
@@ -142,6 +145,23 @@ export class Broker {
     if (!/^\d+$/.test(config.appId)) throw new BrokerConfigError("GITHUB_APP_ID must be numeric");
     if (!/^\d+$/.test(config.installationId)) throw new BrokerConfigError("GITHUB_INSTALLATION_ID must be numeric");
     if (!/^[^/]+\/[^/]+$/.test(config.contentRepo)) throw new BrokerConfigError("CONTENT_REPO must be owner/name");
+    if (config.allowedRepos && config.allowedRepos.length > 0) {
+      const normalized = new Set<string>();
+      for (const r of config.allowedRepos) {
+        const trimmed = r.trim();
+        if (!trimmed) continue;
+        try {
+          assertOrgRepo(trimmed);
+        } catch (err) {
+          throw new BrokerConfigError(err instanceof Error ? err.message : String(err));
+        }
+        normalized.add(trimmed.toLowerCase());
+      }
+      if (normalized.size === 0) throw new BrokerConfigError("ALLOWED_REPOS is empty");
+      this.allowedRepos = normalized;
+    } else {
+      this.allowedRepos = null;
+    }
   }
 
   private appClient(): GitHubClient {
@@ -169,7 +189,8 @@ export class Broker {
     const action = typeof event?.action === "string" ? event.action : this.config.mode === "reconciler" ? "" : "token";
     if (this.config.mode === "installation-token") {
       if (action !== "token") throw new BrokerRequestError(`unsupported action for an installation-token broker`);
-      return this.installationToken();
+      const requestedRepo = typeof event?.repo === "string" && event.repo.trim() ? event.repo.trim() : undefined;
+      return this.installationToken(requestedRepo);
     }
     let job: Effect.Effect<DeliveriesResult | RedeliverResult | UnverifiedResult, Cause.UnknownError>;
     if (action === "list-deliveries") job = this.listDeliveries(event);
@@ -181,19 +202,31 @@ export class Broker {
     return Effect.runPromise(Effect.mapError(job, (error) => error.cause));
   }
 
-  async installationToken(): Promise<TokenResult> {
+  async installationToken(requestedRepo?: string): Promise<TokenResult> {
     if (this.config.mode !== "installation-token") throw new BrokerRequestError("this broker never returns tokens");
-    return this.mint(this.config.scope);
+    let targetRepo = this.config.contentRepo;
+    if (requestedRepo !== undefined) {
+      if (!this.allowedRepos) {
+        throw new BrokerRequestError("this broker is pinned to a single repository and does not accept repo selection");
+      }
+      if (!this.allowedRepos.has(requestedRepo.toLowerCase())) {
+        throw new BrokerRequestError(`repository ${JSON.stringify(requestedRepo)} is not in ALLOWED_REPOS`);
+      }
+      targetRepo = requestedRepo;
+    } else if (this.allowedRepos && !this.allowedRepos.has(targetRepo.toLowerCase())) {
+      throw new BrokerRequestError("multi-repo broker requires an allowlisted repo parameter");
+    }
+    return this.mint(this.config.scope, targetRepo);
   }
 
-  /** Mint (or reuse) an installation token for CONTENT_REPO with exactly `scope`. Callers decide whether it leaves. */
-  private async mint(scope: Record<string, "read" | "write">): Promise<TokenResult> {
-    const key = JSON.stringify(scope);
+  /** Mint (or reuse) an installation token for `targetRepo` with exactly `scope`. Callers decide whether it leaves. */
+  private async mint(scope: Record<string, "read" | "write">, targetRepo = this.config.contentRepo): Promise<TokenResult> {
+    const key = `${targetRepo.toLowerCase()}::${JSON.stringify(scope)}`;
     const c = this.cache.get(key);
     const now = this.now();
     // Reuse for 50 minutes, and never hand out a token with less than 5 minutes left.
     if (c && now - c.at < TOKEN_CACHE_MS && Date.parse(c.value.expires_at) - now > 5 * 60_000) return c.value;
-    const repoName = this.config.contentRepo.split("/")[1]!;
+    const repoName = targetRepo.split("/")[1]!;
     const r = await this.appClient().createInstallationToken(this.config.installationId, { repositories: [repoName], permissions: { ...scope } });
     if (!withinScope(r.permissions ?? {}, scope)) throw new BrokerRequestError("GitHub granted permissions outside the fixed scope; refusing the token");
     const value: TokenResult = { token: r.token, expires_at: r.expires_at, permissions: r.permissions };

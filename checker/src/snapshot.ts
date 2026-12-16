@@ -186,6 +186,44 @@ export interface GuardrailStats {
   held: GuardrailHeldTask[];
 }
 
+export interface SnapshotMirrorPublication {
+  finding_id: string;
+  mirror_key: string;
+  mirror_repo: string;
+  kind: "issue" | "draft-pr" | "fix-pr";
+  github_number: number;
+  github_url: string;
+  branch: string | null;
+  pinned_commit: string;
+  state: "open" | "closed" | "merged";
+  published_at: string;
+  updated_at: string;
+}
+
+export interface SnapshotMirrorFeedbackEntry {
+  id: string;
+  finding_id: string;
+  mirror_key: string;
+  mirror_repo: string;
+  github_number: number;
+  actor_github_id: number;
+  actor_login: string;
+  actor_tier: "upstream_maintainer" | "implementer" | "shrincs_maintainer" | "trusted" | "community";
+  authoritative: boolean;
+  usefulness: "useful" | "not-useful" | "needs-info" | null;
+  disposition: "confirmed" | "already-fixed" | "intended-behavior" | "noise" | "invalid" | "needs-repro" | null;
+  severity_signal: "lower" | "higher" | null;
+  body: Envelope | null;
+  labels: string[];
+  second_look_task: string | null;
+  created_at: string;
+}
+
+export interface SnapshotMirrors {
+  publications: SnapshotMirrorPublication[];
+  feedback: SnapshotMirrorFeedbackEntry[];
+}
+
 export interface ApiSnapshot {
   schema: "shrincs-api-snapshot/1";
   generated_at: string;
@@ -222,6 +260,8 @@ export interface ApiSnapshot {
    * automatic review and do not settle a finding on their own). Additive; absent in older snapshots.
    */
   require_final_auto_review?: boolean;
+  /** Clean organizational mirror publications and maintainer/trusted feedback (additive; absent in older snapshots). */
+  mirrors?: SnapshotMirrors;
 }
 
 export interface SnapshotEscalationClosed {

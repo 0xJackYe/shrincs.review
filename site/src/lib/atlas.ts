@@ -13,10 +13,9 @@ import {
 } from "@shrincs/checker";
 import { blobUrl } from "./config.ts";
 import {
-  askedQuestions,
   deriveCtx,
-  findings,
   followUps,
+  hrefFor,
   nodeIndex,
   nodeStatus,
   outcomes,
@@ -48,20 +47,17 @@ export const digestShards: DigestShardPlan[] = planDigestShards(knowledgeAtlas);
 
 export { STRATA, type Stratum, type TopicCluster };
 
-const findingIdSet = new Set(findings.map((f) => f.id));
-const followUpIdSet = new Set(followUps.map((f) => f.id));
-const askedIdSet = new Set(askedQuestions.map((x) => x.q.id));
 const covPathById = new Map<string, string>(
   repo.coverage.map((c) => [String((c.data as Record<string, unknown>).id ?? ""), c.path]),
 );
 
 /** Canonical issue/record URL on shrincs.review (guaranteed non-404 fallback for every record type). */
 export function recordHref(id: string): string {
-  if (id.startsWith("FND-")) return findingIdSet.has(id) ? `/findings/${id}/` : `/findings/`;
-  if (id.startsWith("LEAD-")) return nodeIndex.has(id) || followUpIdSet.has(id) ? `/leads/${id}/` : `/leads/`;
-  if (id.startsWith("QST-")) return nodeIndex.has(id) ? `/questions/${id}/` : `/questions/`;
-  if (id.startsWith("ASK-")) return askedIdSet.has(id) ? `/questions/#${id}` : `/questions/`;
-  if (nodeIndex.has(id)) return `/node/${id}/`;
+  const direct = hrefFor(id);
+  if (direct) return direct;
+  if (id.startsWith("FND-")) return `/findings/`;
+  if (id.startsWith("LEAD-")) return `/leads/`;
+  if (id.startsWith("QST-") || id.startsWith("ASK-")) return `/questions/`;
   if (id.startsWith("COV-") && covPathById.has(id)) return blobUrl(covPathById.get(id)!);
   if (id.startsWith("GRV-")) return `/graveyard/#${id}`;
   if (id.startsWith("TASK-")) return `/board/?task=${encodeURIComponent(id)}`;

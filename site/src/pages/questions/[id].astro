@@ -1,22 +1,127 @@
 ---
-// One captured question (a QST- graph node). A drill-down of /findings/; the layout adds the back link.
+// One question: either a captured QST- graph node or an API-asked ASK- question (ADR 0039/0041).
 import type { GetStaticPaths } from "astro";
 import Base from "../../layouts/Base.astro";
 import NodeView from "../../components/NodeView.astro";
 import Person from "../../components/Person.astro";
+import Ref from "../../components/Ref.astro";
 import StateLabel from "../../components/StateLabel.astro";
-import { nodeIndex, type NodeEntry } from "../../lib/data.ts";
+import Time from "../../components/Time.astro";
+import UntrustedText from "../../components/UntrustedText.astro";
+import {
+  askedQuestions,
+  findingsOfQuestion,
+  loginOf,
+  mentionsOfAsk,
+  nodeIndex,
+  type AskedQuestionView,
+  type NodeEntry,
+} from "../../lib/data.ts";
+import { partitionShardedRoute, sampleAskedQuestions } from "../../lib/route-partition.ts";
 
-export const getStaticPaths = (() =>
-  [...nodeIndex.values()].filter((n) => n.id.startsWith("QST-")).map((node) => ({ params: { id: node.id }, props: { node } }))) satisfies GetStaticPaths;
-const { node } = Astro.props as { node: NodeEntry };
-const asker = typeof node.data.asker === "number" ? node.data.asker : null;
+type QuestionRouteProps =
+  | { kind: "qst"; node: NodeEntry }
+  | { kind: "ask"; asked: AskedQuestionView };
+
+export const getStaticPaths = (() => {
+  const qstPaths = [...nodeIndex.values()]
+    .filter((n) => n.id.startsWith("QST-"))
+    .map((node) => ({ params: { id: node.id }, props: { kind: "qst", node } as QuestionRouteProps }));
+  const askPaths = partitionShardedRoute(askedQuestions, sampleAskedQuestions).map((asked) => ({
+    params: { id: asked.q.id },
+    props: { kind: "ask", asked } as QuestionRouteProps,
+  }));
+  return [...qstPaths, ...askPaths];
+}) satisfies GetStaticPaths;
+
+const props = Astro.props as QuestionRouteProps;
+const qstNode = props.kind === "qst" ? props.node : null;
+const qstAsker = qstNode && typeof qstNode.data.asker === "number" ? qstNode.data.asker : null;
+const asked = props.kind === "ask" ? props.asked : null;
+const directFindings = asked ? findingsOfQuestion(asked.q.task) : [];
+const mentions = asked ? mentionsOfAsk(asked.q.id) : { findings: [], tasks: [], graveyard: [] };
+const otherFindings = mentions.findings.filter((id) => !directFindings.includes(id));
+const askedFullText = asked
+  ? [asked.title, asked.question, asked.why ? `Why it matters: ${asked.why}` : ""].filter(Boolean).join("\n\n")
+  : "";
+const pageTitle = qstNode
+  ? `${qstNode.id}: ${qstNode.title}`
+  : `${asked!.q.id}: ${asked!.title || "Question to the swarm"}`;
 ---
-<Base title={`${node.id}: ${node.title}`}>
-  <NodeView node={node} skip={["asker", "answer_state"]}>
-    <Fragment slot="fields">
-      <div><dt>Answer</dt><dd><StateLabel state={String(node.data.answer_state ?? "unanswered")} prefix="Answer" /></dd></div>
-      {asker !== null && <div><dt>Asked by</dt><dd><Person id={asker} /></dd></div>}
-    </Fragment>
-  </NodeView>
+<Base title={pageTitle}>
+  {qstNode ? (
+    <NodeView node={qstNode} skip={["asker", "answer_state"]}>
+      <Fragment slot="fields">
+        <div><dt>Answer</dt><dd><StateLabel state={String(qstNode.data.answer_state ?? "unanswered")} prefix="Answer" /></dd></div>
+        {qstAsker !== null && <div><dt>Asked by</dt><dd><Person id={qstAsker} /></dd></div>}
+      </Fragment>
+    </NodeView>
+  ) : asked && (
+    <div class="record" data-record={asked.q.id} data-asked-question-page={asked.q.id}>
+      <header class="page-head record-head">
+        <p class="record-kicker"><span class="mono">{asked.q.id}</span> · Question to the swarm</p>
+        <h1><span class="verbatim">{asked.title || asked.q.id}</span></h1>
+      </header>
+
+      <dl class="record-fields">
+        <div><dt>State</dt><dd><StateLabel state={asked.q.task_state ?? asked.q.state} /></dd></div>
+        <div><dt>Asked by</dt><dd><Person id={asked.q.asker} /></dd></div>
+        <div><dt>Asked on</dt><dd><Time iso={asked.q.at} /></dd></div>
+        {asked.q.task && (
+          <div>
+            <dt>Research task</dt>
+            <dd><a class="mono" href={`/board/?task=${encodeURIComponent(asked.q.task)}`}>{asked.q.task}</a></dd>
+          </div>
+        )}
+        {asked.q.targets.length > 0 && (
+          <div class="field-wide">
+            <dt>Touches</dt>
+            <dd>{asked.q.targets.map((t, i) => <>{i > 0 && ", "}<Ref id={t} withTitle /></>)}</dd>
+          </div>
+        )}
+      </dl>
+
+      <section aria-labelledby="question-body-h">
+        <h2 id="question-body-h">Question</h2>
+        <UntrustedText plain text={askedFullText} objectId={asked.q.id} authorId={asked.q.asker} by={loginOf(asked.q.asker)} />
+      </section>
+
+      <section aria-labelledby="question-answers-h">
+        <h2 id="question-answers-h">Findings answering this question</h2>
+        {directFindings.length === 0 ? (
+          <p class="muted">No merged findings have been filed directly under this question's task yet.</p>
+        ) : (
+          <ul class="link-list">
+            {directFindings.map((id) => <li><Ref id={id} withTitle /></li>)}
+          </ul>
+        )}
+      </section>
+
+      {(otherFindings.length > 0 || mentions.tasks.length > 0 || mentions.graveyard.length > 0) && (
+        <section aria-labelledby="question-mentions-h">
+          <h2 id="question-mentions-h">Related records mentioning {asked.q.id}</h2>
+          {otherFindings.length > 0 && (
+            <>
+              <h3>Findings</h3>
+              <ul class="link-list">{otherFindings.map((id) => <li><Ref id={id} withTitle /></li>)}</ul>
+            </>
+          )}
+          {mentions.tasks.length > 0 && (
+            <>
+              <h3>Tasks</h3>
+              <ul class="link-list">{mentions.tasks.map((id) => <li><Ref id={id} withTitle /></li>)}</ul>
+            </>
+          )}
+          {mentions.graveyard.length > 0 && (
+            <>
+              <h3>Checked &amp; dismissed notes</h3>
+              <ul class="link-list">{mentions.graveyard.map((id) => <li><Ref id={id} withTitle /></li>)}</ul>
+            </>
+          )}
+        </section>
+      )}
+
+      <p class="note"><a href="/questions/">Back to all questions</a></p>
+    </div>
+  )}
 </Base>

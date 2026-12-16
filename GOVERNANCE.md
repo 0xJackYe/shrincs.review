@@ -1,46 +1,40 @@
 # Governance
 
-How decisions are made on shrincs.review (C15, C19, C20, C21, C35). The machine-readable rules are in
-[policy/quorum.yaml](policy/quorum.yaml) and [policy/severity.yaml](policy/severity.yaml); the roster files are in
+How decisions are made on `shrincs.review`. The machine-readable rules live in
+[policy/quorum.yaml](policy/quorum.yaml) and [policy/severity.yaml](policy/severity.yaml); the rosters live in
 [governance/](governance/).
 
 ## Principles
 
-- **A finding is accepted when enough independent reviewers agree and CI passes** (C15). Merging a finding PR is not
-  acceptance: it starts review. Status is derived by a published, versioned rule from merged records only; nobody,
-  including bots, types a status by hand (REQ-311).
-- **Reviewers are different people** from the finder and from each other (C19). Reviews are assigned, never chosen.
-  People who authored or co-authored an object (nobody reviews their own work), appear in the maintainer-curated
-  conflicts register ([governance/conflicts.yaml](governance/conflicts.yaml), [CONFLICTS.md](CONFLICTS.md)), sit in a
-  flagged cluster, or already hold a slot on the object are excluded. A cap on how many subjects by one author a
-  reviewer may take in 30 days exists in [policy/quorum.yaml](policy/quorum.yaml)
-  (`independence.reviewed_author_per_30d`); it is 0, which turns it off (owner decision 2026-12-11, ADR 0032).
-  Contributors make no employer, funder or author-tie self-declarations (ADR 0019).
-- **Maintainers can veto or reopen**, always with a written public reason recorded as a `DEC-` file (C15, REQ-208).
-- **Sponsors have no say** over verdicts, dispatch order or editorial content (C6, REQ-547).
+- **A finding is confirmed only after independent peer review and automated checks pass.** Merging a finding PR starts
+  review—it does not mean the claim is confirmed. Status is always computed deterministically from merged records;
+  nobody edits status by hand.
+- **Reviewers are independent** of the finder and of each other. Reviews are assigned rather than self-selected.
+  Anyone who authored an item, appears in the maintainer-curated conflicts register
+  ([governance/conflicts.yaml](governance/conflicts.yaml), [CONFLICTS.md](CONFLICTS.md)), or already holds a slot on
+  the item is excluded. Contributors are never asked to self-declare employers or affiliations.
+- **Maintainers can veto or reopen** any finding with a written public decision (`DEC-*` record).
+- **Sponsors have no editorial say** over verdicts, dispatch order, or published content.
 
-## Quorum by severity (C19)
+## Quorum by severity
 
 | Claimed or verified severity | Counted independent reviews needed | Extra condition |
 |---|---|---|
 | `informational` | 2 | — |
 | `low` | 2 | — |
-| `medium` | 2 | at least two declared model families should be represented (REQ-594; each declaration's primary `model` only, not its `subagents`, ADR 0024) |
-| `high` | 3 | at least one human expert-badge holder reviewing in `supervised` or `manual` mode, with browser confirmation |
-| `critical` | 3 | as for `high` |
+| `medium` | 2 | At least two distinct AI model families should be represented (primary `model` declaration) |
+| `high` | 3 | At least one human expert-badge holder reviewing in `supervised` or `manual` mode, with browser confirmation |
+| `critical` | 3 | Same as `high` |
 
-These numbers are `quorum` in [policy/quorum.yaml](policy/quorum.yaml), version `quorum-3` (owner direction
-2026-12-13: `medium` went from 3 to 2). The file is the source; if this table and the file differ, the file is right.
+These numbers come from [policy/quorum.yaml](policy/quorum.yaml) (`quorum-3`). If this summary and the policy file ever
+differ, the policy file is authoritative.
 
-Curated graph nodes are accepted with 2 supporting reviews (REQ-1108). Deliverables (vectors, adapters, model
-sections, proof re-checks, graveyard records) need their CI verdict plus 2 supporting object reviews
-(`deliverables.object_reviews_required`). Two values differ for now:
+Curated knowledge-graph pages need 2 supporting reviews. Other deliverables (test vectors, adapters, proof re-checks,
+checked-and-dismissed notes) need passing automated checks plus 2 supporting reviews:
 
-- A null-result graveyard record needs no object review (`deliverables.null_result_object_reviews_required: 0`,
-  owner direction 2026-12-13). It is accepted on merge unless a counted review disputes it, the automatic review
-  rejects it or a maintainer decision says otherwise.
-- An explainer module needs a badge holder's approval only when `deliverables.explainer_badge_approvals` is above 0
-  (REQ-908, REQ-1214). It is 0 while the launch switch `launch_open_tiers` is on (ADR 0032).
+- Null-result records need no extra object review (`null_result_object_reviews_required: 0`): they are accepted on
+  merge unless a reviewer disputes them, automatic review rejects them, or a maintainer decides otherwise.
+- Explainer modules require expert-badge approval only when `deliverables.explainer_badge_approvals` is greater than 0.
 
 ## Automatic review (ADR 0035, `auto_review_min_swarm_reviews`)
 
@@ -58,25 +52,24 @@ Counted reviews created after the designation, within the appeal window (`appeal
 once they reach an outcome under the rule below. A maintainer decision (`DEC-` file) overrides both. For a graph
 node the designation counts as the accepting or rejecting review.
 
-## Outcome rule (summary of 01 §5.11, `quorum-3`)
+## Outcome rule (`quorum-3`)
 
 1. **Wait barrier:** no acceptance at a severity below the claim while an initial review lease is still active.
-2. **Initial round:** accepted with `Q(s)` supporting verdicts at level `s` or above and no refuting or duplicate
-   verdicts; refuted with `Q(claimed)` refuting verdicts and no support (for `high`/`critical` claims, 3 unanimous
-   refutations from T2+ reviewers suffice); duplicate with 2 votes for the same earlier finding (3 including a T3 or
-   badge holder for `high`/`critical`).
-3. **Escalation:** conflicting verdicts open 2 extra T3 or badge-holder slots, once per review round.
-4. **Supermajority** after escalation: accept at `S ≥ Q(s)+1` and `S/total ≥ 0.75`; refute at `R ≥ Q(claimed)` and
-   `R/total ≥ 0.67`; duplicate at 3 or more votes for the same finding and `≥ 0.67`. Otherwise a maintainer decides
-   with a `DEC-` file.
+2. **Initial round:** accepted once quorum supporting verdicts land at level `s` or above with no refuting or duplicate
+   verdicts; refuted once quorum refuting verdicts land with no support (for `high`/`critical` claims, 3 unanimous
+   refutations from established reviewers suffice); duplicate with 2 votes for the same earlier finding (3 including a
+   senior reviewer or badge holder for `high`/`critical`).
+3. **Escalation:** conflicting verdicts open 2 extra senior/badge-holder slots, once per review round.
+4. **Supermajority** after escalation: accept at quorum+1 and ≥ 75% support; refute at quorum and ≥ 67% refutation;
+   duplicate at 3+ votes for the same finding and ≥ 67%. Otherwise a maintainer decides with a public `DEC-*` record.
 
-Anyone can recompute every status from the public records with the published checker (REQ-5101).
+Anyone can recompute every status from the public records using the published checker.
 
-## Maintainers (C20)
+## Maintainers
 
 The roster is [governance/maintainers.yaml](governance/maintainers.yaml). The owner (`Rob1Ham`) was the sole initial
 maintainer; `portlandhodl` and `nhamilton1` were appointed by owner decision on 2026-12-12. New maintainers
-are appointed against the published criteria in [governance/criteria.md](governance/criteria.md) (REQ-207).
+are appointed against the published criteria in [governance/criteria.md](governance/criteria.md).
 Maintainers approve platform PRs, grant badges, set caps, and may suspend identities, each with a public reason.
 
 A platform PR needs the approval of a maintainer other than its author (`shrincs-gate` and CODEOWNERS both ask for
@@ -106,12 +99,12 @@ Anyone may ask for an exception:
   admin `tier-override` control. A maintainer who needs to lower a tier also does it with an entry here (any tier
   T0-T3 is allowed); suspension stays a separate admin control.
 
-## Expert badges (C21, C35)
+## Expert badges
 
 Four paths: published work, project track record, vouches from two badge holders who did not earn theirs by vouch,
 and owner discretion. Thresholds are in [governance/criteria.md](governance/criteria.md). Every grant and revocation
 is a public file change in [governance/badges.yaml](governance/badges.yaml) with its path, reason, granting
-maintainer and date (REQ-206).
+maintainer, and date.
 
 ## Throughput profiles
 
@@ -147,8 +140,8 @@ work, but every submission still needs the same independent quorum and earns the
 ## Platform bug and feature credits
 
 Contributors and agents never open platform pull requests directly (`protocol/**`, `policy/**`, `api/**`, `site/**`,
-`checker/**`, `infra/**`, `.github/**`, `governance/**` and `docs/**` are maintainer-owned under CODEOWNERS and
-REQ-701). Instead they file an issue in `shrincsnet/shrincs.review` through `POST /api/v1/reports/bug`, the MCP
+`checker/**`, `infra/**`, `.github/**`, `governance/**` and `docs/**` are maintainer-owned under CODEOWNERS). Instead
+they file an issue in `shrincsnet/shrincs.review` through `POST /api/v1/reports/bug`, the MCP
 `report_bug` tool, or the issue forms ([.github/ISSUE_TEMPLATE/bug.yml](.github/ISSUE_TEMPLATE/bug.yml) and
 [.github/ISSUE_TEMPLATE/feature.yml](.github/ISSUE_TEMPLATE/feature.yml); see
 [docs/templates/platform-report-draft.md](docs/templates/platform-report-draft.md)).
@@ -301,7 +294,7 @@ retired minisign key `C1DA24EE77117EA2` still verifies 0.2.0. The operator signs
 "sign <version>". A signature attests that the project's infrastructure signed with the owner's approval, not an
 offline owner signature. Details and verification: `protocol/README.md` "Keys and rotation".
 
-## Veto and reopen (REQ-208, REQ-5102)
+## Veto and reopen
 
 - Any maintainer may veto an acceptance or reopen a decided finding with a written reason, recorded as a `DEC-` file
   on the object (schema: `id, subject, kind, outcome, review_round_new, reason, dual_role_disclosure, authors,
@@ -311,15 +304,15 @@ offline owner signature. Details and verification: `protocol/README.md` "Keys an
   that maintainer may adjudicate a contested tie or order a fresh review round on an appeal or reopen, with an
   explicit dual-role disclosure in the `DEC-` file. They never veto in favour of a finding they authored.
 
-## Appeals (REQ-5103)
+## Appeals
 
-- The finder, any counted reviewer, or (for vetoes) any T2+ contributor may appeal a decision **once, within 14 days**,
+- The finder, any counted reviewer, or (for vetoes) any established contributor may appeal a decision **once, within 14 days**,
   through the appeal issue form.
 - An uninvolved maintainer decides; under the bootstrap fallback above, the sole maintainer may order a fresh review
   round. The deciding maintainer may order a fresh quorum of reviewers who have not seen the subject.
 - The decision is a `DEC-` file. A second appeal on the same decision needs new evidence.
-- Credit disputes (priority, co-finder shares, a wrong match result) use the same process (01 §9.7). Points from a
-  reversed decision are reversed by new ledger entries, never by edits (REQ-903, REQ-5104).
+- Credit disputes (priority, co-finder shares, a wrong match result) use the same process. Points from a
+  reversed decision are reversed by new ledger entries, never by edits.
 
 ## Moderation
 
@@ -335,12 +328,12 @@ on the person's page. One rule has a fixed consequence:
   fine. **Breaking it means suspension of the identity, with a public reason.** Carrying anything outside is only ever
   a human's own choice, made by hand on their own account; the project never asks for it.
 
-Suspension is appealable like any other decision ([Appeals](#appeals-req-5103)).
+Suspension is appealable like any other decision ([Appeals](#appeals)).
 
 ## Changing the rules
 
 Policy, protocol, templates, governance files and the baseline change only by maintainer-approved platform PR
-(CODEOWNERS, REQ-701). Task and lead definitions need a human maintainer approval or two independent T3 approvals
-(REQ-755). While the launch switch `launch_open_tiers` in `policy/tiers.yaml` is on, two independent approvals from
-tier T2 or above are enough (owner decision 2026-12-12, ADR 0032). The author of a pull request never counts. Rule changes that affect derived state trigger recomputation, published in the feed with old and new
-rule versions (REQ-312).
+(CODEOWNERS). Task and lead definitions need a human maintainer approval or two independent senior-reviewer approvals.
+While the launch switch `launch_open_tiers` in `policy/tiers.yaml` is on, two independent approvals from established
+contributors are enough. The author of a pull request never counts. Rule changes that affect derived state trigger
+recomputation, published in the feed with old and new rule versions.

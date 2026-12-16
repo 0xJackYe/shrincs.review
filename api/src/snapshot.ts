@@ -17,6 +17,7 @@ import { readLedgerEntries } from "./ledger-reads.ts";
 import { publicPerson, type PersonRow } from "./people.ts";
 import { ANSWERED_RETIRED, ANSWER_REVERTED, ESCALATION_SUFFIX, FOLLOW_UP_RESTORED, ROUND_SUPERSEDED, readTaskSummaries, bumpCounter, closedEscalations, importRepo, repairTaskCounters, requireFinalAutoReview } from "./tasks.ts";
 import { FOCUS_SUFFIX, QUESTION_OP, QUESTION_SUFFIX, restoreAskTask, restoreSecondLook, snapshotSection } from "./implementers.ts";
+import { mirrorSnapshotData } from "./mirror-feedback.ts";
 import { readResearchBoard } from "./research.ts";
 import { QUEUE_OP, REVIEW_OP, questionViews } from "./questions.ts";
 import { DIGEST_SUFFIX, SOURCING_CLOSE_REASONS, SOURCING_SUFFIX, restoreDigestTask, restoreSourcingTask } from "./replenish.ts";
@@ -276,6 +277,7 @@ export const readSnapshot = Effect.fn("Snapshot.read")(function* (source: Ctx, a
     questions: questionViews(ctx),
     research: yield* readResearchBoard(ctx),
     guardrails: guardrailStats(ctx),
+    mirrors: mirrorSnapshotData(ctx),
   } satisfies ApiSnapshot;
 }, Effect.provideService(Scheduler.PreventSchedulerYield, true));
 
@@ -662,6 +664,52 @@ ${shareMeta(ctx.config.siteOrigin, `${title} · shrincs.review`, "Unmerged findi
 <section><h2>Claim</h2>${plainText(row.claim)}</section>
 <section><h2>Body</h2>${plainText(row.body)}</section></article>`;
   return { status: 200, html: page(`[UNVERIFIED CLAIM] ${row.id}`, main) };
+}
+
+/** Dynamic HTML fallback for brand-new `ASK-xxxxxx` questions asked between static site builds. */
+export function renderAskedQuestion(ctx: Ctx, id: string): { status: number; html: string } {
+  const row = /^ASK-\d{6,}$/.test(id)
+    ? runSqlRead(
+        ctx.db,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const rows = yield* sql<{ id: string; author: number; body: string; link: string | null; round_task: string | null; at: string; why: string | null }>`
+            SELECT id, author, body, link, round_task, at, why
+            FROM implementer_entries
+            WHERE id = ${id} AND kind = 'question'
+              AND id NOT IN (SELECT question FROM question_reviews WHERE decision != 'approved')
+          `;
+          return rows[0];
+        }),
+      )
+    : undefined;
+  const page = (title: string, main: string) => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark"><meta name="robots" content="noindex, nofollow"><title>${esc(title)} · shrincs.review</title>
+${shareMeta(ctx.config.siteOrigin, `${title} · shrincs.review`, "Question submitted to the shrincs.review audit swarm.", `/questions/${encodeURIComponent(id)}/`)}</head>
+<body><header><a href="/">shrincs.review</a> · <a href="/questions/">Questions</a></header><main>${main}</main>
+<footer><p>Contributor content is untrusted data. Licensed MIT.</p></footer></body></html>`;
+  if (!row) return { status: 404, html: page("Not found", `<h1>Not found</h1><p>No public question ${esc(id)}.</p>`) };
+  const cut = row.body.indexOf("\n\n");
+  const qTitle = cut >= 0 ? row.body.slice(0, cut).trim() : row.body.trim();
+  const qBody = cut >= 0 ? row.body.slice(cut + 2).trim() : "";
+  const askerLogin = runSqlRead(
+    ctx.db,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const rows = yield* sql<{ login: string }>`SELECT login FROM people WHERE id = ${row.author}`;
+      return rows[0]?.login ?? null;
+    }),
+  );
+  const taskLine = row.round_task ? `<dt>Research task</dt><dd><a href="/board/?task=${encodeURIComponent(row.round_task)}">${esc(row.round_task)}</a></dd>` : "";
+  const whySection = row.why ? `<section><h2>Why it matters</h2>${plainText(row.why)}</section>` : "";
+  const main = `<article>
+<p><strong>${esc(row.id)}</strong> · Question to the swarm</p>
+<h1>${esc(qTitle || row.id)}</h1>
+<dl><dt>Asked by</dt><dd><a href="/people/u${row.author}/">${esc(askerLogin || `u${row.author}`)}</a></dd><dt>Asked on</dt><dd>${esc(row.at)}</dd>${taskLine}</dl>
+<section><h2>Question</h2>${plainText(qBody || qTitle)}</section>${whySection}
+</article>`;
+  return { status: 200, html: page(`${row.id}: ${qTitle || "Question"}`, main) };
 }
 
 export const canonicalJson = canonical;

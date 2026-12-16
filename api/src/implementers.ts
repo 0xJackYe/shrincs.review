@@ -419,6 +419,28 @@ export function requestSecondLook(ctx: Ctx, person: number, body: Record<string,
   });
 }
 
+/**
+ * Open or attach to a synthetic `<FND>#second-look` review round triggered by authoritative maintainer/implementer
+ * feedback arriving from a clean organizational mirror fork (works even when the upstream library maintainer is not
+ * listed in `governance/implementers.yaml`).
+ */
+export function triggerSecondLookFromMirror(
+  ctx: Ctx,
+  finding: string,
+  actorId: number,
+  actorLabel: string,
+  requestId: string,
+): { round_task: string; attached_to_open_round: boolean } | null {
+  const b = ctx.repo?.findings.find((x) => x.finding.data.id === finding);
+  if (!b) return null;
+  const open = openRound(ctx, finding);
+  if (open) return { round_task: open.id, attached_to_open_round: true };
+  const round = secondLookTasks(ctx, finding).length + 1;
+  ensureSynthetic(ctx, secondLookSpec(ctx, b.finding.data, round), requestId, actorLabel || `u${actorId}`);
+  const created = openRound(ctx, finding);
+  return created ? { round_task: created.id, attached_to_open_round: false } : null;
+}
+
 // ---- questions put to the swarm: implementer focus (ADR 0025 item 8) and questions from anyone eligible (ADR 0039) ----
 
 /** Synthetic-task subject suffix of an implementer focus task (ADR 0025 item 8): `<IMN-id>#focus`. */

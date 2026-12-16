@@ -426,3 +426,53 @@ variable "enable_waf" {
   type        = bool
   default     = false
 }
+
+# ---- Clean organizational mirror bridge (shrincsnet/review-*) ----
+
+variable "enable_mirror_bridge" {
+  description = "Provision the shrincs-mirror-bot KMS key, broker, webhook ingest Function URL, feedback translator, and state table."
+  type        = bool
+  default     = false
+}
+
+variable "mirror_bridge_schedules_enabled" {
+  description = "Enable recurring EventBridge mirror sync and reconciliation triggers."
+  type        = bool
+  default     = false
+}
+
+variable "mirror_app_id" {
+  description = "GitHub App ID of shrincs-mirror-bot (non-secret)."
+  type        = string
+  default     = "6251738"
+}
+
+variable "mirror_installation_id" {
+  description = "GitHub App Installation ID of shrincs-mirror-bot installed on shrincsnet/review-* mirrors (non-secret)."
+  type        = string
+  default     = "193715370"
+}
+
+variable "mirror_allowed_repos" {
+  description = "Allowlist of clean mirror repositories inside shrincsnet/."
+  type        = list(string)
+  default = [
+    "shrincsnet/review-bitcoin-dev",
+    "shrincsnet/review-bdk-dev",
+    "shrincsnet/review-rust-miniscript-dev",
+    "shrincsnet/review-libshrincs",
+    "shrincsnet/review-bdk-hashcover",
+  ]
+}
+
+variable "mirror_key_map" {
+  description = "Map of shrincsnet/review-* repository name to config/mirrors.yaml key."
+  type        = map(string)
+  default = {
+    "shrincsnet/review-bitcoin-dev"         = "net-node"
+    "shrincsnet/review-bdk-dev"             = "net-wallet"
+    "shrincsnet/review-rust-miniscript-dev" = "net-miniscript"
+    "shrincsnet/review-libshrincs"          = "libshrincs"
+    "shrincsnet/review-bdk-hashcover"       = "ext-bdk-hashcover"
+  }
+}

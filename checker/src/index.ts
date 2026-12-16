@@ -38,3 +38,5 @@ export * from "./campaigns.ts";
 export * from "./research-methods.ts";
 export * from "./research-whiteboard.ts";
 export * from "./research-evidence.ts";
+export * from "./mirror-docs.ts";
+export * from "./mirrors.ts";

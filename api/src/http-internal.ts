@@ -70,6 +70,7 @@ const event = Schema.StructWithRest(Schema.Struct({
   type: Schema.Literals([
     "pr.opened", "pr.synchronized", "pr.closed", "pr.merged", "pr.checks", "lease.link", "push", "ledger.post",
     "ledger.reverse", "review.result", "auto-review.result", "question.needs-expert", "orchestrator.run",
+    "mirror.published", "mirror.feedback",
   ]),
 }), [Schema.Record(Schema.String, Schema.Json)]);
 const receipt = Schema.Struct({ delivery: Schema.String, result: Schema.JsonObject });

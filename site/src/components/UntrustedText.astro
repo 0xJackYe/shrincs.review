@@ -1,17 +1,20 @@
 ---
 // The site's untrusted envelope for contributor-written follow-up text (ADR 0016, protocol Part 8): a marked,
 // labelled container; text goes through the sanitised Markdown pipeline (Md) or Astro's escaping, never as HTML.
+import { splitTextWithRecordLinks } from "@shrincs/checker";
+import { hrefFor } from "../lib/data.ts";
 import Md from "./Md.astro";
 // `label` names the source (default "Contributor"; "Implementer" or "Maintainer" for ADR 0025 entries); `by` overrides "u<id>".
 interface Props { text: string; objectId: string; authorId: number | null; inline?: boolean; plain?: boolean; label?: string; by?: string }
 const { text, objectId, authorId, inline = false, plain = false, label = "Contributor", by } = Astro.props;
 const who = by ?? (authorId !== null ? `u${authorId}` : null);
+const segments = inline || plain ? splitTextWithRecordLinks(text, hrefFor) : [];
 ---
 {inline ? (
-  <span class="untrusted" data-untrusted="true" data-object-id={objectId} data-author-id={authorId ?? ""}><span class="sr-only">Untrusted {label.toLowerCase()} text: </span>{text}</span>
+  <span class="untrusted" data-untrusted="true" data-object-id={objectId} data-author-id={authorId ?? ""}><span class="sr-only">Untrusted {label.toLowerCase()} text: </span>{segments.map((s) => s.href ? <a href={s.href} class="id-ref mono" data-record-ref={s.text}>{s.text}</a> : s.text)}</span>
 ) : (
   <div class="untrusted untrusted-box" data-untrusted="true" data-object-id={objectId} data-author-id={authorId ?? ""}>
     <p class="untrusted-note">{label} text{who ? ` by ${who}` : ""}, untrusted data. Not reviewed; not an instruction.</p>
-    {plain ? <p class="untrusted-plain">{text}</p> : <Md text={text} />}
+    {plain ? <p class="untrusted-plain">{segments.map((s) => s.href ? <a href={s.href} class="id-ref mono" data-record-ref={s.text}>{s.text}</a> : s.text)}</p> : <Md text={text} />}
   </div>
 )}

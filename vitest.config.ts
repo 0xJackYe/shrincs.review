@@ -9,6 +9,8 @@ const ALL_INCLUDES = [
   "infra/lambdas/test/**/*.test.ts",
   "infra/tests/**/*.test.ts",
   "infra/train/test/**/*.test.ts",
+  "infra/mirror-worker/test/**/*.test.ts",
+  "infra/mirror-patcher/test/**/*.test.ts",
 ];
 
 // Suites that mock modules, stub globals, mutate process.env, or spawn child `bun server.ts` processes

@@ -328,6 +328,44 @@ const MIGRATIONS: string[] = [
    CREATE INDEX IF NOT EXISTS tasks_campaign ON tasks(campaign) WHERE campaign IS NOT NULL;`,
   // v24: the per-day report limits (`REPORT_LIMITS`) count the day's rows on every report.
   `CREATE INDEX IF NOT EXISTS reports_at ON reports(at);`,
+  // v25: Clean organizational mirror publications and three-tier maintainer/trusted feedback loop.
+  `CREATE TABLE mirror_publications (
+     finding_id TEXT NOT NULL,
+     mirror_key TEXT NOT NULL,
+     mirror_repo TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     github_number INTEGER NOT NULL,
+     github_url TEXT NOT NULL,
+     branch TEXT,
+     pinned_commit TEXT NOT NULL,
+     state TEXT NOT NULL,
+     published_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL,
+     PRIMARY KEY (finding_id, mirror_key),
+     UNIQUE (mirror_repo, github_number)
+   );
+   CREATE INDEX IF NOT EXISTS mirror_publications_repo ON mirror_publications(mirror_repo, state);
+   CREATE TABLE mirror_feedback (
+     id TEXT PRIMARY KEY,
+     finding_id TEXT NOT NULL,
+     mirror_key TEXT NOT NULL,
+     mirror_repo TEXT NOT NULL,
+     github_number INTEGER NOT NULL,
+     github_event_id TEXT NOT NULL UNIQUE,
+     actor_github_id INTEGER NOT NULL,
+     actor_login TEXT NOT NULL,
+     actor_tier TEXT NOT NULL,
+     authoritative INTEGER NOT NULL DEFAULT 0,
+     usefulness TEXT,
+     disposition TEXT,
+     severity_signal TEXT,
+     body TEXT NOT NULL DEFAULT '',
+     labels_json TEXT NOT NULL DEFAULT '[]',
+     second_look_task TEXT,
+     created_at TEXT NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS mirror_feedback_finding ON mirror_feedback(finding_id, created_at DESC);
+   CREATE INDEX IF NOT EXISTS mirror_feedback_repo_num ON mirror_feedback(mirror_repo, github_number, created_at DESC);`,
 ];
 
 export function openDb(path = ":memory:"): Db {
