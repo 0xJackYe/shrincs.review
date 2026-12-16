@@ -2046,6 +2046,24 @@ function recentOutcomes(ctx: Ctx, task: TaskRow, boundary: string) {
   };
 }
 
+/**
+ * Task record (`tasks/<TASK-id>.md`) projection from the loaded content checkout for the work packet.
+ * Maintainer-authored records keep trusted raw text; contributor task text is wrapped in an untrusted envelope.
+ */
+function taskRecordFieldsForPacket(ctx: Ctx, t: TaskRow, boundary: string): Record<string, unknown> {
+  const record = ctx.repo?.tasks.find((r) => r.data.id === t.id);
+  if (!record) return {};
+  const trusted = t.scope_by_maintainer === 1 && t.synthetic === 0;
+  const author = record.data.authors?.[0] ?? null;
+  return {
+    record_path: record.path,
+    record_url: `https://github.com/${ctx.config.contentRepo}/blob/main/${record.path}`,
+    record_trusted: trusted,
+    record_sha256: createHash("sha256").update(record.body).digest("hex"),
+    record_text: trusted ? record.body : envelope(record.body, t.id, author, boundary),
+  };
+}
+
 export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
   const t = taskRow(ctx, l.task) as TaskRow;
   const boundary = newBoundary();
@@ -2056,6 +2074,7 @@ export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
   const routedReview = independent && t.synthetic === 1 && t.scope_by_maintainer === 1 && !!sid && t.subject?.includes("#");
   const scope: string | Envelope = routedReview ? `Assigned ${t.kind} of ${sid}. Follow protocol/templates/${t.kind}.md.`
     : t.scope_by_maintainer ? t.scope : envelope(t.scope, t.id, null, boundary);
+  const taskRecordFields = taskRecordFieldsForPacket(ctx, t, boundary);
   const subject: Record<string, unknown> = {};
   if (sid && ctx.repo) {
     const bundle = ctx.repo.findings.find((f) => f.finding.data.id === sid);
@@ -2196,6 +2215,7 @@ export function workPacket(ctx: Ctx, l: LeaseRow): Record<string, unknown> {
       baseline: t.baseline,
       pins,
       deliverable: t.deliverable,
+      ...taskRecordFields,
       template: templateRel,
       ...(template
         ? {
