@@ -12,7 +12,9 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import type { Ctx } from "../context.ts";
 import { runSqlRead } from "../sqlite-reads.ts";
-import { deriveCtx } from "../tasks.ts";
+import { deriveCtx, LIVE_LEASE_SQL, liveState, memoizedReads, MERGED_LEASE_SQL } from "../tasks.ts";
+import { iso } from "../util.ts";
+import { isBacklogged } from "../window.ts";
 
 /** Kinds the MCP tools filter on. `node` covers the curated graph (SPC, CON, COD, IMP, QST, EXP, PRF, TVS, ADP). */
 export const ENTRY_KINDS = ["finding", "review", "decision", "lead", "follow-up", "graveyard", "coverage", "task", "node", "pin"] as const;
@@ -165,6 +167,33 @@ export function corpus(ctx: Ctx): Corpus {
   const c = build(ctx, repo);
   cache.set(repo, { c, dver });
   return c;
+}
+
+/** Resolve only the tasks touching a finding web's anchors. Lease state can change
+ * between imports, so keep this projection out of the cached corpus. */
+export function questionTasks(ctx: Ctx, ids: readonly string[]) {
+  const rows = runSqlRead(ctx.db, Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql<{
+      key: string; id: string; base_state: string; slots: number; backlog: number;
+      active: number; fulfilled: number; merged: number;
+    }>`
+      SELECT m.*, COUNT(*) FILTER (WHERE ${sql.literal(LIVE_LEASE_SQL)}) AS active,
+        COUNT(*) FILTER (WHERE l.state = 'fulfilled') AS fulfilled,
+        COUNT(*) FILTER (WHERE ${sql.literal(MERGED_LEASE_SQL)}) AS merged
+      FROM (
+        SELECT id AS key, id, base_state, slots, backlog FROM tasks
+          WHERE synthetic = 0 AND id IN (SELECT value FROM json_each(${JSON.stringify(ids.filter((id) => id.startsWith("TASK-")))}))
+        UNION ALL
+        SELECT subject AS key, id, base_state, slots, backlog FROM tasks
+          WHERE synthetic = 1 AND kind = 'lead-research' AND subject_round = 1
+            AND subject IN (SELECT value FROM json_each(${JSON.stringify(ids.filter((id) => id.startsWith("LEAD-auto-")))}))
+      ) m CROSS JOIN (SELECT ${iso(ctx.now())} AS now) clock
+      LEFT JOIN leases l ON l.task = m.id AND l.state IN ('active', 'fulfilled') AND m.base_state = 'open'
+      GROUP BY m.id
+    `;
+  }));
+  return new Map(rows.map((r) => [r.key, { id: r.id, state: isBacklogged(ctx, r) ? "backlog" : liveState(ctx, r, r) }]));
 }
 
 function emptyCorpus(ctx: Ctx): Corpus {
@@ -328,11 +357,13 @@ function build(ctx: Ctx, repo: RepoContent): Corpus {
   const incoming = new Map<string, Set<string>>(base.incoming);
   const clonedIncoming = new Set<string>();
 
-  const derived = deriveAll(repo, deriveCtx(ctx, repo));
+  const assessment = memoizedReads(deriveCtx(ctx, repo));
+  const derived = deriveAll(repo, assessment);
   const outcomes = new Map(derived.findings.map((o) => [o.id, o]));
 
   // Bulk-fetch synthetic follow-up tasks, repo task states, and designations in three SQLite queries instead of N+1 per-record queries.
   const fuTaskBySubject = new Map<string, { id: string; state: string }>();
+  const liveTaskStates = new Map<string, string>();
   try {
     const rows = runSqlRead(
       ctx.db,
@@ -347,6 +378,7 @@ function build(ctx: Ctx, repo: RepoContent): Corpus {
       if (row.synthetic === 1 && row.subject) {
         fuTaskBySubject.set(row.subject, { id: row.id, state: row.base_state });
       } else if (row.synthetic === 0) {
+        liveTaskStates.set(row.id, row.base_state);
         const prevTask = entries.get(row.id);
         if (prevTask && prevTask.kind === "task" && prevTask.state !== row.base_state) {
           entries.set(row.id, { ...prevTask, state: row.base_state });
@@ -431,9 +463,11 @@ function build(ctx: Ctx, repo: RepoContent): Corpus {
 
   const atlas = buildKnowledgeAtlas(repo, {
     policy: ctx.policy,
+    ctx: assessment,
     outcomes: derived.findings,
     nodeStatuses: derived.nodes,
     followUps: base.followUps,
+    liveTaskStates,
   });
   return {
     entries, incoming, outcomes, followUps: base.followUps, atlas,

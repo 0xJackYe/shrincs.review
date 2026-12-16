@@ -11,7 +11,7 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import {
   batchPay, buildKnowledgeAtlas, computeInputsMerkleRoot, deriveFollowUps, followUpPolicy, pickArea, plainQuestionIssue, planDigestShards, rankAreas, recordContentSha256, replenishPolicy, similar, sourcingTasksNeeded,
-  type AgentDeclaration, type Area, type AreaMention, type KnowledgeAtlas, type RecordFile, type RepoContent, type ReplenishPolicy, type WebRecordInput,
+  type AgentDeclaration, type Area, type AreaMention, type DigestShardPlan, type KnowledgeAtlas, type RecordFile, type RepoContent, type ReplenishPolicy, type WebRecordInput,
 } from "@shrincs/checker";
 import { appendAudit } from "./audit.ts";
 import { designationsFingerprint } from "./autoreview.ts";
@@ -21,7 +21,7 @@ import { tx, type Db } from "./db.ts";
 import { postLedger } from "./ops.ts";
 import { runSqlSync } from "./sqlite-client.ts";
 import { runSqlRead } from "./sqlite-reads.ts";
-import { ANSWERABLE_KINDS, allSlotCounts, answeredOrPendingTaskIds, deriveCtx, ensureSynthetic, liveState, taskRow, type SlotCounts, type SynthSpec, type TaskRow } from "./tasks.ts";
+import { ANSWERABLE_KINDS, DIGEST_IMPORTED, allSlotCounts, answeredOrPendingTaskIds, deriveCtx, digestArrived, digestFingerprint, ensureSynthetic, liveState, memoizedReads, taskRow, withheldSets, type SlotCounts, type SynthSpec, type TaskRow } from "./tasks.ts";
 import { ApiError, iso, parseJson } from "./util.ts";
 import { backlogCount, taskWindow } from "./window.ts";
 
@@ -39,7 +39,8 @@ export const SOURCING_OFF = "sourcing-off";
 export const DIGEST_SUFFIX = "#digest";
 export const DIGEST_FRESH = "digest-fresh";
 export const DIGEST_OFF = "digest-off";
-export const SOURCING_CLOSE_REASONS: readonly string[] = [SOURCING_COMPLETE, SOURCING_EXHAUSTED, SOURCING_NOT_NEEDED, SOURCING_OFF, DIGEST_FRESH, DIGEST_OFF];
+export const DIGEST_CHANGED = "digest-inputs-changed";
+export const SOURCING_CLOSE_REASONS: readonly string[] = [SOURCING_COMPLETE, SOURCING_EXHAUSTED, SOURCING_NOT_NEEDED, SOURCING_OFF, DIGEST_FRESH, DIGEST_OFF, DIGEST_CHANGED];
 const DIGEST_LIKE = `%${DIGEST_SUFFIX}`;
 const digestAtlasCache = new WeakMap<object, { repo: RepoContent; fingerprint: string; atlas: KnowledgeAtlas }>();
 /** Existing records named in a sourcing task's text; the rest are reached through the coverage tool. */
@@ -261,6 +262,50 @@ export interface DigestReplenishResult {
   closed: string[];
 }
 
+interface DigestTask extends TaskRow {
+  synthesis_data: string | null;
+}
+
+// Keep paused assignments and merged-but-not-yet-imported digests reserved. A stale import after pr.merged
+// can record task.answered before the merged web-digest file actually arrives in ctx.repo. Once an import has seen the
+// file (DIGEST_IMPORTED), removing it frees the records for a replacement.
+function digestAssignments(ctx: Ctx) {
+  const rows = runSqlRead(
+    ctx.db,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql<DigestTask>`SELECT t.*,
+        (SELECT data FROM audit WHERE object = t.id AND op = 'task.synthesize' ORDER BY seq LIMIT 1) AS synthesis_data
+        FROM tasks t WHERE kind = 'graph-curation' AND synthetic = 1 AND subject LIKE ${DIGEST_LIKE}
+        AND (base_state IN ('open', 'paused') OR (
+          base_state = 'done'
+          AND (SELECT json_extract(data, '$.rule') FROM audit WHERE object = t.id AND op = 'task.state' ORDER BY seq DESC LIMIT 1) = 'answered-merged'
+          AND NOT EXISTS (SELECT 1 FROM audit WHERE object = t.id AND op = ${DIGEST_IMPORTED})
+          AND NOT EXISTS (
+            SELECT 1 FROM tasks later
+            WHERE later.synthetic = 1 AND later.kind = 'graph-curation'
+              AND later.subject = t.subject AND later.subject_round > t.subject_round
+          )
+        )) ORDER BY id`;
+    }),
+  );
+  if (!ctx.repo) return rows;
+  const digests = new Map(ctx.repo.nodes.filter((n) => n.data.type === "web-digest").map((n) => [`${n.data.id}${DIGEST_SUFFIX}`, n]));
+  return rows.filter((t) => t.base_state !== "done" || !digestArrived(t.synthesis_data, digests.get(String(t.subject))));
+}
+
+/** Older audit entries have only the exact, server-generated task scope. Never parse contributor prose. */
+function digestAssignment(t: DigestTask): { ids: string[]; root: string } | null {
+  if (!t.scope_by_maintainer) return null;
+  const data = parseJson<Record<string, unknown>>(t.synthesis_data ?? "{}", {});
+  const root = data.inputs_merkle_root ?? /inputs_merkle_root: "([0-9a-f]{64})"/.exec(t.scope)?.[1];
+  const ids = data.record_ids ?? /Member records: ([^.]+)\./.exec(t.scope)?.[1]?.split(", ");
+  if (typeof root !== "string" || !/^[0-9a-f]{64}$/.test(root) || !Array.isArray(ids)
+    || ids.length === 0 || ids.length > 100 || ids.some((id) => typeof id !== "string" || !/^(?:FND|GRV)-\d{6,}$/.test(id))
+    || new Set(ids).size !== ids.length) return null;
+  return { ids, root };
+}
+
 /**
  * Closed-loop Knowledge Web synthesis: automatically open `graph-curation` tasks (`<DIG-id>#digest`) for deterministic
  * shards (`planDigestShards`) that have at least `min_records_per_digest` findings/graveyard records and either lack
@@ -270,18 +315,22 @@ export function replenishDigests(ctx: Ctx, requestId: string): DigestReplenishRe
   const res: DigestReplenishResult = { opened: [], closed: [] };
   const syn = ctx.policy.strata?.synthesis;
   const enabled = syn?.auto_dispatch_digests === true;
-  const open = runSqlRead(
-    ctx.db,
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      return yield* sql<TaskRow>`SELECT * FROM tasks WHERE kind = 'graph-curation' AND synthetic = 1 AND subject LIKE ${DIGEST_LIKE} AND base_state = 'open' ORDER BY id`;
-    }),
-  );
+  // Consult the same live reservations, leases and pending submissions as dispatch, inside
+  // the write transaction. Only load the sets if a task is actually eligible for retirement.
+  let protectedTasks: Set<string> | undefined;
+  const canClose = (t: DigestTask) => {
+    if (t.base_state !== "open") return false;
+    if (!protectedTasks) {
+      const { held, inReview } = withheldSets(ctx);
+      // A pause on this task ID would not follow a replacement into the next round.
+      protectedTasks = new Set([...held, ...inReview, ...pausedScopes(ctx).tasks]);
+    }
+    return !protectedTasks.has(t.id);
+  };
   if (!enabled) {
-    if (open.length === 0) return res;
     tx(ctx.db, () => {
-      for (const t of open) {
-        if (!hasActiveLease(ctx.db, t.id)) {
+      for (const t of digestAssignments(ctx)) {
+        if (canClose(t)) {
           closeTask(ctx, t, DIGEST_OFF, requestId, "system:replenish", {});
           res.closed.push(t.id);
         }
@@ -294,15 +343,12 @@ export function replenishDigests(ctx: Ctx, requestId: string): DigestReplenishRe
   const fingerprint = designationsFingerprint(ctx);
   const cached = digestAtlasCache.get(ctx.db as object);
   let atlas: KnowledgeAtlas;
-  if (cached && cached.repo === ctx.repo && cached.fingerprint === fingerprint) {
+  if (cached && cached.repo === ctx.repo && cached.fingerprint === fingerprint && cached.atlas.strataPolicy === ctx.policy.strata) {
     atlas = cached.atlas;
   } else {
-    atlas = buildKnowledgeAtlas(ctx.repo, { policy: ctx.policy, ctx: deriveCtx(ctx) });
+    atlas = buildKnowledgeAtlas(ctx.repo, { policy: ctx.policy, ctx: memoizedReads(deriveCtx(ctx)) });
     digestAtlasCache.set(ctx.db as object, { repo: ctx.repo, fingerprint, atlas });
   }
-  const plans = planDigestShards(atlas);
-  const planById = new Map(plans.map((p) => [p.shard_id, p]));
-  const minRecords = syn?.min_records_per_digest ?? 10;
   const maxOpen = syn?.max_open_digest_tasks ?? 8;
   const priority = syn?.digest_priority ?? 52;
   const baseline = ctx.repo.baselineCurrent;
@@ -311,38 +357,54 @@ export function replenishDigests(ctx: Ctx, requestId: string): DigestReplenishRe
   for (const b of ctx.repo.findings) rawById.set(b.finding.data.id, b.finding);
   for (const g of ctx.repo.graveyard) rawById.set(g.data.id, g);
 
+  // Hash lazy records only for work being checked or offered. Never substitute a partial membership.
+  const exactRoot = (p: DigestShardPlan) => {
+    if (p.inputs_merkle_root) return p.inputs_merkle_root;
+    const inputs: WebRecordInput[] = [];
+    for (const id of p.record_ids) {
+      const fact = atlas.records.get(id);
+      const rec = rawById.get(id);
+      if (!fact || !rec) return null;
+      inputs.push({ id, sha256: fact.sha256 || recordContentSha256(rec), state: fact.state, ...(fact.severity ? { severity: fact.severity } : {}) });
+    }
+    return computeInputsMerkleRoot(inputs);
+  };
+
   tx(ctx.db, () => {
+    // Read reservations inside the same write transaction as the slot count and allocations.
+    const assignments = digestAssignments(ctx).map((t) => ({
+      task: t, id: String(t.subject).slice(0, -DIGEST_SUFFIX.length), assignment: digestAssignment(t),
+    }));
+    const plans = planDigestShards(atlas, new Map(assignments.map(({ id, assignment }) => [id, assignment?.ids ?? []])));
+    const planById = new Map(plans.map((p) => [p.shard_id, p]));
     const stillOpenSubjects = new Set<string>();
-    for (const t of open) {
-      const shardId = String(t.subject).slice(0, -DIGEST_SUFFIX.length);
-      const p = planById.get(shardId);
-      if (p && p.existing_digest_id && p.fresh && !hasActiveLease(ctx.db, t.id)) {
-        closeTask(ctx, t, DIGEST_FRESH, requestId, "system:replenish", { shard_id: shardId });
+    const busy = new Set<string>();
+    const unknown: string[] = [];
+    let activeCount = 0;
+    for (const { task: t, id, assignment } of assignments) {
+      const p = planById.get(id);
+      if (p && (p.fresh || (assignment && (p.blocked_reason || assignment.root !== exactRoot(p)))) && canClose(t)) {
+        closeTask(ctx, t, p.fresh ? DIGEST_FRESH : DIGEST_CHANGED, requestId, "system:replenish", { shard_id: id });
         res.closed.push(t.id);
       } else {
-        stillOpenSubjects.add(shardId);
+        if (t.base_state === "open" || t.base_state === "paused") activeCount++;
+        stillOpenSubjects.add(id);
+        if (assignment) for (const rid of assignment.ids) busy.add(rid);
+        else unknown.push(id);
       }
     }
-    let activeCount = stillOpenSubjects.size;
     if (activeCount >= maxOpen) return;
 
+    // A changed assignment gets a new round on its original records. Prioritize urgent refreshes next.
+    const priorityOf = (p: DigestShardPlan) => assignments.some((t) => t.id === p.shard_id) ? 0
+      : atlas.webFreshness.get(p.shard_id)?.needs_refresh ? 1 : 2;
+    plans.sort((a, b) => priorityOf(a) - priorityOf(b));
     for (const p of plans) {
       if (activeCount >= maxOpen) break;
-      if (p.record_ids.length < minRecords) continue;
-      if (p.existing_digest_id && p.fresh) continue;
-      if (stillOpenSubjects.has(p.shard_id)) continue;
-
-      // Compute exact SHA-256 over only this shard's ~40 member records so `inputs_merkle_root` validates cleanly.
-      const exactInputs: WebRecordInput[] = [];
-      for (const rid of p.record_ids) {
-        const fact = atlas.records.get(rid);
-        const rec = rawById.get(rid);
-        if (!fact || !rec) continue;
-        const sha = fact.sha256 || recordContentSha256(rec);
-        exactInputs.push({ id: rid, sha256: sha, state: fact.state, ...(fact.severity ? { severity: fact.severity } : {}) });
-      }
-      if (exactInputs.length < minRecords) continue;
-      const merkleRoot = computeInputsMerkleRoot(exactInputs);
+      if (p.blocked_reason || p.fresh || stillOpenSubjects.has(p.shard_id)) continue;
+      if (unknown.some((id) => id.startsWith(`DIG-${p.stratum}-`)) || p.record_ids.some((id) => busy.has(id))) continue;
+      const merkleRoot = exactRoot(p);
+      if (!merkleRoot) continue;
       const targets = atlas.curatedNodeIds.has(p.primary_anchor) ? [p.primary_anchor] : [];
       const subject = `${p.shard_id}${DIGEST_SUFFIX}`;
       const round = runSqlRead(
@@ -353,11 +415,12 @@ export function replenishDigests(ctx: Ctx, requestId: string): DigestReplenishRe
           return (rows[0]?.m ?? 0) + 1;
         }),
       );
+      const published = ctx.repo?.nodes.find((n) => n.data.id === p.shard_id);
       const title = `${p.existing_digest_id ? "Refresh" : "Synthesize"} Knowledge Web digest ${p.shard_id} (${p.stratum})`;
       const deliverable = `web/digests/${p.shard_id}.md`;
       const scope = [
-        `${p.existing_digest_id ? "Refresh" : "Write"} the Knowledge Web digest ${deliverable} (type: "web-digest", stratum: "${p.stratum}", inputs_merkle_root: "${merkleRoot}") covering ${exactInputs.length} merged swarm records.`,
-        `Member records: ${exactInputs.map((r) => r.id).join(", ")}.`,
+        `${p.existing_digest_id ? "Refresh" : "Write"} the Knowledge Web digest ${deliverable} (type: "web-digest", stratum: "${p.stratum}", inputs_merkle_root: "${merkleRoot}") covering ${p.record_ids.length} merged swarm records.`,
+        `Member records: ${p.record_ids.join(", ")}.`,
         "Inspect each member record in your clone or via MCP (`get`, `topic_synthesis`), then synthesize them in neutral specification-conformance and invariant-verification language (avoid offensive terms like 'vulnerability' or 'exploit').",
         "Include sections `## Scope`, `## Confirmed discrepancies` (every bullet citing `[FND-...]`), `## Verified invariants` (every bullet citing `[GRV-...]` or `[COV-...]`, stating the exact assumptions under which the invariant held), and `## Unverified boundaries` (open edge conditions for future leases). Follow protocol/templates/graph-curation.md.",
       ].join(" ");
@@ -365,7 +428,7 @@ export function replenishDigests(ctx: Ctx, requestId: string): DigestReplenishRe
       ensureSynthetic(ctx, {
         kind: "graph-curation", subject, round, title, slots: 1, badgeSlots: 0, minTier: "T1", track: "general",
         authors: [], severity: null, targets, baseline, pins: [], priority, scope, deliverable,
-        audit: { title, scope, deliverable, targets, baseline, priority },
+        audit: { title, scope, deliverable, targets, baseline, priority, record_ids: p.record_ids, inputs_merkle_root: merkleRoot, prior_digest: published ? digestFingerprint(published) : null },
       }, requestId, "system:replenish");
       const createdRow = runSqlRead(
         ctx.db,
@@ -378,6 +441,7 @@ export function replenishDigests(ctx: Ctx, requestId: string): DigestReplenishRe
       if (createdRow) {
         res.opened.push(createdRow.id);
         stillOpenSubjects.add(p.shard_id);
+        for (const id of p.record_ids) busy.add(id);
         activeCount++;
       }
     }

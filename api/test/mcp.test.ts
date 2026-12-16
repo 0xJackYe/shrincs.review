@@ -4,12 +4,13 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { isEnvelope } from "@shrincs/checker";
 import { Effect } from "effect";
+import { decisionRec, reviewRec } from "../../checker/test/fixtures.ts";
 import { all, run } from "../src/db.ts";
 import { corpus } from "../src/mcp/corpus.ts";
 import { TOOLS } from "../src/mcp/tools.ts";
 import { mcpChecks } from "../../scripts/smoke/checks.ts";
 import { SmokeRuntime } from "../../scripts/smoke/runtime.ts";
-import { FIXTURE, REAL_ROOT, makeEnv, type TestEnv } from "./helpers.ts";
+import { FIXTURE, POLICY, REAL_ROOT, makeEnv, type TestEnv } from "./helpers.ts";
 
 const H = { accept: "application/json, text/event-stream", "content-type": "application/json", "mcp-protocol-version": "2025-06-18" };
 let seq = 0;
@@ -303,6 +304,50 @@ describe("MCP tools on the real repo", () => {
   });
 });
 
+describe("Independent review context", () => {
+  it("keeps peer conclusions and their effects out of the prompt and every suggested view until comparison", async () => {
+    const env = makeEnv();
+    const id = "FND-000001";
+    const repo = structuredClone(env.ctx.repo!);
+    const finding = repo.findings.find((f) => f.finding.data.id === id)!;
+    finding.reviews.push(reviewRec(id, 7654, "valid-narrower", "critical", {
+      title: "PEER-TITLE", summary: "PEER-SUMMARY", narrower_claim: "PEER-SCOPE", reproduction: "reproduced",
+    }));
+    finding.decisions.push(decisionRec(id, { title: "PEER-DECISION", reason: "PEER-REASON", outcome: "accepted", verified_severity: "critical" }));
+    env.ctx.repo = repo;
+    run(env.ctx.db, `INSERT INTO implementer_entries (id, kind, subject, author, version, body, at) VALUES
+      ('CTX-000001', 'context', 'FND-000001', 2234, 1, 'Original context', '2026-12-10T00:00:00Z'),
+      ('ASK-000012', 'second-look', 'FND-000001', 2234, 1, 'PEER-SECOND-LOOK', '2026-12-10T00:00:01Z')`);
+    const hidden = /PEER-|REV-\d|DEC-\d|verified_severity|critical|evidence_summary|risk_score|prior_reviews|reproduced|approved|accepted/;
+    const prompt = (await rpcRaw(env, "prompts/get", { name: "review-finding", arguments: { finding_id: id } })).json.result;
+    expect(JSON.stringify(prompt)).toContain("Original context");
+    expect(JSON.stringify(prompt)).not.toMatch(hidden);
+    for (const tool of ["context_pack", "topic_synthesis", "lineage_tree", "graph_neighbors"]) {
+      const args = tool === "context_pack" || tool === "topic_synthesis" ? { target: id } : { id };
+      const result = await call(env, tool, { ...args, review_subject: id });
+      expect(result.data).toMatchObject({ view: "independent", comparison: { tool: "context_pack", args: { target: id } } });
+      expect(result.raw).not.toMatch(hidden);
+      if (tool === "context_pack") expect(result.data?.subject).toMatchObject({
+        claim: { _untrusted: true }, implementer_context: [{ label: "Implementer", body: { _untrusted: true } }],
+      });
+    }
+    expect((await call(env, "context_pack", { target: "SPC-state", review_subject: id })).error?.code).toBe(-32602);
+    expect((await call(env, "context_pack", { target: id, review_subject: id, question: "PEER-TITLE" })).error?.code).toBe(-32602);
+    const comparison = await call(env, "context_pack", { target: id });
+    expect(comparison.raw).toContain("PEER-TITLE");
+    expect(comparison.raw).toContain("PEER-DECISION");
+    expect(comparison.data).toMatchObject({ prior_reviews: { total: 2 }, snapshot: { baseline: "R0" } });
+  });
+
+  it("distinguishes unavailable records from an empty bounded search", async () => {
+    const env = makeEnv();
+    const query = { question: "unmatchedfixturephrase" };
+    expect((await call(env, "context_pack", query)).data).toMatchObject({ availability: "available", matched_total: 0 });
+    env.ctx.repo = null;
+    expect((await call(env, "context_pack", query)).data).toMatchObject({ availability: "unavailable", snapshot: null });
+  });
+});
+
 describe("MCP serves public data only", () => {
   it("no private field or value reaches any tool, resource or prompt output", async () => {
     const env = makeEnv({ root: FIXTURE });
@@ -588,6 +633,44 @@ describe("MCP serves public data only", () => {
     // Missing all inputs still returns -32602 InvalidParams.
     const bad = await rpcRaw(env, "tools/call", { name: "topic_synthesis", arguments: {} });
     expect(bad.json.error?.code).toBe(-32602);
+  });
+
+  it("finding_web refreshes tasks and generated follow-up assignments without rebuilding the corpus", async () => {
+    const policy = structuredClone(POLICY);
+    Object.assign((policy.rates as Record<string, object>).follow_ups!, { auto_task: true, auto_task_slots: 1 });
+    const env = makeEnv({ root: join(REAL_ROOT, "tests", "fixtures", "content"), policy });
+    const { db } = env.ctx;
+    const subject = "LEAD-auto-FND-000001-1";
+    const task = all<{ id: string }>(db, "SELECT id FROM tasks WHERE synthetic = 1 AND subject = ?", subject)[0]!.id;
+    const read = async () => {
+      const result = await call(env, "finding_web", { target: "SPC-state-management", depth: 0 });
+      expect(result.error).toBeUndefined();
+      const signals = result.data!.inspiration_signals as { open_questions_on_anchors: { id: string; state: string; task?: { id: string; state: string } }[] };
+      return new Map(signals.open_questions_on_anchors.map((q) => [q.id, q]));
+    };
+    run(db, "UPDATE tasks SET base_state = 'done' WHERE id = 'TASK-000001'");
+    const cached = corpus(env.ctx);
+    expect(cached.atlas.records.get("TASK-000001")?.state).toBe("done");
+    const initial = await read();
+    expect(initial.has("TASK-000001")).toBe(false);
+    expect(initial.get(subject)).toMatchObject({ state: "proposed", task: { id: task, state: "open" } });
+
+    run(db, "UPDATE tasks SET base_state = 'open' WHERE id = 'TASK-000001'");
+    const at = env.ctx.now().toISOString();
+    const later = new Date(env.ctx.now().getTime() + 60000).toISOString();
+    run(db, `INSERT INTO leases (id, task, slot, holder, kind, agent, issued_at, last_heartbeat_at, expires_at, hard_deadline, state, last_checkpoint_at)
+      VALUES ('LSE-999921', ?, 1, 4001, 'lead-research', '{}', ?, ?, ?, ?, 'active', ?)`, task, at, at, later, later, at);
+    const active = await read();
+    expect(active.get("TASK-000001")?.state).toBe("open");
+    expect(active.get(subject)?.task?.state).toBe("full");
+    run(db, "UPDATE leases SET expires_at = ? WHERE task = ?", at, task);
+    expect((await read()).get(subject)?.task?.state).toBe("open");
+    run(db, "UPDATE leases SET state = 'fulfilled' WHERE task = ?", task);
+    run(db, "UPDATE tasks SET base_state = 'done' WHERE id = 'TASK-000001'");
+    const closed = await read();
+    expect(closed.has(subject)).toBe(false);
+    expect(closed.has("TASK-000001")).toBe(false);
+    expect(corpus(env.ctx)).toBe(cached);
   });
 
   it("corpus uses deriveCtx and invalidates cache on prover_verified_at and same-timestamp re-designation (#38033)", () => {
