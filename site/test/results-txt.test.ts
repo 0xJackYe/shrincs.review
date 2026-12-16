@@ -42,7 +42,7 @@ describe("results.txt, the read line's guide", () => {
   });
 
   it("defines what the home page's words mean and keeps the reader read-only", () => {
-    for (const t of ["accepted", "held", "SHRINCS itself", "core-protocol", "core-consensus", "core-node", "auxiliary-apps"]) expect(text).toContain(t);
+    for (const t of ["accepted", "held", "SHRINCS spec & proofs", "Bitcoin Core / SHRINCSNET", "a fork of Bitcoin Core", "core-protocol", "core-consensus", "core-node", "auxiliary-apps"]) expect(text).toContain(t);
     for (const a of AREAS) expect(text).toContain(a.name);
     expect(text).toMatch(/read-only/i);
   });

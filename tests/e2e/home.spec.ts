@@ -686,16 +686,17 @@ test("results so far: led by the specification and its consensus code, then the 
   const sec = page.locator("[data-results]");
   await expect(sec.locator("[data-snapshot-time] time")).toHaveText("2026-12-10 12:00 UTC");
   // The fixture: no high or critical finding in the specification or consensus code, one medium; two accepted in
-  // all, both in SHRINCS itself; one held check.
+  // all, both in the specification and proofs; one held check.
   await expect(sec.locator(".res-lead")).toHaveText("So far: no high or critical finding in the SHRINCS specification or its consensus code. 1 medium finding accepted there.");
-  await expect(sec.locator(".res-more")).toHaveText("2 findings accepted in all: 2 in SHRINCS itself, 0 in other software. 1 check held.");
+  await expect(sec.locator(".res-more")).toHaveText("2 findings accepted in all: 2 in the SHRINCS spec & proofs, 0 in Bitcoin Core / SHRINCSNET, 0 in other software. 1 check held.");
   const links = sec.locator("a[data-stat]");
   // Each number opens the Atlas's topic list filtered to what it counts (the Atlas keeps its filters in the address).
   expect(await links.evaluateAll((as) => as.map((a) => [a.getAttribute("data-stat"), a.getAttribute("href")]))).toEqual([
     ["serious-spec-consensus", "/atlas/?area=core-protocol,core-consensus&sev=critical,high&status=accepted"],
     ["medium-spec-consensus", "/atlas/?area=core-protocol,core-consensus&sev=medium&status=accepted"],
     ["accepted", "/findings/state/accepted/"],
-    ["shrincs-itself", "/atlas/?area=core-protocol,core-consensus,core-node&status=accepted"],
+    ["area-core-protocol", "/atlas/?area=core-protocol&status=accepted"],
+    ["bitcoin-core-shrincsnet", "/atlas/?area=core-consensus,core-node&status=accepted"],
     ["area-auxiliary-apps", "/atlas/?area=auxiliary-apps&status=accepted"],
     ["held", "/atlas/"],
   ]);
@@ -708,8 +709,8 @@ test("results so far: each number that opens the Atlas finds the same number of 
   test.skip(!javaScriptEnabled, "the Atlas filters its list with scripts; without them the link opens the whole list");
   await page.goto("/");
   const links = await page.locator("[data-results] a[data-stat][href^='/atlas/?']").evaluateAll((as) => as.map((a) => [a.textContent ?? "", a.getAttribute("href")!] as const));
-  // The fixture's four: no high or critical, 1 medium, 2 in SHRINCS itself, 0 in other software.
-  expect(links).toHaveLength(4);
+  // The fixture's five: no high or critical, 1 medium, 2 in spec & proofs, 0 in Bitcoin Core / SHRINCSNET, 0 in other software.
+  expect(links).toHaveLength(5);
   for (const [text, href] of links) {
     const n = /^no\s/i.test(text) ? 0 : Number(/^[\d,]+/.exec(text)![0].replace(/,/g, ""));
     await page.goto(href);

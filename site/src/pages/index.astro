@@ -114,7 +114,8 @@ const runAt = runTime(snapshotTime);
         </p>
         <p class="res-more">
           <a href="/findings/state/accepted/" data-stat="accepted">{nb(r.accepted, noun(r.accepted, "finding"))}</a> accepted in all:{" "}
-          <a href={RESULTS_LINKS.shrincsItself} data-stat="shrincs-itself">{nb(r.shrincsItself, "in SHRINCS itself")}</a>,{" "}
+          <a href={RESULTS_LINKS.specAndProofs} data-stat="area-core-protocol">{nb(r.specAndProofs, "in the SHRINCS spec & proofs")}</a>,{" "}
+          <a href={RESULTS_LINKS.bitcoinCoreShrincsnet} data-stat="bitcoin-core-shrincsnet">{nb(r.bitcoinCoreShrincsnet, "in Bitcoin Core / SHRINCSNET")}</a>,{" "}
           <a href={RESULTS_LINKS.otherSoftware} data-stat="area-auxiliary-apps">{nb(r.otherSoftware, "in other software")}</a>.{" "}
           <a href={RESULTS_LINKS.held} data-stat="held">{nb(r.held, noun(r.held, "check") + " held")}</a>.
         </p>
