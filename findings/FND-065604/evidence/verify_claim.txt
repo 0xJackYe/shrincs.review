@@ -1,0 +1,16 @@
+OK   blob .github/workflows/ci.yml :: 89b7deb35b091a6c0573500abcc7a4b91dc3d8d3
+OK   blob rust-toolchain.toml :: 908d2ecba8ca93e2a099fd8de729d1d02977c074
+OK   blob Cargo.toml :: 465c710ad9efdbb894675d24cb983fe418f140d6
+OK   ci L24 comment
+OK   ci L25 env
+OK   ci L47 audit header
+OK   ci L53 uses stable
+OK   ci L55 cargo install
+OK   ci L56 cargo audit
+OK   audit job has no RUSTUP_TOOLCHAIN
+OK   test job env present
+OK   rust-toolchain channel
+OK   rust-toolchain components
+OK   action runs rustup default
+OK   action does not export RUSTUP_TOOLCHAIN
+RESULT ALL OK
