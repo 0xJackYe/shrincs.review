@@ -144,6 +144,8 @@ function parsePathTarget(t: string): { pin: string | null; path: string } | null
 export interface ToolCallerAuth {
   person: number | null;
   requestId?: string;
+  /** Told when a read worker answered: how long this call waited for it, and how much of that was work. */
+  onWorker?: (waitedMs: number, workedMs: number) => void;
 }
 
 export interface ToolDef {
@@ -1393,8 +1395,9 @@ const WORKER_TOOLS: ReadonlySet<string> = new Set([
 /** `callTool`, on the read worker when there is one and it can answer. */
 export async function runTool(ctx: Ctx, name: string, args: unknown, auth?: ToolCallerAuth): Promise<string> {
   if (ctx.toolWorker && WORKER_TOOLS.has(name)) {
+    const asked = performance.now();
     try {
-      return await ctx.toolWorker.tool(name, args, auth);
+      return await ctx.toolWorker.tool(name, args, auth, (ms) => auth?.onWorker?.(performance.now() - asked, ms));
     } catch (e) {
       if (!(e instanceof Error && e.name === "ReadWorkerUnavailable")) throw e;
     }

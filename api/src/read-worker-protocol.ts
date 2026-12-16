@@ -31,7 +31,7 @@ export interface SnapshotBody {
   readonly generatedAt: string;
 }
 
-/** `throughput` lists people whose throughput change still needs its one-time audit entry, which only the main thread can write. */
+/** `ms` is the time the job itself ran: not the wait for its turn, nor loading content or bringing the corpus and index up to date. `throughput` lists people whose throughput change still needs its one-time audit entry, which only the main thread can write. */
 export type WorkerReply =
-  | { id: number; ok: true; value: SnapshotBody | string; throughput: number[] }
-  | { id: number; ok: false; kind: "invalid-params" | "too-large" | "failed"; message: string };
+  | { id: number; ok: true; value: SnapshotBody | string; ms: number; throughput: number[] }
+  | { id: number; ok: false; kind: "invalid-params" | "too-large" | "failed"; message: string; ms: number };

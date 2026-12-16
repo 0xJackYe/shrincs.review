@@ -76,6 +76,32 @@ describe("read workers", () => {
     await expect(runTool(ctx, "get", { id: "FND-999999" })).rejects.toThrow("no record FND-999999");
   });
 
+  it("charges anonymous MCP calls for the worker's time, not for waiting on it", async () => {
+    const { app, ctx } = start();
+    Object.assign(ctx.policy.rates, { mcp_anonymous_work_burst_ms: 1_000, mcp_anonymous_work_share: 0.001 });
+    const call = async () => (await app.request("/api/v1/mcp", {
+      method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "baseline", arguments: {} } }),
+    })).status;
+    const real = ctx.toolWorker!;
+    const answerAfter = (waitMs: number, workedMs: number): typeof real => ({
+      tool: async (_name, _args, _auth, onWorked) => {
+        await new Promise((r) => setTimeout(r, waitMs));
+        onWorked?.(workedMs);
+        return "{}";
+      },
+    });
+    ctx.toolWorker = answerAfter(1_200, 5);
+    expect([await call(), await call()]).toEqual([200, 200]);
+    ctx.toolWorker = answerAfter(1_200, 1_200);
+    expect([await call(), await call()]).toEqual([200, 429]);
+    const worked: number[][] = [];
+    await runTool({ ...ctx, toolWorker: real }, "baseline", {}, { person: null, onWorker: (...ms) => worked.push(ms) });
+    expect(worked).toHaveLength(1);
+    expect(worked[0]![1]).toBeGreaterThan(0);
+    expect(worked[0]![0]).toBeGreaterThanOrEqual(worked[0]![1]!);
+  });
+
   it("runs reads on the main thread, and says so, when the worker cannot start", async () => {
     const lines: string[] = [];
     const { app, ctx } = start({ url: pathToFileURL(join(dir, "missing.js")), log: (l) => lines.push(l) });

@@ -466,11 +466,12 @@ export function createApp(deps: Deps): App {
       }
       // ask_question and report_bug write only with a bearer (agent session); cookies are not accepted here.
       const mcpAuth = authenticate(ctx, c.headers.authorization, undefined);
-      // Calls without a session share one allowance of working time: a search reads every record, on the thread
-      // that serves every other request, and the per-address buckets do not bound many addresses together.
+      // Calls without a session share one allowance of working time: a search works on the whole corpus, on
+      // a thread every other call needs, and the per-address buckets do not bound many addresses together.
       const workBurst = getRates().mcp_anonymous_work_burst_ms ?? 10_000;
       const workShare = getRates().mcp_anonymous_work_share ?? 0.5;
       const started = performance.now();
+      let notCharged = 0;
       if (!mcpAuth) {
         const wait = mcpWork.retryAfter(workBurst, workShare, started);
         if (wait > 0) return rpcError(429, -32000, "rate-limited: mcp-anonymous-work (sign in for your own allowance)", wait);
@@ -478,6 +479,8 @@ export function createApp(deps: Deps): App {
       const res = yield* handleMcpEffect(ctx, c.request, parsed, {
         person: mcpAuth && mcpAuth.session.role !== "orchestrator" ? mcpAuth.person : null,
         requestId: c.requestId,
+        // Waiting for a read worker keeps no thread busy: charge the work it did for this call instead.
+        onWorker: (waited, worked) => { notCharged += Math.max(0, waited - worked); },
         takeWrite: () => {
           if (mcpAuth && !isSchnitzel(mcpAuth.person, ctx)) {
             const perMin = personLimit(mcpAuth.person, "contributor_mutations_per_minute", getRates().contributor_mutations_per_minute ?? 30);
@@ -487,7 +490,7 @@ export function createApp(deps: Deps): App {
       });
       if (!mcpAuth) {
         const ended = performance.now();
-        mcpWork.charge(ended - started, workBurst, workShare, ended);
+        mcpWork.charge(ended - started - notCharged, workBurst, workShare, ended);
       }
       const out = new Response(res.body, res);
       out.headers.set("Cache-Control", "no-store");

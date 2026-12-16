@@ -39,7 +39,7 @@ function load(): Promise<void> {
   })());
 }
 
-function run(job: ReadJob, { state, repo }: NonNullable<typeof loaded>, throughput: Set<number>): SnapshotBody | string {
+function run(job: ReadJob, { state, repo }: NonNullable<typeof loaded>, throughput: Set<number>, onStart: () => void): SnapshotBody | string {
   const now = new Date(job.nowMs);
   // Only what a read touches. Anything else (github, secrets, the auto-review runtime) is absent and fails loudly.
   const ctx = {
@@ -57,7 +57,8 @@ function run(job: ReadJob, { state, repo }: NonNullable<typeof loaded>, throughp
     }
     searchIndex ??= new SearchIndex(init.spoolDir);
     ctx.searchIndex = searchIndex;
-    if (repo) corpus(ctx);
+    if (repo) searchIndex.sync(corpus(ctx).entries);
+    onStart();
     return callTool(ctx, job.name, job.args, job.auth);
   } finally {
     db.exec("COMMIT");
@@ -67,17 +68,19 @@ function run(job: ReadJob, { state, repo }: NonNullable<typeof loaded>, throughp
 async function handle(id: number, job: ReadJob): Promise<void> {
   let reply: WorkerReply;
   const transfer: ArrayBuffer[] = [];
+  let started: number | undefined;
+  const ms = () => (started === undefined ? 0 : performance.now() - started);
   try {
     if (!loaded) await load();
     if (!loaded) throw new Error("no state");
     const throughput = new Set<number>();
-    const value = run(job, loaded, throughput);
+    const value = run(job, loaded, throughput, () => { started = performance.now(); });
     if (typeof value !== "string") transfer.push(value.raw.buffer as ArrayBuffer, value.gzip.buffer as ArrayBuffer);
-    reply = { id, ok: true, value, throughput: [...throughput] };
+    reply = { id, ok: true, value, ms: ms(), throughput: [...throughput] };
   } catch (error) {
     const kind = error instanceof InvalidParams ? "invalid-params" : error instanceof TooLarge ? "too-large" : "failed";
     // Only the two errors written for callers keep their message: any other one can carry row data.
-    reply = { id, ok: false, kind, message: kind !== "failed" ? (error as Error).message : error instanceof Error ? error.name : "failure" };
+    reply = { id, ok: false, kind, message: kind !== "failed" ? (error as Error).message : error instanceof Error ? error.name : "failure", ms: ms() };
   }
   port!.postMessage(reply, transfer);
 }

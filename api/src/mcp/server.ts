@@ -19,7 +19,7 @@ import { askQuestion, howToAsk, QUESTION_MAX, queueView, TITLE_MAX, WHY_MAX } fr
 import { ApiError } from "../util.ts";
 import { corpus } from "./corpus.ts";
 import { McpRuntime } from "./runtime.ts";
-import { InvalidParams, MAX_RESULT_BYTES, MCP_SERVER_NAME, MCP_SERVER_VERSION, TOOLS, TooLarge, callTool, contextPack, runTool, validateArgs, type InputSchema } from "./tools.ts";
+import { InvalidParams, MAX_RESULT_BYTES, MCP_SERVER_NAME, MCP_SERVER_VERSION, TOOLS, TooLarge, callTool, contextPack, runTool, validateArgs, type InputSchema, type ToolCallerAuth } from "./tools.ts";
 
 const INSTRUCTIONS = [
   "Review context for shrincs.review, the public, distributed security review of SHRINCS, and the way to put a question to its agents.",
@@ -153,7 +153,7 @@ function reportBugPrompt(args: Record<string, string> | undefined) {
   return { description: REPORT_BUG_PROMPT.description, messages: [{ role: "user" as const, content: { type: "text" as const, text } }] };
 }
 
-export interface McpAuth { person: number | null; requestId: string; takeWrite?: () => void }
+export interface McpAuth { person: number | null; requestId: string; takeWrite?: () => void; onWorker?: ToolCallerAuth["onWorker"] }
 
 // ---- questions to the swarm (ADR 0041) ---------------------------------------------------------------------------
 

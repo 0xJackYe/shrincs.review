@@ -26,6 +26,7 @@ interface Pending {
   resolve: (value: SnapshotBody | string) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
+  onWorked?: (ms: number) => void;
 }
 
 const RESPAWN_AFTER_MS = 5_000;
@@ -79,6 +80,7 @@ export class ReadWorker {
     if (!p) return;
     this.pending.delete(m.id);
     clearTimeout(p.timer);
+    p.onWorked?.(m.ms);
     if (!m.ok) {
       if (m.kind === "failed") this.opts.onFailure?.(m.message);
       p.reject(m.kind === "invalid-params" ? new InvalidParams(m.message) : m.kind === "too-large" ? new TooLarge(m.message) : new ReadWorkerUnavailable(m.message));
@@ -98,7 +100,7 @@ export class ReadWorker {
     worker.postMessage({ type: "state", state: this.sent } satisfies WorkerRequest);
   }
 
-  private request(job: ReadJob): Promise<SnapshotBody | string> {
+  private request(job: ReadJob, onWorked?: (ms: number) => void): Promise<SnapshotBody | string> {
     return new Promise((resolve, reject) => {
       if (this.pending.size >= (this.opts.maxPending ?? 64)) throw new ReadWorkerBusy("too many reads waiting");
       this.refresh();
@@ -108,7 +110,7 @@ export class ReadWorker {
         this.pending.delete(id);
         reject(new ReadWorkerBusy("read timed out"));
       }, this.opts.timeoutMs ?? 60_000);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject, timer, onWorked });
       worker.postMessage({ type: "job", id, job } satisfies WorkerRequest);
     });
   }
@@ -117,11 +119,12 @@ export class ReadWorker {
     return this.request({ type: "snapshot", nowMs }) as Promise<SnapshotBody>;
   }
 
-  tool(name: string, args: unknown, auth?: ToolCallerAuth): Promise<string> {
+  /** `onWorked` gets the worker time the call took, if the worker answered. */
+  tool(name: string, args: unknown, auth?: ToolCallerAuth, onWorked?: (ms: number) => void): Promise<string> {
     return this.request({
       type: "tool", nowMs: this.ctx.now().getTime(), name, args: args ?? {},
       ...(auth ? { auth: { person: auth.person, requestId: auth.requestId } } : {}),
-    }) as Promise<string>;
+    }, onWorked) as Promise<string>;
   }
 
   async dispose(): Promise<void> {
