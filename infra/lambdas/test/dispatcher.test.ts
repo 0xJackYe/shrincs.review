@@ -2,8 +2,9 @@ import { ReadableStream } from "node:stream/web";
 import { describe, expect, it } from "vitest";
 import type { NormalizedEvent } from "../webhook-ingest/core.ts";
 import { createHash } from "node:crypto";
+import { hashRecordMarkdown } from "../../../checker/src/auto-review.ts";
 import { Dispatcher, jobFile, limitBytes, makeHandler, parseMessage, parseTestMessage, verifySha256, type DispatchMessage } from "../dispatcher/handler.ts";
-import { canTransition, evidenceDirs, jobHoursUsed, jobId, jobTypesFor, runningCount, sourcesOf, vmMayBeAlive, type JobRecord, type TestSpec } from "../dispatcher/jobs.ts";
+import { ACTIVE_JOB_TYPES, JOB_TYPES, canTransition, evidenceDirs, inferObjectId, jobHoursUsed, jobId, jobTypesFor, recordPathForObject, runningCount, sourcesOf, vmMayBeAlive, type JobRecord, type TestSpec } from "../dispatcher/jobs.ts";
 import { REQUIRED_ENV, configFromEnv } from "../dispatcher/main.ts";
 import type { CompareFile, DispatcherDeps, QuotaConsumeRequest, RunInstancesRequest } from "../dispatcher/ports.ts";
 import { Clock, FakeJobsTable } from "./dispatcher-fakes.ts";
@@ -150,7 +151,16 @@ describe("dispatcher", () => {
     // job.json is the ready marker: written after the input, with the touched evidence dirs (CONTRACT §3).
     expect(calls.order).toEqual([`jobs/${ROLE}:${iid}/input.tar.gz`, `jobs/${ROLE}:${iid}/job.json`]);
     expect(calls.terminated).toEqual([]);
-    expect(JSON.parse(calls.text[0]!.Body)).toEqual({ schema: "shrincs-job-1", job_id: id, instance_id: iid, job_type: "harness-untrusted", timeout_minutes: 15, evidence_dirs: ["findings/FND-000010/evidence"], test: null });
+    expect(JSON.parse(calls.text[0]!.Body)).toEqual({
+      schema: "shrincs-job-1",
+      job_id: id,
+      instance_id: iid,
+      job_type: "harness-untrusted",
+      timeout_minutes: 15,
+      evidence_dirs: ["findings/FND-000010/evidence"],
+      object_id: "FND-000010",
+      test: null,
+    });
     expect(run.TagSpecifications[0]!.Tags.map((t) => t.Key)).not.toContain("shrincs:test");
     expect(calls.collector).toEqual([{ type: "job-started", instance_id: iid }]);
     const j = jobs.job(id);
@@ -775,5 +785,64 @@ describe("job.json and evidence dirs", () => {
     for await (const c of src().pipeThrough(verifySha256(FIX_SHA))) n += c.byteLength;
     expect(n).toBe(FIXTURE.byteLength);
     await expect((async () => { for await (const _ of src().pipeThrough(verifySha256("0".repeat(64)))) void _; })()).rejects.toThrow(/mismatch/);
+  });
+
+  it("promotes crosstest, lean-build, and rocq-build to active phases, hashes exact record markdown, and never falls back to unrelated findings for proof builds", async () => {
+    expect(JOB_TYPES.crosstest?.phase).toBe("ACTIVE");
+    expect(JOB_TYPES["lean-build"]?.phase).toBe("ACTIVE");
+    expect(JOB_TYPES["rocq-build"]?.phase).toBe("ACTIVE");
+    expect(ACTIVE_JOB_TYPES).toEqual(["harness-untrusted", "crosstest", "lean-build", "rocq-build"]);
+    expect(inferObjectId("crosstest", ["crosstest/vectors/TVS-000001/vectors.jsonl"])).toBe("TVS-000001");
+    expect(inferObjectId("lean-build", ["proofs/registry/PRF-000007.md", "proofs/lean/review/A.lean"])).toBe("PRF-000007");
+    // Security: proof builds must NOT fall back to an unrelated finding in the same PR.
+    expect(inferObjectId("lean-build", ["findings/FND-000042/finding.md", "proofs/lean/review/A.lean"])).toBeUndefined();
+    expect(inferObjectId("rocq-build", ["findings/FND-000042/finding.md", "proofs/rocq/A.v"])).toBeUndefined();
+    expect(recordPathForObject("FND-000010")).toBe("findings/FND-000010/finding.md");
+    expect(recordPathForObject("TVS-000001")).toBe("crosstest/vectors/TVS-000001.md");
+    expect(recordPathForObject("ADP-000002")).toBe("crosstest/adapters/ADP-000002/ADP-000002.md");
+    expect(recordPathForObject("PRF-000007")).toBe("proofs/registry/PRF-000007.md");
+
+    const witnessObj = {
+      schema: "shrincs-witness/1" as const,
+      kind: "python" as const,
+      entry: "repro.py",
+      pins: ["PIN-R4-libshrincs"],
+      expected_exit: 0,
+      timeout_sec: 90,
+    };
+    const findingMd = "---\nid: FND-000010\ntype: finding\ntitle: Witness parity\nclaim: Exact hashRecord match\n---\nRepro details.\n";
+    const expectedHash = hashRecordMarkdown("findings/FND-000010/finding.md", findingMd);
+    const { d, deps, calls, jobs } = setup();
+    deps.config.enabledJobTypes = ["harness-untrusted", "crosstest", "lean-build", "rocq-build"];
+    deps.config.launchTemplates = { "harness-untrusted": "lt-0abc", crosstest: "lt-ct", "lean-build": "lt-lean", "rocq-build": "lt-rocq" };
+    deps.github.compareCommits = async () => ({
+      files: [
+        { filename: "findings/FND-000010/evidence/repro.py", status: "added", sha: "1".repeat(40) },
+        { filename: "findings/FND-000010/evidence/witness.json", status: "added", sha: "2".repeat(40) },
+      ],
+    });
+    deps.github.getFileText = async (p) => {
+      if (p.endsWith("/witness.json")) return JSON.stringify(witnessObj);
+      if (p === "findings/FND-000010/finding.md") return findingMd;
+      return undefined;
+    };
+
+    const out = await d.handle(await arrive(d, calls, prEvent()));
+    const id = jobId(7, "harness-untrusted", SHA1);
+    expect(out).toEqual([`launched:${id}`]);
+    const written = JSON.parse(calls.text.at(-1)!.Body);
+    expect(written).toMatchObject({
+      object_id: "FND-000010",
+      content_hash: expectedHash,
+      witness: witnessObj,
+    });
+    await jobs.updateItem(id, { state: "FAILED", requeued: true });
+    await d.handle({ type: "requeue", job_id: id, market: "on-demand" });
+    expect(JSON.parse(calls.text.at(-1)!.Body)).toMatchObject({
+      job_id: jobId(7, "harness-untrusted", SHA1, 2),
+      object_id: "FND-000010",
+      content_hash: expectedHash,
+      witness: witnessObj,
+    });
   });
 });

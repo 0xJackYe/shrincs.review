@@ -179,15 +179,31 @@ def validate_user_data(ud) -> dict:
     return out
 
 
-JOB_KEYS = {"schema", "job_id", "instance_id", "job_type", "timeout_minutes", "evidence_dirs", "test"}
+JOB_REQUIRED_KEYS = {"schema", "job_id", "instance_id", "job_type", "timeout_minutes", "evidence_dirs", "test"}
+JOB_OPTIONAL_KEYS = {"object_id", "content_hash", "witness"}
+JOB_KEYS = JOB_REQUIRED_KEYS | JOB_OPTIONAL_KEYS
 TEST_KEYS = {"scenario", "selftest", "hold_seconds"}
+WITNESS_KEYS = {"schema", "kind", "entry", "pins", "expected_exit", "timeout_sec"}
+WITNESS_KINDS = {"python", "rust", "cpp", "shell"}
+OBJECT_ID_RE = re.compile(r"^[A-Z]+-[A-Za-z0-9-]{1,56}$")
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+PIN_ID_RE = re.compile(r"^PIN-(?:R[0-9]+|EXT)-[a-z0-9][a-z0-9-]*$")
+
+
+def _safe_rel_path(p: str) -> bool:
+    if not isinstance(p, str) or not p or len(p) > 256 or any(ch in p for ch in ("\r", "\n", "\0", "\\")):
+        return False
+    if p.startswith("/") or "//" in p or "<<<" in p:
+        return False
+    return all(part not in ("", ".", "..") for part in p.split("/"))
 
 
 def validate_job(job, ud: dict, iid: str) -> dict:
-    """Strict job.json check (CONTRACT §3): exact keys, own instance id, job type and timeout equal to the user data."""
+    """Strict job.json check (CONTRACT §3): known keys only, own instance id, job type and timeout equal to the user data."""
     if not isinstance(job, dict):
         raise Refuse("job-not-object")
-    if set(job) != JOB_KEYS:
+    keys = set(job)
+    if not JOB_REQUIRED_KEYS.issubset(keys) or not keys.issubset(JOB_KEYS):
         raise Refuse("job-keys")
     if job["schema"] != "shrincs-job-1":
         raise Refuse("job-schema")
@@ -206,6 +222,28 @@ def validate_job(job, ud: dict, iid: str) -> dict:
         raise Refuse("job-evidence-dirs")
     if dirs != sorted(set(dirs)):
         raise Refuse("job-evidence-dirs-order")
+    if "object_id" in job:
+        if not isinstance(job["object_id"], str) or not OBJECT_ID_RE.match(job["object_id"]):
+            raise Refuse("job-object-id")
+    if "content_hash" in job:
+        if not isinstance(job["content_hash"], str) or not HEX64_RE.match(job["content_hash"]):
+            raise Refuse("job-content-hash")
+    if "witness" in job:
+        w = job["witness"]
+        if not isinstance(w, dict) or set(w) != WITNESS_KEYS:
+            raise Refuse("job-witness-keys")
+        if w["schema"] != "shrincs-witness/1":
+            raise Refuse("job-witness-schema")
+        if w["kind"] not in WITNESS_KINDS:
+            raise Refuse("job-witness-kind")
+        if not _safe_rel_path(w["entry"]):
+            raise Refuse("job-witness-entry")
+        if not isinstance(w["pins"], list) or not all(isinstance(p, str) and PIN_ID_RE.match(p) for p in w["pins"]):
+            raise Refuse("job-witness-pins")
+        if not _is_int(w["expected_exit"]) or not 0 <= w["expected_exit"] <= 255:
+            raise Refuse("job-witness-expected-exit")
+        if not _is_int(w["timeout_sec"]) or not 1 <= w["timeout_sec"] <= 600:
+            raise Refuse("job-witness-timeout")
     t = job["test"]
     if t is not None:
         if not isinstance(t, dict) or set(t) != TEST_KEYS:
@@ -688,10 +726,19 @@ class Agent:
             self.ops.sleep(JOB_POLL_INTERVAL_S)
 
     # -- results
-    def manifest(self, status: str, exit_code: int, start: float) -> dict:
-        return {"schema": "shrincs-result-1", "instance_id": self.iid, "job_type": self.ud["job_type"],
-                "status": status, "exit_code": exit_code,
-                "duration_s": round(min(86400.0, max(0.0, self.ops.monotonic() - start)), 1)}
+    def manifest(self, status: str, exit_code: int, start: float, job: dict | None = None,
+                 toolchain_digest: str | None = None) -> dict:
+        m = {"schema": "shrincs-result-1", "instance_id": self.iid, "job_type": self.ud["job_type"],
+             "status": status, "exit_code": exit_code,
+             "duration_s": round(min(86400.0, max(0.0, self.ops.monotonic() - start)), 1)}
+        if job:
+            if isinstance(job.get("object_id"), str):
+                m["object_id"] = job["object_id"]
+            if isinstance(job.get("content_hash"), str):
+                m["content_hash"] = job["content_hash"]
+        if isinstance(toolchain_digest, str) and toolchain_digest:
+            m["toolchain_digest"] = toolchain_digest
+        return m
 
     def error_result(self, start: float, text: str) -> bytes:
         log = f"shrincs-agent {VERSION}: {text}".encode("utf-8")
@@ -720,14 +767,22 @@ class Agent:
                 f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus",
                 "PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8"]
 
-    def image_ref(self) -> str:
+    def image_info(self) -> tuple[str, str | None]:
         try:
             m = json.loads(self.ops.read_file(IMAGE_MANIFEST))
             tag = m["harness"]["tag"]  # full reference written by provision.sh
+            h = m["harness"]
         except (OSError, ValueError, KeyError, TypeError):
             raise AgentError("image-manifest") from None
         if not isinstance(tag, str) or not TAG_RE.match(tag):
             raise AgentError("image-tag")
+        digest = h.get("rootfs_sha256") or h.get("toolchain_digest")
+        if not isinstance(digest, str) or not digest:
+            digest = None
+        return tag, digest
+
+    def image_ref(self) -> str:
+        tag, _ = self.image_info()
         return tag
 
     def memory_bytes(self) -> int:
@@ -858,7 +913,7 @@ class Agent:
         c = ud["container"]
         self.stage = "preflight"
         self.check_firewall()
-        image = self.image_ref()
+        image, image_digest = self.image_info()
         mem = self.memory_bytes()
         cpus = ud["cpus"]
         ncpu = self.ops.cpu_count()
@@ -888,7 +943,7 @@ class Agent:
         code, out, dropped, timed_out, dur = self.run_container(argv, ud["timeout_minutes"] * 60, log_cap)
         self.emit("container-exit", exit_code=code, timed_out=timed_out, duration_s=round(dur, 1),
                   log_bytes=len(out), log_dropped=dropped)
-        status = "passed" if code == 0 else "failed" if code == 1 else "error"
+        status = "passed" if code == 0 else "failed" if code == 1 else "skipped" if code == 6 else "error"
 
         self.stage = "report"
         head = (f"shrincs-agent {VERSION}: job {job['job_id']} on {self.iid} ({ud['job_type']}); "
@@ -917,7 +972,9 @@ class Agent:
         # Host sections go to their own member, never after untrusted container output in log.txt.
         host = b"".join(host_parts) if test is not None else None
         self.stage = "result"
-        archive, _ = build_result(self.ops, self.manifest(status, code, start), log,
+        has_subject = isinstance(job.get("object_id"), str) or isinstance(job.get("content_hash"), str)
+        toolchain_digest = image_digest or (f"sha256:{image.split(':', 1)[1]}" if has_subject and ":" in image else None)
+        archive, _ = build_result(self.ops, self.manifest(status, code, start, job=job, toolchain_digest=toolchain_digest), log,
                                   ud["result_max_mib"] * 1024**2, int(self.ops.time()), host)
         self.ops.run(self.runner_env() + ["podman", "rm", "-f", CONTAINER_NAME], timeout=120)
         return archive, status

@@ -135,6 +135,9 @@ describe("dispatcher/main Effect wiring", () => {
         if (req.url.origin === GH && req.url.pathname === `/repos/${REPO}/compare/main...${SHA}`) {
           return jsonResponse({ status: "ahead", ahead_by: 1, behind_by: 0, commits: [], files: [{ filename: "findings/FND-000010/evidence/poc.py", status: "added" }] });
         }
+        if (req.url.origin === GH && req.url.pathname === `/repos/${REPO}/contents/findings/FND-000010/finding.md`) {
+          return new Response("---\nid: FND-000010\n---\nbody\n", { status: 200 });
+        }
         if (req.url.origin === GH && req.url.pathname === `/repos/${REPO}/tarball/${SHA}`) {
           return new Response(new Uint8Array(512), { status: 200, headers: { "content-length": "512" } });
         }
@@ -193,7 +196,7 @@ describe("dispatcher/main Effect wiring", () => {
     const allLogs = logLines.join("\n");
     expect(allLogs).not.toContain(HMAC_SECRET);
     expect(allLogs).not.toContain(BROKER_TOKEN);
-    expect(logLines.map((l) => JSON.parse(l)).some((l) => l.msg === "dispatcher.github" && l.github_calls === 2)).toBe(true);
+    expect(logLines.map((l) => JSON.parse(l)).some((l) => l.msg === "dispatcher.github" && l.github_calls === 3)).toBe(true);
   });
 
   it("uses native getStreamEffect in quarantine mode and surfaces staging failure cleanly", async () => {

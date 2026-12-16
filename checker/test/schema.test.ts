@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { activeException, validateGovernance } from "../src/governance.ts";
 import { isValidId, typeOfId } from "../src/ids.ts";
-import { validateRecord, type RecordKind } from "../src/schema.ts";
+import { validateRecord, validateWitnessManifest, type RecordKind } from "../src/schema.ts";
 import { COMMIT, SHA, agent, common, conRec, decisionRec, findingData, pinRec, rec, reviewRec, spcRec } from "./fixtures.ts";
 
 const rules = (kind: RecordKind, path: string, data: unknown) =>
@@ -354,5 +354,47 @@ describe("lead decisions on pins and governance (integration)", () => {
         conflicts: [],
       }),
     ).toEqual([]);
+  });
+});
+
+describe("witness.json manifest validation (shrincs-witness/1)", () => {
+  const path = "findings/FND-000123/evidence/witness.json";
+  const validManifest = {
+    schema: "shrincs-witness/1",
+    kind: "python",
+    entry: "repro.py",
+    pins: ["PIN-R4-libshrincs"],
+    expected_exit: 0,
+    timeout_sec: 120,
+  };
+  const validPins = new Set(["PIN-R4-libshrincs", "PIN-R4-bip"]);
+  const evidenceFiles = ["findings/FND-000123/evidence/witness.json", "findings/FND-000123/evidence/repro.py"];
+
+  it("accepts a valid shrincs-witness/1 manifest for all supported kinds", () => {
+    for (const kind of ["python", "rust", "cpp", "shell"] as const) {
+      const res = validateWitnessManifest(JSON.stringify({ ...validManifest, kind }), path, { evidenceFiles, validPins });
+      expect(res.issues).toEqual([]);
+      expect(res.manifest?.kind).toBe(kind);
+    }
+  });
+
+  it("rejects path traversal, missing entries, unknown pins, timeout > 600, and unknown keys", () => {
+    const trav = validateWitnessManifest(JSON.stringify({ ...validManifest, entry: "../finding.md" }), path, { evidenceFiles, validPins });
+    expect(trav.issues.map((i) => i.rule)).toContain("witness.entry-path");
+
+    const missing = validateWitnessManifest(JSON.stringify({ ...validManifest, entry: "missing.py" }), path, { evidenceFiles, validPins });
+    expect(missing.issues.map((i) => i.rule)).toContain("witness.entry-missing");
+
+    const badPin = validateWitnessManifest(JSON.stringify({ ...validManifest, pins: ["PIN-R4-nonexistent"] }), path, { evidenceFiles, validPins });
+    expect(badPin.issues.map((i) => i.rule)).toContain("witness.pin-unknown");
+
+    const slow = validateWitnessManifest(JSON.stringify({ ...validManifest, timeout_sec: 601 }), path, { evidenceFiles, validPins });
+    expect(slow.issues.map((i) => i.rule)).toContain("witness.timeout");
+
+    const extra = validateWitnessManifest(JSON.stringify({ ...validManifest, shell_cmd: "rm -rf /" }), path, { evidenceFiles, validPins });
+    expect(extra.issues.map((i) => i.rule)).toContain("witness.unknown-key");
+
+    const badExit = validateWitnessManifest(JSON.stringify({ ...validManifest, expected_exit: 300 }), path, { evidenceFiles, validPins });
+    expect(badExit.issues.map((i) => i.rule)).toContain("witness.expected-exit");
   });
 });

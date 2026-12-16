@@ -1,5 +1,7 @@
 // Repo-wide validation: schemas, IDs, pins, typed links, cycles, required links, content and quote lints.
 // Used by the CLI (REQ-565) and by the hygiene gate on a PR's merged tree.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Designation } from "./auto-review.ts";
 import { campaignById, validateCampaigns } from "./campaigns.ts";
 import { recordContentSha256, validateKnowledgeWeb } from "./knowledge-web.ts";
@@ -19,7 +21,7 @@ import type { PinFrontMatter, PinRef, RecordFile, RepoContent, Tier } from "./mo
 import { buildPinMap, checkBaselineCurrent, checkNodePinCitations, checkPinCitations } from "./pins.ts";
 import { GENERATED_TASK_ID_FLOOR } from "./ids.ts";
 import { loadPolicy, validatePointsPolicy, type Policy } from "./policy.ts";
-import { nodeKindOf, validateRecord, type RecordKind } from "./schema.ts";
+import { nodeKindOf, validateRecord, validateWitnessManifest, type RecordKind } from "./schema.ts";
 
 /**
  * Records created on or after this date (or declaring protocol_version >= 0.3.5) must carry `agent.guardrail_encountered`.
@@ -467,6 +469,7 @@ export function validateContent(repo: RepoContent, policy: Policy, opts: Validat
     }
     checkDecisionAuthor(d);
   }
+  const validPinIds = new Set(repo.pins.map((p) => String(p.data.id)));
   for (const b of repo.findings) {
     for (const d of b.decisions) checkDecisionAuthor(d);
     for (const rec of [b.finding, ...b.reviews]) {
@@ -474,6 +477,18 @@ export function validateContent(repo: RepoContent, policy: Policy, opts: Validat
       for (const [i, receipt] of rec.data.evidence_receipts.entries()) {
         if (typeof receipt?.evidence_path === "string" && !b.evidence.includes(receipt.evidence_path)) {
           issues.push(err(rec.path, "receipt.missing-file", `evidence_receipts[${i}].evidence_path is missing from this finding`));
+        }
+      }
+    }
+    const witnessPath = `${b.dir}/evidence/witness.json`;
+    if (b.evidence.includes(witnessPath) && repo.root) {
+      const absWitness = join(repo.root, witnessPath);
+      if (existsSync(absWitness)) {
+        try {
+          const raw = readFileSync(absWitness, "utf8");
+          issues.push(...validateWitnessManifest(raw, witnessPath, { evidenceFiles: b.evidence, validPins: validPinIds }).issues);
+        } catch (e) {
+          issues.push(err(witnessPath, "witness.read", `cannot read witness manifest: ${(e as Error).message}`));
         }
       }
     }

@@ -48,11 +48,33 @@ export interface CollectorConfig {
   logMaxBytes: number; // published log body before the banner
 }
 
+export interface ExecutionAttestedPayload {
+  type: "execution.attested";
+  delivery_key: string;
+  object: string;
+  content_hash: string;
+  job_type: string;
+  status: "passed" | "failed" | "skipped" | "timeout" | "error";
+  exit_code: number;
+  duration_s: number;
+  toolchain_digest: string | null;
+  log_excerpt: string;
+  check_url: string;
+  at: string;
+}
+
+export interface CollectorApiPort {
+  /** Signed POST /internal/events (idempotent by delivery_key). */
+  postEvent(event: ExecutionAttestedPayload, deliveryKey: string): Promise<unknown>;
+}
+
 export interface CollectorDeps {
   config: CollectorConfig;
   jobs: JobsTablePort;
   s3: CollectorS3Port;
   checks: ChecksPort;
+  /** Optional Task API port; when present, emits signed `execution.attested` events after posting the check run. */
+  api?: CollectorApiPort;
   now(): Date;
   log(msg: string, data?: Record<string, unknown>): void;
 }

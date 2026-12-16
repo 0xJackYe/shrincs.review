@@ -22,7 +22,7 @@ import FindingTerms from "../../components/FindingTerms.astro";
 import ReadingNote from "../../components/ReadingNote.astro";
 import UntrustedText from "../../components/UntrustedText.astro";
 import { readingNotes } from "../../lib/reading-notes.ts";
-import { NOINDEX_STATES, askedByTask, designationFor, envelopeText, findings, graveyardOf, implementerEntriesFor, isMisalignmentPendingReview, mirrorForFinding, nodeIndex, personInfo, policy, reviewMatch, subjectsOfFinding, type FindingRow } from "../../lib/data.ts";
+import { NOINDEX_STATES, askedByTask, designationFor, envelopeText, executionAttestationsFor, findings, graveyardOf, implementerEntriesFor, isMisalignmentPendingReview, mirrorForFinding, nodeIndex, personInfo, policy, reviewMatch, subjectsOfFinding, type FindingRow } from "../../lib/data.ts";
 import { partitionShardedRoute, sampleFindingRows } from "../../lib/route-partition.ts";
 import { SUBJECTS, aboutSentence, isCore } from "../../lib/subject.ts";
 import { blobUrl, discussionSearchUrl, historyUrl } from "../../lib/config.ts";
@@ -74,6 +74,8 @@ const targets = fm?.targets ?? [];
 const body = b?.finding.body ?? "";
 // The automatic review of this finding, if the snapshot has one (ADR 0035).
 const designation = designationFor(f.id);
+// Signed offline runner execution attestations for this finding, if any.
+const executionAttestations = executionAttestationsFor(f.id);
 // What the finding is about (lib/subject.ts), so a reader can tell a finding about SHRINCS from one about its surroundings.
 const subjects = subjectsOfFinding(f);
 const note = readingNotes.get(f.id);
@@ -276,6 +278,28 @@ const pendingHumanReview = isMisalignmentPendingReview(f);
           <div><dt>Why this state</dt><dd>{o.explanation}</dd></div>
           {o.rescope_proposed && <div><dt>Rescope</dt><dd>At least half the support is for a narrower claim; a rescope is proposed.</dd></div>}
         </dl>
+      </section>
+    )}
+
+    {executionAttestations.length > 0 && (
+      <section aria-labelledby="exec-att-h" data-execution-attestations={f.id}>
+        <h2 id="exec-att-h">Offline Runner Verification</h2>
+        <p class="note">Signed execution attestations from the isolated, network-less runner fleet. Log excerpts are untrusted output.</p>
+        <ul class="review-list">
+          {executionAttestations.map((att) => (
+            <li class="review" data-attestation-job={att.job_type} data-attestation-status={att.status}>
+              <dl class="kv">
+                <div><dt>Status</dt><dd><span class={`tag ${att.status === "passed" ? "tag-state" : "tag-warn"}`}>{att.status}</span> <span class="mono">{att.job_type}</span></dd></div>
+                <div><dt>Exit code</dt><dd class="mono">{att.exit_code}</dd></div>
+                <div><dt>Duration</dt><dd>{att.duration_s}s</dd></div>
+                {att.toolchain_digest && <div><dt>Toolchain digest</dt><dd class="mono">{att.toolchain_digest}</dd></div>}
+                <div><dt>Content hash</dt><dd class="mono">{att.content_hash.slice(0, 16)}</dd></div>
+                <div><dt>Verified at</dt><dd><Time iso={att.at} /></dd></div>
+                {att.check_url && isHttps(att.check_url) && <div><dt>Check run</dt><dd><a href={att.check_url} rel="ugc nofollow noopener">View check run</a></dd></div>}
+              </dl>
+            </li>
+          ))}
+        </ul>
       </section>
     )}
 

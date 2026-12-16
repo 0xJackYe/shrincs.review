@@ -1,5 +1,6 @@
 //! The public snapshot (REQ-604, REQ-612, REQ-1303), the content-addressed export, the rebuild from the audit log (REQ-614), the
 //! intake page (REQ-1211), the protocol and the status. Mirrors api/src/snapshot.ts.
+use crate::attestations::{all_execution_attestations, replay_execution_attestation};
 use crate::mirror_feedback::mirror_snapshot_data;
 use crate::{
     audit::{AuditRow, all_audit, audit_tail, verify_chain}, autoreview::{all_designations, replay_auto_review},
@@ -343,6 +344,7 @@ pub fn build_snapshot(source: &Ctx, audit_tail_size: i64, all_tasks: bool) -> Re
     put("require_final_auto_review", require_final_auto_review(ctx).into());
     put("implementer", snapshot_section(ctx)?);
     put("designations", all_designations(ctx)?.into());
+    put("execution_attestations", all_execution_attestations(ctx)?.into());
     put("questions", question_views(ctx, None, None)?.into());
     put("research", read_research_board(ctx, None)?);
     put("guardrails", guardrail_stats(ctx)?);
@@ -672,8 +674,8 @@ fn replay_entry(ctx: &Ctx, row: &AuditRow) -> Res<bool> {
             }
             _ => return Ok(false),
         },
-        // Designations, confirmations and clears (ADR 0035); promotions, the first trim and flags cleared (ADR 0041).
-        _ => return Ok(replay_auto_review(ctx, e)? || replay_window(ctx, e)? || replay_graveyard_mission_audit(ctx, e)?),
+        // Designations, confirmations and clears (ADR 0035); execution attestations; promotions, the first trim and flags cleared (ADR 0041).
+        _ => return Ok(replay_auto_review(ctx, e)? || replay_execution_attestation(ctx, e)? || replay_window(ctx, e)? || replay_graveyard_mission_audit(ctx, e)?),
     }
     Ok(true)
 }

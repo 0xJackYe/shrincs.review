@@ -13,7 +13,7 @@ import { citationPanelCounts } from "@shrincs/checker";
 
 interface Props { id: string; d: SiteDesignation; overturned?: boolean }
 const { id, d, overturned = false } = Astro.props;
-const advisory = d.advisory === true || d.proof_related === true;
+const advisory = d.advisory === true || (d.proof_related === true && !d.prover_verification?.at);
 const state = advisory ? "advisory" : overturned ? "overturned" : d.status === "provisional" ? "provisional" : "decided";
 const stateNote: Record<string, string> = {
   advisory: d.prover_verification

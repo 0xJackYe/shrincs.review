@@ -33,6 +33,9 @@ pub struct ApiConfig {
     pub minisign_keys: Vec<MinisignKey>,
     /// Serve POST /api/v1/admin/control and GET /api/v1/admin/controls over HTTP (ADR 0030).
     pub admin_http_controls: bool,
+    /// Runner fleet attestation mode: `"quarantine"` (default) records & displays attestations without auto-clearing
+    /// `prover-verified` or `unverified_execution` provisional gates; `"live"` enables automatic closed-loop clearance.
+    pub runner_fleet_mode: String,
 }
 
 impl Default for ApiConfig {
@@ -49,6 +52,7 @@ impl Default for ApiConfig {
             minisign_pubkey: None,
             minisign_keys: vec![],
             admin_http_controls: false,
+            runner_fleet_mode: "quarantine".into(),
         }
     }
 }

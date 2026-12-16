@@ -195,11 +195,23 @@ export function makeDispatcherHandlerEffect(env: Record<string, string | undefin
       const gh = new GitHubClient({ tokens, repo: e.CONTENT_REPO, baseUrl: e.GITHUB_API_BASE, fetch: ports.fetch, sleep: ports.sleep, budget });
 
       const compareCommitsEffect = Effect.fn("dispatcher.github.compareCommits")(function* (base: string, head: string) {
-        const res = yield* gh.requestEffect<{ files?: { filename: string; status: string }[] }>(
+        const res = yield* gh.requestEffect<{ files?: { filename: string; status: string; sha?: string }[] }>(
           "GET",
           `/repos/${e.CONTENT_REPO}/compare/${base}...${head}`,
         );
-        return { files: (res.data.files ?? []).map((f) => ({ filename: f.filename, status: f.status })) };
+        return { files: (res.data.files ?? []).map((f) => ({ filename: f.filename, status: f.status, ...(typeof f.sha === "string" ? { sha: f.sha } : {}) })) };
+      });
+
+      const getFileTextEffect = Effect.fn("dispatcher.github.getFileText")(function* (path: string, ref: string) {
+        const encoded = path.split("/").map(encodeURIComponent).join("/");
+        const res = yield* gh.requestEffect<{ content?: string; encoding?: string }>(
+          "GET",
+          `/repos/${e.CONTENT_REPO}/contents/${encoded}?ref=${encodeURIComponent(ref)}`,
+        );
+        if (typeof res.data.content !== "string") return undefined;
+        return res.data.encoding === "base64"
+          ? Buffer.from(res.data.content.replace(/\s+/g, ""), "base64").toString("utf8")
+          : res.data.content;
       });
 
       const downloadTarballArchiveEffect = Effect.fn("dispatcher.github.downloadTarballArchive")(function* (ref: string) {
@@ -216,6 +228,7 @@ export function makeDispatcherHandlerEffect(env: Record<string, string | undefin
         github: {
           compareCommits: (base, head) => runHttpClient(compareCommitsEffect(base, head)),
           downloadTarballArchive: (ref) => runHttpClient(downloadTarballArchiveEffect(ref)),
+          getFileText: (path, ref) => runHttpClient(getFileTextEffect(path, ref)),
         },
         api: { consumeQuota: (b) => runHttpClient(consumeQuotaEffect(b)) },
         jobs,

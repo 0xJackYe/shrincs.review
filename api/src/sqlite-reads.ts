@@ -69,6 +69,7 @@ const ALLOWLISTED_TABLES: ReadonlySet<string> = new Set([
   "deliveries",
   "designations",
   "device_flows",
+  "execution_attestations",
   "graveyard_mission_items",
   "graveyard_mission_leases",
   "human_confirmations",

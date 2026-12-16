@@ -1,5 +1,6 @@
 //! Profile, reports, ledger, admin controls, badge actions and internal (HMAC) operations. Mirrors api/src/ops.ts.
 //! `report`, `confirmHuman` and `acceptAnswer` go into ops_community.rs (part 7).
+use crate::attestations::record_execution_attestation;
 use crate::mirror_feedback::{record_mirror_feedback, record_mirror_published};
 use crate::{
     audit::{AuditInput, append_audit}, autoreview::apply_result, checker::internal_hmac::{HmacHeaders, RequestBinding, verify_internal}, context::Ctx,
@@ -573,6 +574,7 @@ pub fn handle_event(ctx: &Ctx, ev: &Object, request_id: &str) -> Res<Value> {
         Some("ledger.reverse") => Ok(json!({ "seq": reverse_ledger(ctx, int("seq")?, OUTCOME, request_id)? })),
         Some("review.result") => review_result(ctx, ev, int("reviewer")?, &text("subject"), request_id),
         Some("auto-review.result") => apply_result(ctx, ev, request_id),
+        Some("execution.attested") => record_execution_attestation(ctx, ev, request_id),
         Some("question.needs-expert") => {
             ctx.db.run("INSERT OR IGNORE INTO advisory (kind, object, at) VALUES ('needs-expert', ?, ?)", [text("object"), ctx.now_iso()])?;
             Ok(json!({ "recorded": true }))

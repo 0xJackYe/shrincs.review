@@ -7,7 +7,7 @@ import {
   STRATA, buildLocusIndex, classifyRecordMission, deriveFinding, deriveFollowUps, hasUnverifiedExecutionCaveat, isReversalEvent, missionMultiplier, normalizeModelCompany, parseFrontMatter, deriveGraveyard, deriveNodeStatus, emptySnapshot, escalationClosedFromSnapshot, loadPolicy, loadRepo, requireFinalAutoReviewFromSnapshot, supersessions,
   type ApiSnapshot, type DecisionFrontMatter, type DerivedLead, type CommonFrontMatter, type DeriveContext, type DerivedGraveyardEntry, type FindingBundle,
   type FindingOutcome, type FindingState, type Link, type MisalignmentOrigin, type MissionTier, type NodeStatus, type PinRef, type PointsPolicy, type Policy, type RecordFile, type RepoContent,
-  type ReviewFrontMatter, type ReviewerInfo, type Severity, type SnapshotDesignation, type SnapshotImplementerEntry, type SnapshotIntake, type SnapshotPerson, type SnapshotQuestion, type SnapshotTaskLive, type Stratum, type TaskFrontMatter,
+  type ReviewFrontMatter, type ReviewerInfo, type Severity, type SnapshotDesignation, type SnapshotExecutionAttestation, type SnapshotImplementerEntry, type SnapshotIntake, type SnapshotPerson, type SnapshotQuestion, type SnapshotTaskLive, type Stratum, type TaskFrontMatter,
   type TaskState, type Tier,
 } from "@shrincs/checker";
 import { API_SNAPSHOT, CONTENT_ROOT, REPO_ROOT, config } from "./config.ts";
@@ -183,6 +183,17 @@ export function designationFor(id: string): SiteDesignation | undefined {
   return designations.get(id);
 }
 
+export const executionAttestationsByObject = new Map<string, SnapshotExecutionAttestation[]>();
+for (const a of (snapshot.execution_attestations ?? [])) {
+  if (!a || typeof a.object !== "string") continue;
+  const list = executionAttestationsByObject.get(a.object);
+  if (list) list.push(a);
+  else executionAttestationsByObject.set(a.object, [a]);
+}
+export function executionAttestationsFor(id: string): SnapshotExecutionAttestation[] {
+  return executionAttestationsByObject.get(id) ?? [];
+}
+
 const reviewLeaseIssuedAt = new Map<string, string>();
 for (const l of snapshot.leases ?? []) {
   if (!l || typeof l.issued_at !== "string") continue;
@@ -203,7 +214,7 @@ export const deriveCtx: DeriveContext = {
     const d = designations.get(id);
     if (!d) return undefined;
     // Prover rule (owner decision 2026-12-11): pass the advisory flags through for a checker that reads them.
-    const prover = { advisory: d.advisory === true || d.proof_related === true, proof_related: d.proof_related === true, prover_verified: !!d.prover_verification };
+    const prover = { advisory: d.advisory === true || (d.proof_related === true && !d.prover_verification?.at), proof_related: d.proof_related === true, prover_verified: !!d.prover_verification?.at };
     return {
       ...prover,
       object: d.object,

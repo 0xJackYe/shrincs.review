@@ -81,6 +81,16 @@ Root variable `runner_fleet_mode` (`envs/prod`), `"quarantine"` (default) or `"l
   "job_type": "harness-untrusted",
   "timeout_minutes": 15,
   "evidence_dirs": ["findings/FND-000123/evidence"],
+  "object_id": "FND-000123",
+  "content_hash": "<64-hex sha256>",
+  "witness": {
+    "schema": "shrincs-witness/1",
+    "kind": "python",
+    "entry": "repro.py",
+    "pins": ["PIN-R4-libshrincs"],
+    "expected_exit": 0,
+    "timeout_sec": 120
+  },
   "test": null
 }
 ```
@@ -89,6 +99,9 @@ Root variable `runner_fleet_mode` (`envs/prod`), `"quarantine"` (default) or `"l
   (non-removed) paths' evidence dirs, stored on the job row at first dispatch and reused by the on-demand re-run;
   more than 50 → no VM, no quota, the row ends `FAILED` with `reason: too-many-evidence-dirs` (never a subset);
   test jobs: `["findings/FND-999999/evidence"]` (fixtures use that layout).
+- `object_id` (optional): canonical subject record ID (`FND-*` | `PRF-*` | `TVS-*` | `ADP-*`) for closed-loop execution attestation.
+- `content_hash` (optional): 64-hex SHA-256 `hashRecord` digest of the subject markdown record bound to the attestation.
+- `witness` (optional): validated `shrincs-witness/1` manifest metadata from `evidence/witness.json` when present.
 - `test`: `null` for real jobs, else `{ "scenario", "selftest": [...], "hold_seconds" }`.
 - The host agent rejects the file (status `error`, no container) if any key is unknown, `instance_id` is not its own,
   `job_type` differs from the user data, or `timeout_minutes` differs from the user data.
@@ -106,6 +119,8 @@ results_bucket, result_max_mib, mode, runner_role_id }` — `mode` and `runner_r
 |---|---|
 | `/opt/shrincs/agent/shrincs-agent.py` | host agent (Python 3 stdlib only), root, `shrincs-agent.service` |
 | `/opt/shrincs/harness/run-harness.sh` | container entrypoint, mounted read-only at `/harness` |
+| `/opt/shrincs/harness/run_tvs.py` | read-only cross-test vector harness (`crosstest/harness/run_tvs.py`), mounted at `/harness` |
+| `/opt/shrincs/harness/check-lean-axioms.py` | read-only Lean axiom/sorry checker (`scripts/runner/check-lean-axioms.py`), mounted at `/harness` |
 | `/opt/shrincs/tests/check-isolation.sh` | isolation suite (host run) |
 | `/etc/nftables.conf` | `infra/images/runner/agent/nftables.conf` (DNS rate limit, runner user has no network) |
 | `/etc/systemd/system/user@.service.d/delegate.conf` | `Delegate=cpu cpuset io memory pids` |
@@ -125,16 +140,27 @@ results_bucket, result_max_mib, mode, runner_role_id }` — `mode` and `runner_r
    `/input`, the work volume at `/work`, `/opt/shrincs/harness` read-only at `/harness`; wall clock
    `timeout_minutes` from the **user data**. Memory is `min(memory_gib, MemTotal − 1.5 GiB)` so the host survives.
 6. Inside: `run-harness.sh` unpacks with `tar -xzf … --strip-components=1 --no-same-owner --no-same-permissions`
-   into `/work/src`, then runs `sh run.sh` in each `evidence_dirs` entry that has one. Exit 0 all passed, 1 any
-   failed (or an entry was refused), 3 unpack failed (`shrincs-harness: unpack failed`), 4 bad job file, 5 nothing
-   ran (`evidence_dirs` non-empty, none refused, none had a `run.sh`; `shrincs-harness: nothing ran …`) → status
-   `error`. An empty `evidence_dirs` exits 0.
+   into `/work/src`, then dispatches by `job_type`:
+   - `harness-untrusted`: for each `evidence_dirs` entry, executes declarative `witness.json` (`shrincs-witness/1`:
+     `python`, `rust`, `cpp`, `shell`, bounded by `timeout_sec <= 600`, checked against `expected_exit`) or falls back
+     to `sh run.sh`.
+   - `crosstest`: runs read-only `/harness/run_tvs.py` (never from the PR tree) offline against read-only mounted pinned
+     binaries (`/opt/shrincs/pins/bin`); when no executable binaries are mounted, validates schema and exits 6 (`skipped`,
+     never `passed`).
+   - `lean-build`: runs read-only `/harness/check-lean-axioms.py` (never from the PR tree; fails closed if missing)
+     before and after offline `lake build` (`LAKE_NO_FETCH=1`) in `proofs/lean`, passing `--run-lean` for `#print axioms`.
+   - `rocq-build`: runs offline Nix/Rocq verification against pinned `PIN-R4-libshrincs` in `proofs/rocq`.
+   Exit 0 all passed, 1 any failed (or an entry was refused), 3 unpack failed (`shrincs-harness: unpack failed`) or
+   read-only harness script missing, 4 bad job file, 5 nothing ran (`evidence_dirs` non-empty, none refused, none had a
+   `witness.json` or `run.sh`; `shrincs-harness: nothing ran …`) → status `error`, 6 skipped (crosstest dry-run without
+   executable pinned binaries) → status `skipped`. An empty `evidence_dirs` on `harness-untrusted` exits 0.
 7. Result `results/<iid>/result.tar.zst` (ustar `manifest.json` + `log.txt`, plus `host.txt` in quarantine test
    jobs only (step 8); zstd, ≤ `result_max_mib`; only `log.txt` is shrunk to fit), schema
    `shrincs-result-1` (see `infra/lambdas/result-collector/result.ts`): status `passed` (exit 0), `failed` (1),
-   `error` (other, timeout = exit −1). The result-collector accepts `host.txt` as an optional member but never
-   reads it into the published log or the check run. One `PUT` with `If-None-Match: *` (SigV4, virtual-host
-   `https://<bucket>.s3.<region>.amazonaws.com`).
+   `skipped` (6), `error` (other, timeout = exit −1), plus optional `object_id`, `content_hash`, and `toolchain_digest` copied from
+   the validated `job.json` and host `/etc/shrincs/image-manifest.json`. The result-collector accepts `host.txt` as an
+   optional member but never reads it into the published log or the check run. One `PUT` with `If-None-Match: *`
+   (SigV4, virtual-host `https://<bucket>.s3.<region>.amazonaws.com`).
 8. Quarantine only (`mode = quarantine` **and** `test` set): the agent writes a separate member `host.txt` (never
    `log.txt`, whose untrusted container output comes first and could spoof host markers) starting with a
    `== host report ==` section (flat `key=value` lines: root fs bytes/inodes free before and after, container exit,

@@ -8,6 +8,7 @@ pub mod stubs;
 pub mod api_config;
 pub mod api_workers;
 pub mod app;
+pub mod attestations;
 pub mod audit;
 pub mod auth;
 pub mod autoreview;

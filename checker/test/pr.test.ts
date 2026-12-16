@@ -316,3 +316,67 @@ describe("graveyard.task-required for generated tasks TASK-900000+ (issue #36245
     expect(rules(removed.issues)).not.toContain("graveyard.task-required");
   });
 });
+
+describe("witness.json PR checks", () => {
+  const baseFindingPr = {
+    branch: "t/TASK-000001/1/FND-000123",
+    title: "FND-000123 impl-bug: test witness",
+    body: "- [x] No writes outside the `shrincsnet` organisation",
+    commits: [{ message: msg("TASK-000001") }],
+    taskKind: "area-review" as const,
+    validPins: new Set(["PIN-R4-libshrincs"]),
+  };
+
+  it("accepts non-executable 100644 witness.json with matching entry and known pin", () => {
+    const r = checkPr({
+      ...baseFindingPr,
+      files: [
+        { path: "findings/FND-000123/finding.md", status: "added", bytes: 500 },
+        { path: "findings/FND-000123/evidence/repro.py", status: "added", bytes: 200 },
+        { path: "findings/FND-000123/evidence/witness.json", status: "added", bytes: 200 },
+      ],
+      contents: {
+        "findings/FND-000123/evidence/witness.json": JSON.stringify({
+          schema: "shrincs-witness/1",
+          kind: "python",
+          entry: "repro.py",
+          pins: ["PIN-R4-libshrincs"],
+          expected_exit: 0,
+          timeout_sec: 120,
+        }),
+      },
+    }, policy);
+    expect(r.issues).toEqual([]);
+  });
+
+  it("rejects executable witness files, traversal entries, unknown pins, and timeout > 600", () => {
+    const r = checkPr({
+      ...baseFindingPr,
+      files: [
+        { path: "findings/FND-000123/finding.md", status: "added", bytes: 500 },
+        { path: "findings/FND-000123/evidence/witness.json", status: "added", bytes: 200, executable: true },
+      ],
+      contents: {
+        "findings/FND-000123/evidence/witness.json": JSON.stringify({
+          schema: "shrincs-witness/1",
+          kind: "python",
+          entry: "../escape.py",
+          pins: ["PIN-R4-missing"],
+          expected_exit: 0,
+          timeout_sec: 900,
+        }),
+      },
+    }, policy);
+    const rs = rules(r.issues);
+    expect(rs).toContain("paths.executable");
+    expect(rs).toContain("witness.entry-path");
+    expect(rs).toContain("witness.pin-unknown");
+    expect(rs).toContain("witness.timeout");
+  });
+
+  it("treats proofs/lean/lean-toolchain, proofs/lean/lakefile.toml, and crosstest/harness/run_tvs.py as platform paths", () => {
+    expect(isPlatformPath("proofs/lean/lean-toolchain", policy)).toBe(true);
+    expect(isPlatformPath("proofs/lean/lakefile.toml", policy)).toBe(true);
+    expect(isPlatformPath("crosstest/harness/run_tvs.py", policy)).toBe(true);
+  });
+});

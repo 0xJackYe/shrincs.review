@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use shrincs_api::{checker::model::RepoContent, context::Ctx, js::Ms, util::{Error, Res}};
 use std::sync::Arc;
 
+mod attestations;
 mod auth;
 mod autoreview;
 mod board;
@@ -38,6 +39,7 @@ mod window;
 pub type Call = (&'static str, fn(&Ctx, &Args) -> Res<Value>);
 
 const TABLES: &[&[Call]] = &[
+    attestations::CALLS,
     auth::CALLS,
     autoreview::CALLS,
     board::CALLS,

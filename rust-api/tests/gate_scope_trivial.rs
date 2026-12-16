@@ -136,11 +136,11 @@ fn auto_review_trivial_and_high_rejection_confirmation() {
 
     for verdict in ["valid", "invalid", "out-of-scope", "trivial"] {
         let sev = if verdict == "valid" { Some("high") } else { None };
-        assert_eq!(designation_effect("finding", sev, verdict, Some("FND-000004"), Some("high"), Some(0.9), None), "provisional", "{verdict}");
-        assert_eq!(designation_effect("finding", sev, verdict, Some("FND-000004"), Some("critical"), Some(0.9), None), "provisional", "{verdict}");
+        assert_eq!(designation_effect("finding", sev, verdict, Some("FND-000004"), Some("high"), Some(0.9), None, false), "provisional", "{verdict}");
+        assert_eq!(designation_effect("finding", sev, verdict, Some("FND-000004"), Some("critical"), Some(0.9), None, false), "provisional", "{verdict}");
 
         let low_sev = if verdict == "valid" { Some("low") } else { None };
-        assert_eq!(designation_effect("finding", low_sev, verdict, Some("FND-000004"), Some("low"), Some(0.9), None), "decides", "{verdict}");
+        assert_eq!(designation_effect("finding", low_sev, verdict, Some("FND-000004"), Some("low"), Some(0.9), None, false), "decides", "{verdict}");
 
         let unconfirmed = Designation {
             object: "FND-000004".into(),

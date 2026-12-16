@@ -31,16 +31,21 @@ export interface JobTypeSpec {
   /** Touched (non-removed) paths that make a PR need this job. */
   globs: string[];
   timeout_min: number;
-  phase: "MVP" | "LATER";
+  phase: "MVP" | "ACTIVE" | "LATER";
 }
 
-/** 03 §2.3 B job types. Only `harness-untrusted` is MVP; the others stay off unless ENABLED_JOB_TYPES lists them. */
+/** 03 §2.3 B job types. All four job types are active; ENABLED_JOB_TYPES controls which run in a given environment. */
 export const JOB_TYPES: Record<string, JobTypeSpec> = {
   "harness-untrusted": { globs: ["findings/FND-*/evidence/**"], timeout_min: 15, phase: "MVP" },
-  crosstest: { globs: ["crosstest/vectors/**", "crosstest/adapters/**", "crosstest/model/**"], timeout_min: 45, phase: "LATER" },
-  "lean-build": { globs: ["proofs/lean/**"], timeout_min: 90, phase: "LATER" },
-  "rocq-build": { globs: ["proofs/rocq/**"], timeout_min: 90, phase: "LATER" },
+  crosstest: { globs: ["crosstest/vectors/**", "crosstest/adapters/**", "crosstest/model/**"], timeout_min: 45, phase: "ACTIVE" },
+  "lean-build": { globs: ["proofs/lean/**"], timeout_min: 90, phase: "ACTIVE" },
+  "rocq-build": { globs: ["proofs/rocq/**"], timeout_min: 90, phase: "ACTIVE" },
 };
+
+/** Job types promoted out of LATER and ready for dispatch when enabled via ENABLED_JOB_TYPES. */
+export const ACTIVE_JOB_TYPES: readonly string[] = Object.entries(JOB_TYPES)
+  .filter(([, spec]) => spec.phase !== "LATER")
+  .map(([name]) => name);
 
 /** Boot + staging allowance added to the container timeout before the reaper calls a job overdue. */
 export const BOOT_GRACE_MIN = 10;
@@ -108,12 +113,46 @@ export interface JobRecord {
   timeout_terminated_at?: string;
   /** Set by the collector once the check run was completed for `conclusion` (a redelivery re-completes until then). */
   check_completed_at?: string;
+  /** Bounded execution attestation payload persisted on settle so redeliveries can retry a failed API POST. */
+  attestation?: JobAttestationPayload;
+  /** Set by the collector once `execution.attested` was delivered to the Task API (a redelivery retries until then). */
+  attestation_sent_at?: string;
   /** `evidence_dirs` written to job.json (CONTRACT §3); copied to the on-demand re-run. */
   evidence_dirs?: string[];
+  /** Subject record ID (`FND-*` | `PRF-*` | `TVS-*` | `ADP-*`) attested by this job. */
+  object_id?: string;
+  /** Deterministic SHA-256 `hashRecord` content hash of the subject markdown record for attestation binding. */
+  content_hash?: string;
+  /** Optional validated `witness.json` metadata when present in the finding's evidence dir. */
+  witness?: WitnessJobMeta;
   /** Present only on phase 4 test rows (quarantine mode). */
   test?: TestSpec;
   /** DynamoDB TTL (epoch seconds). */
   expires_at: number;
+}
+
+export interface JobAttestationPayload {
+  type: "execution.attested";
+  delivery_key: string;
+  object: string;
+  content_hash: string;
+  job_type: string;
+  status: "passed" | "failed" | "skipped" | "timeout" | "error";
+  exit_code: number;
+  duration_s: number;
+  toolchain_digest: string | null;
+  log_excerpt: string;
+  check_url: string;
+  at: string;
+}
+
+export interface WitnessJobMeta {
+  schema: "shrincs-witness/1";
+  kind: "python" | "rust" | "cpp" | "shell";
+  entry: string;
+  pins: string[];
+  expected_exit: number;
+  timeout_sec: number;
 }
 
 export interface InstancePointer {
@@ -188,6 +227,48 @@ export function evidenceDirs(paths: readonly string[]): string[] {
     if (m && !p.split("/").includes("..")) s.add(m[1]!);
   }
   return [...s].sort();
+}
+
+const FINDING_ID_RE = /^findings\/(FND-[0-9]{1,9})\//;
+const TVS_ID_RE = /^crosstest\/vectors\/(TVS-[0-9]{1,9})(?:\/|\.md$)/;
+const ADP_ID_RE = /^crosstest\/adapters\/(ADP-[0-9]{1,9})\//;
+const PRF_ID_RE = /^proofs\/registry\/(PRF-[0-9]{1,9})\.md$/;
+
+/** Canonical repo path for a subject record ID (`FND-*` | `TVS-*` | `ADP-*` | `PRF-*`). */
+export function recordPathForObject(objectId: string): string | undefined {
+  if (/^FND-[0-9]{1,9}$/.test(objectId)) return `findings/${objectId}/finding.md`;
+  if (/^TVS-[0-9]{1,9}$/.test(objectId)) return `crosstest/vectors/${objectId}.md`;
+  if (/^ADP-[0-9]{1,9}$/.test(objectId)) return `crosstest/adapters/${objectId}/${objectId}.md`;
+  if (/^PRF-[0-9]{1,9}$/.test(objectId)) return `proofs/registry/${objectId}.md`;
+  return undefined;
+}
+
+/** Infer the primary subject record ID (`FND-*` | `TVS-*` | `ADP-*` | `PRF-*`) from touched PR paths. */
+export function inferObjectId(jobType: string, paths: readonly string[]): string | undefined {
+  const sorted = [...paths].sort();
+  if (jobType === "harness-untrusted") {
+    for (const p of sorted) {
+      const m = FINDING_ID_RE.exec(p);
+      if (m) return m[1];
+    }
+    return undefined;
+  }
+  if (jobType === "crosstest") {
+    for (const p of sorted) {
+      const m = TVS_ID_RE.exec(p) ?? ADP_ID_RE.exec(p);
+      if (m) return m[1];
+    }
+    return undefined;
+  }
+  if (jobType === "lean-build" || jobType === "rocq-build") {
+    // Only attest an explicit proof record (`PRF-*`): never fall back to an unrelated finding in the same PR.
+    for (const p of sorted) {
+      const m = PRF_ID_RE.exec(p);
+      if (m) return m[1];
+    }
+    return undefined;
+  }
+  return undefined;
 }
 
 export function utcDay(d: Date): string {

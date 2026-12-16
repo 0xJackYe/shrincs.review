@@ -178,14 +178,14 @@ fn is_high_confirm_verdict(verdict: &str) -> bool {
     matches!(verdict, "valid" | "invalid" | "out-of-scope" | "trivial")
 }
 
-/// "decides" or "provisional". `opts` of TypeScript: `object`, `claimed_severity`, `confidence`, `reasoning`.
+/// "decides" or "provisional". `opts` of TypeScript: `object`, `claimed_severity`, `confidence`, `reasoning`, `execution_verified`.
 pub fn designation_effect(
-    kind: &str, severity: Option<&str>, verdict: &str, object: Option<&str>, claimed_severity: Option<&str>, confidence: Option<f64>, reasoning: Option<&str>,
+    kind: &str, severity: Option<&str>, verdict: &str, object: Option<&str>, claimed_severity: Option<&str>, confidence: Option<f64>, reasoning: Option<&str>, execution_verified: bool,
 ) -> &'static str {
     if kind == "object" {
         let provisional = verdict == "valid"
             && object.is_some_and(is_execution_deliverable)
-            && (reasoning.is_some_and(has_unverified_execution_caveat) || confidence.is_some_and(|c| c < DELIVERABLE_CONFIRM_MIN_CONFIDENCE));
+            && ((reasoning.is_some_and(has_unverified_execution_caveat) && !execution_verified) || confidence.is_some_and(|c| c < DELIVERABLE_CONFIRM_MIN_CONFIDENCE));
         return if provisional { "provisional" } else { "decides" };
     }
     if is_high_confirm_verdict(verdict) && needs_confirmation_at(severity.or(claimed_severity)) {
@@ -237,6 +237,9 @@ pub struct Designation {
     /// Whether the model's reasoning admitted vectors/harness/execution could not be independently verified.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unverified_execution: Option<bool>,
+    /// Whether a live passing offline runner attestation verified execution for this exact content hash.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execution_verified: Option<bool>,
 }
 
 /// Advisory = shown, but sets no outcome (prover rule, before a prover verification is recorded).
@@ -257,7 +260,7 @@ pub fn designation_requires_confirmation(d: &Designation, claimed_severity: Opti
     }
     d.verdict == "valid"
         && is_execution_deliverable(&d.object)
-        && (d.unverified_execution == Some(true) || d.confidence.is_some_and(|c| c < DELIVERABLE_CONFIRM_MIN_CONFIDENCE))
+        && ((d.unverified_execution == Some(true) && d.execution_verified != Some(true)) || d.confidence.is_some_and(|c| c < DELIVERABLE_CONFIRM_MIN_CONFIDENCE))
 }
 
 /// The finding state a designation sets ("accepted", "refuted", "duplicate"), or None when it sets none.

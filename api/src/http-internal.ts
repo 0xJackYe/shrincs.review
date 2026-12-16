@@ -69,7 +69,7 @@ const credential = Schema.Struct({ delivery: Schema.String, access_token: Schema
 const event = Schema.StructWithRest(Schema.Struct({
   type: Schema.Literals([
     "pr.opened", "pr.synchronized", "pr.closed", "pr.merged", "pr.checks", "lease.link", "push", "ledger.post",
-    "ledger.reverse", "review.result", "auto-review.result", "question.needs-expert", "orchestrator.run",
+    "ledger.reverse", "review.result", "auto-review.result", "execution.attested", "question.needs-expert", "orchestrator.run",
     "mirror.published", "mirror.feedback",
   ]),
 }), [Schema.Record(Schema.String, Schema.Json)]);
@@ -88,6 +88,7 @@ const designation = Schema.Struct({
   prover_verified: Schema.optionalKey(Schema.Boolean),
   confidence: Schema.optionalKey(Schema.Number),
   unverified_execution: Schema.optionalKey(Schema.Boolean),
+  execution_verified: Schema.optionalKey(Schema.Boolean),
 });
 const designationsList = Schema.Struct({ designations: Schema.Array(designation) });
 

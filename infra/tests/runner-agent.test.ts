@@ -158,10 +158,10 @@ describe.skipIf(!BASH)("run-harness.sh", () => {
     return { root, input, work };
   }
 
-  function run(env: { input: string; work: string }) {
+  function run(env: { input: string; work: string; extraEnv?: Record<string, string> }) {
     const r = spawnSync("bash", [HARNESS], {
       encoding: "utf8",
-      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", SHRINCS_HARNESS_INPUT: env.input, SHRINCS_HARNESS_WORK: env.work },
+      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", SHRINCS_HARNESS_INPUT: env.input, SHRINCS_HARNESS_WORK: env.work, ...(env.extraEnv ?? {}) },
       timeout: 30000,
     });
     return { code: r.status, out: r.stdout + r.stderr };
@@ -222,5 +222,100 @@ describe.skipIf(!BASH)("run-harness.sh", () => {
     expect(run(setup({}, [E1], { jobRaw: "{" })).code).toBe(4);
     expect(run(setup({}, [], { jobRaw: JSON.stringify({ schema: "shrincs-job-1", evidence_dirs: ["../../etc"] }) })).code).toBe(4);
     expect(run(setup({}, [], { jobRaw: JSON.stringify({ schema: "shrincs-job-1" }) })).code).toBe(4);
+  });
+
+  it("executes declarative witness.json (shrincs-witness/1) and checks expected_exit", () => {
+    const wPass = JSON.stringify({
+      schema: "shrincs-witness/1",
+      kind: "python",
+      entry: "repro.py",
+      pins: ["PIN-R4-libshrincs"],
+      expected_exit: 0,
+      timeout_sec: 30,
+    });
+    const rPass = run(setup({
+      [`${E1}/witness.json`]: wPass,
+      [`${E1}/repro.py`]: "print('witness ok')\n",
+    }, [E1]));
+    expect(rPass.code, rPass.out).toBe(0);
+    expect(rPass.out).toContain("witness ok");
+    expect(rPass.out).toContain(`end ${E1} result=pass exit=0`);
+
+    const rFail = run(setup({
+      [`${E1}/witness.json`]: wPass,
+      [`${E1}/repro.py`]: "import sys; sys.exit(2)\n",
+    }, [E1]));
+    expect(rFail.code, rFail.out).toBe(1);
+    expect(rFail.out).toContain("mismatch");
+  });
+
+  it("runs crosstest from read-only /harness mount only and exits 6 (skipped) without pinned binaries", () => {
+    const harnessDir = mkdtempSync(join(tmpdir(), "ro-harness-"));
+    const emptyPinDir = mkdtempSync(join(tmpdir(), "empty-pins-"));
+    const realPinDir = mkdtempSync(join(tmpdir(), "real-pins-"));
+    roots.push(harnessDir, emptyPinDir, realPinDir);
+
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const runTvsSrc = join(repoRoot, "crosstest/harness/run_tvs.py");
+    writeFileSync(join(harnessDir, "run_tvs.py"), execFileSync("cat", [runTvsSrc]));
+
+    const tvsJob = JSON.stringify({
+      schema: "shrincs-job-1", job_id: "ct-1", instance_id: "i-0123456789abcdef0",
+      job_type: "crosstest", timeout_minutes: 45, evidence_dirs: [], test: null,
+    });
+    const validVec = JSON.stringify({ format: "shrincs-vector/1", id: "v1", op: "verify", input: { a: "00" }, expected: true }) + "\n";
+
+    // Untrusted PR checkout contains a tampered run_tvs.py that always exits 0 — must be IGNORED.
+    const s = setup({
+      "crosstest/harness/run_tvs.py": "import sys; print('TAMPERED'); sys.exit(0)\n",
+      "crosstest/vectors/TVS-000001/vectors.jsonl": validVec,
+    }, [], { jobRaw: tvsJob });
+
+    // Without pinned binaries: validates schema, NEVER exits 0 (exits 6 = skipped).
+    const rSkip = run({ ...s, extraEnv: { SHRINCS_HARNESS_DIR: harnessDir, SHRINCS_PIN_BIN_DIR: emptyPinDir } });
+    expect(rSkip.code, rSkip.out).toBe(6);
+    expect(rSkip.out).not.toContain("TAMPERED");
+    expect(rSkip.out).toContain("skipped");
+
+    // Missing /harness/run_tvs.py fails closed (exit 3), even though PR tree has one.
+    const emptyHarness = mkdtempSync(join(tmpdir(), "no-harness-"));
+    roots.push(emptyHarness);
+    const rMissing = run({ ...s, extraEnv: { SHRINCS_HARNESS_DIR: emptyHarness, SHRINCS_PIN_BIN_DIR: emptyPinDir } });
+    expect(rMissing.code, rMissing.out).toBe(3);
+    expect(rMissing.out).not.toContain("TAMPERED");
+
+    // With a real executable pinned binary: runs vectors and exits 0.
+    const stubBin = join(realPinDir, "shrincs-stub");
+    writeFileSync(stubBin, "#!/bin/sh\necho '{\"status\":\"pass\"}'\n", { mode: 0o755 });
+    const rPass = run({ ...s, extraEnv: { SHRINCS_HARNESS_DIR: harnessDir, SHRINCS_PIN_BIN_DIR: realPinDir } });
+    expect(rPass.code, rPass.out).toBe(0);
+    expect(rPass.out).toContain('"passed": 1');
+  });
+
+  it("runs lean-build axiom check from read-only /harness mount, fails closed if missing, and passes --run-lean", () => {
+    const emptyHarness = mkdtempSync(join(tmpdir(), "no-lean-harness-"));
+    const stubHarness = mkdtempSync(join(tmpdir(), "stub-lean-harness-"));
+    roots.push(emptyHarness, stubHarness);
+
+    const leanJob = JSON.stringify({
+      schema: "shrincs-job-1", job_id: "lean-1", instance_id: "i-0123456789abcdef0",
+      job_type: "lean-build", timeout_minutes: 90, evidence_dirs: [], test: null,
+    });
+    const s = setup({
+      "scripts/runner/check-lean-axioms.py": "import sys; print('TAMPERED_LEAN'); sys.exit(0)\n",
+      "proofs/lean/review/Demo.lean": "theorem t : True := trivial\n",
+    }, [], { jobRaw: leanJob });
+
+    // Missing /harness/check-lean-axioms.py must fail closed (exit 3), never silently skip!
+    const rMissing = run({ ...s, extraEnv: { SHRINCS_HARNESS_DIR: emptyHarness } });
+    expect(rMissing.code, rMissing.out).toBe(3);
+    expect(rMissing.out).not.toContain("TAMPERED_LEAN");
+
+    // Stubbed /harness/check-lean-axioms.py receives --run-lean (and PR tree script is ignored).
+    writeFileSync(join(stubHarness, "check-lean-axioms.py"), "import sys; print('HARNESS_ARGV=' + ' '.join(sys.argv[1:])); sys.exit(0)\n");
+    const rRun = run({ ...s, extraEnv: { SHRINCS_HARNESS_DIR: stubHarness } });
+    expect(rRun.out).not.toContain("TAMPERED_LEAN");
+    expect(rRun.out).toContain("HARNESS_ARGV=");
+    expect(rRun.out).toContain("--run-lean");
   });
 });

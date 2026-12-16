@@ -7,6 +7,7 @@ import { err, type Issue } from "./issues.ts";
 import { lintNotifications } from "./lint-notify.ts";
 import { FINDING_TYPES, TASK_KINDS, VERDICTS, type TaskKind } from "./model.ts";
 import type { Policy } from "./policy.ts";
+import { validateWitnessManifest, WITNESS_PATH_RE } from "./schema.ts";
 
 export type BranchKind = "deliverable" | "finding" | "review" | "withdrawal" | "amendment" | "proposal" | "orchestrator" | "maintainer";
 
@@ -487,6 +488,10 @@ export interface PrInput {
   filesIncomplete?: boolean;
   /** Optional text of added/modified files (path → text), for PR-diff front-matter checks (e.g. graveyard.task-required). */
   contents?: Record<string, string>;
+  /** Optional baseline pin IDs from the repo, used to validate `pins` in `evidence/witness.json`. */
+  validPins?: ReadonlySet<string>;
+  /** Optional known evidence file paths on the merged tree, used to verify `witness.json` `entry` paths. */
+  evidenceFiles?: readonly string[];
 }
 
 const GENERATED_TASK_RE = /^TASK-9\d{5,}$/;
@@ -593,6 +598,33 @@ export function checkOrgOnlyTick(body: string | undefined, branch: BranchInfo | 
   return [err("PR body", "pr.org-only-tick", "tick the hard-rule box \"No writes outside the `shrincsnet` organisation\" (protocol F4)")];
 }
 
+/**
+ * Validate any `findings/<FND-id>/evidence/witness.json` added or modified in the PR.
+ * Rejects path traversal, unknown keys, missing entries, invalid baseline pins, and timeout_sec > 600.
+ */
+export function checkWitnessManifests(
+  files: PrFile[],
+  contents: Record<string, string> | undefined,
+  opts: { validPins?: ReadonlySet<string>; evidenceFiles?: readonly string[] } = {},
+): Issue[] {
+  if (!contents) return [];
+  const out: Issue[] = [];
+  const nonRemoved = files.filter((f) => f.status !== "removed").map((f) => f.path);
+  for (const f of files) {
+    if (f.status === "removed") continue;
+    const m = WITNESS_PATH_RE.exec(f.path);
+    if (!m) continue;
+    const text = contents[f.path];
+    if (text === undefined) continue;
+    const evidenceDir = m[1]!;
+    const findingMd = `${evidenceDir.slice(0, -"/evidence".length)}/finding.md`;
+    const isNewFinding = files.some((x) => x.path === findingMd && x.status === "added");
+    const evidenceFiles = opts.evidenceFiles ?? (isNewFinding ? nonRemoved : undefined);
+    out.push(...validateWitnessManifest(text, f.path, { validPins: opts.validPins, evidenceFiles }).issues);
+  }
+  return out;
+}
+
 /** All PR-level hygiene checks in one call. Content/schema checks run separately on the merged tree (validate.ts). */
 export function checkPr(input: PrInput, policy: Policy): PrCheckResult {
   const issues: Issue[] = [];
@@ -616,6 +648,7 @@ export function checkPr(input: PrInput, policy: Policy): PrCheckResult {
   }
   issues.push(...checkGraveyardTaskRequired(branch, files, input.contents));
   issues.push(...checkRecordTaskBinding(branch, files, input.contents));
+  issues.push(...checkWitnessManifests(files, input.contents, { validPins: input.validPins, evidenceFiles: input.evidenceFiles }));
   return {
     issues,
     branch,

@@ -330,7 +330,7 @@ impl Corpus {
     }
 
     fn designation(&self, id: &str, claimed_severity: Option<&str>) -> Res<Value> {
-        self.designations.get(id).map_or(Ok(Value::Null), |r| public_designation(r, claimed_severity))
+        self.designations.get(id).map_or(Ok(Value::Null), |r| public_designation(r, claimed_severity, false))
     }
 
     // ---- search ---------------------------------------------------------------------------------------------------

@@ -7,6 +7,8 @@ import type { JobsTablePort, Market } from "./jobs.ts";
 export interface CompareFile {
   filename: string;
   status: string; // added | modified | removed | renamed | ...
+  /** Git blob SHA when returned by GitHub's compare API; used to compute deterministic content hashes. */
+  sha?: string;
 }
 
 export interface DispatcherGithubPort {
@@ -14,6 +16,8 @@ export interface DispatcherGithubPort {
   compareCommits(base: string, head: string): Promise<{ files: CompareFile[] }>;
   /** GET /repos/{owner}/{repo}/tarball/{ref}: the archive as a stream, never buffered or unpacked here. */
   downloadTarballArchive(ref: string): Promise<{ body: ReadableStream<Uint8Array>; contentLength?: number }>;
+  /** Optional GET /repos/{owner}/{repo}/contents/{path}?ref={ref} to inspect declarative `witness.json` metadata. */
+  getFileText?(path: string, ref: string): Promise<string | undefined>;
 }
 
 export interface QuotaConsumeRequest {

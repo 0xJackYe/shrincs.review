@@ -22,9 +22,10 @@ import { join } from "node:path";
 import { Effect, Option, Result, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import {
-  classifyReviews, currentRound, designationEffect, isSharedRecord, designationRequiresConfirmation, hasUnverifiedExecutionCaveat, isProofRelated, deriveFinding, deriveNodeStatus, envelope, parseAutoReviewOutput,
-  type AutoReviewJob, type AutoReviewKind, type AutoReviewSwarmReview, type CitationRef, type DeriveContext, type Designation, type FindingBundle, type RecordFile, type RepoContent, type ReviewFrontMatter, type Severity,
+  classifyReviews, computeRecordHash, currentRound, designationEffect, isExecutionDeliverable, isSharedRecord, designationRequiresConfirmation, hasUnverifiedExecutionCaveat, isProofRelated, deriveFinding, deriveNodeStatus, envelope, parseAutoReviewOutput,
+  type AutoReviewAttestation, type AutoReviewJob, type AutoReviewKind, type AutoReviewSwarmReview, type CitationRef, type DeriveContext, type Designation, type FindingBundle, type RecordFile, type RepoContent, type ReviewFrontMatter, type Severity,
 } from "@shrincs/checker";
+import { attestationsForObject, hasLivePassingAttestation } from "./attestations.ts";
 import { appendAudit } from "./audit.ts";
 import { mirrorViewForFinding } from "./mirror-feedback.ts";
 import type { Ctx } from "./context.ts";
@@ -171,9 +172,9 @@ function upsertDesignation(sql: SqlClient.SqlClient, d: DesignationUpsert) {
       at=CASE WHEN designations.verdict IS excluded.verdict AND designations.severity IS excluded.severity AND designations.effect IS excluded.effect THEN designations.at ELSE excluded.at END,
       proof_related=excluded.proof_related,
       finding_hash=excluded.finding_hash,
-      prover_verified_by=NULL,
-      prover_verified_at=NULL,
-      prover_evidence=NULL`;
+      prover_verified_by=CASE WHEN (designations.finding_hash IS NOT NULL AND designations.finding_hash = excluded.finding_hash) OR (designations.finding_hash IS NULL AND excluded.finding_hash IS NULL AND designations.content_hash = excluded.content_hash) THEN designations.prover_verified_by ELSE NULL END,
+      prover_verified_at=CASE WHEN (designations.finding_hash IS NOT NULL AND designations.finding_hash = excluded.finding_hash) OR (designations.finding_hash IS NULL AND excluded.finding_hash IS NULL AND designations.content_hash = excluded.content_hash) THEN designations.prover_verified_at ELSE NULL END,
+      prover_evidence=CASE WHEN (designations.finding_hash IS NOT NULL AND designations.finding_hash = excluded.finding_hash) OR (designations.finding_hash IS NULL AND excluded.finding_hash IS NULL AND designations.content_hash = excluded.content_hash) THEN designations.prover_evidence ELSE NULL END`;
 }
 
 // ---------------------------------------------------------------- designation reads
@@ -209,14 +210,24 @@ export function claimedSeverityOf(repo: RepoContent | null | undefined, object: 
   return (repo && findingOf(repo, object)?.finding.data.claimed_severity) ?? null;
 }
 
-function rowNeedsConfirmation(r: DesignationRow, claimedSeverity?: Severity | null): boolean {
+function rowNeedsConfirmation(r: DesignationRow, claimedSeverity?: Severity | null, executionVerified = false): boolean {
+  const effectiveEffect = r.kind === "object" && executionVerified && isExecutionDeliverable(r.object)
+    ? designationEffect(r.kind, r.severity, r.verdict, {
+      object: r.object,
+      claimedSeverity,
+      confidence: r.confidence,
+      reasoning: r.reasoning,
+      executionVerified: true,
+    })
+    : r.effect;
   return designationRequiresConfirmation({
     object: r.object,
     verdict: r.verdict,
     severity: r.severity,
-    effect: r.effect,
+    effect: effectiveEffect,
     confidence: r.confidence,
     unverified_execution: hasUnverifiedExecutionCaveat(r.reasoning),
+    execution_verified: executionVerified,
   }, claimedSeverity);
 }
 
@@ -224,25 +235,27 @@ function rowToDesignation(
   r: DesignationRow,
   repo: RepoContent | null | undefined,
   currentHash: (id: string) => string | undefined,
+  executionVerified = false,
 ): Designation | undefined {
   if (r.kind === "finding" && r.finding_hash) {
     const now = currentHash(r.object);
     if (now !== undefined && now !== r.finding_hash) return undefined;
   }
   const unverifiedExec = hasUnverifiedExecutionCaveat(r.reasoning);
-  const needsConfirm = rowNeedsConfirmation(r, claimedSeverityOf(repo, r.object));
+  const needsConfirm = rowNeedsConfirmation(r, claimedSeverityOf(repo, r.object), executionVerified);
   return {
     object: r.object,
     verdict: r.verdict,
     severity: r.severity,
     duplicate_of: r.duplicate_of,
-    effect: needsConfirm ? "provisional" : r.effect,
+    effect: needsConfirm ? "provisional" : (executionVerified && r.effect === "provisional" ? "decides" : r.effect),
     confirmed: r.confirmed_by !== null,
     at: r.at,
     proof_related: r.proof_related === 1,
     prover_verified: r.prover_verified_by !== null,
     confidence: r.confidence,
     unverified_execution: unverifiedExec,
+    ...(executionVerified ? { execution_verified: true } : {}),
   };
 }
 
@@ -269,7 +282,9 @@ export function designationLookup(ctx: Ctx, opts: { includePromotedMisalignments
   return (id) => {
     const r = rows.get(id);
     if (!r) return promotedMis?.get(id);
-    return rowToDesignation(r, repo, currentHash);
+    const execVerified = r.kind === "object" && isExecutionDeliverable(r.object)
+      && hasLivePassingAttestation(ctx, r.object, "crosstest", r.content_hash);
+    return rowToDesignation(r, repo, currentHash, execVerified);
   };
 }
 
@@ -287,7 +302,9 @@ export function effectiveDesignations(ctx: Ctx): Designation[] {
   const out: Designation[] = [];
   for (const r of designationRows) {
     seen.add(r.object);
-    const d = rowToDesignation(r, ctx.repo, currentHash);
+    const execVerified = r.kind === "object" && isExecutionDeliverable(r.object)
+      && hasLivePassingAttestation(ctx, r.object, "crosstest", r.content_hash);
+    const d = rowToDesignation(r, ctx.repo, currentHash, execVerified);
     if (d) out.push(d);
   }
   for (const d of promotedMisalignmentDesignations(ctx).values()) {
@@ -310,10 +327,10 @@ export function designationsFingerprint(ctx: Ctx): string {
 }
 
 /** Public shape (API, MCP, snapshot, site). */
-export function publicDesignation(r: DesignationRow | undefined, claimedSeverity?: Severity | null) {
+export function publicDesignation(r: DesignationRow | undefined, claimedSeverity?: Severity | null, executionVerified = false) {
   if (!r) return null;
-  const needsConfirm = rowNeedsConfirmation(r, claimedSeverity);
-  const effect = needsConfirm ? "provisional" : r.effect;
+  const needsConfirm = rowNeedsConfirmation(r, claimedSeverity, executionVerified);
+  const effect = needsConfirm ? "provisional" : (executionVerified && r.effect === "provisional" ? "decides" : r.effect);
   return {
     object: r.object, kind: r.kind, verdict: r.verdict, severity: r.severity, confidence: r.confidence, duplicate_of: r.duplicate_of,
     citations: JSON.parse(r.citations) as unknown[], reasoning: r.reasoning, model: r.model, cost_usd: r.cost_micros / M,
@@ -333,7 +350,11 @@ export function allDesignations(ctx: Ctx) {
       return yield* sql<DesignationRow>`SELECT * FROM designations ORDER BY object`;
     }),
   );
-  return rows.map((r) => publicDesignation(r, claimedSeverityOf(ctx.repo, r.object))!);
+  return rows.map((r) => {
+    const execVerified = r.kind === "object" && isExecutionDeliverable(r.object)
+      && hasLivePassingAttestation(ctx, r.object, "crosstest", r.content_hash);
+    return publicDesignation(r, claimedSeverityOf(ctx.repo, r.object), execVerified)!;
+  });
 }
 
 // ---------------------------------------------------------------- enqueue
@@ -341,10 +362,10 @@ export function allDesignations(ctx: Ctx) {
 const recordHashes = new WeakMap<object, string>();
 
 /** Hash of one record. Remembered for records shared between content loads, which are frozen and keep their identity. */
-function hashRecord(r: RecordFile<unknown>): string {
+export function hashRecord(r: RecordFile<unknown>): string {
   const known = recordHashes.get(r);
   if (known !== undefined) return known;
-  const hash = createHash("sha256").update(JSON.stringify([r.path, r.data, r.body])).digest("hex");
+  const hash = computeRecordHash(r.path, r.data, r.body);
   if (isSharedRecord(r)) recordHashes.set(r, hash);
   return hash;
 }
@@ -630,6 +651,18 @@ export function buildJob(ctx: Ctx, j: JobRow, budgetMicros: number, now = ctx.no
     severityPolicy = "(policy/severity.yaml unavailable)";
   }
   const reviews = findingBundle ? swarmReviewsForJob(ctx, findingBundle) : undefined;
+  const findingHash = findingBundle ? findingContentHash(findingBundle) : null;
+  const matchHashes = [j.content_hash, ...(findingHash ? [findingHash] : [])];
+  const attestations: AutoReviewAttestation[] = attestationsForObject(ctx, j.object, matchHashes).map((a) => ({
+    job_type: a.job_type,
+    status: a.status,
+    exit_code: a.exit_code,
+    duration_s: a.duration_s,
+    toolchain_digest: a.toolchain_digest,
+    check_url: a.check_url,
+    at: a.at,
+    log_excerpt: envelope(a.log_excerpt, `${j.object}:${a.job_type}`, null),
+  }));
   const mirrorFeedback = findingBundle
     ? mirrorViewForFinding(ctx, j.object).feedback.slice(0, 10).map((m) => ({
         id: m.id,
@@ -648,6 +681,7 @@ export function buildJob(ctx: Ctx, j: JobRow, budgetMicros: number, now = ctx.no
     record: envelope(text, j.object, author), citations: citationsFor(repo, rec.data),
     neighbours: j.kind === "finding" ? neighbours(repo, j.object, `${String(rec.data.title)}\n${String(rec.data.claim ?? "")}`) : [],
     ...(reviews && reviews.length > 0 ? { reviews } : {}),
+    ...(attestations.length > 0 ? { attestations } : {}),
     ...(mirrorFeedback && mirrorFeedback.length > 0 ? { mirror_feedback: mirrorFeedback } : {}),
     severity_policy: severityPolicy, budget_micros: budgetMicros, model: ctx.autoReview?.model ?? DEFAULT_AUTO_REVIEW_MODEL,
     dispatched_at: iso(now),
@@ -981,11 +1015,14 @@ export function applyResult(ctx: Ctx, ev: Record<string, unknown>, requestId: st
   const claimedSeverity = j.kind === "finding"
     ? (repo?.findings.find((b) => b.finding.data.id === j.object)?.finding.data.claimed_severity ?? null)
     : null;
+  const executionVerified = j.kind === "object" && isExecutionDeliverable(j.object)
+    && hasLivePassingAttestation(ctx, j.object, "crosstest", j.content_hash);
   const effect = designationEffect(j.kind, v.severity, v.verdict, {
     object: j.object,
     claimedSeverity,
     confidence: v.confidence,
     reasoning: v.reasoning,
+    executionVerified,
   });
   const proofRelated = (j.kind === "finding" && proofRelatedRecord(ctx, j.object)) || v.proof_related;
   // Bind the designation to the finding record the reviewer was sent (recorded at dispatch). A job dispatched before
@@ -1051,7 +1088,9 @@ export function applyResult(ctx: Ctx, ev: Record<string, unknown>, requestId: st
 export function confirmDesignation(ctx: Ctx, object: string, actor: string, reason: string, requestId: string): Record<string, unknown> {
   const d = designationRow(ctx, object);
   if (!d) throw new ApiError("invalid-input", `not-found: designation ${object}`, undefined, 404);
-  if (!rowNeedsConfirmation(d, claimedSeverityOf(ctx.repo, object))) throw new ApiError("invalid-input", `${object}: designation is not provisional`);
+  const execVerified = d.kind === "object" && isExecutionDeliverable(d.object)
+    && hasLivePassingAttestation(ctx, d.object, "crosstest", d.content_hash);
+  if (!rowNeedsConfirmation(d, claimedSeverityOf(ctx.repo, object), execVerified)) throw new ApiError("invalid-input", `${object}: designation is not provisional`);
   if (d.confirmed_by) return { object, confirmed: true, already: true };
   if (!reason.trim()) throw new ApiError("invalid-input", "reason is required");
   const now = iso(ctx.now());
@@ -1184,7 +1223,11 @@ export function autoReviewStatus(ctx: Ctx, env?: Record<string, string | undefin
       return { states, unconfirmed, advisory };
     }),
   );
-  const provisional = unconfirmed.filter((r) => rowNeedsConfirmation(r, claimedSeverityOf(ctx.repo, r.object)));
+  const provisional = unconfirmed.filter((r) => {
+    const execVerified = r.kind === "object" && isExecutionDeliverable(r.object)
+      && hasLivePassingAttestation(ctx, r.object, "crosstest", r.content_hash);
+    return rowNeedsConfirmation(r, claimedSeverityOf(ctx.repo, r.object), execVerified);
+  });
   const s = spend(ctx);
   const l = ctx.autoReview?.limits ?? AUTO_REVIEW_LIMITS;
   return {

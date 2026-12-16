@@ -363,4 +363,21 @@ pub const MIGRATIONS: &[&str] = &[
    CREATE INDEX IF NOT EXISTS submissions_closing_finding ON submissions(lease, pr) WHERE closing = 1 OR finding_id IS NOT NULL;
    CREATE INDEX IF NOT EXISTS prs_state_lease ON prs(state, lease) WHERE state IN ('open', 'merged');
    CREATE INDEX IF NOT EXISTS implementer_entries_kind ON implementer_entries(kind, id);"#,
+  // v27: closed-loop offline runner execution attestations (`execution.attested` from result-collector).
+  // Idempotent by delivery_key and keyed by (object, content_hash, job_type).
+  r#"CREATE TABLE IF NOT EXISTS execution_attestations (
+     object TEXT NOT NULL,
+     content_hash TEXT NOT NULL,
+     job_type TEXT NOT NULL,
+     status TEXT NOT NULL,
+     exit_code INTEGER NOT NULL,
+     duration_s INTEGER NOT NULL,
+     toolchain_digest TEXT,
+     log_excerpt TEXT NOT NULL DEFAULT '',
+     check_url TEXT,
+     at TEXT NOT NULL,
+     delivery_key TEXT NOT NULL UNIQUE,
+     PRIMARY KEY (object, content_hash, job_type)
+   );
+   CREATE INDEX IF NOT EXISTS execution_attestations_object ON execution_attestations(object, at DESC);"#,
 ];

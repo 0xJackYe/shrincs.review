@@ -1,6 +1,7 @@
 // ApiSnapshot producer (REQ-604, REQ-612, REQ-1303), content-addressed export, REQ-614 rebuild, intake HTML (REQ-1211).
 import { guardrailStats } from "./guardrail.ts";
 import { allDesignations, replayAutoReview } from "./autoreview.ts";
+import { allExecutionAttestations, replayExecutionAttestation } from "./attestations.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { deriveFollowUps, effectiveKeyring, followUpViews, minisignVerifyKeyring, protocolDate, type ApiSnapshot, type SnapshotFollowUp, type SnapshotIntake, type SnapshotLease, type SnapshotLedgerEntry } from "@shrincs/checker";
@@ -279,6 +280,7 @@ export const readSnapshot = Effect.fn("Snapshot.read")(function* (source: Ctx, a
     require_final_auto_review: requireFinalAutoReview(ctx),
     implementer: snapshotSection(ctx) as unknown as ApiSnapshot["implementer"],
     designations: allDesignations(ctx) as unknown as ApiSnapshot["designations"],
+    execution_attestations: allExecutionAttestations(ctx),
     questions: questionViews(ctx),
     research: yield* readResearchBoard(ctx),
     guardrails: guardrailStats(ctx),
@@ -565,6 +567,7 @@ export function rebuildFromAudit(ctx: Ctx, entries: AuditEntry[]): { ok: boolean
               break;
             default:
               if (replayAutoReview(ctx, e)) break; // ADR 0035: designations, confirmations, clears
+              if (replayExecutionAttestation(ctx, e)) break; // Closed-loop offline runner attestations
               if (replayWindow(ctx, e)) break; // ADR 0041: promotions, the first trim, flags cleared
               if (replayGraveyardMissionAudit(ctx, e)) break;
               continue;

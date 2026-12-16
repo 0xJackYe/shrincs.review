@@ -642,3 +642,105 @@ function semanticChecks(kind: RecordKind, d: Record<string, unknown>, path: stri
   }
   return out;
 }
+
+export const WITNESS_SCHEMA = "shrincs-witness/1";
+export const WITNESS_KINDS = ["python", "rust", "cpp", "shell"] as const;
+export type WitnessKind = (typeof WITNESS_KINDS)[number];
+export const WITNESS_MAX_TIMEOUT_SEC = 600;
+export const WITNESS_PATH_RE = /^(findings\/FND-\d{6,}\/evidence)\/witness\.json$/;
+
+export interface WitnessManifest {
+  schema: typeof WITNESS_SCHEMA;
+  kind: WitnessKind;
+  entry: string;
+  pins: string[];
+  expected_exit: number;
+  timeout_sec: number;
+}
+
+const WITNESS_ALLOWED_KEYS = new Set(["schema", "kind", "entry", "pins", "expected_exit", "timeout_sec"]);
+
+function isSafeWitnessEntry(entry: string): boolean {
+  if (!entry || entry.length > 256 || /[\r\n\0]/.test(entry)) return false;
+  if (entry.startsWith("/") || entry.includes("\\") || entry.includes("//") || entry.includes("<<<")) return false;
+  const parts = entry.split("/");
+  return parts.every((s) => s !== "" && s !== "." && s !== "..");
+}
+
+/**
+ * Validate a declarative `findings/<FND-id>/evidence/witness.json` manifest (schema `shrincs-witness/1`).
+ * Rejects path traversal, unknown keys, missing entry files (when `evidenceFiles` is supplied), unknown baseline pins
+ * (when `validPins` is supplied), and timeouts above `WITNESS_MAX_TIMEOUT_SEC` (600 s).
+ */
+export function validateWitnessManifest(
+  rawText: string,
+  filePath: string,
+  opts: { evidenceFiles?: readonly string[]; validPins?: ReadonlySet<string> } = {},
+): { manifest?: WitnessManifest; issues: Issue[] } {
+  const issues: Issue[] = [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (e) {
+    return { issues: [err(filePath, "witness.json", `invalid JSON: ${(e as Error).message}`)] };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { issues: [err(filePath, "witness.json", "witness manifest must be a JSON object")] };
+  }
+  const obj = parsed as Record<string, unknown>;
+  for (const k of Object.keys(obj)) {
+    if (!WITNESS_ALLOWED_KEYS.has(k)) issues.push(err(filePath, "witness.unknown-key", `unknown witness.json key "${k}"`));
+  }
+  if (obj.schema !== WITNESS_SCHEMA) {
+    issues.push(err(filePath, "witness.schema", `schema must be "${WITNESS_SCHEMA}"`));
+  }
+  if (typeof obj.kind !== "string" || !(WITNESS_KINDS as readonly string[]).includes(obj.kind)) {
+    issues.push(err(filePath, "witness.kind", `kind must be one of ${WITNESS_KINDS.join(", ")}`));
+  }
+  if (typeof obj.entry !== "string" || !isSafeWitnessEntry(obj.entry)) {
+    issues.push(err(filePath, "witness.entry-path", "entry must be a safe relative path inside the evidence directory without traversal"));
+  } else if (opts.evidenceFiles) {
+    const dirMatch = WITNESS_PATH_RE.exec(filePath);
+    const fullEntry = dirMatch ? `${dirMatch[1]}/${obj.entry}` : obj.entry;
+    if (!opts.evidenceFiles.includes(fullEntry)) {
+      issues.push(err(filePath, "witness.entry-missing", `entry "${obj.entry}" does not exist in ${dirMatch ? dirMatch[1] : "evidence directory"}`));
+    }
+  }
+  if (!Array.isArray(obj.pins)) {
+    issues.push(err(filePath, "witness.pins", "pins must be an array of baseline pin IDs"));
+  } else {
+    const seenPins = new Set<string>();
+    for (const [i, p] of obj.pins.entries()) {
+      if (typeof p !== "string" || !PIN_ID.test(p)) {
+        issues.push(err(filePath, "witness.pins", `pins[${i}] must be a valid PIN-R<n>-<key> or PIN-EXT-<key> ID`));
+        continue;
+      }
+      if (seenPins.has(p)) {
+        issues.push(err(filePath, "witness.pins", `duplicate pin "${p}"`));
+        continue;
+      }
+      seenPins.add(p);
+      if (opts.validPins && !opts.validPins.has(p)) {
+        issues.push(err(filePath, "witness.pin-unknown", `pins[${i}] "${p}" does not reference a baseline pin in baseline/`));
+      }
+    }
+  }
+  if (typeof obj.expected_exit !== "number" || !Number.isInteger(obj.expected_exit) || obj.expected_exit < 0 || obj.expected_exit > 255) {
+    issues.push(err(filePath, "witness.expected-exit", "expected_exit must be an integer between 0 and 255"));
+  }
+  if (typeof obj.timeout_sec !== "number" || !Number.isInteger(obj.timeout_sec) || obj.timeout_sec < 1 || obj.timeout_sec > WITNESS_MAX_TIMEOUT_SEC) {
+    issues.push(err(filePath, "witness.timeout", `timeout_sec must be an integer between 1 and ${WITNESS_MAX_TIMEOUT_SEC}`));
+  }
+  if (issues.length > 0) return { issues };
+  return {
+    manifest: {
+      schema: WITNESS_SCHEMA,
+      kind: obj.kind as WitnessKind,
+      entry: obj.entry as string,
+      pins: [...(obj.pins as string[])],
+      expected_exit: obj.expected_exit as number,
+      timeout_sec: obj.timeout_sec as number,
+    },
+    issues,
+  };
+}

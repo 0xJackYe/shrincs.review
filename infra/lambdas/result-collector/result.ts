@@ -9,7 +9,7 @@
 import { zstdDecompressSync } from "node:zlib";
 
 export const MANIFEST_SCHEMA = "shrincs-result-1";
-export const RESULT_STATUSES = ["passed", "failed", "error"] as const;
+export const RESULT_STATUSES = ["passed", "failed", "skipped", "error"] as const;
 export type ResultStatus = (typeof RESULT_STATUSES)[number];
 
 export interface ResultManifest {
@@ -20,6 +20,9 @@ export interface ResultManifest {
   exit_code: number;
   duration_s: number;
   tests?: { passed: number; failed: number; skipped: number };
+  object_id?: string;
+  content_hash?: string;
+  toolchain_digest?: string;
 }
 
 export class ResultError extends Error {
@@ -80,6 +83,9 @@ export function readTar(buf: Buffer): Map<string, Buffer> {
 }
 
 const nonNegInt = (v: unknown, max: number) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= max;
+const OBJECT_ID_RE = /^[A-Z]+-[A-Za-z0-9-]{1,56}$/;
+const HEX64_RE = /^[0-9a-f]{64}$/;
+const DIGEST_RE = /^[A-Za-z0-9:_./-]{1,128}$/;
 
 /** Strict manifest check: only known keys, bounded numbers. The instance and job type must match the job row. */
 export function parseManifest(raw: Buffer | undefined, expect: { instance_id: string; job_type: string }): ResultManifest {
@@ -91,7 +97,10 @@ export function parseManifest(raw: Buffer | undefined, expect: { instance_id: st
     throw new ResultError("manifest");
   }
   if (!m || typeof m !== "object" || Array.isArray(m)) throw new ResultError("manifest");
-  const allowed = new Set(["schema", "instance_id", "job_type", "status", "exit_code", "duration_s", "tests"]);
+  const allowed = new Set([
+    "schema", "instance_id", "job_type", "status", "exit_code", "duration_s", "tests",
+    "object_id", "content_hash", "toolchain_digest",
+  ]);
   if (Object.keys(m).some((k) => !allowed.has(k))) throw new ResultError("manifest");
   if (m.schema !== MANIFEST_SCHEMA || m.instance_id !== expect.instance_id || m.job_type !== expect.job_type) throw new ResultError("manifest");
   if (!RESULT_STATUSES.includes(m.status as ResultStatus)) throw new ResultError("manifest");
@@ -104,9 +113,15 @@ export function parseManifest(raw: Buffer | undefined, expect: { instance_id: st
     if (![t.passed, t.failed, t.skipped].every((x) => nonNegInt(x, 1_000_000))) throw new ResultError("manifest");
     tests = { passed: t.passed as number, failed: t.failed as number, skipped: t.skipped as number };
   }
+  if (m.object_id !== undefined && (typeof m.object_id !== "string" || !OBJECT_ID_RE.test(m.object_id))) throw new ResultError("manifest");
+  if (m.content_hash !== undefined && (typeof m.content_hash !== "string" || !HEX64_RE.test(m.content_hash))) throw new ResultError("manifest");
+  if (m.toolchain_digest !== undefined && (typeof m.toolchain_digest !== "string" || !DIGEST_RE.test(m.toolchain_digest))) throw new ResultError("manifest");
   return {
     schema: MANIFEST_SCHEMA, instance_id: expect.instance_id, job_type: expect.job_type, status: m.status as ResultStatus,
     exit_code: m.exit_code, duration_s: Math.round(m.duration_s), ...(tests ? { tests } : {}),
+    ...(typeof m.object_id === "string" ? { object_id: m.object_id } : {}),
+    ...(typeof m.content_hash === "string" ? { content_hash: m.content_hash } : {}),
+    ...(typeof m.toolchain_digest === "string" ? { toolchain_digest: m.toolchain_digest } : {}),
   };
 }
 

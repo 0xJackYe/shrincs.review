@@ -113,9 +113,14 @@ export const loadApiConfig = Effect.gen(function* () {
   const readProject = yield* projectReader;
   const { exceptionTemplate, ...project } = yield* readProject(repoRoot);
   const quota = yield* optionalNumber("JOB_QUOTA_PER_DAY", (n) => Number.isSafeInteger(n) && n >= 0);
+  const rawFleetMode = yield* optional("RUNNER_FLEET_MODE");
+  if (rawFleetMode !== undefined && rawFleetMode !== "quarantine" && rawFleetMode !== "live") {
+    return yield* Effect.fail(new Error("invalid environment variable RUNNER_FLEET_MODE"));
+  }
   const config = defaultConfig({
     ...project,
     adminHttpControls: (yield* optional("ADMIN_HTTP_CONTROLS")) === "1",
+    runnerFleetMode: rawFleetMode ?? "quarantine",
     ...(quota === undefined ? {} : { jobQuotaPerDay: quota }),
     ...(exceptionTemplate ? { exceptionTemplate } : {}),
     minisignKeys: yield* readKeyring(repoRoot),

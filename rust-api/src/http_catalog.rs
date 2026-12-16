@@ -83,5 +83,5 @@ fn designations(ctx: &Ctx, _: &TaskRequest) -> Res<Reply> {
 fn designation(ctx: &Ctx, c: &TaskRequest) -> Res<Reply> {
     let id = c.param("id");
     let Some(row) = designation_row(ctx, id)? else { return Ok(missing("designation")) };
-    Ok(Reply::json(200, &public_designation(&row, claimed_severity_of(ctx.repo.as_deref(), id).as_deref())?))
+    Ok(Reply::json(200, &public_designation(&row, claimed_severity_of(ctx.repo.as_deref(), id).as_deref(), false)?))
 }

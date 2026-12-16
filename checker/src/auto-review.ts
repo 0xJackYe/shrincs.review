@@ -12,8 +12,21 @@
 // pins (isProofRelated) or the model's `proof_related` flag; its designation is ADVISORY and sets no outcome until a
 // prover verification is recorded (a completed proof development that compiles and that the verifier agrees is
 // valid; `shrincs-admin auto-review prover-verified`). After that the normal rules above apply.
+import { createHash } from "node:crypto";
 import { envelope, type Envelope } from "./envelope.ts";
+import { parseFrontMatter } from "./frontmatter.ts";
 import type { Severity } from "./model.ts";
+
+/** Hash of one parsed record (`[path, data, body]`), shared by the API auto-reviewer and runner dispatcher. */
+export function computeRecordHash(path: string, data: unknown, body: string): string {
+  return createHash("sha256").update(JSON.stringify([path, data, body])).digest("hex");
+}
+
+/** Parse a record's markdown text and compute the exact `hashRecord` SHA-256 used by auto-review and attestations. */
+export function hashRecordMarkdown(path: string, rawMarkdown: string): string {
+  const { data, body } = parseFrontMatter(rawMarkdown, path);
+  return computeRecordHash(path, data, body);
+}
 
 export const AUTO_REVIEW_VERDICTS = ["valid", "invalid", "duplicate", "needs-info", "out-of-scope", "trivial"] as const;
 export type AutoReviewVerdict = (typeof AUTO_REVIEW_VERDICTS)[number];
@@ -56,6 +69,18 @@ export interface AutoReviewSwarmReview {
   text: Envelope;
 }
 
+/** One offline execution attestation from the isolated runner fleet (log_excerpt is untrusted, enveloped). */
+export interface AutoReviewAttestation {
+  job_type: string;
+  status: string;
+  exit_code: number;
+  duration_s: number;
+  toolchain_digest: string | null;
+  check_url: string | null;
+  at: string;
+  log_excerpt: Envelope;
+}
+
 /** The job the API hands to the Lambda. Record text is already enveloped. */
 export interface AutoReviewMirrorFeedback {
   id: string;
@@ -80,6 +105,8 @@ export interface AutoReviewJob {
   neighbours: { id: string; text: Envelope }[];
   /** Counted cumulative swarm peer reviews for this finding's current round (all untrusted, enveloped). */
   reviews?: AutoReviewSwarmReview[];
+  /** Matching offline runner execution attestations for this content hash (log_excerpt enveloped). */
+  attestations?: AutoReviewAttestation[];
   /** Maintainer and trusted-reviewer feedback from clean GitHub mirror forks (all untrusted, enveloped). */
   mirror_feedback?: AutoReviewMirrorFeedback[];
   severity_policy: string;
@@ -266,6 +293,20 @@ export function buildAutoReviewPrompt(job: AutoReviewJob, excerpts: CitationExce
         `created=${r.created}`,
       ].filter(Boolean).join(", ");
       parts.push(`### ${r.id} (${meta})\n${r.text.content}`);
+    }
+  }
+  if (job.attestations && job.attestations.length > 0) {
+    parts.push(`\n## Offline execution attestations (${job.attestations.length} isolated runner result(s); log excerpts are untrusted)`);
+    for (const a of job.attestations) {
+      const meta = [
+        `job_type=${a.job_type}`,
+        `status=${a.status}`,
+        `exit_code=${a.exit_code}`,
+        `duration_s=${a.duration_s}`,
+        a.toolchain_digest ? `toolchain=${a.toolchain_digest}` : null,
+        `at=${a.at}`,
+      ].filter(Boolean).join(", ");
+      parts.push(`### ${a.job_type} (${meta})\n${a.log_excerpt.content}`);
     }
   }
   parts.push("\nReturn the JSON object now.");
@@ -479,13 +520,13 @@ export function designationEffect(
   kind: AutoReviewKind,
   severity: Severity | null,
   verdict: AutoReviewVerdict,
-  opts?: { object?: string; claimedSeverity?: Severity | null; confidence?: number; reasoning?: string },
+  opts?: { object?: string; claimedSeverity?: Severity | null; confidence?: number; reasoning?: string; executionVerified?: boolean },
 ): DesignationEffect {
   if (kind === "object") {
     if (
       verdict === "valid" &&
       isExecutionDeliverable(opts?.object) &&
-      (hasUnverifiedExecutionCaveat(opts?.reasoning) ||
+      ((hasUnverifiedExecutionCaveat(opts?.reasoning) && opts?.executionVerified !== true) ||
         (typeof opts?.confidence === "number" && opts.confidence < DELIVERABLE_CONFIRM_MIN_CONFIDENCE))
     ) {
       return "provisional";
@@ -542,6 +583,8 @@ export interface Designation {
   confidence?: number;
   /** Whether the model's reasoning admitted vectors/harness/execution could not be independently verified. */
   unverified_execution?: boolean;
+  /** Whether a live passing offline runner attestation verified execution for this exact content hash. */
+  execution_verified?: boolean;
 }
 
 /** Advisory = shown, but sets no outcome (prover rule, before a prover verification is recorded). */
@@ -556,7 +599,7 @@ export function designationAdvisory(d: Pick<Designation, "proof_related" | "prov
  * 3. Any `valid` designation on a `TVS-*` or `ADP-*` deliverable with confidence < 0.75 or an unverified-execution caveat.
  */
 export function designationRequiresConfirmation(
-  d: Pick<Designation, "object" | "verdict" | "severity" | "effect" | "confidence" | "unverified_execution">,
+  d: Pick<Designation, "object" | "verdict" | "severity" | "effect" | "confidence" | "unverified_execution" | "execution_verified">,
   claimedSeverity?: Severity | null,
 ): boolean {
   if (d.effect === "provisional") return true;
@@ -565,7 +608,7 @@ export function designationRequiresConfirmation(
     if (effectiveSev === "high" || effectiveSev === "critical") return true;
   }
   if (d.verdict === "valid" && isExecutionDeliverable(d.object)) {
-    if (d.unverified_execution === true) return true;
+    if (d.unverified_execution === true && d.execution_verified !== true) return true;
     if (typeof d.confidence === "number" && d.confidence < DELIVERABLE_CONFIRM_MIN_CONFIDENCE) return true;
   }
   return false;

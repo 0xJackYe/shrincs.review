@@ -15,11 +15,12 @@
 //! The runtime is `ctx.flags.auto_review`; None means off: nothing is queued, dispatched or invoked, and stored designations
 //! keep their effect until a maintainer clears them. The Lambda client is an `Outbound` dependency, `autoReview.invoke`; there
 //! is none yet (part 11).
+use crate::attestations::{attestations_for_object, has_live_passing_attestation};
 use crate::mirror_feedback::mirror_view_for_finding;
 use crate::{
     audit::{AuditEntry, AuditInput, append_audit},
     checker::{
-        auto_review::{Designation, designation_effect, designation_requires_confirmation, has_unverified_execution_caveat, is_proof_related, parse_auto_review_output},
+        auto_review::{Designation, designation_effect, designation_requires_confirmation, has_unverified_execution_caveat, is_execution_deliverable, is_proof_related, parse_auto_review_output},
         derive::{DeriveContext, classify_reviews, current_round, derive_finding, derive_node_status}, envelope::envelope, model::{FindingBundle, RecordFile, Records, RepoContent},
         text::locale_cmp,
     },
@@ -145,28 +146,41 @@ fn finding_hash(repo: Option<&RepoContent>, id: &str) -> Option<String> {
 }
 
 impl DesignationRow {
-    fn designation(&self) -> Designation {
+    fn designation(&self, execution_verified: bool) -> Designation {
         Designation {
             object: self.object.clone(), verdict: self.verdict.clone(), severity: self.severity.clone(), duplicate_of: self.duplicate_of.clone(), effect: self.effect.clone(),
             confirmed: self.confirmed_by.is_some(), at: self.at.clone(), accepted_since: None, proof_related: self.proof_related == 1,
             prover_verified: self.prover_verified_by.is_some(), confidence: Some(self.confidence), unverified_execution: Some(has_unverified_execution_caveat(&self.reasoning)),
+            execution_verified: execution_verified.then_some(true),
         }
     }
     /// `rowNeedsConfirmation`.
-    pub fn needs_confirmation(&self, claimed_severity: Option<&str>) -> bool {
-        designation_requires_confirmation(&self.designation(), claimed_severity)
+    pub fn needs_confirmation(&self, claimed_severity: Option<&str>, execution_verified: bool) -> bool {
+        let effective_effect = if self.kind == "object" && execution_verified && is_execution_deliverable(&self.object) {
+            designation_effect(&self.kind, self.severity.as_deref(), &self.verdict, Some(&self.object), claimed_severity, Some(self.confidence), Some(&self.reasoning), true)
+        } else {
+            &self.effect
+        };
+        let mut d = self.designation(execution_verified);
+        d.effect = effective_effect.into();
+        designation_requires_confirmation(&d, claimed_severity)
     }
     /// `rowToDesignation`: None when the finding has changed since it was judged.
-    fn to_designation(&self, repo: Option<&RepoContent>) -> Option<Designation> {
+    fn to_designation(&self, repo: Option<&RepoContent>, execution_verified: bool) -> Option<Designation> {
         if self.kind == "finding" && let Some(judged) = self.finding_hash.as_ref().filter(|h| !h.is_empty())
             && finding_hash(repo, &self.object).is_some_and(|now| now != *judged)
         {
             return None;
         }
-        let mut d = self.designation();
-        if designation_requires_confirmation(&d, claimed_severity_of(repo, &self.object).as_deref()) {
-            d.effect = "provisional".into();
-        }
+        let mut d = self.designation(execution_verified);
+        let needs_confirm = self.needs_confirmation(claimed_severity_of(repo, &self.object).as_deref(), execution_verified);
+        d.effect = if needs_confirm {
+            "provisional".into()
+        } else if execution_verified && self.effect == "provisional" {
+            "decides".into()
+        } else {
+            self.effect.clone()
+        };
         Some(d)
     }
 }
@@ -175,15 +189,24 @@ impl DesignationRow {
 pub struct DesignationLookup {
     rows: HashMap<String, DesignationRow>,
     promoted: IndexMap<String, Designation>,
+    execution_verified: HashSet<String>,
     repo: Option<Arc<RepoContent>>,
 }
 
 impl DesignationLookup {
     pub fn get(&self, id: &str) -> Option<Designation> {
         match self.rows.get(id) {
-            Some(r) => r.to_designation(self.repo.as_deref()),
+            Some(r) => r.to_designation(self.repo.as_deref(), self.execution_verified.contains(&r.object)),
             None => self.promoted.get(id).cloned(),
         }
+    }
+}
+
+fn row_execution_verified(ctx: &Ctx, r: &DesignationRow) -> Res<bool> {
+    if r.kind == "object" && is_execution_deliverable(&r.object) {
+        has_live_passing_attestation(ctx, &r.object, "crosstest", Some(&r.content_hash))
+    } else {
+        Ok(false)
     }
 }
 
@@ -194,9 +217,17 @@ impl DesignationLookup {
 /// re-queues the automatic review (its content hash changed) and the next designation is bound to the new record.
 /// Rows without a finding hash (objects, designations from before the hash was recorded) apply as before.
 pub fn designation_lookup(ctx: &Ctx, include_promoted_misalignments: bool, repo: Option<&Arc<RepoContent>>) -> Res<DesignationLookup> {
+    let rows_vec = ctx.db.all::<DesignationRow>("SELECT * FROM designations", [])?;
+    let mut execution_verified = HashSet::new();
+    for r in &rows_vec {
+        if row_execution_verified(ctx, r)? {
+            execution_verified.insert(r.object.clone());
+        }
+    }
     Ok(DesignationLookup {
-        rows: ctx.db.all::<DesignationRow>("SELECT * FROM designations", [])?.into_iter().map(|r| (r.object.clone(), r)).collect(),
+        rows: rows_vec.into_iter().map(|r| (r.object.clone(), r)).collect(),
         promoted: if include_promoted_misalignments { promoted_misalignment_designations(ctx)? } else { IndexMap::new() },
+        execution_verified,
         repo: repo.cloned(),
     })
 }
@@ -205,7 +236,13 @@ pub fn designation_lookup(ctx: &Ctx, include_promoted_misalignments: bool, repo:
 pub fn effective_designations(ctx: &Ctx) -> Res<Vec<Designation>> {
     let rows = ctx.db.all::<DesignationRow>("SELECT * FROM designations ORDER BY object", [])?;
     let seen: HashSet<&str> = rows.iter().map(|r| r.object.as_str()).collect();
-    let mut out: Vec<Designation> = rows.iter().filter_map(|r| r.to_designation(ctx.repo.as_deref())).collect();
+    let mut out: Vec<Designation> = Vec::with_capacity(rows.len());
+    for r in &rows {
+        let exec_verified = row_execution_verified(ctx, r)?;
+        if let Some(d) = r.to_designation(ctx.repo.as_deref(), exec_verified) {
+            out.push(d);
+        }
+    }
     out.extend(promoted_misalignment_designations(ctx)?.into_values().filter(|d| !seen.contains(d.object.as_str())));
     out.sort_by(|a, b| locale_cmp(&a.object, &b.object));
     Ok(out)
@@ -223,9 +260,10 @@ pub fn designations_fingerprint(ctx: &Ctx) -> Res<String> {
 }
 
 /// Public shape (API, MCP, snapshot, site). `publicDesignation(undefined)` is null: map over the row.
-pub fn public_designation(r: &DesignationRow, claimed_severity: Option<&str>) -> Res<Value> {
+pub fn public_designation(r: &DesignationRow, claimed_severity: Option<&str>, execution_verified: bool) -> Res<Value> {
     let set = |v: &Option<String>| v.as_ref().is_some_and(|v| !v.is_empty());
-    let effect = if r.needs_confirmation(claimed_severity) { "provisional" } else { &r.effect };
+    let needs_confirm = r.needs_confirmation(claimed_severity, execution_verified);
+    let effect = if needs_confirm { "provisional" } else if execution_verified && r.effect == "provisional" { "decides" } else { &r.effect };
     let advisory = r.proof_related == 1 && !set(&r.prover_verified_by);
     let status = if advisory { "advisory" } else if effect != "provisional" { "decided" } else if set(&r.confirmed_by) { "confirmed" } else { "provisional" };
     let citations = js::parse(&r.citations).ok_or_else(|| Error::Internal(format!("designation {}: citations are not JSON", r.object)))?;
@@ -239,7 +277,10 @@ pub fn public_designation(r: &DesignationRow, claimed_severity: Option<&str>) ->
 
 pub fn all_designations(ctx: &Ctx) -> Res<Vec<Value>> {
     let rows = ctx.db.all::<DesignationRow>("SELECT * FROM designations ORDER BY object", [])?;
-    rows.iter().map(|r| public_designation(r, claimed_severity_of(ctx.repo.as_deref(), &r.object).as_deref())).collect()
+    rows.iter().map(|r| {
+        let exec_verified = row_execution_verified(ctx, r)?;
+        public_designation(r, claimed_severity_of(ctx.repo.as_deref(), &r.object).as_deref(), exec_verified)
+    }).collect()
 }
 
 /// `{ queued, backlog }` of `enqueueFromImport`.
@@ -300,9 +341,9 @@ fn upsert_designation(ctx: &Ctx, d: DesignationUpsert) -> Res {
       at=CASE WHEN designations.verdict IS excluded.verdict AND designations.severity IS excluded.severity AND designations.effect IS excluded.effect THEN designations.at ELSE excluded.at END,
       proof_related=excluded.proof_related,
       finding_hash=excluded.finding_hash,
-      prover_verified_by=NULL,
-      prover_verified_at=NULL,
-      prover_evidence=NULL",
+      prover_verified_by=CASE WHEN (designations.finding_hash IS NOT NULL AND designations.finding_hash = excluded.finding_hash) OR (designations.finding_hash IS NULL AND excluded.finding_hash IS NULL AND designations.content_hash = excluded.content_hash) THEN designations.prover_verified_by ELSE NULL END,
+      prover_verified_at=CASE WHEN (designations.finding_hash IS NOT NULL AND designations.finding_hash = excluded.finding_hash) OR (designations.finding_hash IS NULL AND excluded.finding_hash IS NULL AND designations.content_hash = excluded.content_hash) THEN designations.prover_verified_at ELSE NULL END,
+      prover_evidence=CASE WHEN (designations.finding_hash IS NOT NULL AND designations.finding_hash = excluded.finding_hash) OR (designations.finding_hash IS NULL AND excluded.finding_hash IS NULL AND designations.content_hash = excluded.content_hash) THEN designations.prover_evidence ELSE NULL END",
         params![
             d.object, d.kind, d.job, d.content_hash, d.verdict, d.severity, number(d.confidence), d.duplicate_of, d.citations, d.reasoning, d.model, number(d.cost_micros), d.effect,
             d.at, d.proof_related, d.finding_hash,
@@ -664,8 +705,26 @@ pub fn build_job(ctx: &Ctx, j: &JobRow, budget_micros: f64, now: Ms) -> Res<Valu
         Ok(b) => js::slice(&js::from_utf8(&b), 0, 20_000).into_owned(),
         Err(_) => "(policy/severity.yaml unavailable)".into(),
     };
-    // Each envelope draws a boundary: the reviews first, then the record, then the neighbours.
+    // Each envelope draws a boundary: reviews, attestations, mirror_feedback, record, neighbours.
     let reviews = match bundle { Some(b) => swarm_reviews_for_job(ctx, b)?, None => vec![] };
+    let finding_hash = bundle.map(finding_content_hash);
+    let mut match_hashes: Vec<&str> = vec![j.content_hash.as_str()];
+    if let Some(fh) = finding_hash.as_deref() {
+        match_hashes.push(fh);
+    }
+    let attestations: Vec<Value> = attestations_for_object(ctx, &j.object, Some(&match_hashes))?.into_iter().map(|a| {
+        let label = format!("{}:{}", j.object, a.job_type);
+        json!({
+            "job_type": a.job_type,
+            "status": a.status,
+            "exit_code": a.exit_code,
+            "duration_s": a.duration_s,
+            "toolchain_digest": a.toolchain_digest,
+            "check_url": a.check_url,
+            "at": a.at,
+            "log_excerpt": envelope(ctx, &a.log_excerpt, &label, None, None),
+        })
+    }).collect();
     let feedback = if bundle.is_some() { mirror_view_for_finding(ctx, &j.object, None)?.feedback } else { vec![] };
     let mut job = json!({
         "job_id": j.id, "kind": j.kind, "object": j.object, "content_hash": j.content_hash, "record": envelope(ctx, &text, &j.object, author, None),
@@ -678,6 +737,9 @@ pub fn build_job(ctx: &Ctx, j: &JobRow, budget_micros: f64, now: Ms) -> Res<Valu
     });
     if !reviews.is_empty() {
         job["reviews"] = reviews.into();
+    }
+    if !attestations.is_empty() {
+        job["attestations"] = attestations.into();
     }
     if !feedback.is_empty() {
         const FIELDS: [(&str, &str); 9] = [
@@ -1038,7 +1100,9 @@ pub fn apply_result(ctx: &Ctx, ev: &Object, request_id: &str) -> Res<Value> {
     let model = ev.get("model").and_then(Value::as_str).map_or_else(|| model(ctx).to_owned(), |m| js::slice(m, 0, 200).into_owned());
     let bundle = if finding { repo.and_then(|r| bundle_of(r, &j.object)) } else { None };
     let claimed = bundle.and_then(|b| b.finding.str("claimed_severity"));
-    let effect = designation_effect(&j.kind, v.severity.as_deref(), &v.verdict, Some(&j.object), claimed, Some(v.confidence), Some(&v.reasoning));
+    let execution_verified = j.kind == "object" && is_execution_deliverable(&j.object)
+        && has_live_passing_attestation(ctx, &j.object, "crosstest", Some(&j.content_hash))?;
+    let effect = designation_effect(&j.kind, v.severity.as_deref(), &v.verdict, Some(&j.object), claimed, Some(v.confidence), Some(&v.reasoning), execution_verified);
     // Prover rule detection from the current content (targets, links, pins), or the model's own flag.
     let proof_related = bundle.is_some_and(|b| is_proof_related(&b.finding)) || v.proof_related;
     // Bind the designation to the finding record the reviewer was sent (recorded at dispatch). A job dispatched before
@@ -1088,7 +1152,8 @@ fn existing_designation(ctx: &Ctx, object: &str) -> Res<DesignationRow> {
 /// `shrincs-admin auto-review confirm <object>`: a maintainer confirms a provisional (high/critical) designation.
 pub fn confirm_designation(ctx: &Ctx, object: &str, actor: &str, reason: &str, request_id: &str) -> Res<Value> {
     let d = existing_designation(ctx, object)?;
-    if !d.needs_confirmation(claimed_severity_of(ctx.repo.as_deref(), object).as_deref()) {
+    let exec_verified = row_execution_verified(ctx, &d)?;
+    if !d.needs_confirmation(claimed_severity_of(ctx.repo.as_deref(), object).as_deref(), exec_verified) {
         return invalid(format!("{object}: designation is not provisional"));
     }
     if d.confirmed_by.is_some_and(|by| !by.is_empty()) {
@@ -1208,7 +1273,13 @@ pub fn auto_review_status(ctx: &Ctx, env: Option<Env>) -> Res<Value> {
     let states = ctx.db.all::<(String, i64)>("SELECT state, COUNT(*) AS n FROM auto_review_jobs GROUP BY state ORDER BY state", [])?;
     let unconfirmed = ctx.db.all::<DesignationRow>("SELECT * FROM designations WHERE confirmed_by IS NULL ORDER BY object", [])?;
     let advisory = ctx.db.all::<String>("SELECT object FROM designations WHERE proof_related = 1 AND prover_verified_by IS NULL ORDER BY object", [])?;
-    let provisional: Vec<&str> = unconfirmed.iter().filter(|r| r.needs_confirmation(claimed_severity_of(ctx.repo.as_deref(), &r.object).as_deref())).map(|r| r.object.as_str()).collect();
+    let mut provisional: Vec<&str> = vec![];
+    for r in &unconfirmed {
+        let exec_verified = row_execution_verified(ctx, r)?;
+        if r.needs_confirmation(claimed_severity_of(ctx.repo.as_deref(), &r.object).as_deref(), exec_verified) {
+            provisional.push(r.object.as_str());
+        }
+    }
     let s = spend(ctx, ctx.now())?;
     Ok(json!({
         "enabled": cfg.is_some(), "model": cfg.as_ref().map(|c| &c.0), "function_name": cfg.as_ref().map(|c| &c.1), "jobs": states.into_iter().map(|(s, n)| (s, n.into())).collect::<Object>(),

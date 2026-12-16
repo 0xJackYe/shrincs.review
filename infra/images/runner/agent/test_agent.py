@@ -472,6 +472,8 @@ class Lifecycle(unittest.TestCase):
         self.assertIn(b"ok\n", log)
         ops, outcome = run_agent(rc=1)
         self.assertEqual(self.manifest(ops)[0]["status"], "failed")
+        ops, outcome = run_agent(rc=6)
+        self.assertEqual(self.manifest(ops)[0]["status"], "skipped")
         ops, outcome = run_agent(rc=3)
         self.assertEqual(self.manifest(ops)[0]["status"], "error")
         self.assertEqual(ops.powered_off, 1)

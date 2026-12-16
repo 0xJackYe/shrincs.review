@@ -186,6 +186,11 @@ pub fn load_api_config(env: &Env, log: &dyn Fn(&str)) -> Result<Settings, String
         config.job_quota_per_day = n as i64;
     }
     config.admin_http_controls = env.get("ADMIN_HTTP_CONTROLS").is_some_and(|v| v == "1");
+    let raw_fleet_mode = env.get("RUNNER_FLEET_MODE").map(String::as_str);
+    if let Some(mode) = raw_fleet_mode && mode != "quarantine" && mode != "live" {
+        return Err("invalid environment variable RUNNER_FLEET_MODE".into());
+    }
+    config.runner_fleet_mode = raw_fleet_mode.unwrap_or("quarantine").into();
     config.minisign_keys = read_keyring(&boot.root)?;
     let db_path = env.get("DB_PATH").or(env.get("DATABASE_PATH")).map_or_else(|| boot.root.join("api/data/api.sqlite"), PathBuf::from);
     // Port 0 requests an ephemeral bind. Only validate the effective alias.

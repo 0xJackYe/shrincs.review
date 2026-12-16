@@ -46,10 +46,11 @@ locals {
       TEST_PERSON_IDS = local.quarantine ? join(",", [for i in var.test_person_ids : tostring(i)]) : ""
     }
     "result-collector" = {
-      BROKER_FUNCTION_NAME = var.broker_collector_function_name
-      ARTIFACTS_BUCKET     = var.artifacts_bucket_name
-      ARTIFACTS_BASE_URL   = var.artifacts_origin
-      RUNNER_ROLE_ID       = aws_iam_role.runner_io.unique_id
+      BROKER_FUNCTION_NAME     = var.broker_collector_function_name
+      INTERNAL_HMAC_SECRET_ARN = var.internal_hmac_secret_arn
+      ARTIFACTS_BUCKET         = var.artifacts_bucket_name
+      ARTIFACTS_BASE_URL       = var.artifacts_origin
+      RUNNER_ROLE_ID           = aws_iam_role.runner_io.unique_id
     }
     reaper = { COLLECTOR_FUNCTION_NAME = local.collector_fn }
   }
@@ -584,7 +585,8 @@ resource "aws_iam_role_policy" "collector" {
       { Sid = "ReadResults", Effect = "Allow", Action = "s3:GetObject", Resource = "${aws_s3_bucket.results.arn}/results/*" },
       { Sid = "WritePublicLogs", Effect = "Allow", Action = "s3:PutObject", Resource = "arn:aws:s3:::${var.artifacts_bucket_name}/logs/*" },
       { Sid = "SingleCollectionGuard", Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:Query", "dynamodb:Scan"], Resource = aws_dynamodb_table.jobs.arn },
-      { Sid = "BrokerCollectorOnly", Effect = "Allow", Action = "lambda:InvokeFunction", Resource = local.broker_arns.collector }
+      { Sid = "BrokerCollectorOnly", Effect = "Allow", Action = "lambda:InvokeFunction", Resource = local.broker_arns.collector },
+      { Sid = "InternalHmacKey", Effect = "Allow", Action = "secretsmanager:GetSecretValue", Resource = var.internal_hmac_secret_arn }
     ]
   })
 }

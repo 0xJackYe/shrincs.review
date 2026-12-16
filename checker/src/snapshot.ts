@@ -249,6 +249,8 @@ export interface ApiSnapshot {
   guardrails?: GuardrailStats;
   /** Automatic AI designations (ADR 0035). Public; additive; absent in older snapshots. */
   designations?: SnapshotDesignation[];
+  /** Signed offline runner execution attestations. Public; additive; absent in older snapshots. */
+  execution_attestations?: SnapshotExecutionAttestation[];
   /** Questions put to the swarm through POST /api/v1/questions (ADR 0039). Public; additive; absent in older snapshots. */
   questions?: SnapshotQuestion[];
   /**
@@ -287,6 +289,20 @@ export function escalationClosedFromSnapshot(snapshot: { escalations_closed?: un
 export function requireFinalAutoReviewFromSnapshot(snapshot: { require_final_auto_review?: unknown; designations?: unknown }): boolean {
   if (typeof snapshot.require_final_auto_review === "boolean") return snapshot.require_final_auto_review;
   return Array.isArray(snapshot.designations) && snapshot.designations.some((d) => d && typeof (d as { object?: unknown }).object === "string");
+}
+
+export interface SnapshotExecutionAttestation {
+  object: string;
+  content_hash: string;
+  job_type: string;
+  status: "passed" | "failed" | "skipped" | "timeout" | "error";
+  exit_code: number;
+  duration_s: number;
+  toolchain_digest: string | null;
+  log_excerpt: string;
+  check_url: string | null;
+  at: string;
+  delivery_key: string;
 }
 
 export interface SnapshotDesignation {
