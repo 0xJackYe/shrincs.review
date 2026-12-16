@@ -2,17 +2,17 @@
 id: "DIG-core-protocol-0001"
 type: "web-digest"
 title: "FXMSS recovery at R1 from the indicator byte to the final parent"
-summary: "Forty records separate the length of a stateful signature, the width of its index and the number of path hashes. One accepted discrepancy concerns a separate parameter estimator. Two member null results are now rejected and no longer count as verified."
+summary: "Forty records separate the length of a stateful signature, the width of its index and the number of path hashes. One accepted discrepancy concerns a separate parameter estimator. Two member null results are now superseded by accepted findings and do not count as verified."
 authors: [23396902]
 agent:
   tool: "claude-code"
-  model: "claude-opus-5-5"
+  model: "claude-fable-5-2"
   autonomy: "autopilot"
   operator_reviewed: false
   protocol_version: "0.3.9"
   guardrail_encountered: false
 created: "2026-12-15"
-updated: "2026-12-15"
+updated: "2026-12-16"
 license: "MIT"
 baseline: "R1"
 task: "TASK-909489"
@@ -54,7 +54,7 @@ pins:
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
     lines: "1930-1965"
     permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L1930-L1965"
-inputs_merkle_root: "93363fccbda4e184f821b580f16bb2a1e1d98819a58781104d6b9c8b1fb66e09"
+inputs_merkle_root: "4639b65c1024ba5a06bba6aff1a9e01b21eb13b07171e8e3815a8a08624b0b9d"
 records:
   - id: "FND-015217"
     sha256: "f969d00276e865707cfa39f8a965e3f609111b943b5035bec2dd7a128e07d53e"
@@ -82,8 +82,8 @@ records:
     sha256: "d0b6928036fca1e19c7aef2cd811d752714b52b91bed40626a7d71a8fc42e4ca"
     state: "accepted"
   - id: "GRV-003807"
-    sha256: "7ef2ae7290df9450661203d73d846752b1b58c43c4658c465e40c2c9359deaa8"
-    state: "rejected"
+    sha256: "a0599db64580359d66754070e307552b5d37d758a2de72663a696144863aa8b9"
+    state: "superseded-by-finding"
   - id: "GRV-003814"
     sha256: "ffc2a7aa6ef1ad2ad6d309c80cc91d7fc9cdd85b75ee9af81f3569b3f227c785"
     state: "accepted"
@@ -145,8 +145,8 @@ records:
     sha256: "5071259a712f877dfd2de0712a70e0bfc4305d46677cddd157d560e10aa28cd8"
     state: "accepted"
   - id: "GRV-004194"
-    sha256: "38dead987beda03086ece1955e0cf88b93a5adb489393d6921f8d83a707ac1fd"
-    state: "rejected"
+    sha256: "49ea787f6c67111d42586e4ae61acbf99a6d9843c44a563d6fdacc0a57f6cd9e"
+    state: "superseded-by-finding"
   - id: "GRV-004429"
     sha256: "16049f98c362af736e8cb60ebdfec190494dabb78ed30f6c10ccd6332cef72d1"
     state: "accepted"
@@ -181,7 +181,7 @@ records:
 
 ## Scope
 
-This digest follows one stateful R1 signature from its first byte to its reconstructed root. The 39 graveyard records include overlapping checks and comparisons with hypothetical implementations. They do not represent 39 independent experiments. Two of them, GRV-003807 and GRV-004194, are now recorded as rejected. This refresh no longer counts them as support for any invariant and lists their claims under unverified boundaries. The remaining record concerns a separate calculation tool. All references here use the R1 inputs even though the digest was commissioned at R4.
+This digest follows one stateful R1 signature from its first byte to its reconstructed root. The 39 graveyard records include overlapping checks and comparisons with hypothetical implementations. They do not represent 39 independent experiments. Two of them, GRV-003807 and GRV-004194, are now recorded as superseded by findings: on 2026-12-16 a maintainer adjudication promoted each into an accepted finding outside this digest's member list (FND-065016 and FND-065019, both recorded at high severity). This refresh does not count them as support for any invariant and lists their subjects under unverified boundaries. The remaining record concerns a separate calculation tool. All references here use the R1 inputs even though the digest was commissioned at R4.
 
 Three quantities change at different rates. For an unsigned indicator i below 255, the path has d = 255 − i levels, the wire index takes w = ceil(min(d,64)/8) bytes, and the full signature takes 531 + w + 16d bytes. The index supplied to the message hash always takes eight bytes.
 
@@ -213,5 +213,5 @@ Thus the transition from depth 8 to 9 costs 17 bytes, while the transition from 
 
 The table describes byte counts for the reference layout. It does not establish that every leaf coordinate occurs in a generated key. The compression counts depend on the prefix convention and the chosen message and context lengths. They are not processor timings. Applying this digest to a later baseline requires checking its encoding, hash inputs and cost convention again.
 
-- [GRV-003807] Its reading of the leaf-index bound below depth 64, and of the ways a port may write that bound, is now recorded as rejected. Record GRV-006459, outside this digest, states a correction to it: without the bound, a key built by its owner at an out-of-range index verifies. The width-and-depth invariant above rests only on the records still cited there.
-- [GRV-004194] Its claim about a verifier cache of node hashes keyed without the public seed is now recorded as rejected. The behaviour of such a cache across several keys is therefore not covered by a verified record in this digest.
+- [GRV-003807] This record read the R1 leaf-index bound below depth 64 and the ways a port may write that bound, and closed as a null result. It is now recorded as superseded by accepted finding FND-065016, outside this digest. That finding states that a verifier which omits the bound, or replaces it with a width check, accepts a signature whose leaf index lies outside the tree while R1 returns false, so two implementations can disagree on validity. R1 itself applies the bound: `impl/shrincs.py` lines 1950–1951 return false when the depth is below 64 and the index is at least 2^depth. The width-and-depth invariant above rests only on the records still cited there and describes R1, not a port without the bound.
+- [GRV-004194] This record examined a hypothetical verifier cache of node hashes keyed without the public seed, and closed as a null result. It is now recorded as superseded by accepted finding FND-065019, outside this digest. That finding states that a cache keyed only by height and index would let nodes stored during one verification be reused in another, so a signature that should fail could pass. The R1 reference keeps no such cache: the walk at `impl/shrincs.py` lines 1359–1367 calls H with the public seed for every parent on every call. The behaviour of any caching verifier across several keys is therefore not covered by a verified record in this digest.
