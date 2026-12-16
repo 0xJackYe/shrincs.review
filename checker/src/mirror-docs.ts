@@ -69,6 +69,20 @@ export function isManagedTaxonomyLabel(label: string): boolean {
   return lower.startsWith("severity: ") || lower.startsWith("type: ") || lower.startsWith("proposal: ");
 }
 
+/** Extract all unique `FND-*` IDs declared by `<!-- shrincs-finding-id(s): ... -->` HTML markers in a mirror issue or PR body. */
+export function extractMirrorFindingIds(body: string): string[] {
+  const out = new Set<string>();
+  for (const m of body.matchAll(/<!--\s*shrincs-finding-id:\s*(FND-\d{6,})\s*-->/gi)) {
+    if (m[1]) out.add(m[1].toUpperCase());
+  }
+  for (const m of body.matchAll(/<!--\s*shrincs-finding-ids:\s*([\s\S]*?)\s*-->/gi)) {
+    for (const id of (m[1] ?? "").matchAll(/FND-\d{6,}/gi)) {
+      out.add(id[0].toUpperCase());
+    }
+  }
+  return [...out];
+}
+
 /** Compute the color-coded severity, category, and proposal labels for a mirror issue or PR. */
 export function mirrorLabelsForFinding(opts: {
   severity: string;

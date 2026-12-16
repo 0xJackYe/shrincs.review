@@ -8,6 +8,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   deriveFinding,
+  extractMirrorFindingIds,
   findingBelongsToMirror,
   loadGovernance,
   loadPolicy,
@@ -321,16 +322,8 @@ export function createGitHubMirrorAdapter(opts: GitHubRestAdapterOptions): Mirro
       const map = new Map<string, ExistingMirrorIssue>();
       for (const i of issues) {
         const body = i.body ?? "";
-        const foundIds = new Set<string>();
-        for (const m of body.matchAll(/<!--\s*shrincs-finding-id:\s*(FND-\d{6,})\s*-->/gi)) {
-          if (m[1]) foundIds.add(m[1].toUpperCase());
-        }
-        for (const m of body.matchAll(/<!--\s*shrincs-finding-ids:\s*([^-]+?)\s*-->/gi)) {
-          for (const id of (m[1] ?? "").matchAll(/FND-\d{6,}/gi)) {
-            foundIds.add(id[0].toUpperCase());
-          }
-        }
-        if (foundIds.size === 0) continue;
+        const foundIds = extractMirrorFindingIds(body);
+        if (foundIds.length === 0) continue;
         const labels = (i.labels ?? [])
           .map((l) => (typeof l === "string" ? l : l.name ?? ""))
           .filter(Boolean);

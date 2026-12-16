@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   MIRROR_LABELS,
+  extractMirrorFindingIds,
   lintMirrorText,
   renderFeedbackAckComment,
   renderMirrorFindingPost,
@@ -76,5 +77,15 @@ describe("mirror-docs plain-English renderer & F5/jargon linter", () => {
     expect(ack).toContain("TASK-914001");
     expect(MIRROR_LABELS.map((l) => l.name)).toContain("useful");
     expect(MIRROR_LABELS.map((l) => l.name)).toContain("not-useful");
+  });
+
+  it("extracts both singular and plural hyphenated finding IDs from HTML comment markers", () => {
+    const body = [
+      "Consolidated Draft PR covering multiple findings.",
+      "<!-- shrincs-finding-id: FND-056694 -->",
+      "<!-- shrincs-finding-ids: FND-056694, fnd-058254, FND-058198 -->",
+    ].join("\n");
+    expect(extractMirrorFindingIds(body)).toEqual(["FND-056694", "FND-058254", "FND-058198"]);
+    expect(extractMirrorFindingIds("No markers here")).toEqual([]);
   });
 });

@@ -23,7 +23,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { signInternal } from "../../checker/src/internal-hmac.ts";
-import { MIRROR_LABELS, lintMirrorText, mirrorLabelsForFinding } from "../../checker/src/mirror-docs.ts";
+import { MIRROR_LABELS, extractMirrorFindingIds, lintMirrorText, mirrorLabelsForFinding } from "../../checker/src/mirror-docs.ts";
 import { loadMirrorsConfig, type MirrorEntryConfig } from "../../checker/src/mirrors.ts";
 import { makeBedrockConverseComplete } from "../../infra/lambdas/mirror-sync/bedrock.ts";
 import { makeDefaultAwsDdbStateClient } from "../../infra/lambdas/mirror-sync/ddb.ts";
@@ -40,7 +40,7 @@ import {
   synthesizeAndVerifyProposal,
 } from "../../infra/mirror-patcher/src/sandbox.ts";
 import { enrichFindingsWithPaths, runMirrorTriage } from "../../infra/mirror-patcher/src/triage.ts";
-import type { ProposalPlan, VerifiedProposal } from "../../infra/mirror-patcher/src/types.ts";
+import type { ProposalPlan, ScreenedFindingEntry, TriageBucket, VerifiedProposal } from "../../infra/mirror-patcher/src/types.ts";
 import {
   collectAcceptedFindingsFromSnapshot,
   loadActivePins,
@@ -226,13 +226,7 @@ async function listOpenMirrorItems(mirrorRepo: string): Promise<MirrorGitHubItem
     >(mirrorRepo, "GET", `/repos/${mirrorRepo}/issues?state=open&per_page=100&page=${page}`);
     for (const i of batch) {
       const body = i.body ?? "";
-      const ids = new Set<string>();
-      for (const m of body.matchAll(/<!--\s*shrincs-finding-id:\s*(FND-\d{6,})\s*-->/gi)) {
-        if (m[1]) ids.add(m[1].toUpperCase());
-      }
-      for (const m of body.matchAll(/<!--\s*shrincs-finding-ids:\s*([^-]+?)\s*-->/gi)) {
-        for (const id of (m[1] ?? "").matchAll(/FND-\d{6,}/gi)) ids.add(id[0].toUpperCase());
-      }
+      const findingIds = extractMirrorFindingIds(body);
       const slugMatch = /<!--\s*shrincs-proposal-slug:\s*([^\s]+)\s*-->/i.exec(body);
       const labels = (i.labels ?? []).map((l) => (typeof l === "string" ? l : l.name ?? "")).filter(Boolean);
       out.push({
@@ -243,11 +237,40 @@ async function listOpenMirrorItems(mirrorRepo: string): Promise<MirrorGitHubItem
         body,
         isPr: Boolean(i.pull_request),
         labels,
-        findingIds: [...ids],
+        findingIds,
         proposalSlug: slugMatch ? slugMatch[1]! : null,
       });
     }
     if (batch.length < 100) break;
+  }
+  return out;
+}
+
+async function fetchExistingScreeningRows(mirrorRepo: string): Promise<ScreenedFindingEntry[]> {
+  const out: ScreenedFindingEntry[] = [];
+  try {
+    const file = await ghApi<{ content?: string }>(
+      mirrorRepo,
+      "GET",
+      `/repos/${mirrorRepo}/contents/review/screening.tsv?ref=review-dossier`,
+    );
+    const tsv = Buffer.from(file.content ?? "", "base64").toString("utf8");
+    for (const line of tsv.split(/\r?\n/).slice(1)) {
+      const cols = line.split("\t");
+      const fid = cols[0]?.trim().toUpperCase();
+      const bucket = cols[3]?.trim() as TriageBucket | undefined;
+      if (!fid || (bucket !== "draft_pr" && bucket !== "decision_issue" && bucket !== "dossier_only")) continue;
+      out.push({
+        findingId: fid,
+        severity: cols[1]?.trim() || "informational",
+        findingType: cols[2]?.trim() || "doc-issue",
+        bucket,
+        proposalSlug: cols[4]?.trim() || null,
+        reason: cols[5]?.trim() || "",
+      });
+    }
+  } catch {
+    // review-dossier branch may not exist yet
   }
   return out;
 }
@@ -269,16 +292,22 @@ async function notifyApiPublished(
   const payload = { type: "mirror.published", state: entry.state ?? "open", ...entry };
   const body = JSON.stringify(payload);
   const path = "/internal/events";
-  const ts = String(Math.floor(Date.now() / 1000));
-  const delivery = `mirror-prop-${entry.finding_id}-${entry.mirror_key}-${entry.github_number}-${payload.state}`;
-  const headers = signInternal(internalHmacSecret, ts, delivery, body, { method: "POST", pathWithQuery: path });
-  const res = await fetch(`${DEFAULT_API_BASE.replace(/\/$/, "")}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...headers },
-    body,
-  });
-  if (!res.ok) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const ts = String(Math.floor(Date.now() / 1000));
+    const delivery = `mirror-prop-${entry.finding_id}-${entry.mirror_key}-${entry.github_number}-${payload.state}`;
+    const headers = signInternal(internalHmacSecret, ts, delivery, body, { method: "POST", pathWithQuery: path });
+    const res = await fetch(`${DEFAULT_API_BASE.replace(/\/$/, "")}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body,
+    });
+    if (res.ok) return;
+    if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 2) {
+      await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+      continue;
+    }
     console.warn(`[mirror-proposals] WARN POST /internal/events for ${entry.finding_id} returned ${res.status}`);
+    return;
   }
 }
 
@@ -403,16 +432,61 @@ async function processMirror(opts: {
     }
   }
 
-  const unscreened = enrichedAll.filter((f) => !curatedCoveredIds.has(f.findingId));
+  const priorScreened = await fetchExistingScreeningRows(mirror.mirror_repo);
+  const dossierOnlyIds = new Set(priorScreened.filter((r) => r.bucket === "dossier_only").map((r) => r.findingId));
+  const dossierUrl = `https://github.com/${mirror.mirror_repo}/tree/review-dossier/review`;
+  const supersededByTarget = new Map<string, { kind: "pr" | "decision" | "dossier"; number?: number; url: string; slug: string }>();
+  for (const pr of existingPrs) {
+    for (const fid of pr.findingIds) {
+      supersededByTarget.set(fid, { kind: "pr", number: pr.number, url: pr.url, slug: pr.branch });
+    }
+  }
+  for (const dec of existingDecisions) {
+    for (const fid of dec.findingIds) {
+      if (!supersededByTarget.has(fid)) {
+        supersededByTarget.set(fid, { kind: "decision", number: dec.number, url: dec.url, slug: `decision/${dec.slug}` });
+      }
+    }
+  }
+  for (const fid of dossierOnlyIds) {
+    if (!supersededByTarget.has(fid)) {
+      supersededByTarget.set(fid, { kind: "dossier", url: dossierUrl, slug: "review-dossier" });
+    }
+  }
+
+  const unscreened = enrichedAll.filter((f) => !curatedCoveredIds.has(f.findingId) && !dossierOnlyIds.has(f.findingId));
   console.log(
-    `[${mirror.key}] already covered by curated PRs/Decisions: ${curatedCoveredIds.size} (${existingPrs.length} PRs, ${existingDecisions.length} decisions); unscreened: ${unscreened.length}; legacy raw 1:1 issues: ${rawIssuesByFindingId.size}`,
+    `[${mirror.key}] already covered by curated PRs/Decisions: ${curatedCoveredIds.size} (${existingPrs.length} PRs, ${existingDecisions.length} decisions), dossier_only: ${dossierOnlyIds.size}; unscreened: ${unscreened.length}; legacy raw 1:1 issues: ${rawIssuesByFindingId.size}`,
   );
 
   if (unscreened.length === 0) {
+    let consolidatedClosed = 0;
+    if (args.consolidate && !args.dryRun && rawIssuesByFindingId.size > 0) {
+      for (const [fid, rawIssue] of rawIssuesByFindingId) {
+        const target = supersededByTarget.get(fid);
+        if (!target) continue;
+        const note =
+          target.kind === "pr"
+            ? `Consolidated into verified Draft PR #${target.number} (\`${target.slug}\`): ${target.url}`
+            : target.kind === "decision"
+              ? `Consolidated into grouped Design-Decision Issue #${target.number}: ${target.url}`
+              : `Recorded in the consolidated review dossier (\`review-dossier\` branch): ${target.url}`;
+        await ghApi(mirror.mirror_repo, "POST", `/repos/${mirror.mirror_repo}/issues/${rawIssue.number}/comments`, { body: note });
+        await ghApi(mirror.mirror_repo, "PATCH", `/repos/${mirror.mirror_repo}/issues/${rawIssue.number}`, {
+          state: "closed",
+          state_reason: "completed",
+        });
+        consolidatedClosed++;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      if (consolidatedClosed > 0) {
+        console.log(`[${mirror.key}] consolidated & closed ${consolidatedClosed} superseded raw 1:1 issues`);
+      }
+    }
     return {
       prsOpened: 0,
       decisionsOpened: 0,
-      consolidatedClosed: 0,
+      consolidatedClosed,
       report: {
         mirrorKey: mirror.key,
         mirrorRepo: mirror.mirror_repo,
@@ -423,14 +497,27 @@ async function processMirror(opts: {
         totalAccepted: enrichedAll.length,
         syncedOpen: curatedCoveredIds.size,
         publishedCount: 0,
-        reconciledClosedCount: 0,
+        reconciledClosedCount: consolidatedClosed,
         reconciledReopenedCount: 0,
         reconciledUpdatedCount: 0,
         pendingCount: 0,
         pendingIds: [],
         blockedByLintCount: 0,
         blockedByLint: [],
-        findingRecords: [],
+        findingRecords: enrichedAll.map((f) => {
+          const t = supersededByTarget.get(f.findingId);
+          return {
+            findingId: f.findingId,
+            mirrorKey: mirror.key,
+            mirrorRepo: mirror.mirror_repo,
+            pinKey: f.pinKey,
+            status: "synced" as const,
+            kind: t?.kind === "pr" ? ("fix-pr" as const) : ("issue" as const),
+            githubNumber: t?.number,
+            githubUrl: t?.url,
+            severity: f.severity,
+          };
+        }),
         rateLimited: false,
       },
     };
@@ -537,7 +624,6 @@ async function processMirror(opts: {
   // Stage 3: Publish verified Draft PRs & grouped Decision Issues + consolidate superseded raw issues
   const newlyPublishedPrs: PublishedPrLink[] = [];
   const newlyPublishedDecisions: PublishedDecisionLink[] = [];
-  const supersededByTarget = new Map<string, { kind: "pr" | "decision" | "dossier"; number?: number; url: string; slug: string }>();
 
   for (const v of verifiedProposals) {
     const planFindings = v.plan.findingIds.map((id) => enrichedById.get(id)!).filter(Boolean);
@@ -651,7 +737,6 @@ async function processMirror(opts: {
   }
 
   // Mark dossier_only findings so any legacy raw 1:1 issue for them is also cleanly consolidated into the dossier.
-  const dossierUrl = `https://github.com/${mirror.mirror_repo}/tree/review-dossier/review`;
   for (const plan of dossierPlans) {
     for (const fid of plan.findingIds) {
       if (!supersededByTarget.has(fid)) {
@@ -660,11 +745,50 @@ async function processMirror(opts: {
     }
   }
 
+  // Merge cumulative screening rows across passes so `review/screening.tsv` never drops prior `dossier_only` or PR/decision entries.
+  const mergedScreenedById = new Map<string, ScreenedFindingEntry>();
+  for (const row of priorScreened) mergedScreenedById.set(row.findingId, row);
+  for (const pr of existingPrs) {
+    for (const fid of pr.findingIds) {
+      if (!mergedScreenedById.has(fid)) {
+        const meta = enrichedById.get(fid);
+        mergedScreenedById.set(fid, {
+          findingId: fid,
+          severity: meta?.severity ?? pr.severity,
+          findingType: meta?.findingType ?? "spec-bug",
+          bucket: "draft_pr",
+          proposalSlug: pr.slug,
+          reason: `Covered by Draft PR #${pr.number}`,
+        });
+      }
+    }
+  }
+  for (const dec of existingDecisions) {
+    for (const fid of dec.findingIds) {
+      if (!mergedScreenedById.has(fid)) {
+        const meta = enrichedById.get(fid);
+        mergedScreenedById.set(fid, {
+          findingId: fid,
+          severity: meta?.severity ?? dec.severity,
+          findingType: meta?.findingType ?? "spec-bug",
+          bucket: "decision_issue",
+          proposalSlug: dec.slug,
+          reason: `Covered by Decision Issue #${dec.number}`,
+        });
+      }
+    }
+  }
+  for (const row of manifest.screened) mergedScreenedById.set(row.findingId, row);
+  const cumulativeManifest = {
+    ...manifest,
+    screened: [...mergedScreenedById.values()].sort((a, b) => a.findingId.localeCompare(b.findingId)),
+  };
+
   // Stage 4a: Publish `review-dossier` branch (leaving `main` completely untouched!)
   if (!args.skipDossier && !args.dryRun) {
     const dossierFiles = renderReviewDossierFiles({
       siteOrigin: DEFAULT_SITE_ORIGIN,
-      manifest,
+      manifest: cumulativeManifest,
       publishedPrs: [...existingPrs, ...newlyPublishedPrs],
       publishedDecisions: [...existingDecisions, ...newlyPublishedDecisions],
       verifiedProposals,
