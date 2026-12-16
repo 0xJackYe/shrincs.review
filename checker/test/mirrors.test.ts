@@ -6,6 +6,7 @@ import type { PinFrontMatter, RecordFile } from "../src/model.ts";
 import {
   isAuthoritativeMirrorTier,
   loadMirrorsConfig,
+  mirrorPinKeys,
   parseMirrorSignals,
   validateMirrorsConfig,
 } from "../src/mirrors.ts";
@@ -27,14 +28,53 @@ function loadActivePins(root: string, current: string): RecordFile<PinFrontMatte
 }
 
 describe("config/mirrors.yaml validation & signal parsing", () => {
-  it("loads and validates the live Wave 1 config/mirrors.yaml cleanly against baseline/CURRENT", () => {
+  it("loads and validates the live config/mirrors.yaml cleanly against baseline/CURRENT", () => {
     const cfg = loadMirrorsConfig(ROOT);
     expect(cfg).not.toBeNull();
-    expect(cfg!.mirrors.length).toBeGreaterThanOrEqual(5);
+    expect(cfg!.mirrors.length).toBeGreaterThanOrEqual(6);
+    const shrincsBip = cfg!.mirrors.find((m) => m.key === "shrincs-bip");
+    expect(shrincsBip).toBeDefined();
+    expect(mirrorPinKeys(shrincsBip!)).toEqual(["bip-src", "bip-impl", "bip-vectors", "bip"]);
     const current = readFileSync(join(ROOT, "baseline", "CURRENT"), "utf8").trim();
     const pins = loadActivePins(ROOT, current);
     const issues = validateMirrorsConfig(cfg!, pins, current);
     expect(issues).toEqual([]);
+  });
+
+  it("validates extra_pin_keys for unknown pins and missing license_opt_in", () => {
+    const current = readFileSync(join(ROOT, "baseline", "CURRENT"), "utf8").trim();
+    const pins = loadActivePins(ROOT, current);
+    const issues = validateMirrorsConfig(
+      {
+        version: 1,
+        mirror_org: "shrincsnet",
+        defaults: {
+          sync_mode: "pin",
+          publish_states: ["accepted"],
+          issue_fallback: true,
+          draft_repro_prs: true,
+          auto_second_look_on: ["invalid"],
+          patch_writer: { enabled: false, max_files: 10, max_changed_lines: 300 },
+        },
+        mirrors: [
+          {
+            key: "bip-bad-extra",
+            pin_key: "bip-src",
+            extra_pin_keys: ["bip-impl", "does-not-exist"],
+            source_repo: "SHRINCS/shrincs-bip",
+            mirror_repo: "shrincsnet/review-shrincs-bip",
+            enabled: true,
+            upstream_maintainers: [],
+            trusted_reviewers: [],
+          },
+        ],
+      },
+      pins,
+      current,
+    );
+    const rules = new Set(issues.map((i) => i.rule));
+    expect(rules.has("mirror.unknown-pin")).toBe(true);
+    expect(rules.has("mirror.license-opt-in-required")).toBe(true);
   });
 
   it("rejects non-shrincsnet mirror repos (Protocol F4) and unlicensed mirrors without opt-in", () => {

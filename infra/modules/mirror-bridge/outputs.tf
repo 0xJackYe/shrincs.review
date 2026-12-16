@@ -22,6 +22,10 @@ output "translator_function_name" {
   value = aws_lambda_function.mirror_translator.function_name
 }
 
+output "sync_function_name" {
+  value = aws_lambda_function.mirror_sync.function_name
+}
+
 output "state_table_name" {
   value = aws_dynamodb_table.mirror_state.name
 }

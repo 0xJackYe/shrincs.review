@@ -1,0 +1,279 @@
+/**
+ * Lambda entrypoint for `mirror-sync` (Node 22, ESM; triggered every 6 hours via EventBridge -> SQS
+ * `shrincs-review-mirror-sync-jobs`, or invoked directly on-demand).
+ *
+ * Responsibilities:
+ *  1. Stream the latest `shrincs.review` main tarball from codeload.github.com into `/tmp`, materializing only
+ *     `config/mirrors.yaml`, `baseline/`, `governance/`, `policy/`, and `findings/` (tar-bomb bounded).
+ *  2. Fetch the live public snapshot (`GET /api/v1/snapshot`) for authoritative designations and reviewer tiers.
+ *  3. Mint per-mirror GitHub App installation tokens via `shrincs-review-broker-mirror` (Protocol F4).
+ *  4. Reconcile existing mirror issues (close held/non-accepted issues, refresh drifted severities/bodies, reopen if
+ *     re-confirmed) and publish pending `accepted` findings within a rate-limit-safe per-run budget.
+ *  5. Persist full per-mirror, per-finding, and per-run tracking state to DynamoDB `STATE_TABLE`.
+ */
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { loadMirrorsConfig } from "../../../checker/src/mirrors.ts";
+import {
+  collectAcceptedFindingsFromSnapshot,
+  createGitHubMirrorAdapter,
+  loadActivePins,
+  type PublicSnapshotData,
+} from "../../mirror-worker/src/runtime.ts";
+import { persistMirrorSyncState, type DdbStateClient } from "../../mirror-worker/src/state.ts";
+import { runMirrorSyncCycle, type MirrorSyncSummary } from "../../mirror-worker/src/sync.ts";
+import { LambdaInvoker } from "../lib/aws/lambda.ts";
+import { CachedSecretStore } from "../lib/aws/secrets.ts";
+import { makeLogger, readEnv, type Logger } from "../lib/env.ts";
+import type { FunctionInvoker, SecretStore } from "../lib/ports.ts";
+import { DEFAULT_TAR_LIMITS, extractTarGz } from "../lib/tar.ts";
+import { makeAwsDdbStateClient } from "./ddb.ts";
+
+export const REQUIRED_ENV = [
+  "AWS_REGION",
+  "CONTENT_REPO",
+  "TASK_API_BASE",
+  "SITE_ORIGIN",
+  "INTERNAL_HMAC_SECRET_ARN",
+  "BROKER_FUNCTION_NAME",
+  "STATE_TABLE",
+] as const;
+
+export const OPTIONAL_ENV = [
+  "MAX_NEW_PER_RUN",
+  "MAX_NEW_PER_MIRROR",
+  "WRITE_DELAY_MS",
+  "GITHUB_CODELOAD_BASE",
+] as const;
+
+export interface MirrorSyncLambdaConfig {
+  contentRepo: string;
+  taskApiBase: string;
+  siteOrigin: string;
+  internalHmacSecretArn: string;
+  brokerFunctionName: string;
+  stateTable: string;
+  maxNewPerRun: number;
+  maxNewPerMirror: number;
+  writeDelayMs: number;
+  codeloadBase: string;
+}
+
+export function configFromEnv(env: Record<string, string | undefined>): MirrorSyncLambdaConfig {
+  const e = readEnv(REQUIRED_ENV, OPTIONAL_ENV, env);
+  const parsePosInt = (raw: string | undefined, fallback: number): number => {
+    if (!raw) return fallback;
+    const n = Number.parseInt(raw, 10);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  };
+  return {
+    contentRepo: e.CONTENT_REPO,
+    taskApiBase: e.TASK_API_BASE.replace(/\/$/, ""),
+    siteOrigin: e.SITE_ORIGIN.replace(/\/$/, ""),
+    internalHmacSecretArn: e.INTERNAL_HMAC_SECRET_ARN,
+    brokerFunctionName: e.BROKER_FUNCTION_NAME,
+    stateTable: e.STATE_TABLE,
+    maxNewPerRun: parsePosInt(e.MAX_NEW_PER_RUN, 120),
+    maxNewPerMirror: parsePosInt(e.MAX_NEW_PER_MIRROR, 30),
+    writeDelayMs: parsePosInt(e.WRITE_DELAY_MS, 600),
+    codeloadBase: (e.GITHUB_CODELOAD_BASE ?? "https://codeload.github.com").replace(/\/$/, ""),
+  };
+}
+
+/** True when a repo-relative path is needed to load `config/mirrors.yaml`, active pins, governance, policy, and findings. */
+export function shouldExtractMirrorPath(relPath: string): boolean {
+  return (
+    relPath === "config/mirrors.yaml" ||
+    relPath.startsWith("baseline/") ||
+    relPath.startsWith("governance/") ||
+    relPath.startsWith("policy/") ||
+    relPath.startsWith("findings/")
+  );
+}
+
+export interface MirrorSyncTriggerEvent {
+  source?: string;
+  action?: string;
+  onlyMirrorKeys?: string[];
+  maxNewPerRun?: number;
+  maxNewPerMirror?: number;
+  dryRun?: boolean;
+  Records?: Array<{ body?: string }>;
+}
+
+function parseTrigger(event: MirrorSyncTriggerEvent | undefined): {
+  trigger: string;
+  onlyMirrorKeys?: string[];
+  maxNewPerRun?: number;
+  maxNewPerMirror?: number;
+  dryRun?: boolean;
+} {
+  if (!event) return { trigger: "direct" };
+  if (Array.isArray(event.Records) && event.Records.length > 0) {
+    try {
+      const first = JSON.parse(event.Records[0]?.body ?? "{}") as MirrorSyncTriggerEvent;
+      return {
+        trigger: first.source ?? "sqs",
+        onlyMirrorKeys: first.onlyMirrorKeys,
+        maxNewPerRun: first.maxNewPerRun,
+        maxNewPerMirror: first.maxNewPerMirror,
+        dryRun: first.dryRun,
+      };
+    } catch {
+      return { trigger: "sqs" };
+    }
+  }
+  return {
+    trigger: event.source ?? "direct",
+    onlyMirrorKeys: event.onlyMirrorKeys,
+    maxNewPerRun: event.maxNewPerRun,
+    maxNewPerMirror: event.maxNewPerMirror,
+    dryRun: event.dryRun,
+  };
+}
+
+export interface MirrorSyncLambdaDeps {
+  invoker: FunctionInvoker;
+  secrets: SecretStore;
+  ddb: DdbStateClient;
+  fetchFn?: typeof fetch;
+  log?: Logger;
+  now?: () => Date;
+  repoRootOverride?: string;
+}
+
+export async function runMirrorSyncLambda(
+  cfg: MirrorSyncLambdaConfig,
+  event: MirrorSyncTriggerEvent | undefined,
+  deps: MirrorSyncLambdaDeps,
+): Promise<{ runId: string; summary: MirrorSyncSummary; findingItemsWritten: number }> {
+  const fetchFn = deps.fetchFn ?? fetch;
+  const log = deps.log ?? makeLogger({ lambda: "mirror-sync" });
+  const nowFn = deps.now ?? (() => new Date());
+  const parsed = parseTrigger(event);
+  const runId = randomUUID().slice(0, 12);
+  const startedAt = nowFn().toISOString();
+
+  let tmpDir: string | null = null;
+  try {
+    let repoRoot = deps.repoRootOverride;
+    if (!repoRoot) {
+      tmpDir = mkdtempSync(join(tmpdir(), "shrincs-mirror-sync-"));
+      const tarUrl = `${cfg.codeloadBase}/${cfg.contentRepo}/tar.gz/refs/heads/main`;
+      log.info("fetching content tarball", { runId, tarUrl });
+      const tarRes = await fetchFn(tarUrl, { headers: { "User-Agent": "shrincs-mirror-sync" } });
+      if (!tarRes.ok || !tarRes.body) {
+        throw new Error(`mirror-sync: tarball fetch ${tarUrl} failed (${tarRes.status})`);
+      }
+      const rootDir = tmpDir;
+      const tarStats = await extractTarGz(tarRes.body, rootDir, DEFAULT_TAR_LIMITS, undefined, (abs, data) => {
+        const rel = relative(rootDir, abs).replace(/\\/g, "/");
+        if (!shouldExtractMirrorPath(rel)) return;
+        mkdirSync(dirname(abs), { recursive: true });
+        writeFileSync(abs, data);
+      });
+      log.info("extracted content slice", { runId, files: tarStats.files, bytes: tarStats.bytes });
+      repoRoot = rootDir;
+    }
+
+    const mirrorsCfg = loadMirrorsConfig(repoRoot);
+    if (!mirrorsCfg) throw new Error("mirror-sync: config/mirrors.yaml not found in content repo");
+    const pinsByKey = loadActivePins(repoRoot);
+
+    const snapUrl = `${cfg.taskApiBase}/api/v1/snapshot`;
+    log.info("fetching live snapshot", { runId, snapUrl });
+    const snapRes = await fetchFn(snapUrl, { headers: { "User-Agent": "shrincs-mirror-sync" } });
+    if (!snapRes.ok) throw new Error(`mirror-sync: GET ${snapUrl} failed (${snapRes.status})`);
+    const snapshot = (await snapRes.json()) as PublicSnapshotData;
+
+    const acceptedFindings = collectAcceptedFindingsFromSnapshot(repoRoot, mirrorsCfg, snapshot);
+    const internalHmacSecret = await deps.secrets.getString(cfg.internalHmacSecretArn);
+
+    const tokenCache = new Map<string, string>();
+    const getToken = async (mirrorRepo: string): Promise<string> => {
+      const cached = tokenCache.get(mirrorRepo);
+      if (cached) return cached;
+      const minted = await deps.invoker.invoke<{ token?: string }>(cfg.brokerFunctionName, {
+        action: "token",
+        repo: mirrorRepo,
+      });
+      if (!minted?.token) throw new Error(`mirror-sync: broker minted no token for ${mirrorRepo}`);
+      tokenCache.set(mirrorRepo, minted.token);
+      return minted.token;
+    };
+
+    const github = createGitHubMirrorAdapter({ getToken, fetchFn });
+    const summary = await runMirrorSyncCycle(
+      {
+        config: mirrorsCfg,
+        pinsByKey,
+        acceptedFindings,
+        siteOrigin: cfg.siteOrigin,
+        apiBase: cfg.taskApiBase,
+        internalHmacSecret,
+        reconcile: true,
+        continueOnMirrorError: true,
+        maxNewPerRun: parsed.maxNewPerRun ?? cfg.maxNewPerRun,
+        maxNewPerMirror: parsed.maxNewPerMirror ?? cfg.maxNewPerMirror,
+        writeDelayMs: cfg.writeDelayMs,
+        onlyMirrorKeys: parsed.onlyMirrorKeys,
+        dryRun: parsed.dryRun,
+      },
+      { github, fetch: fetchFn, now: nowFn },
+    );
+
+    const finishedAt = nowFn().toISOString();
+    let findingItemsWritten = 0;
+    if (!parsed.dryRun) {
+      const persisted = await persistMirrorSyncState(deps.ddb, cfg.stateTable, {
+        runId,
+        trigger: parsed.trigger,
+        startedAt,
+        finishedAt,
+        summary,
+      });
+      findingItemsWritten = persisted.findingItemsWritten;
+    }
+
+    log.info("mirror-sync complete", {
+      runId,
+      trigger: parsed.trigger,
+      mirrorsProcessed: summary.mirrorsProcessed,
+      published: summary.published.length,
+      reconciledClosed: summary.reconciledClosed.length,
+      reconciledReopened: summary.reconciledReopened.length,
+      reconciledUpdated: summary.reconciledUpdated.length,
+      pending: summary.pending.length,
+      blockedByLint: summary.blockedByLint.length,
+      rateLimited: summary.rateLimited,
+      errors: summary.errors.length,
+      findingItemsWritten,
+    });
+
+    return { runId, summary, findingItemsWritten };
+  } finally {
+    if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+let cachedDeps: { cfg: MirrorSyncLambdaConfig; deps: MirrorSyncLambdaDeps } | undefined;
+
+export async function handler(event: MirrorSyncTriggerEvent): Promise<{ batchItemFailures: [] }> {
+  if (!cachedDeps) {
+    const cfg = configFromEnv(process.env);
+    cachedDeps = {
+      cfg,
+      deps: {
+        invoker: new LambdaInvoker(),
+        secrets: new CachedSecretStore(),
+        ddb: makeAwsDdbStateClient(new DynamoDBClient({})),
+      },
+    };
+  }
+  await runMirrorSyncLambda(cachedDeps.cfg, event, cachedDeps.deps);
+  // Always ack SQS batch: per-mirror errors & rate limits are persisted in DynamoDB and retried on the next 6h cycle.
+  return { batchItemFailures: [] };
+}

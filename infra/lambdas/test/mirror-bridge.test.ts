@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { Broker } from "../broker/core.ts";
 import { translateMirrorFeedback } from "../mirror-feedback-translator/core.ts";
+import { configFromEnv as syncConfigFromEnv, REQUIRED_ENV as SYNC_REQUIRED_ENV, shouldExtractMirrorPath } from "../mirror-sync/main.ts";
 import { handleMirrorWebhook, type MirrorFeedbackQueueMessage } from "../mirror-webhook/core.ts";
 
 describe("mirror bridge: multi-repo KMS broker, webhook ingest, and feedback translator", () => {
@@ -127,5 +128,26 @@ describe("mirror bridge: multi-repo KMS broker, webhook ingest, and feedback tra
     expect(postedHeaders["x-shrincs-signature-v2-256"]).toBeTruthy();
     expect(comments).toHaveLength(1);
     expect(comments[0]!.body).toContain("TASK-914002");
+  });
+
+  it("mirror-sync exports REQUIRED_ENV, parses defaults, and filters tarball paths to mirror inputs only", () => {
+    expect(SYNC_REQUIRED_ENV).toContain("STATE_TABLE");
+    expect(SYNC_REQUIRED_ENV).toContain("BROKER_FUNCTION_NAME");
+    const cfg = syncConfigFromEnv({
+      AWS_REGION: "us-east-1",
+      CONTENT_REPO: "shrincsnet/shrincs.review",
+      TASK_API_BASE: "https://shrincs.review",
+      SITE_ORIGIN: "https://shrincs.review",
+      INTERNAL_HMAC_SECRET_ARN: "arn:aws:secretsmanager:us-east-1:123456789012:secret:hmac",
+      BROKER_FUNCTION_NAME: "shrincs-review-broker-mirror",
+      STATE_TABLE: "shrincs-review-mirror-state",
+    });
+    expect(cfg.maxNewPerRun).toBe(120);
+    expect(cfg.maxNewPerMirror).toBe(30);
+    expect(shouldExtractMirrorPath("config/mirrors.yaml")).toBe(true);
+    expect(shouldExtractMirrorPath("baseline/R4/PIN-R4-bip-src.md")).toBe(true);
+    expect(shouldExtractMirrorPath("findings/FND-000001/finding.md")).toBe(true);
+    expect(shouldExtractMirrorPath("tasks/TASK-000001.md")).toBe(false);
+    expect(shouldExtractMirrorPath("graveyard/GRV-000001.md")).toBe(false);
   });
 });

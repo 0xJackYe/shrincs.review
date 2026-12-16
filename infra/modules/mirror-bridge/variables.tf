@@ -20,9 +20,14 @@ variable "mirror_installation_id" {
   description = "Numeric GitHub App Installation ID of shrincs-mirror-bot on the shrincsnet mirror repos (non-secret)."
 }
 
+variable "content_repo" {
+  type        = string
+  description = "Canonical content repository holding config/mirrors.yaml, baseline pins, and findings."
+}
+
 variable "lambda_dist_dir" {
   type        = string
-  description = "Directory containing packaged Lambda zips (broker.zip, mirror-webhook.zip, mirror-feedback-translator.zip)."
+  description = "Directory containing packaged Lambda zips (broker.zip, mirror-webhook.zip, mirror-feedback-translator.zip, mirror-sync.zip)."
 }
 
 variable "task_api_base" {
@@ -64,8 +69,20 @@ variable "post_ack_comments" {
 
 variable "sync_schedule" {
   type        = string
-  default     = "rate(1 hour)"
-  description = "EventBridge schedule expression for clean mirror base-branch sync and finding publication."
+  default     = "rate(6 hours)"
+  description = "EventBridge schedule expression for clean mirror finding sync, reconciliation, and DynamoDB tracking."
+}
+
+variable "sync_max_new_per_run" {
+  type        = number
+  default     = 120
+  description = "Maximum new mirror issues/PRs created in a single scheduled sync invocation (GitHub rate-limit guard)."
+}
+
+variable "sync_max_new_per_mirror" {
+  type        = number
+  default     = 30
+  description = "Maximum new mirror issues/PRs created per mirror repository in a single scheduled sync invocation."
 }
 
 variable "reconcile_schedule" {

@@ -56,6 +56,7 @@ const sources: Record<string, () => string> = {
   "mail-forwarder": () => fnBody("envs/mail/main.tf", "forwarder"),
   "mirror-webhook": () => fnBody("modules/mirror-bridge/main.tf", "mirror_webhook"),
   "mirror-feedback-translator": () => fnBody("modules/mirror-bridge/main.tf", "mirror_translator"),
+  "mirror-sync": () => fnBody("modules/mirror-bridge/main.tf", "mirror_sync"),
   // Lambda@Edge: REQUIRED_ENV is empty and the function must have no environment block (ADR 5072).
   "edge-not-found": () => fnBody("modules/web-host/main.tf", "edge_not_found"),
 };

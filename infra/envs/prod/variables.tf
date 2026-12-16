@@ -462,6 +462,7 @@ variable "mirror_allowed_repos" {
     "shrincsnet/review-rust-miniscript-dev",
     "shrincsnet/review-libshrincs",
     "shrincsnet/review-bdk-hashcover",
+    "shrincsnet/review-shrincs-bip",
   ]
 }
 
@@ -474,5 +475,6 @@ variable "mirror_key_map" {
     "shrincsnet/review-rust-miniscript-dev" = "net-miniscript"
     "shrincsnet/review-libshrincs"          = "libshrincs"
     "shrincsnet/review-bdk-hashcover"       = "ext-bdk-hashcover"
+    "shrincsnet/review-shrincs-bip"         = "shrincs-bip"
   }
 }

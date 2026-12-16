@@ -356,6 +356,7 @@ module "mirror_bridge" {
   count                    = var.enable_mirror_bridge ? 1 : 0
   source                   = "../../modules/mirror-bridge"
   name_prefix              = var.name_prefix
+  content_repo             = var.content_repo
   enabled                  = var.mirror_bridge_schedules_enabled
   mirror_app_id            = var.mirror_app_id
   mirror_installation_id   = var.mirror_installation_id

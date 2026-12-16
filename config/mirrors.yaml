@@ -60,6 +60,10 @@ mirrors:
 
   - key: libshrincs
     pin_key: libshrincs
+    extra_pin_keys:
+      - libshrincs-full
+      - libshrincs-tutorial
+      - libshrincs-hgrind
     source_repo: SHRINCS/libshrincs
     mirror_repo: shrincsnet/review-libshrincs
     enabled: true
@@ -72,6 +76,8 @@ mirrors:
 
   - key: ext-bdk-hashcover
     pin_key: ext-bdk-hashcover
+    extra_pin_keys:
+      - ext-bdk-hashcover-miniscript
     source_repo: SatoshiPortal/bdk-hashcover
     mirror_repo: shrincsnet/review-bdk-hashcover
     enabled: true
@@ -81,3 +87,20 @@ mirrors:
     patch_writer:
       enabled: true
       test_command: "cargo test"
+
+  - key: shrincs-bip
+    pin_key: bip-src
+    extra_pin_keys:
+      - bip-impl
+      - bip-vectors
+      - bip
+    source_repo: SHRINCS/shrincs-bip
+    mirror_repo: shrincsnet/review-shrincs-bip
+    enabled: true
+    sync_mode: pin
+    license_opt_in: "SHRINCS.md and the rendered bitcoin/bips PR 2407 submission are dual-licensed CC0-1.0 OR MIT; impl/ and vectors/ pin metadata currently report none stated / none."
+    upstream_maintainers: []
+    trusted_reviewers: []
+    patch_writer:
+      enabled: true
+      test_command: "python3 -m unittest discover -s tests -t ."

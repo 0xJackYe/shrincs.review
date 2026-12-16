@@ -34,6 +34,8 @@ export interface MirrorPatchWriterConfig {
 export interface MirrorEntryConfig {
   key: string;
   pin_key: string;
+  /** Optional additional pin keys whose findings also route to this mirror (e.g., `bip-impl`, `bip-vectors`, `bip`). */
+  extra_pin_keys?: string[];
   source_repo: string;
   mirror_repo: string;
   enabled: boolean;
@@ -42,6 +44,12 @@ export interface MirrorEntryConfig {
   upstream_maintainers: Array<number | string>;
   trusted_reviewers: Array<number | string>;
   patch_writer?: MirrorPatchWriterConfig;
+}
+
+/** Return all unique pin keys routed to a mirror entry (primary `pin_key` first, followed by `extra_pin_keys`). */
+export function mirrorPinKeys(entry: MirrorEntryConfig): string[] {
+  const keys = [entry.pin_key, ...(entry.extra_pin_keys ?? [])].map((k) => k.trim()).filter(Boolean);
+  return [...new Set(keys)];
 }
 
 export interface MirrorsDefaults {
@@ -97,19 +105,25 @@ export function loadMirrorsConfig(root: string): MirrorsConfig | null {
     version: Number(raw.version ?? 1),
     mirror_org: String(raw.mirror_org ?? "shrincsnet"),
     defaults,
-    mirrors: Array.isArray(raw.mirrors)
-      ? raw.mirrors.map((m) => ({
-          key: String(m.key ?? ""),
-          pin_key: String(m.pin_key ?? ""),
-          source_repo: String(m.source_repo ?? ""),
-          mirror_repo: String(m.mirror_repo ?? ""),
-          enabled: m.enabled !== false,
-          ...(m.sync_mode ? { sync_mode: m.sync_mode } : {}),
-          ...(typeof m.license_opt_in === "string" && m.license_opt_in.trim() ? { license_opt_in: m.license_opt_in.trim() } : {}),
-          upstream_maintainers: Array.isArray(m.upstream_maintainers) ? m.upstream_maintainers : [],
-          trusted_reviewers: Array.isArray(m.trusted_reviewers) ? m.trusted_reviewers : [],
-          ...(m.patch_writer ? { patch_writer: m.patch_writer } : {}),
-        }))
+        mirrors: Array.isArray(raw.mirrors)
+      ? raw.mirrors.map((m) => {
+          const extraPinKeys = Array.isArray(m.extra_pin_keys)
+            ? m.extra_pin_keys.map(String).map((s) => s.trim()).filter(Boolean)
+            : [];
+          return {
+            key: String(m.key ?? ""),
+            pin_key: String(m.pin_key ?? ""),
+            ...(extraPinKeys.length > 0 ? { extra_pin_keys: extraPinKeys } : {}),
+            source_repo: String(m.source_repo ?? ""),
+            mirror_repo: String(m.mirror_repo ?? ""),
+            enabled: m.enabled !== false,
+            ...(m.sync_mode ? { sync_mode: m.sync_mode } : {}),
+            ...(typeof m.license_opt_in === "string" && m.license_opt_in.trim() ? { license_opt_in: m.license_opt_in.trim() } : {}),
+            upstream_maintainers: Array.isArray(m.upstream_maintainers) ? m.upstream_maintainers : [],
+            trusted_reviewers: Array.isArray(m.trusted_reviewers) ? m.trusted_reviewers : [],
+            ...(m.patch_writer ? { patch_writer: m.patch_writer } : {}),
+          };
+        })
       : [],
   };
 }
@@ -180,8 +194,8 @@ export function validateMirrorsConfig(
       issues.push({ key, rule: "mirror.sync-mode", message: `invalid sync_mode "${String(mode)}"` });
     }
 
-    const pin = activePinsByKey.get(m.pin_key);
-    if (!pin) {
+    const allPinKeys = mirrorPinKeys(m);
+    if (allPinKeys.length === 0) {
       issues.push({
         key,
         rule: "mirror.unknown-pin",
@@ -190,14 +204,26 @@ export function validateMirrorsConfig(
       continue;
     }
 
-    const lic = String(pin.license ?? "unknown").trim().toLowerCase();
-    const restricted = RESTRICTED_LICENSES.has(lic) || lic.includes("agpl");
-    if (m.enabled && restricted && !m.license_opt_in) {
-      issues.push({
-        key,
-        rule: "mirror.license-opt-in-required",
-        message: `pin "${m.pin_key}" has license "${pin.license}"; mirroring requires explicit license_opt_in rationale`,
-      });
+    for (const pk of allPinKeys) {
+      const pin = activePinsByKey.get(pk);
+      if (!pin) {
+        issues.push({
+          key,
+          rule: "mirror.unknown-pin",
+          message: `pin_key "${pk}" not found in active baseline (${currentBaseline ?? "any"}) or external pins`,
+        });
+        continue;
+      }
+
+      const lic = String(pin.license ?? "unknown").trim().toLowerCase();
+      const restricted = RESTRICTED_LICENSES.has(lic) || lic.includes("agpl");
+      if (m.enabled && restricted && !m.license_opt_in) {
+        issues.push({
+          key,
+          rule: "mirror.license-opt-in-required",
+          message: `pin "${pk}" has license "${pin.license}"; mirroring requires explicit license_opt_in rationale`,
+        });
+      }
     }
   }
 

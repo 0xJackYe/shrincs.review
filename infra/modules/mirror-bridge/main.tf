@@ -67,6 +67,17 @@ resource "aws_iam_role_policy_attachment" "mirror_translator_logs" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
 }
 
+resource "aws_iam_role" "mirror_sync" {
+  name               = "${local.prefix}-sync-role"
+  assume_role_policy = data.aws_iam_policy_document.lambda_assume.json
+  tags               = var.tags
+}
+
+resource "aws_iam_role_policy_attachment" "mirror_sync_logs" {
+  role       = aws_iam_role.mirror_sync.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
 # ---- KMS external key for shrincs-mirror-bot RSA-2048 signing (imported out-of-band on admin box, ADR 5005) ----
 resource "aws_kms_external_key" "mirror_app" {
   description             = "shrincs-mirror-bot GitHub App RSA-2048 signing key (clean mirror forks only)"
@@ -323,20 +334,103 @@ resource "aws_lambda_event_source_mapping" "feedback_sqs" {
   function_response_types = ["ReportBatchItemFailures"]
 }
 
-# ---- EventBridge hourly sync schedule & 15-minute reconciler schedule ----
+# ---- Lambda 4: Scheduled Mirror Sync, Reconciler & State Tracker (`mirror-sync`) ----
+resource "aws_iam_role_policy" "mirror_sync_access" {
+  name = "${local.prefix}-sync-access"
+  role = aws_iam_role.mirror_sync.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
+        Resource = aws_sqs_queue.sync.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = var.internal_hmac_secret_arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["lambda:InvokeFunction"]
+        Resource = aws_lambda_function.broker_mirror.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:PutItem", "dynamodb:BatchWriteItem", "dynamodb:GetItem", "dynamodb:Query"]
+        Resource = aws_dynamodb_table.mirror_state.arn
+      },
+    ]
+  })
+}
+
+resource "aws_lambda_function" "mirror_sync" {
+  function_name    = "${local.prefix}-sync"
+  role             = aws_iam_role.mirror_sync.arn
+  runtime          = "nodejs22.x"
+  architectures    = ["arm64"]
+  handler          = "index.handler"
+  filename         = "${var.lambda_dist_dir}/mirror-sync.zip"
+  source_code_hash = fileexists("${var.lambda_dist_dir}/mirror-sync.zip") ? filebase64sha256("${var.lambda_dist_dir}/mirror-sync.zip") : null
+  memory_size      = 4096
+  timeout          = 900
+  ephemeral_storage {
+    size = 2048
+  }
+  environment {
+    variables = {
+      CONTENT_REPO             = var.content_repo
+      TASK_API_BASE            = var.task_api_base
+      SITE_ORIGIN              = var.site_origin
+      INTERNAL_HMAC_SECRET_ARN = var.internal_hmac_secret_arn
+      BROKER_FUNCTION_NAME     = aws_lambda_function.broker_mirror.function_name
+      STATE_TABLE              = aws_dynamodb_table.mirror_state.name
+      MAX_NEW_PER_RUN          = tostring(var.sync_max_new_per_run)
+      MAX_NEW_PER_MIRROR       = tostring(var.sync_max_new_per_mirror)
+    }
+  }
+  tags = var.tags
+}
+
+resource "aws_lambda_event_source_mapping" "sync_sqs" {
+  event_source_arn        = aws_sqs_queue.sync.arn
+  function_name           = aws_lambda_function.mirror_sync.arn
+  batch_size              = 1
+  function_response_types = ["ReportBatchItemFailures"]
+}
+
+# ---- EventBridge 6-hour sync schedule & 15-minute reconciler schedule ----
 resource "aws_cloudwatch_event_rule" "mirror_sync_hourly" {
   name                = "${local.prefix}-sync-hourly"
-  description         = "Hourly clean mirror base-branch sync and accepted-finding publisher trigger"
+  description         = "Periodic clean mirror reconciliation, accepted-finding publisher, and DynamoDB tracking trigger"
   schedule_expression = var.sync_schedule
   state               = var.enabled ? "ENABLED" : "DISABLED"
   tags                = var.tags
+}
+
+resource "aws_sqs_queue_policy" "sync_eventbridge" {
+  queue_url = aws_sqs_queue.sync.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "AllowEventBridgeMirrorSync"
+      Effect    = "Allow"
+      Principal = { Service = "events.amazonaws.com" }
+      Action    = "sqs:SendMessage"
+      Resource  = aws_sqs_queue.sync.arn
+      Condition = {
+        ArnEquals = { "aws:SourceArn" = aws_cloudwatch_event_rule.mirror_sync_hourly.arn }
+      }
+    }]
+  })
 }
 
 resource "aws_cloudwatch_event_target" "mirror_sync_sqs" {
   rule = aws_cloudwatch_event_rule.mirror_sync_hourly.name
   arn  = aws_sqs_queue.sync.arn
   input = jsonencode({
-    source = "eventbridge.hourly"
+    source = "eventbridge.6h"
     action = "sync-all"
   })
 }
