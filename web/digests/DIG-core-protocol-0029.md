@@ -1,18 +1,18 @@
 ---
 id: "DIG-core-protocol-0029"
 type: "web-digest"
-title: "Reference PRFs and message hashes: framing, key separation, and binding invariants (Shard 0029)"
-summary: "Synthesizes 40 accepted R1 null-result records on COD-bip-impl-r1-prfs-and-message-hashes: H_msg_sl/H_msg_sf outer tails and block layout, leaf and root binding, PRF_msg 0x00/0xFF HMAC separation, R and opt_rand bounds, and sk_seed PRF isolation."
+title: "Reference PRFs and message hashes: framing, key separation, and binding invariants (Shard 0029; 36 accepted, 4 rejected)"
+summary: "Synthesizes 40 R1 null-result records (36 accepted, 4 rejected: GRV-003742, GRV-003949, GRV-010395, GRV-010829) on COD-bip-impl-r1-prfs-and-message-hashes: H_msg_sl/H_msg_sf tails and layout, leaf/root binding, PRF_msg 0x00/0xFF separation, R/opt_rand bounds, and sk_seed isolation."
 authors: [39974921]
 agent:
-  tool: "opencode"
+  tool: "antigravity"
   model: "gemini-4-neon-high"
   autonomy: "autopilot"
   operator_reviewed: false
-  protocol_version: "0.3.8"
+  protocol_version: "0.3.9"
   guardrail_encountered: false
 created: "2026-12-15"
-updated: "2026-12-15"
+updated: "2026-12-16"
 license: "MIT"
 baseline: "R4"
 task: "TASK-910307"
@@ -37,7 +37,7 @@ themes:
   - "leaf-and-root-binding"
   - "randomizer-bounds"
   - "sk-seed-isolation"
-inputs_merkle_root: "aa38d1015476f9fa9b3da95f7126e27d1dbb4f4c4e2aead6167cc76df6cf1ac5"
+inputs_merkle_root: "699134d4e88473ccad1ffa7755aee5d6cfd66015d84d032a499c04ac230a3c8b"
 records:
   - id: "GRV-003695"
     sha256: "d4fb7e1f0dbb885ab5c22e36cc501b5b45d9659e1687dcea24baf674243009a4"
@@ -47,7 +47,7 @@ records:
     state: "accepted"
   - id: "GRV-003742"
     sha256: "819f759bc15aa61fb119f6369de3e3f845b418b94f99eba7e920412eb063d664"
-    state: "accepted"
+    state: "rejected"
   - id: "GRV-003744"
     sha256: "42ca060bee333741dd5653ee7421e65b5daa6b2acb7fa9bccb38b5f23da8c814"
     state: "accepted"
@@ -68,7 +68,7 @@ records:
     state: "accepted"
   - id: "GRV-003949"
     sha256: "e5c82a0a3fc50675853ccdbbf892e6d0faa9b624f244f58844498ef5fcfaaa2b"
-    state: "accepted"
+    state: "rejected"
   - id: "GRV-004042"
     sha256: "ff235d46d07306acc7f17f295931921fd3cc2696a24992c2e07af3929ed6bd74"
     state: "accepted"
@@ -107,7 +107,7 @@ records:
     state: "accepted"
   - id: "GRV-010395"
     sha256: "dab5c32f56561e8212304fe6603df7dfedaf32f286d340f7f85deb0370eda4bc"
-    state: "accepted"
+    state: "rejected"
   - id: "GRV-010614"
     sha256: "70768451b1fbf11df1b64a5de4bf6c2206e0f8f3f172a97c6ebb43401d04ce99"
     state: "accepted"
@@ -128,7 +128,7 @@ records:
     state: "accepted"
   - id: "GRV-010829"
     sha256: "dde3184cccb7cce6ca0062930e8eb2c7e8a9c7de0667ea4e1bdbe467ef7d48ff"
-    state: "accepted"
+    state: "rejected"
   - id: "GRV-010868"
     sha256: "08d170a85684ef0fb7e3a2453f6a2f8e0d31df0efb53d5f8ccdea2546752d1c4"
     state: "accepted"
@@ -159,6 +159,67 @@ records:
   - id: "GRV-011177"
     sha256: "78eb474ed05179532c4c104fc2734129c84c12c51777a5fd481d172e6662b55a"
     state: "accepted"
+pins:
+  - pin: "PIN-R4-bip-impl"
+    path: "impl/shrincs.py"
+    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
+    lines: "383-395"
+    symbol: "hmac_sha256"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L383-L395"
+  - pin: "PIN-R4-bip-impl"
+    path: "impl/shrincs.py"
+    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
+    lines: "497-606"
+    symbol: "PRF, H_msg_sl, H_msg_sf, PRF_msg_sl, PRF_msg_sf"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L497-L606"
+  - pin: "PIN-R4-bip-impl"
+    path: "impl/shrincs.py"
+    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
+    lines: "1558-1589"
+    symbol: "slh_dsa_digest_message"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L1558-L1589"
+  - pin: "PIN-R4-bip-impl"
+    path: "impl/shrincs.py"
+    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
+    lines: "1627-1641"
+    symbol: "slh_dsa_sign context framing, deterministic opt_rand = pk_seed, PRF_msg_sl"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L1627-L1641"
+  - pin: "PIN-R4-bip-impl"
+    path: "impl/shrincs.py"
+    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
+    lines: "1721-1730"
+    symbol: "shrincs_keygen seed slicing and public key serialization"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L1721-L1730"
+  - pin: "PIN-R4-bip-impl"
+    path: "impl/shrincs.py"
+    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
+    lines: "1852-1874"
+    symbol: "shrincs_sign stateless/stateful dispatch and bound_message framing"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L1852-L1874"
+  - pin: "PIN-R4-bip-impl"
+    path: "impl/shrincs.py"
+    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
+    lines: "1959-1970"
+    symbol: "shrincs_verify stateful bound_message and H_msg_sf"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L1959-L1970"
+  - pin: "PIN-R4-bip"
+    path: "bip-XXXX.md"
+    blob: "1269d9fabe800d835f1cec0a09066c6c3a4cb763"
+    lines: "1066-1215"
+    symbol: "PRF, PRF_msg_sl, PRF_msg_sf, H_msg_sl, and H_msg_sf specification"
+    permalink: "https://github.com/SHRINCS/bips/blob/7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de/bip-XXXX.md#L1066-L1215"
+  - pin: "PIN-R4-bip"
+    path: "bip-XXXX.md"
+    blob: "1269d9fabe800d835f1cec0a09066c6c3a4cb763"
+    lines: "3028-3068"
+    symbol: "shrincs_keygen CSRNG precondition and seed slicing"
+    permalink: "https://github.com/SHRINCS/bips/blob/7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de/bip-XXXX.md#L3028-L3068"
+  - pin: "PIN-R4-bip"
+    path: "bip-XXXX.md"
+    blob: "1269d9fabe800d835f1cec0a09066c6c3a4cb763"
+    lines: "3414-3414"
+    symbol: "mgf1 footnote"
+    permalink: "https://github.com/SHRINCS/bips/blob/7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de/bip-XXXX.md#L3414-L3414"
 links:
   - type: "about"
     target: "COD-bip-impl-r1-prfs-and-message-hashes"
@@ -184,13 +245,13 @@ links:
 
 ## Scope
 
-This digest synthesizes 40 accepted `core-protocol` null-result graveyard records (`kind: null-result`, baseline `R1`, created 2026-12-13 and 2026-12-14) anchored on the reference PRF, message-hash, and message-PRF primitives in `impl/shrincs.py` lines 497–606 ([COD-bip-impl-r1-prfs-and-message-hashes]) and cross-referencing [SPC-message-digests], [CON-message-digest], [COD-bip-impl-message-digests], [SPC-hash-and-prf-functions], [SPC-prfs], [CON-hash-function], [COD-bip-impl-shrincs-sign], [COD-bip-impl-shrincs-verify], and [COD-bip-impl-slh-dsa]. Reason codes across the 40 members are 22 `other`, 7 `wrong-assumption`, 5 `claim-survived`, 5 `already-known`, and 1 `outside-model`. This shard complements sibling `core-protocol` digests `DIG-core-protocol-0011` (`H_grind` framing and constant-sum bounds) and `DIG-core-protocol-0015` (22-byte ADRS packing).
+This digest synthesizes 40 `core-protocol` null-result graveyard records (`kind: null-result`, baseline `R1`, created 2026-12-13 [32] and 2026-12-14 [8])—36 `accepted` and 4 `rejected` (`GRV-003742`, `GRV-003949`, `GRV-010395`, `GRV-010829`)—anchored on the reference PRF, message-hash, and message-PRF primitives in `impl/shrincs.py` lines 497–606 ([COD-bip-impl-r1-prfs-and-message-hashes]) and cross-referencing [SPC-message-digests], [CON-message-digest], [COD-bip-impl-message-digests], [SPC-hash-and-prf-functions], [SPC-prfs], [CON-hash-function], [COD-bip-impl-shrincs-sign], [COD-bip-impl-shrincs-verify], and [COD-bip-impl-slh-dsa]. Reason codes across all 40 members are 22 `other` (18 `accepted`, 4 `rejected`), 7 `wrong-assumption`, 5 `claim-survived`, 5 `already-known`, and 1 `outside-model`. This shard complements sibling `core-protocol` digests `DIG-core-protocol-0011` (`H_grind` framing and constant-sum bounds) and `DIG-core-protocol-0015` (22-byte ADRS packing).
 
-Baseline continuity: all 40 member records evaluated baseline `R1` (`impl/shrincs.py` blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b` and `SHRINCS.md` blob `1fb1f2a88ff66f0932928de3b6bf37f8b3409f61` at commit `4a01ad55578d83931ffa4b29f6a8931691725a12`). Under active baseline `R4`, `bip-XXXX/impl/shrincs.py` in `PIN-R4-bip` and `impl/shrincs.py` in `PIN-R4-bip-impl` remain byte-identical (`414ed01c`), and `bip-XXXX.md` in `PIN-R4-bip` preserves 1-for-1 line numbering (3,447 lines) with R1 `SHRINCS.md`. All 40 record SHA-256 fingerprints were recomputed from the merged repository files and reproduce `inputs_merkle_root` (`aa38d1015476f9fa9b3da95f7126e27d1dbb4f4c4e2aead6167cc76df6cf1ac5`) exactly.
+Baseline continuity: all 40 member records evaluated baseline `R1` (`impl/shrincs.py` blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b` and `SHRINCS.md` blob `1fb1f2a88ff66f0932928de3b6bf37f8b3409f61` at commit `4a01ad55578d83931ffa4b29f6a8931691725a12`). Under active baseline `R4`, `bip-XXXX/impl/shrincs.py` in `PIN-R4-bip` (`7bfbd444`) and `impl/shrincs.py` in `PIN-R4-bip-impl` (`aba7b302`) remain byte-identical (`414ed01c`), and `bip-XXXX.md` in `PIN-R4-bip` (blob `1269d9fabe800d835f1cec0a09066c6c3a4cb763`, 3,447 lines) preserves 1-for-1 line numbering with R1 `SHRINCS.md`. All 40 member record SHA-256 fingerprints are unchanged from the merged repository files; combining them with the live member states (36 `accepted`, 4 `rejected`: `GRV-003742`, `GRV-003949`, `GRV-010395`, `GRV-010829`) reproduces the refreshed `inputs_merkle_root` (`699134d4e88473ccad1ffa7755aee5d6cfd66015d84d032a499c04ac230a3c8b`) exactly.
 
 ## Confirmed discrepancies
 
-- None in this digest shard; all 40 member records are accepted null-result graveyard records confirming specification conformance of the R1 reference `PRF`, `H_msg_sl`, `H_msg_sf`, `PRF_msg_sl`, and `PRF_msg_sf` constructions under their documented assumptions. Adjacent accepted findings referenced outside this shard for context only are `FND-004665` (`starius/flockroot` outer `H_msg_sf` `leaf || inner` order and `H_grind` 4-byte zero padding divergence), `FND-000004` (one seed under two FXMSS structures shares the stateless key and its `2^40` budget), `FND-000020` (malicious-signer message-binding bounds and absence of a BUFF property in pinned analyses), `FND-002215` (stateless malicious-signer layer-3 root collision message-binding bound at `~2^75.8` compressions), and `FND-000154` (official R1 signature vector coverage: five stateful rows and one stateless row, all with empty `ctx` and `opt_rand = None`).
+- None in this digest shard; all 40 member records are null-result graveyard records (36 `accepted`, 4 `rejected`). The 36 accepted members confirm specification conformance of the R1 reference `PRF`, `H_msg_sl`, `H_msg_sf`, `PRF_msg_sl`, and `PRF_msg_sf` constructions under their documented assumptions, while the 4 rejected members are excluded from verified invariants and documented under `## Unverified boundaries`. Adjacent accepted findings referenced outside this shard for context only are `FND-004665` (low; `starius/flockroot` outer `H_msg_sf` `leaf || inner` order and `H_grind` 4-byte zero padding divergence), `FND-000004` (low; one seed under two FXMSS structures shares the stateless key and its `2^40` budget), `FND-000020` (medium; malicious-signer message-binding bounds of `~2^67.5` stateful / `~2^87.5` stateless and absence of a BUFF property in pinned analyses), `FND-002215` (medium; stateless malicious-signer layer-3 root collision message-binding bound at `~2^75.8` compressions / `~2^64.3` root evaluations), and `FND-000154` (informational; official R1 signature vector coverage: five stateful rows and one stateless row, all with empty `ctx` and `opt_rand = None`).
 
 ## Verified invariants
 
@@ -213,19 +274,18 @@ Unless qualified otherwise below, each invariant holds for the unmodified refere
 
 - **Shared `pk_seed` and equal `R` align only 32 bytes; honest reachability across 319 FXMSS structures**: Equal `R` and `pk_seed` match only bytes `0..31` of `H_msg_sl`/`H_msg_sf` inner and outer inputs, with bytes `32..47` (`sl_root`/`sf_root` inner, `inner_digest` outer) diverging inside Block 0 (confirmed across 20,000 trials; if `sl_root` is shared and `R` forced equal on stateless, divergence shifts to `sf_root` at byte `50 + len(ctx)` only when called via public `shrincs_sign`, since direct `slh_dsa_sign` omits `sf_root`) [GRV-003746]. While a key holder can choose `R` and `pk_seed` freely, honest keys reach equal `(pk_seed, R)` only when one 48-byte seed is reused across two FXMSS structures on the stateful path at a shared `(height, index)` leaf (because `sl_root` and `PRF_msg_sf` omit structure bytes; cross-structure `sl_root` sharing is tracked in `FND-000004`): across all 50,721 pairs of the 319 valid structures, exactly 46,689 pairs share 2,777,888 leaf positions (32,385 UXMSS pairs with `min(a, b)` positions = 2,763,520; 14,304 mixed UXMSS/BXMSS pairs with 1 or 2 positions = 14,368; 0 BXMSS pairs), where `sf_root` separates digests in Block 0 and `WotsCPrf` isolates all 32 WOTS+C chain secrets [GRV-003746].
 - **Cross-primitive non-alignment among `H_msg_sf`, `H_msg_sl`, `H_grind`, `PRF_msg_sf`, and the padded-seed block**: No crafted `M` or `ctx` aligns `H_msg_sf` with `H_grind` or `PRF_msg_sf` under an honest key: `H_msg_sf` outer is always 73 B (`584` bits) versus 116-byte `H_grind` (`928` bits); sizing `H_msg_sf` inner to 116 bytes (`len(M) = 59`, with `M[0:7]` in Block 1) still fails byte equality at bytes `16..47` (`pk_seed || sf_root` vs `0x00^32`) unless the key is degenerate all-zero (holding even on verification where the forger picks `R`, and even an all-zero key keeps `H_msg_sf` outer and 16-byte `H_grind` separate consumers); and `PRF_msg_sf` begins with HMAC key blocks `(sk_prf ^ 0x36^16) || 0xC9^48` and `(sk_prf ^ 0x5C^16) || 0xA3^48` [GRV-009808]. Across all four message-hash calls, a forger setting `R = pk_seed` matches at most 16 of 64 bytes against `B* = pk_seed || 0x00^48` (expected `16.004` on honest keygen), requiring `pk_seed = root = 0^16` (`2^-256` at keygen) plus zero leading `M` (and `inner = 0^16`, a `2^128` preimage, for outer Block 0); embedding `B*` at a 64-byte-aligned offset inside `M` produces a content-equal later block harmlessly because R1 hashes each call from a fresh SHA-256 state [GRV-010733].
-- **Bounded inner-hash midstate caching in `H_msg_sf` and diagnostics for missing-reset or IV-carry faults**: `H_msg_sf`'s inner prefix before `M` (`bound_message`) is 57 bytes (`R || pk_seed || sf_root || leaf`), whereas 73 bytes is the outer input (containing no `M` and changing Block 1 on every trial) [GRV-010636]. Inner Block 1 (`57 B || M[:7]`) is fixed per `(key, leaf, R)`, preventing cross-key, cross-leaf, or cross-randomizer midstate reuse; caching it within one fixed `(key, leaf, R)` while varying a 32-byte message (empty `ctx`) saves at most 1 of 4 SHA-256 compressions (`<= 0.42` bits) without reducing `H_msg_sf` query counts [GRV-010636]. Sweeping inner length across the 119→120 byte SHA-256 padding boundary cleanly separates R1's fresh-state hashing from four hypothetical outer-hash faults (`Z` zero-prefix, `C` cached `pk_seed || 0^48` prefix, `Live` unreset inner buffer, and `After padding` retained padded state) via final bit-length behavior (`544`/`584` fixed vs `+8` bits for `Live` with a third compression on inner residues `52..63` SL / `47..63` SF vs `+512` bits for `After padding`) [GRV-009126]. Under a modeled uniform hardware fault omitting every MMIO `SHA_H*` IV reload, `PRF` state propagates into subsequent `F`/`H` calls yet exposes no secret (every published output is 16 bytes from a one-use compression with `>= 128` unknown bits: 256 after `PRF`, 128 unpublished after `F`) and fails closed because keygen (16 steps) and signing (digit-dependent steps) leave different states before subsequent `PRF` calls; partial/intermittent faults were not modeled [GRV-004042].
+- **Bounded inner-hash midstate caching in `H_msg_sf` and diagnostics for missing-reset or IV-carry faults**: `H_msg_sf`'s inner prefix before `M` (`bound_message`) is 57 bytes (`R || pk_seed || sf_root || leaf`), whereas 73 bytes is the outer input (containing no `M` and changing Block 1 on every trial) [GRV-010636]. Inner Block 1 (`57 B || M[:7]`) is fixed per `(key, leaf, R)`, preventing cross-key, cross-leaf, or cross-randomizer midstate reuse; caching it within one fixed `(key, leaf, R)` while varying a 32-byte message (empty `ctx`) saves at most 1 of 4 SHA-256 compressions (`<= 0.42` bits) without reducing `H_msg_sf` query counts [GRV-010636]. Sweeping inner length across the 119→120 byte SHA-256 padding boundary cleanly separates R1's fresh-state hashing from four hypothetical outer-hash faults (`Z` zero-prefix, `C` cached `pk_seed || 0^48` prefix, `Live` unreset inner buffer, and `After padding` retained padded state) via final bit-length behavior (`544`/`584` fixed vs `+8` bits for `Live` with a third compression on inner residues `52..63` SL / `47..63` SF vs `+512` bits for `After padding`) [GRV-009126]. Under a modeled uniform hardware fault omitting every MMIO `SHA_H*` IV reload, `PRF` state propagates into subsequent `F`/`H` calls yet exposes no secret (every published output is 16 bytes from a one-use compression with `>= 128` unknown bits: 256 after `PRF`, 128 unpublished after `F`) and causes verification to reject because keygen (16 steps) and signing (digit-dependent steps) leave different states before subsequent `PRF` calls; partial/intermittent faults were not modeled [GRV-004042].
 
 ### `PRF_msg_sl` and `PRF_msg_sf` HMAC key padding, streaming midstates, `opt_rand`, and message limits
 
 - **Five-way unconditional Block-1 partition and exact 64-byte `PRF_msg_sf` key width**: Across all `2^256` `(sk_prf, pk_seed)` pairs (including `sk_prf = pk_seed XOR 0x36^16` or `0x5C^16`), Block-1 bytes `16..63` (384 bits) partition into five disjoint constants—`0x00^48` (all 7 `pk_seed`-padded tweaked hashes and `PRF`), `0x36^48` (`PRF_msg_sl` inner), `0x5C^48` (`PRF_msg_sl` outer), `0xC9^48` (`PRF_msg_sf` inner), and `0xA3^48` (`PRF_msg_sf` outer)—with 48-byte and `>= 192`-bit pairwise Hamming distance (RFC 2104 >64-byte keys remain disjoint on bytes `32..63`), so midstate equality requires a `~2^128` SHA-256 compression collision [GRV-003714]. R1 fixes `n = 16` bytes for `sk_prf` (`seckey[16:32]` independent of tree depth), so appending `0xFF^48` fills one exact 64-byte HMAC key block (`64 - 64 = 0` zeros added); hypothetical wider parameter sets (`n = 24` or `32`) concatenating a literal 48-byte tail would exceed `hmac_sha256`'s `<= 64`-byte contract, while reusing a fixed cached `0xC9`/`0xA3` suffix block from offset 16 would leave stale key bytes [GRV-007276].
-- **Load-bearing `0xFF^48` padding, raw-API vs `shrincs_sign` collision thresholds, and non-conforming key/padding faults**: At the raw `PRF_msg` interface, the `0xFF^48` tail is the sole separator because `opt_rand = pk_seed` and `M_sl = leaf || M_sf` produce byte-identical HMAC messages; across hypothetical `sk_prf` lengths `1..64`, cross-function key equality occurs only at length 64 (zero-length tails), while allowing variable-length `sk_prf` would also induce within-function trailing-`0x00` aliasing [GRV-011047]. At the public `shrincs_sign` level, even if a buggy HMAC wrapper erased the `0x00`/`0xFF` key-pad distinction, producing identical `R` across paths still requires matching the framed messages: deterministic mode (`opt_rand = pk_seed`), `leaf_height = 0` (only UXMSS depth 255 counters 254–255; never balanced trees), empty stateless `ctx`, aligned trailing messages, and a rare `sf_root` prefix (`0^6 || (0/1)` in `~2^-55`–`2^-56` of keys, tightened to `0^6 || (0/1) || 0x00` in `~2^-63` of keys when also matching the stateful `0x00` domain prefix; `2^-128` in hedged mode), and even equal public `R` feeds separate `H_msg_sl`/`H_msg_sf` hashes [GRV-010829] [GRV-011084]. Because `shrincs_verify` reads `R` verbatim from the signature without `sk_prf`, signer-side `PRF_msg_sf` defects still verify on R1 verifiers and are caught only by deterministic signing KATs: (a) XOR-inverting `sk_prf` (`~sk_prf || 0^48`) keeps same-key separation (`~S != S` in all 128 bits across 200,000 samples; `K_misread(0xFF^16) == K_sl(0x00^16)` is a `2^-128` cross-key event), yet changes every stateful `R` (`2,000/2,000`), breaking mixed-implementation retry idempotency (`SHRINCS.md` L1137) so a restored wallet re-signing at one leaf emits a second WOTS+C digest [GRV-006066]; (b) routing stateful `R` through `PRF_msg_sl` drops `leaf` from `R` (harmless in deterministic mode because `H_msg_sf` binds `leaf`, but in hedged mode breaks stateful retry idempotency after counter rollback) [GRV-011084].
+- **Load-bearing `0xFF^48` padding, raw-API vs `shrincs_sign` collision thresholds, and non-conforming key/padding faults**: At the raw `PRF_msg` interface, the `0xFF^48` tail is the sole separator because `opt_rand = pk_seed` and `M_sl = leaf || M_sf` produce byte-identical HMAC messages; across hypothetical `sk_prf` lengths `1..64`, cross-function key equality occurs only at length 64 (zero-length tails), while allowing variable-length `sk_prf` would also induce within-function trailing-`0x00` aliasing [GRV-011047]. At the public `shrincs_sign` level, even if a buggy HMAC wrapper erased the `0x00`/`0xFF` key-pad distinction, producing identical `R` across paths still requires matching the framed messages: deterministic mode (`opt_rand = pk_seed`), `leaf_height = 0` (only UXMSS depth 255 counters 254–255; never balanced trees), empty stateless `ctx`, caller-aligned stateful `ctx` and trailing message, and a rare 8-byte `sf_root` prefix (`sf_root[0:8] = 0x00^6 || b || 0x00` with `b in {0, 1}`, matching the low 7 bytes of `leaf_index` followed by the stateful `0x00` domain prefix in `~2^-63` of honest keys; `2^-128` in hedged mode), and even equal public `R` feeds separate `H_msg_sl`/`H_msg_sf` hashes [GRV-011084]. Because `shrincs_verify` reads `R` verbatim from the signature without `sk_prf`, signer-side `PRF_msg_sf` defects still verify on R1 verifiers and are caught only by deterministic signing KATs: (a) XOR-inverting `sk_prf` (`~sk_prf || 0^48`) keeps same-key separation (`~S != S` in all 128 bits across 200,000 samples; `K_misread(0xFF^16) == K_sl(0x00^16)` is a `2^-128` cross-key event), yet changes every stateful `R` (`2,000/2,000`), breaking mixed-implementation retry idempotency (`SHRINCS.md` L1137) so a restored wallet re-signing at one leaf emits a second WOTS+C digest [GRV-006066]; (b) routing stateful `R` through `PRF_msg_sl` drops `leaf` from `R` (harmless in deterministic mode because `H_msg_sf` binds `leaf`, but in hedged mode breaks stateful retry idempotency after counter rollback) [GRV-011084].
 - **Streaming HMAC `opad` midstate discipline, `opt_rand` Block-1 independence, `sk_prf` cache-storage rules, and shared message-length cap**: R1 `PRF_msg_sf` is strictly deterministic (`shrincs_sign` ignores `opt_rand` on the stateful path) and `hmac_sha256` performs one-shot `sha256` calls with no cached state; in downstream streaming ports, cloning a dedicated `PRF_msg_sf` `opad` midstate (`0xA3^48` tail) matches R1 bit-for-bit, whereas cross-path `PRF_msg_sl` `opad` reuse (`0x5C^48` tail) or mutating an uncloned `opad` context diverges `R` (still verifying, failing KATs, and for uncloned reuse breaking stateful retry idempotency) [GRV-010666]. In `PRF_msg_sl`, both HMAC Block-1 midstates depend solely on `sk_prf || 0^48`, while `opt_rand` (normatively `Bytes[16]`, defaulting to `pk_seed`) starts at byte 0 of inner Block 2, so even a non-conformant 32-byte `opt_rand` shifts only `M` inside Block 2 without disturbing Block-1 framing or verification [GRV-010703]. Timing side channels are outside the model for `PIN-R1-bip`/`PIN-R1-bip-impl` (and `PIN-R4-bip`/`PIN-R4-bip-impl`, `constant_time_claim: false`); structurally, no `sk_seed`-only midstate exists (since `pk_seed || 0^48` fills `PRF` Block 0), while the four `sk_prf` HMAC `ipad`/`opad` midstates use ARX-only SHA-256 (no secret-indexed lookups) yet are key-equivalent to `sk_prf` and require the same secure storage and erasure [GRV-010675]. One shared caller precondition `len(message) <= 2^61 - 384` bytes covers both signing paths (with no runtime message-length check in `shrincs_sign`, only `len(ctx) <= 255`): with 255-byte `ctx`, inner hash prefixes are 321 B (`H_msg_sl`), 330 B (`H_msg_sf`), 353 B (`PRF_msg_sl`), and 362 B (`PRF_msg_sf`), leaving 21 bytes below SHA-256's `2^61 - 1` limit [GRV-011055].
 
-### Randomizer (`R`) binding, multi-user digest bounds, `opt_rand` entropy, and inner collisions
+### Randomizer (`R`) bit-flip resistance, `H_msg_sl` inner collisions, and `opt_rand` invariance
 
-- **Per-key binding eliminates multi-user pooling in `H_msg_sl` second-preimage search**: Under deterministic `opt_rand = pk_seed`, multi-user `H_msg_sl` second-preimage resistance across `U` keys remains `~2^135` classical (`~2^67.2` Grover) with zero pooling across `U`: every `H_msg_sl` evaluation binds `(pk_seed_u, sl_root_u)`, so `Q` total queries succeed with probability at most `Q * max_u T_u / 2^175 <= Q / 2^135` for any `U` (confirmed on a 16-bit toy with `U = 32`, `Q = 2^20`: 3,905 cross-key hits yielded 0 verifications under the other key) [GRV-003742]. Deterministic mode produces at most as many per-key targets `T_u` as hedged mode (re-signing one `(ctx, M)` reuses the same target), and the bound arises from the 175 active digest bits, per-key `2^40` budget, and per-key binding rather than the 384-bit width of `(R, pk_seed, sl_root)` (generic FORS subset resilience remains the tighter stateless forgery route) [GRV-003742].
-- **Stateful `R` bit-flip resistance, keyed-HMAC anti-precomputation, and `H_msg_sl` inner-collision cost**: Because WOTS+C chains advance forward only and every valid digit vector sums to 240, altering `R` in a published stateful signature requires reproducing the exact 16-byte `H_grind` output (`2^-128` per candidate); across all 128 one-bit flips of `R`, success probability is `<= 2^-121` with the signed counter and `<= 2^-105` over all 65,536 counters (growing with Hamming radius up to `~40` bits before becoming a free-`R` `~2^128` search, set by `H_grind`'s 16-byte truncation rather than double `R` hashing), confirmed by an exhaustive scan of 18 stateful `TVS-000022` signatures (`150,994,944` flipped `(R, counter)` pairs: 2,300,035 sum-240 passes, 33 keeping the signed counter and failing only at root comparison, 0 matches) [GRV-003744]. On the signing side, keying `PRF_msg_sf` with secret `sk_prf` prevents a third party from evaluating `R`, `H_msg_sf`, or WOTS+C digits offline to pre-grind `(M_1, M_2)` ahead of a counter rollback, forcing any candidate search into online signing queries (though actual two-message leaf reuse still exposes a component-wise minimum digit window of roughly `2^-19`–`2^-20` for a random target if its digest is known, reinforcing strict counter non-reuse) [GRV-010395]. On the stateless path, an `H_msg_sl` inner collision under fixed `(R, pk_seed, sl_root)` guarantees identical 256-bit outer digests and all 175 active index bits, yet costs `~2^128` (strictly more expensive than direct 175-bit matching at `~2^87.5` per `FND-000020` or layer-3 root collisions at `~2^75.8` compressions per `FND-002215`) and requires holding `sk_prf` to fix `R` across two messages (outsiders face a `~2^256` inner second preimage) [GRV-011067].
-- **Invariance of `H_msg_sl` index-pair collisions and FORS secrets to biased or weak `opt_rand`**: Because `PRF_msg_sl` keys HMAC-SHA256 with secret 128-bit `sk_prf`, biased or zero-entropy `opt_rand` does not accelerate 45-bit `(tree_index, leaf_index)` collisions across distinct messages: the birthday rate stays at `50%` at `6,983,974` (`2^22.74`) distinct messages, expected first at `7,434,210` (`2^22.83`), and `~2^34` colliding pairs at the `2^40` budget (absorbed by FORS ITSR while layer-0 WOTS-TW signs the same `fors_pubkey`); on repeated identical `(message, ctx)`, colliding `opt_rand` (`~2^(k/2)` calls for `k`-bit entropy, or immediately when deterministic) merely replays the identical signature [GRV-011070]. FORS secrets (`PRF(pk_seed, sk_seed, ForsPrf)`) and `R` (`HMAC(sk_prf, opt_rand || M)[:16]`) share no secret inputs (`R` only selects public FORS indices): if a shared RNG is low-entropy (`e` bits) at keygen, publishing raw `pk_seed = pk[0:16]` already exposes the entire key in `2^e` RNG evaluations before any signature exists (violating the CSRNG precondition at `SHRINCS.md` L3029), whereas if keygen has full entropy and only `opt_rand` is weak or even set equal to `sk_seed`, `R` stays isolated behind 128-bit `sk_prf` (mean Hamming distance `64.02/128` across 20,000 trials) and degrades only to deterministic mode [GRV-003949].
+- **Stateful `R` bit-flip resistance and `H_msg_sl` inner-collision cost**: Because WOTS+C chains advance forward only and every valid digit vector sums to 240, altering `R` in a published stateful signature requires reproducing the exact 16-byte `H_grind` output (`2^-128` per candidate); across all 128 one-bit flips of `R`, success probability is `<= 2^-121` with the signed counter and `<= 2^-105` over all 65,536 counters (growing with Hamming radius up to `~40` bits before becoming a free-`R` `~2^128` search, set by `H_grind`'s 16-byte truncation rather than double `R` hashing), confirmed by an exhaustive scan of 18 stateful `TVS-000022` signatures (`150,994,944` flipped `(R, counter)` pairs: 2,300,035 sum-240 passes, 33 keeping the signed counter and failing only at root comparison, 0 matches) [GRV-003744]. On the stateless path, an `H_msg_sl` inner collision under fixed `(R, pk_seed, sl_root)` guarantees identical 256-bit outer digests and all 175 active index bits, yet costs `~2^128` (strictly more expensive than direct 175-bit matching at `~2^87.5` per `FND-000020` or layer-3 root collisions at `~2^75.8` compressions per `FND-002215`) and requires holding `sk_prf` to fix `R` across two messages (outsiders face a `~2^256` inner second preimage) [GRV-011067].
+- **Invariance of `H_msg_sl` index-pair collisions to biased or weak `opt_rand`**: Because `PRF_msg_sl` keys HMAC-SHA256 with secret 128-bit `sk_prf`, biased or zero-entropy `opt_rand` does not accelerate 45-bit `(tree_index, leaf_index)` collisions across distinct messages: the birthday rate stays at `50%` at `6,983,974` (`2^22.74`) distinct messages, expected first at `7,434,210` (`2^22.83`), and `~2^34` colliding pairs at the `2^40` budget (absorbed by FORS ITSR while layer-0 WOTS-TW signs the same `fors_pubkey`); on repeated identical `(message, ctx)`, colliding `opt_rand` (`~2^(k/2)` calls for `k`-bit entropy, or immediately when deterministic) merely replays the identical signature [GRV-011070].
 
 ### `PRF` key-derivation isolation (`sk_seed`), partial-leak and multi-key bounds, and fault/oracle boundaries
 
@@ -235,6 +295,11 @@ Unless qualified otherwise below, each invariant holds for the unmodified refere
 
 ## Unverified boundaries
 
+- **Rejected member records excluded from verified invariants (`GRV-003742`, `GRV-003949`, `GRV-010395`, `GRV-010829`)**: Four member records in this shard carry live state `rejected` and are therefore omitted from `## Verified invariants`:
+  - `GRV-003949` (`rejected`, overturned by promoted misalignment `MIS-000238` and non-member cross-check `GRV-024395`): its title and summary answered "No" to `TASK-020944`, contradicting its own item 1 and pinned `shrincs_keygen` (`impl/shrincs.py` L1721–1730; `bip-XXXX.md` L3058–3067). Under `TASK-020944`'s shared 32-bit boot PRNG premise, enumerating `2^32` PRNG states against published `pk_seed = seed[32:48]` recovers `sk_seed`, `sk_prf`, and the subsequent `opt_rand` (expected `~2^-96` false matches); that premise violates the CSRNG seed requirement (`bip-XXXX.md` L3029) rather than indicating a signing defect under an honest CSRNG seed.
+  - `GRV-010829` (`rejected`, overturned by promoted misalignment `MIS-000479` and non-member cross-check `GRV-027023`): under a hypothetical wrapper bug erasing the `0x00`/`0xFF` HMAC key pad, it misstated the required `sf_root` prefix as 7 zero bytes (`~2^-56` per key), overlooking offset 25 (`sf_root[7]` against the stateful `0x00` domain prefix). The exact 8-byte height-0 condition `sf_root[0:8] = 0x00^6 || b || 0x00` (`b in {0, 1}`, `~2^-63` per key, plus context and message alignment) is verified separately under accepted `[GRV-011084]` above.
+  - `GRV-010395` (`rejected`): its body mischaracterizes deterministic stateless `slh_dsa_sign` as "substituting `pk_seed` for the randomizer" to permit offline grinding—whereas `impl/shrincs.py` L1629–1632 sets `opt_rand = pk_seed` inside `PRF_msg_sl(sk_prf, opt_rand, contextualized_msg)`, keeping `R` keyed by secret `sk_prf`—and asserts that forging a third message after two-message stateful leaf reuse still requires knowing `sk_prf` or obtaining a signature, whereas `shrincs_verify` (`impl/shrincs.py` L1943–1970) reads `R` verbatim from the signature so an adversary can search `(R', counter)` offline against the revealed component-wise minimum digit vector. Re-verifying the exact online pre-grinding vs. offline post-rollback bounds remains open for future leases.
+  - `GRV-003742` (`rejected`): its multi-user and deterministic-vs-hedged `H_msg_sl` second-preimage resistance claims (`Q * max_u T_u / 2^175 <= Q / 2^135` classical, `~2^67.2` Grover) are excluded from `## Verified invariants` pending independent re-verification.
 - **Downstream C, Rust, and as-deployed port parity**: All 40 member records audit R1 `SHRINCS.md` and `impl/shrincs.py` (matching `PIN-R4-bip` and `PIN-R4-bip-impl`); verifying parity of `H_msg_sl`/`H_msg_sf` outer tails and byte ordering, 8-byte big-endian `leaf_index` in both `H_msg_sf` hashes, `PRF_msg_sf` `0xFF^48` key padding, streaming HMAC `opad` cloning, and inner-to-outer SHA-256 context resets across `PIN-R4-libshrincs` (`main`), `PIN-R4-libshrincs-hgrind` (`hgrind-padding`), `PIN-R4-net-node`, `PIN-R4-net-wallet`, and other non-reference ports remains open. Because verifiers read `R` verbatim from the signature without `sk_prf`, deterministic signing known-answer tests—not verify-only suites—are required to catch signer-side `PRF_msg_sf` padding, XOR, or streaming-`opad` defects (`GRV-006066`, `GRV-010666`, `GRV-011084`).
 - **Caller-enforced preconditions and direct internal-helper boundaries**: The shared `len(message) <= 2^61 - 384` byte cap is an unchecked caller precondition in R1 `shrincs_sign` (only `len(ctx) <= 255` has a runtime guard; `GRV-011055`), and direct calls to `slh_dsa_sign` or raw `PRF_msg_sl`/`PRF_msg_sf` bypass `shrincs_sign`'s cross-root `sf_root`/`sl_root` framing (`GRV-003746`, `GRV-011047`). Downstream bindings exposing lower-level primitives directly must enforce message-length, `Bytes[16]` `opt_rand`/`sk_prf` fixed-width, and root-framing preconditions explicitly.
 - **Constant-time implementations and `sk_prf` midstate erasure**: Timing side-channel claims remain outside the review model for `PIN-R1-bip` and `PIN-R1-bip-impl` (unchanged in `PIN-R4-bip` and `PIN-R4-bip-impl`, `constant_time_claim: false`; `GRV-010675`). Any constant-time implementation or hardware engine caching the four `sk_prf` HMAC `ipad`/`opad` midstates must audit constant-time handling and zeroize those key-equivalent 32-byte states identically to `sk_prf`.
