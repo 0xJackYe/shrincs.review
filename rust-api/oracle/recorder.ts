@@ -8,6 +8,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
+import { Cause, Effect } from "effect";
 import { expect } from "vitest";
 
 const OUT = process.env.ORACLE_OUT!;
@@ -117,6 +118,13 @@ export function record(deps: Any, create: (deps: Any) => Any): Any {
         const bad = (e: unknown) => { entry.err = { name: (e as Error)?.name, message: (e as Error)?.message, ...(e as object) }; throw e; };
         try {
           const r = v.apply(t, args);
+          // An Effect is only a plan: record what it gives when it runs.
+          if (Effect.isEffect(r)) {
+            return (r as Effect.Effect<unknown, unknown>).pipe(
+              Effect.tap((value) => Effect.sync(() => { entry.ok = value ?? null; })),
+              Effect.tapCause((cause) => Effect.sync(() => { try { bad(Cause.squash(cause)); } catch { /* recorded */ } })),
+            );
+          }
           return r instanceof Promise ? r.then(ok, bad) : ok(r);
         } catch (e) {
           return bad(e);
@@ -148,7 +156,10 @@ export function record(deps: Any, create: (deps: Any) => Any): Any {
       Object.defineProperty(ctx, k, { enumerable: v !== undefined });
     } });
   }
-  const seen: Record<string, string> = {};
+  /** Tables, indexes and triggers: a test may drop a table, or add a trigger that makes a write fail. */
+  const schema = () => plain(["sqlite_master", "sqlite_temp_master"].flatMap((m) =>
+    ctx.db.prepare(`SELECT type, name, tbl_name AS "table", sql, ${m === "sqlite_temp_master" ? 1 : 0} AS temp FROM ${m} WHERE sql IS NOT NULL ORDER BY name`).all()));
+  const seen: Record<string, string> = { schema: schema() };
   let before: Record<string, string> = {};
   const save = () => writeFileSync(join(OUT, `${id}.jsonl.gz`), gzipSync(lines.join("\n")));
 
@@ -172,6 +183,8 @@ export function record(deps: Any, create: (deps: Any) => Any): Any {
         out[k] = JSON.parse(json);
       }
     }
+    const objects = schema();
+    if (seen.schema !== objects) out.schema = JSON.parse(seen.schema = objects);
     const now = tables(ctx.db);
     const db: Row = {};
     for (const [t, rows] of Object.entries(now)) if (before[t] !== rows) db[t] = JSON.parse(rows);
@@ -180,9 +193,14 @@ export function record(deps: Any, create: (deps: Any) => Any): Any {
     return out;
   };
 
+  /** State changes of a call that was not recorded: the next step has to bring them. */
+  let carried: Row = {};
   const begin = () => {
     const step = `${id}/${lines.length}`;
-    const pre = changes();
+    const now = changes();
+    const pre: Row = { ...carried, ...now };
+    if (carried.db || now.db) pre.db = { ...(carried.db as Row), ...(now.db as Row) };
+    carried = {};
     calls = [];
     randoms = [];
     const at = ctx.now().getTime();
@@ -249,6 +267,7 @@ export function record(deps: Any, create: (deps: Any) => Any): Any {
       active--;
       // Unknown result: leave `before` as it is, and the next step records what changed as the test's own doing.
       if (what) finish(head, drawn, { call: { fn: name, args: given }, ...what });
+      else carried = head.pre;
     };
     const ok = (value: unknown) => { const v = encode(value); done(v === OPAQUE ? null : { out: { ok: v } }); return value; };
     const bad = (e: unknown) => { done({ out: { err: { name: (e as Error)?.name, message: (e as Error)?.message, ...(e as object) } } }); throw e; };
