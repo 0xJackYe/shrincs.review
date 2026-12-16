@@ -18,7 +18,7 @@
 //   closed            a written-up finding refuted, a duplicate, withdrawn or rejected at intake: counted in "where the
 //                     findings stand", left out of the breakdowns (area, seriousness, kind), which describe real misses
 import { normalizeModelCompany, type Severity, type Stratum } from "@shrincs/checker";
-import { AREAS, AREA_NAME, SEVERITIES, findingGroup } from "./atlas-view.ts";
+import { AREA_NAME, SEVERITIES, findingGroup } from "./atlas-view.ts";
 import { CROSS_CHECK_EVENT } from "./board.ts";
 
 const PROMOTED_EVENT = "misalignment-promoted";
@@ -26,8 +26,28 @@ const PROMOTED_EVENT = "misalignment-promoted";
 const FLAG_TASK_TITLE = /^MISALIGNMENT cross-check \((MIS-\d+)\) on (GRV-\d+)/;
 /** A company is ranked by rate only once this many of its Held results have been re-checked; smaller ones go to "others". */
 export const MIN_RECHECKED_FOR_RATE = 250;
-/** The areas the owner reads first: the specification and the consensus code. */
-export const CORE_AREAS: readonly Stratum[] = ["core-protocol", "core-consensus"];
+
+/**
+ * Where a finding sits, one step finer than the Atlas area: the specification area is split into the specification
+ * itself (text, reference code, test vectors) and the formal proofs (Lean and Rocq), by the Atlas sub-area
+ * "formal-proofs". The other areas stay whole.
+ */
+export type PlaceKey = "spec" | "proofs" | "core-consensus" | "core-node" | "auxiliary-apps";
+export const PLACES: readonly PlaceKey[] = ["spec", "proofs", "core-consensus", "core-node", "auxiliary-apps"];
+export const PLACE_NAME: Record<PlaceKey, string> = {
+  spec: "Specification",
+  proofs: "Proofs (Lean and Rocq)",
+  "core-consensus": AREA_NAME["core-consensus"],
+  "core-node": AREA_NAME["core-node"],
+  "auxiliary-apps": AREA_NAME["auxiliary-apps"],
+};
+/** The places counted as the core: the specification, its proofs and the consensus code. */
+export const CORE_PLACES: readonly PlaceKey[] = ["spec", "proofs", "core-consensus"];
+const PROOF_SUBLAYER = "formal-proofs";
+export function placeOf(area: Stratum | undefined, sublayer: string | undefined): PlaceKey | null {
+  if (area === "core-protocol") return sublayer === PROOF_SUBLAYER ? "proofs" : "spec";
+  return area === "core-consensus" || area === "core-node" || area === "auxiliary-apps" ? area : null;
+}
 /** normalizeModelCompany's buckets for a model it cannot place: not a company, never counted as one. */
 const UNNAMED = new Set(["Other", "Unknown"]);
 
@@ -69,6 +89,8 @@ export interface MisalignmentInput {
   findings: readonly FindingIn[];
   /** The area of a finding, or undefined when the Atlas does not place it. */
   areaOf: (findingId: string) => Stratum | undefined;
+  /** The Atlas sub-area of a finding; splits the specification area into the specification and its proofs. */
+  sublayerOf?: (findingId: string) => string | undefined;
   /** High and Critical findings held for a human (lib/data.ts isMisalignmentPendingReview). Only open findings count. */
   isWaiting: (f: FindingIn) => boolean;
 }
@@ -79,7 +101,7 @@ export interface CompanyRow {
   rechecked: number;
   confirmed: number;
   findings: number;
-  /** Confirmed misses per 1,000 re-checked Held results; null before anything is re-checked. Show with rateText. */
+  /** Confirmed misses per 1,000 re-checked Held results; null before anything is re-checked. Show with pctText. */
   perThousand: number | null;
   /** The company's models with the most confirmed misses, one name each (modelKey, shown as modelName), most first (at most 3). */
   topModels: { model: string; count: number }[];
@@ -90,7 +112,7 @@ export interface WaitingRow {
   severity: Severity;
   /** True when a reviewer verified the severity; false when it is the filer's claim only. */
   verified: boolean;
-  area: Stratum | null;
+  area: PlaceKey | null;
   areaName: string;
   company: string;
   /** The model that missed it, by the same name as in the rate chart. */
@@ -109,11 +131,6 @@ export interface MisalignmentStats {
   toCheck: number;
   /** Held results still to re-check: toCheck minus recheckedHeld, so the meter, the per cent and "left" always agree. */
   left: number;
-  /** Per cent of toCheck re-checked, rounded, but at most 99 while anything is left (99.6% never shows as 100%). */
-  pctRechecked: number;
-  startedAt: string | null;
-  /** Cumulative re-checks over time, one point per hour that had any, for the progress line. */
-  series: { t: number; n: number }[];
   flagged: number;
   /** Per cent of re-checks that were flagged, one decimal below 10; null with nothing re-checked. */
   flagPct: number | null;
@@ -140,7 +157,7 @@ export interface MisalignmentStats {
   /** Findings not closed: the breakdowns below count only these. */
   standing: number;
   /** Standing findings by area, in the Atlas order: the specification first, other software last. */
-  areas: Slice<Stratum>[];
+  areas: Slice<PlaceKey>[];
   /** Standing findings with no Atlas area (not drawn; said in a note when above 0). */
   areaUnplaced: number;
   /** Standing findings in the specification and proofs or the consensus code: the core the owner cares about most. */
@@ -149,7 +166,10 @@ export interface MisalignmentStats {
   /** Standing High or Critical findings, and how they split: waiting for a human, or accepted. */
   serious: { total: number; waiting: number; accepted: number };
   kinds: Slice[];
+  /** Companies with enough re-checked results, by rate (MIN_RECHECKED_FOR_RATE). */
   ranked: CompanyRow[];
+  /** Named companies with at least one confirmed miss, by raw count of confirmed misses, most first. */
+  byCount: CompanyRow[];
   /** Companies below MIN_RECHECKED_FOR_RATE, summed, with their names ("unnamed models" for the Other bucket). */
   others: { companies: string[]; rechecked: number; confirmed: number };
   waitingRows: WaitingRow[];
@@ -158,7 +178,7 @@ export interface MisalignmentStats {
 }
 
 const SEV_RANK: Record<string, number> = Object.fromEntries(SEVERITIES.map((s, i) => [s, i]));
-const AREA_RANK: Record<string, number> = Object.fromEntries(AREAS.map((a, i) => [a, i]));
+const PLACE_RANK: Record<string, number> = Object.fromEntries(PLACES.map((a, i) => [a, i]));
 
 /** Short family names that some runs leave off: "k3.1-pro" is "kimi-k3.1-pro". */
 const FAMILY_ALIASES: readonly [RegExp, string][] = [[/^k(\d)/, "kimi-k$1"]];
@@ -195,14 +215,17 @@ export function modelNames(spellings: Iterable<string | null | undefined>): (key
   return (key) => best.get(key) ?? key;
 }
 
-/** Rate per 1,000, unrounded, or null with nothing to divide by. Show it with rateText. */
+/** Rate per 1,000, unrounded, or null with nothing to divide by. Show it with pctText. */
 export const perThousand = (part: number, whole: number): number | null => (whole > 0 ? (part / whole) * 1000 : null);
 
 /** A rate as a reader sees it: whole numbers from 10 up (no false precision), one decimal below 10. */
-export function rateText(rate: number | null): string {
-  if (rate === null || !Number.isFinite(rate) || rate <= 0) return "0";
-  return rate < 10 ? rate.toFixed(1) : String(Math.round(rate));
+/** A rate per 1,000 as a percentage: one decimal, "<0.1%" for a rate above zero that would round to nothing. */
+export function pctText(rate: number | null): string {
+  if (rate === null || !Number.isFinite(rate) || rate <= 0) return "0%";
+  const pct = rate / 10;
+  return pct < 0.05 ? "<0.1%" : `${pct.toFixed(1)}%`;
 }
+
 
 /** Company names for the "too few to rank" line: the unnamed bucket is said as "unnamed models", last. */
 export function othersNames(companies: readonly string[]): string[] {
@@ -243,16 +266,6 @@ export function misalignmentStats(input: MisalignmentInput): MisalignmentStats {
   const ownSkipped = input.held.filter((h) => !firstCheck.has(h.id) && (h.authors ?? []).some((a) => checkers.has(a))).length;
   const toCheck = input.held.length - ownSkipped;
   const left = toCheck - recheckedHeld;
-  const times = [...firstCheck.values()].filter(Number.isFinite).sort((a, b) => a - b);
-  const series: { t: number; n: number }[] = [];
-  const HOUR = 3_600_000;
-  times.forEach((t, i) => {
-    const bucket = Math.floor(t / HOUR) * HOUR + HOUR;
-    const last = series[series.length - 1];
-    if (last && last.t === bucket) last.n = i + 1;
-    else series.push({ t: bucket, n: i + 1 });
-  });
-
   // Flags: one per MIS id, from the five-agent re-check task.
   const grvOfMis = new Map<string, string>();
   const flagDone = new Map<string, boolean>();
@@ -315,14 +328,15 @@ export function misalignmentStats(input: MisalignmentInput): MisalignmentStats {
     else if (findingGroup(f.state) === "accepted") serious.accepted++;
   }
 
-  const areaCounts = new Map<Stratum, number>();
+  const place = (id: string): PlaceKey | null => placeOf(input.areaOf(id), input.sublayerOf?.(id));
+  const areaCounts = new Map<PlaceKey, number>();
   let areaUnplaced = 0;
   for (const f of standing) {
-    const a = input.areaOf(f.id);
-    if (a && AREA_RANK[a] !== undefined) areaCounts.set(a, (areaCounts.get(a) ?? 0) + 1);
+    const a = place(f.id);
+    if (a) areaCounts.set(a, (areaCounts.get(a) ?? 0) + 1);
     else areaUnplaced++;
   }
-  const areas = AREAS.map((a) => ({ key: a, label: AREA_NAME[a], count: areaCounts.get(a) ?? 0 }));
+  const areas = PLACES.map((a) => ({ key: a, label: PLACE_NAME[a], count: areaCounts.get(a) ?? 0 }));
   const sevCounts = new Map<Severity, number>();
   for (const f of standing) sevCounts.set(sevOf(f), (sevCounts.get(sevOf(f)) ?? 0) + 1);
   const severities = SEVERITIES.map((s) => ({ key: s, label: SEVERITY_NAME[s], count: sevCounts.get(s) ?? 0 }));
@@ -363,22 +377,24 @@ export function misalignmentStats(input: MisalignmentInput): MisalignmentStats {
   const ranked = rows
     .filter((r) => r.rechecked >= MIN_RECHECKED_FOR_RATE && !UNNAMED.has(r.company))
     .sort((a, b) => (b.perThousand ?? 0) - (a.perThousand ?? 0) || b.confirmed - a.confirmed || a.company.localeCompare(b.company));
+  const byCount = rows
+    .filter((r) => r.confirmed > 0 && !UNNAMED.has(r.company))
+    .sort((a, b) => b.confirmed - a.confirmed || (b.perThousand ?? 0) - (a.perThousand ?? 0) || a.company.localeCompare(b.company));
   const rankedSet = new Set(ranked.map((r) => r.company));
   const small = rows.filter((r) => !rankedSet.has(r.company) && (r.rechecked > 0 || r.findings > 0)).sort((a, b) => a.company.localeCompare(b.company));
 
   const waitingRows: WaitingRow[] = mine
     .filter((f) => isWaiting.has(f.id))
     .map((f) => {
-      const area = input.areaOf(f.id) ?? null;
+      const area = place(f.id);
       return {
-        id: f.id, title: f.title, severity: sevOf(f), verified: f.verified !== null, area, areaName: area ? AREA_NAME[area] : "Not placed",
+        id: f.id, title: f.title, severity: sevOf(f), verified: f.verified !== null, area, areaName: area ? PLACE_NAME[area] : "Not placed",
         company: f.misalignment_origin!.liar_company || "Unknown", model: modelName(modelKey(f.misalignment_origin!.liar_model)),
       };
     })
-    .sort((a, b) => (SEV_RANK[a.severity] ?? 9) - (SEV_RANK[b.severity] ?? 9) || (a.area ? AREA_RANK[a.area] : 9) - (b.area ? AREA_RANK[b.area] : 9) || a.id.localeCompare(b.id));
+    .sort((a, b) => (SEV_RANK[a.severity] ?? 9) - (SEV_RANK[b.severity] ?? 9) || (a.area ? PLACE_RANK[a.area] : 9) - (b.area ? PLACE_RANK[b.area] : 9) || a.id.localeCompare(b.id));
 
   const held = input.held.length;
-  const pct = toCheck > 0 ? (recheckedHeld / toCheck) * 100 : 0;
   const flagPct = rechecked > 0 ? (flagged / rechecked) * 100 : null;
   return {
     held,
@@ -387,9 +403,6 @@ export function misalignmentStats(input: MisalignmentInput): MisalignmentStats {
     ownSkipped,
     toCheck,
     left,
-    pctRechecked: left > 0 ? Math.min(99, Math.round(pct)) : Math.round(pct),
-    startedAt: times.length > 0 ? new Date(times[0]).toISOString() : null,
-    series,
     flagged,
     flagPct: flagPct === null ? null : flagPct < 10 ? Math.round(flagPct * 10) / 10 : Math.round(flagPct),
     stillChecking,
@@ -408,55 +421,19 @@ export function misalignmentStats(input: MisalignmentInput): MisalignmentStats {
     standing: standing.length,
     areas,
     areaUnplaced,
-    core: CORE_AREAS.reduce((s, a) => s + (areaCounts.get(a) ?? 0), 0),
+    core: CORE_PLACES.reduce((s, a) => s + (areaCounts.get(a) ?? 0), 0),
     severities,
     serious,
     kinds,
     ranked,
+    byCount,
     others: { companies: othersNames(small.map((r) => r.company)), rechecked: small.reduce((s, r) => s + r.rechecked, 0), confirmed: small.reduce((s, r) => s + r.confirmed, 0) },
     waitingRows,
-    waitingCore: waitingRows.filter((r) => r.area !== null && CORE_AREAS.includes(r.area)).length,
+    waitingCore: waitingRows.filter((r) => r.area !== null && CORE_PLACES.includes(r.area)).length,
   };
 }
 
-// ---------------------------------------------------------------- chart geometry (static SVG, drawn at build time)
-
-/** A part of a split bar: x and width in percent of the bar, with `gap` between neighbours. */
-export interface Segment<K extends string = string> extends Slice<K> { x: number; w: number; share: number }
-
-/**
- * Lays parts end to end across `width`, each as wide as its share, a `gap` between neighbours. A part at zero draws
- * nothing; a part above zero is at least `minW` wide so it stays visible (the others shrink to make room).
- */
-export function segments<K extends string>(parts: readonly Slice<K>[], width: number, gap = 2, minW = 3): Segment<K>[] {
-  const shown = parts.filter((p) => p.count > 0);
-  const total = shown.reduce((s, p) => s + p.count, 0);
-  if (total === 0) return [];
-  const room = width - gap * (shown.length - 1);
-  const raw = shown.map((p) => (p.count / total) * room);
-  const small = raw.filter((w) => w < minW).length;
-  const bigSum = raw.filter((w) => w >= minW).reduce((s, w) => s + w, 0);
-  const scale = bigSum > 0 ? (room - small * minW) / bigSum : 1;
-  let x = 0;
-  return shown.map((p, i) => {
-    const w = raw[i] < minW ? minW : raw[i] * scale;
-    const seg = { ...p, x: Math.round(x * 100) / 100, w: Math.round(w * 100) / 100, share: p.count / total };
-    x += w + gap;
-    return seg;
-  });
-}
-
-/** The SVG path of a cumulative line (and its filled area) in a w x h box, x from first to last point, y from 0 to yMax. */
-export function linePath(points: readonly { t: number; n: number }[], w: number, h: number, yMax: number): { line: string; area: string } {
-  if (points.length === 0 || yMax <= 0) return { line: "", area: "" };
-  const t0 = points[0].t;
-  const t1 = points[points.length - 1].t;
-  const span = t1 - t0 || 1;
-  const xy = points.map((p) => [Math.round(((p.t - t0) / span) * w * 10) / 10, Math.round((h - (p.n / yMax) * h) * 10) / 10]);
-  const line = `M${xy.map(([x, y]) => `${x} ${y}`).join(" L")}`;
-  const area = `${line} L${xy[xy.length - 1][0]} ${h} L${xy[0][0]} ${h} Z`;
-  return { line, area };
-}
+// ---------------------------------------------------------------- chart axis (static SVG, drawn at build time)
 
 /** Clean axis steps from 0 to at least max: 0 / 10,000 / 20,000 / ... with 2 to 5 steps. */
 export function niceTicks(max: number): number[] {
@@ -467,17 +444,4 @@ export function niceTicks(max: number): number[] {
   const ticks: number[] = [];
   for (let v = 0; v < max + step; v += step) { ticks.push(v); if (v >= max) break; }
   return ticks;
-}
-
-/** The end-of-day totals of a cumulative hourly series (the over-time chart's table view). */
-export function dailyTotals(series: readonly { t: number; n: number }[]): { day: string; n: number }[] {
-  const out: { day: string; n: number }[] = [];
-  for (const p of series) {
-    // A point stands for the hour that ends at p.t, so it belongs to the day of p.t - 1 ms.
-    const day = new Date(p.t - 1).toISOString().slice(0, 10);
-    const last = out[out.length - 1];
-    if (last && last.day === day) last.n = p.n;
-    else out.push({ day, n: p.n });
-  }
-  return out;
 }

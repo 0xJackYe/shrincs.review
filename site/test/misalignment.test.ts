@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import type { Stratum } from "@shrincs/checker";
 import { describe, expect, it } from "vitest";
 import {
-  MIN_RECHECKED_FOR_RATE, dailyTotals, linePath, misalignmentStats, modelKey, modelNames, niceTicks, othersNames, perThousand, rateText, segments,
+  MIN_RECHECKED_FOR_RATE, misalignmentStats, modelKey, modelNames, niceTicks, othersNames, perThousand, pctText, placeOf,
   type FindingIn, type LedgerIn, type MisalignmentInput,
 } from "../src/lib/misalignment.ts";
 
@@ -34,26 +34,25 @@ describe("misalignmentStats with no data (the e2e fixture site)", () => {
   const s = misalignmentStats(empty);
   it("is all zeros and says nothing is confirmed", () => {
     expect(s).toMatchObject({
-      held: 0, rechecked: 0, recheckedHeld: 0, ownSkipped: 0, toCheck: 0, left: 0, pctRechecked: 0, flagged: 0, flagPct: null,
+      held: 0, rechecked: 0, recheckedHeld: 0, ownSkipped: 0, toCheck: 0, left: 0, flagged: 0, flagPct: null,
       stillChecking: 0, rejected: 0, confirmed: 0, notWrittenUp: 0, writtenUnconfirmed: 0, findings: 0, standing: 0, accepted: 0,
       waiting: 0, inReview: 0, closed: 0, oneIn: null, perThousand: null, companiesCaught: 0, core: 0, areaUnplaced: 0, waitingCore: 0,
-      startedAt: null,
     });
     expect(s.serious).toEqual({ total: 0, waiting: 0, accepted: 0 });
-    expect(s.series).toEqual([]);
     expect(s.ranked).toEqual([]);
     expect(s.kinds).toEqual([]);
     expect(s.waitingRows).toEqual([]);
     expect(s.others).toEqual({ companies: [], rechecked: 0, confirmed: 0 });
   });
   it("still lists every area and seriousness, at zero, in a fixed order", () => {
-    expect(s.areas.map((a) => [a.key, a.count])).toEqual([["core-protocol", 0], ["core-consensus", 0], ["core-node", 0], ["auxiliary-apps", 0]]);
+    expect(s.areas.map((a) => [a.key, a.count])).toEqual([["spec", 0], ["proofs", 0], ["core-consensus", 0], ["core-node", 0], ["auxiliary-apps", 0]]);
+    expect(s.byCount).toEqual([]);
     expect(s.severities.map((v) => v.key)).toEqual(["critical", "high", "medium", "low", "informational"]);
     expect(s.severities.every((v) => v.count === 0)).toBe(true);
   });
   it("with Held results but no re-checks, everything is left", () => {
     const t = misalignmentStats({ ...empty, held: [{ id: grv(1), model: "gpt-6" }, { id: grv(2), model: null }] });
-    expect(t).toMatchObject({ held: 2, rechecked: 0, left: 2, pctRechecked: 0, oneIn: null });
+    expect(t).toMatchObject({ held: 2, rechecked: 0, left: 2, oneIn: null });
   });
 });
 
@@ -84,12 +83,6 @@ describe("misalignmentStats: progress and funnel", () => {
     expect(s.rechecked).toBe(8);
     expect(s.recheckedHeld).toBe(8);
     expect(s.left).toBe(2);
-    expect(s.pctRechecked).toBe(80);
-    expect(s.startedAt).toBe(at(0.5));
-  });
-  it("builds a cumulative hourly series that ends at the re-checked total", () => {
-    expect(s.series.map((p) => p.n)).toEqual([4, 8]);
-    expect(s.series[0].t).toBeLessThan(s.series[1].t);
   });
   it("splits flags into confirmed, rejected and still being checked", () => {
     expect(s.flagged).toBe(4);
@@ -104,17 +97,10 @@ describe("misalignmentStats: progress and funnel", () => {
     expect(s.oneIn).toBe(4);
     expect(s.perThousand).toBe(250);
   });
-  it("never shows 100% while a Held result is left, and rounds otherwise", () => {
-    const many = Array.from({ length: 1000 }, (_, i) => ({ id: grv(i + 1), model: "x" }));
-    const checks = many.slice(0, 999).map((h, i) => check(i + 1, h.id));
-    expect(misalignmentStats({ ...empty, held: many, ledger: checks }).pctRechecked).toBe(99);
-    expect(misalignmentStats({ ...empty, held: many, ledger: checks.slice(0, 969) }).pctRechecked).toBe(97);
-    expect(misalignmentStats({ ...empty, held: many, ledger: [...checks, check(5000, grv(1000))] }).pctRechecked).toBe(100);
-  });
   it("leaves the re-check agent's own Held results out of what is left", () => {
     const own = [{ id: grv(1), model: "x", authors: [AGENT] }, { id: grv(2), model: "x", authors: [7, AGENT] }, { id: grv(3), model: "x", authors: [7] }, { id: grv(4), model: "x" }];
     const t = misalignmentStats({ ...empty, held: own, ledger: [check(1, grv(3))] });
-    expect(t).toMatchObject({ held: 4, ownSkipped: 2, toCheck: 2, recheckedHeld: 1, left: 1, pctRechecked: 50 });
+    expect(t).toMatchObject({ held: 4, ownSkipped: 2, toCheck: 2, recheckedHeld: 1, left: 1 });
     // Without any re-check nobody is known to be the agent: nothing is set aside.
     expect(misalignmentStats({ ...empty, held: own }).ownSkipped).toBe(0);
   });
@@ -123,7 +109,6 @@ describe("misalignmentStats: progress and funnel", () => {
     expect(t.rechecked).toBe(3);
     expect(t.recheckedHeld).toBe(1);
     expect(t.left).toBe(1);
-    expect(t.pctRechecked).toBe(50);
   });
 });
 
@@ -160,7 +145,6 @@ describe("misalignmentStats: ledger order and reversals", () => {
     ];
     const s = misalignmentStats({ ...empty, held, ledger });
     expect(s.rechecked).toBe(1);
-    expect(s.startedAt).toBe(at(2));
   });
   it("takes back a confirmation, which leaves the flag rejected", () => {
     const ledger: LedgerIn[] = [
@@ -173,16 +157,13 @@ describe("misalignmentStats: ledger order and reversals", () => {
     expect(s.rejected).toBe(1);
     expect(s.oneIn).toBeNull();
   });
-  it("counts a re-check by its earliest time when events arrive out of order", () => {
+  it("counts each re-check once when events arrive out of order", () => {
     const s = misalignmentStats({ ...empty, held, ledger: [check(5, grv(1), 4), check(2, grv(1), 1), check(3, grv(2), 3)] });
     expect(s.rechecked).toBe(2);
-    expect(s.startedAt).toBe(at(1));
-    expect(s.series.map((p) => p.n)).toEqual([1, 2]);
   });
-  it("counts a re-check with a bad time but leaves it off the time line", () => {
+  it("counts a re-check with a bad time", () => {
     const s = misalignmentStats({ ...empty, held, ledger: [{ ...check(1, grv(1)), at: "not a date" }, check(2, grv(2), 2)] });
     expect(s.rechecked).toBe(2);
-    expect(s.series).toEqual([{ t: Date.parse(at(3)), n: 1 }]);
   });
 });
 
@@ -202,10 +183,13 @@ describe("misalignmentStats: findings broken out", () => {
     finding("FND-000008", { claimed: "medium", state: "refuted", finding_type: "impl-bug" }), // closed
     finding("FND-000009", { claimed: "high", verified: "high", state: "accepted", finding_type: "impl-bug" }), // signed off
   ];
-  const s = misalignmentStats({ ...empty, findings, areaOf: (id) => areas[id], isWaiting: highOpen });
+  const sublayers: Record<string, string> = { "FND-000001": "spec-normative", "FND-000004": "formal-proofs" };
+  const s = misalignmentStats({ ...empty, findings, areaOf: (id) => areas[id], sublayerOf: (id) => sublayers[id], isWaiting: highOpen });
 
-  it("counts by area in the Atlas order, the core first, closed findings left out", () => {
-    expect(s.areas.map((a) => [a.label, a.count])).toEqual([["Specification and proofs", 2], ["Consensus code", 1], ["Node (non-consensus)", 1], ["Other software", 1]]);
+  it("counts by place, the specification split from its proofs, the core first, closed findings left out", () => {
+    expect(s.areas.map((a) => [a.label, a.count])).toEqual([
+      ["Specification", 1], ["Proofs (Lean and Rocq)", 1], ["Consensus code", 1], ["Node (non-consensus)", 1], ["Other software", 1],
+    ]);
     expect(s.areaUnplaced).toBe(2);
     expect(s.core).toBe(3);
     expect(s.standing).toBe(7);
@@ -245,7 +229,7 @@ describe("misalignmentStats: findings broken out", () => {
   it("lists the waiting ones most serious first, then by area, with the verified flag", () => {
     expect(s.waitingRows.map((r) => [r.id, r.severity, r.verified, r.areaName])).toEqual([
       ["FND-000002", "critical", true, "Consensus code"],
-      ["FND-000001", "high", false, "Specification and proofs"],
+      ["FND-000001", "high", false, "Specification"],
     ]);
     expect(s.waitingCore).toBe(2);
   });
@@ -262,7 +246,7 @@ describe("misalignmentStats: the waiting list", () => {
     ];
     const s = misalignmentStats({ ...empty, findings, areaOf: (id) => areas[id], isWaiting: highOpen });
     expect(s.waitingRows.map((r) => [r.id, r.areaName, r.model, r.company])).toEqual([
-      ["FND-000013", "Specification and proofs", "claude-opus-5.5", "Anthropic"],
+      ["FND-000013", "Specification", "claude-opus-5.5", "Anthropic"],
       ["FND-000011", "Consensus code", "GPT-6", "OpenAI"],
       ["FND-000010", "Other software", "Grok 4.7", "xAI"],
       ["FND-000012", "Not placed", "unknown", "Unknown"],
@@ -291,6 +275,12 @@ describe("misalignmentStats: which models missed the most", () => {
       ["Google", 3, big, perThousand(3, big)],
       ["Anthropic", 1, big * 2, perThousand(1, big * 2)],
     ]);
+  });
+  it("also ranks every named company with a confirmed miss by raw count, most first, small samples included", () => {
+    expect(s.byCount[0]).toMatchObject({ company: "Google", confirmed: 3 });
+    expect(s.byCount.every((r, i, a) => r.confirmed > 0 && (i === 0 || a[i - 1]!.confirmed >= r.confirmed))).toBe(true);
+    expect(s.byCount.map((r) => r.company)).not.toContain("Other");
+    expect(s.byCount.length).toBeGreaterThan(s.ranked.length);
   });
   it("keeps small samples and unnamed models out of the ranking, in an others line", () => {
     expect(s.others).toEqual({ companies: ["MiniMax", "OpenAI", "unnamed models"], rechecked: 5 + 2 + big + 10, confirmed: 2 });
@@ -347,48 +337,31 @@ describe("helpers", () => {
     expect(perThousand(1, 4)).toBe(250);
     expect(perThousand(1, 0)).toBeNull();
   });
-  it("rateText shows whole numbers from 10 up and one decimal below", () => {
-    expect(rateText(123.188)).toBe("123");
-    expect(rateText(62.6)).toBe("63");
-    expect(rateText(29.7)).toBe("30");
-    expect(rateText(10)).toBe("10");
-    expect(rateText(2.79)).toBe("2.8");
-    expect(rateText(0)).toBe("0");
-    expect(rateText(null)).toBe("0");
+  it("placeOf splits the specification area by its proofs sub-area and keeps the other areas whole", () => {
+    expect(placeOf("core-protocol", "formal-proofs")).toBe("proofs");
+    expect(placeOf("core-protocol", "spec-normative")).toBe("spec");
+    expect(placeOf("core-protocol", "reference-vectors")).toBe("spec");
+    expect(placeOf("core-protocol", undefined)).toBe("spec");
+    expect(placeOf("core-consensus", "consensus-script")).toBe("core-consensus");
+    expect(placeOf(undefined, undefined)).toBeNull();
+  });
+  it("pctText shows a rate per 1,000 as a percentage with one decimal", () => {
+    expect(pctText(123.188)).toBe("12.3%");
+    expect(pctText(29.7)).toBe("3.0%");
+    expect(pctText(2.79)).toBe("0.3%");
+    expect(pctText(0.4)).toBe("<0.1%");
+    expect(pctText(0)).toBe("0%");
+    expect(pctText(null)).toBe("0%");
   });
   it("othersNames says the unnamed bucket in words, last", () => {
     expect(othersNames(["Amazon", "Other", "Tencent"])).toEqual(["Amazon", "Tencent", "unnamed models"]);
     expect(othersNames(["Amazon"])).toEqual(["Amazon"]);
     expect(othersNames([])).toEqual([]);
   });
-  it("segments lay parts end to end, drop zeros and keep a sliver visible", () => {
-    const parts = [{ key: "a", label: "A", count: 98 }, { key: "b", label: "B", count: 0 }, { key: "c", label: "C", count: 2 }];
-    const g = segments(parts, 100, 2, 5);
-    expect(g.map((x) => x.key)).toEqual(["a", "c"]);
-    expect(g[1].w).toBe(5);
-    expect(g[0].w + 2 + g[1].w).toBeCloseTo(100, 1);
-    expect(g[1].x).toBeCloseTo(g[0].w + 2, 1);
-    expect(segments([{ key: "a", label: "A", count: 0 }], 100)).toEqual([]);
-  });
-  it("linePath spans the box from the first point to the last", () => {
-    const p = linePath([{ t: 0, n: 0 }, { t: 10, n: 5 }, { t: 20, n: 10 }], 100, 50, 10);
-    expect(p.line).toBe("M0 50 L50 25 L100 0");
-    expect(p.area).toBe("M0 50 L50 25 L100 0 L100 50 L0 50 Z");
-    expect(linePath([], 100, 50, 10)).toEqual({ line: "", area: "" });
-  });
   it("niceTicks steps cleanly past the maximum", () => {
     expect(niceTicks(123.2)).toEqual([0, 50, 100, 150]);
     expect(niceTicks(36512)).toEqual([0, 10000, 20000, 30000, 40000]);
     expect(niceTicks(0)).toEqual([0]);
-  });
-  it("dailyTotals keeps the last total of each UTC day", () => {
-    const h = 3_600_000;
-    const d0 = Date.UTC(2026, 11, 14);
-    expect(dailyTotals([{ t: d0 + 20 * h, n: 5 }, { t: d0 + 24 * h, n: 9 }, { t: d0 + 26 * h, n: 12 }])).toEqual([
-      { day: "2026-12-14", n: 9 },
-      { day: "2026-12-15", n: 12 },
-    ]);
-    expect(dailyTotals([])).toEqual([]);
   });
 });
 

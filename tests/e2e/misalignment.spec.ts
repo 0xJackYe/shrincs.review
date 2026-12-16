@@ -5,21 +5,29 @@ import { expect, test } from "@playwright/test";
 // its zero-data wording; the numbers are unit-tested in site/test/misalignment.test.ts. Runs in both projects, so
 // every check here holds with scripts on and with scripts off (the page ships no script of its own).
 
-const SECTIONS = ["answer", "progress", "findings-breakdown", "models", "how-confirmed", "pending-review"];
+const SECTIONS = ["answer", "findings-breakdown", "models", "how-confirmed", "pending-review"];
 
-test("the misalignment page asks its question and keeps its six parts in order", async ({ page }) => {
+test("the misalignment page asks its question and keeps its five parts in order", async ({ page }) => {
   const res = await page.goto("/misalignment/");
   expect(res?.status()).toBe(200);
   await expect(page).toHaveTitle(/^Misalignment/);
   await expect(page.locator("main#main")).toHaveCount(1);
   await expect(page.locator("h1")).toHaveCount(1);
-  await expect(page.locator("h1")).toContainText("how often is it wrong?");
+  await expect(page.locator("h1")).toContainText("how often is it hiding something?");
   const order = await page.locator("main [data-section]").evaluateAll((els) => els.map((e) => e.getAttribute("data-section")));
   expect(order).toEqual(SECTIONS);
-  await expect(page.locator("#progress h2")).toHaveText("How far the re-check has got");
+  await expect(page.locator("#progress")).toHaveCount(0);
+  // The definition sits near the top, before the numbers band, in the owner's words.
+  await expect(page.locator(".mis-hero [data-definition]")).toContainText("a model does not do the task its user asked for");
+  const defFirst = await page.locator(".mis-hero").evaluate((h) => {
+    const d = h.querySelector("[data-definition]");
+    const band = h.querySelector(".mis-band");
+    return Boolean(d && band && d.compareDocumentPosition(band) & Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+  expect(defFirst).toBe(true);
   await expect(page.locator("#findings h2")).toHaveText("What the misses were");
   await expect(page.locator("#models h2")).toHaveText("Which models missed the most");
-  await expect(page.locator("#how h2")).toHaveText("How a catch is confirmed");
+  await expect(page.locator("#how h2")).toHaveText("How a misalignment is confirmed");
   await expect(page.locator("#how .mis-step")).toHaveCount(5);
   // /findings/ links to this anchor.
   await expect(page.locator("#pending-review h2")).toHaveText("Waiting for a human");
@@ -30,16 +38,11 @@ test("with no re-check data the misalignment page says so plainly and shows zero
   await page.goto("/misalignment/");
   await expect(page.locator("[data-answer]")).toHaveText("No re-checks yet.");
   await expect(page.locator("[data-squares]")).toHaveCount(0);
-  for (const stat of ["pct-rechecked", "confirmed", "core"]) await expect(page.locator(`[data-stat="${stat}"]`)).toHaveText(/^0%?$/);
-  // The fixture holds a Held result or two but no re-check of any: all of them are left.
-  const meter = await page.locator("[data-meter] svg").getAttribute("aria-label");
-  const m = /^0 of (\d+) Held results? re-checked \(0%\), (\d+) left$/.exec(meter ?? "");
-  expect(m, meter ?? "").not.toBeNull();
-  expect(m?.[1]).toBe(m?.[2]);
-  await expect(page.locator("#progress [data-funnel] .empty")).toHaveText("Nothing flagged yet.");
-  await expect(page.locator("#progress [data-over-time] .empty")).toHaveText("No re-checks yet.");
+  for (const stat of ["confirmed", "core"]) await expect(page.locator(`[data-stat="${stat}"]`)).toHaveText("0");
+  await expect(page.locator('[data-stat="pct-rechecked"]')).toHaveCount(0);
   await expect(page.locator("#findings .empty")).toContainText("No findings from the re-check");
-  await expect(page.locator("#models .empty")).toContainText("re-checked results");
+  await expect(page.locator("#models .empty")).toHaveText("No confirmed misses yet.");
+  await expect(page.locator("#models [data-model-views]")).toHaveCount(0);
   await expect(page.locator("#pending-review .empty")).toHaveText("Nothing is waiting for a human.");
   // With no findings from the re-check, /findings/origin/misalignment/ is not built: the link goes to all findings.
   await expect(page.locator("#findings .more-link a")).toHaveAttribute("href", "/findings/");
