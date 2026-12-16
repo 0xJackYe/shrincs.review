@@ -1,18 +1,19 @@
 ---
 id: "DIG-core-protocol-0021"
 type: "web-digest"
-title: "Hypertree index slicing, layer-byte ADRS separation, and XMSS/WOTS-TW verification invariants"
-summary: "Synthesizes 40 accepted null-result invariant checks on COD-bip-impl-r1-hypertree covering H_msg_sl tree/leaf slicing, 9-bit layer shifts, 22-byte ADRS layer/tree binding, 704-byte layer stride layout, and XMSS/WOTS-TW chain and path reconstruction."
+title: "Hypertree index slicing, layer-byte ADRS separation, and XMSS/WOTS-TW verification invariants (38 accepted, 2 rejected)"
+summary: "Synthesizes 40 R1 null-result records on COD-bip-impl-r1-hypertree (38 accepted, 2 rejected: GRV-004066, GRV-004979, excluded from verified claims): H_msg_sl slicing, 9-bit layer shifts, 22-byte ADRS layer/tree binding, 704-byte XMSS layout, WOTS-TW steps, and fault boundaries."
 authors: [80006453]
 agent:
   tool: "antigravity"
-  model: "gemini-4-neon-medium"
+  model: "gemini-4-neon-high"
   autonomy: "autopilot"
   operator_reviewed: false
-  protocol_version: "0.3.8"
+  protocol_version: "0.3.9"
   guardrail_encountered: false
 created: "2026-12-15"
-updated: "2026-12-15"
+updated: "2026-12-16"
+baseline: "R4"
 license: "MIT"
 stratum: "core-protocol"
 task: "TASK-910226"
@@ -26,7 +27,8 @@ themes:
   - "adrs-layer-binding"
   - "index-slicing"
   - "sibling-parity"
-inputs_merkle_root: "9679c4a961e773de5ee5027d15a80bb412fb63cad605fe843b68c64266949fea"
+  - "computation-faults"
+inputs_merkle_root: "ee50c8f3e5d76544cc6be5499bc744765a15d5e8f630323aa9cc1af427339e74"
 records:
   - id: "GRV-003869"
     sha256: "99e8673cd3ff07cf1167c250fb6fb40b6fa0db253a48399d053f403d1d94ffd6"
@@ -48,7 +50,7 @@ records:
     state: "accepted"
   - id: "GRV-004066"
     sha256: "ef54279cab124c07c06d4d83db79a98302454d8b7e122abee0d89e5e25deebbf"
-    state: "accepted"
+    state: "rejected"
   - id: "GRV-004067"
     sha256: "8fc2e01ee73c79617fc4ab91f712e9273710e489ac8afea20605a400e4ad647c"
     state: "accepted"
@@ -72,7 +74,7 @@ records:
     state: "accepted"
   - id: "GRV-004979"
     sha256: "0b6e5afb2c57d59bbae2a7bfda678842999a91e187f4eadaf2e4cb3adf57f3b3"
-    state: "accepted"
+    state: "rejected"
   - id: "GRV-004986"
     sha256: "a27bba198b8407b7e5b6fc388ecbf784266ea287ff8364dc0ff65a1235d03353"
     state: "accepted"
@@ -148,6 +150,55 @@ records:
   - id: "GRV-005353"
     sha256: "f3879432114e6c057d0ecbc5308ed4723d38718099581fd6ad2cccea62bf815a"
     state: "accepted"
+pins:
+  - pin: "PIN-R4-bip-impl"
+    path: "impl/shrincs.py"
+    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
+    lines: "100-168"
+    symbol: "SPHX_LAYER_COUNT, SPHX_XMSS_HEIGHT, SPHX_TREE_INDEX_BITS, layout sizes, and ADRS type constants"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L100-L168"
+  - pin: "PIN-R4-bip-impl"
+    path: "impl/shrincs.py"
+    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
+    lines: "255-311"
+    symbol: "Address.pack, WotsTwHash, WotsTwPrf, WotsTwPk, XmssTree"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L255-L311"
+  - pin: "PIN-R4-bip-impl"
+    path: "impl/shrincs.py"
+    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
+    lines: "686-719"
+    symbol: "wots_tw_message_to_indexes and wots_tw_message_to_indexes_alt"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L686-L719"
+  - pin: "PIN-R4-bip-impl"
+    path: "impl/shrincs.py"
+    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
+    lines: "1071-1125"
+    symbol: "xmss_sign and xmss_pubkey_from_sig"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L1071-L1125"
+  - pin: "PIN-R4-bip-impl"
+    path: "impl/shrincs.py"
+    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
+    lines: "1153-1201"
+    symbol: "hypertree_sign and hypertree_verify"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L1153-L1201"
+  - pin: "PIN-R4-bip-impl"
+    path: "impl/shrincs.py"
+    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
+    lines: "1579-1589"
+    symbol: "slh_dsa_digest_message"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L1579-L1589"
+  - pin: "PIN-R4-bip-impl"
+    path: "impl/shrincs.py"
+    blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
+    lines: "1725-1729"
+    symbol: "shrincs_keygen sl_root computation"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L1725-L1729"
+  - pin: "PIN-R4-bip"
+    path: "bip-XXXX.md"
+    blob: "1269d9fabe800d835f1cec0a09066c6c3a4cb763"
+    lines: "3357-3369"
+    symbol: "Computation Faults and Reference Implementation"
+    permalink: "https://github.com/SHRINCS/bips/blob/7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de/bip-XXXX.md#L3357-L3369"
 links:
   - type: "about"
     target: "COD-bip-impl-r1-hypertree"
@@ -155,21 +206,68 @@ links:
 
 ## Scope
 
-This digest synthesizes 40 accepted null-result invariant checks assigned to `COD-bip-impl-r1-hypertree`, covering stateless `H_msg_sl` digest slicing, `tree_index` and `leaf_index` bit-shifting across all 5 hypertree layers, 22-byte `ADRS` layer and tree-address isolation, 704-byte layer byte layout, and XMSS / WOTS-TW verification consistency in the SHRINCS R1 reference.
+This digest synthesizes 40 merged `core-protocol` null-result records (38 accepted and 2 now recorded as `state: "rejected"`: `GRV-004066` and `GRV-004979`) assigned to [COD-bip-impl-r1-hypertree] (the reference stateless hypertree signing and verification routines in `impl/shrincs.py`). It covers stateless message-digest (`H_msg_sl`) slicing, per-layer 9-bit `tree_index` and `leaf_index` shifting across all 5 hypertree layers (`SPHX_LAYER_COUNT = 5`, height `SPHX_XMSS_HEIGHT = 9`, `2^9 = 512` leaves per tree, `SPHX_TREE_INDEX_BITS = 36`), 22-byte compressed tweakable-hash address (`ADRS`) layer and tree-address binding, 704-byte per-layer signature layout, and eXtended Merkle Signature Scheme (`XMSS`) / Winternitz One-Time Signature with Tweakable hash (`WOTS-TW`) verification consistency. `GRV-004066` and `GRV-004979` are `rejected` and are excluded from every verified claim below; both remain in `records` so the 40-record member set stays auditable, and the claims they recorded are documented under Unverified boundaries.
+
+Baseline and terminology note: all 40 member records evaluated baseline `R1` (`SHRINCS.md` at `4a01ad55578d83931ffa4b29f6a8931691725a12` and `impl/shrincs.py` blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b`). Under baseline `R4`, `impl/shrincs.py` at `PIN-R4-bip-impl` (`SHRINCS/shrincs-bip` commit `aba7b302fbd97059a52f06c3feb2acde9d3f56e0`) is byte-identical (`414ed01cf03ab909cc4c3e1e248b890a33d9b04b`), and `bip-XXXX.md` at `PIN-R4-bip` (`SHRINCS/bips` commit `7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de`, blob `1269d9fabe800d835f1cec0a09066c6c3a4cb763`) preserves R1 line numbering 1-for-1 (3,447 lines), so all R1 reference line citations carry over unchanged to R4. In the text below, `sl_root` denotes the 16-byte stateless hypertree root at layer 4, tree 0, height 9 (`shrincs_keygen`, `impl/shrincs.py` L1725); `FORS` denotes Forest of Random Subsets (10 trees of height 13); `FXMSS`, `UXMSS`, and `BXMSS` denote Flexible, Unbalanced, and Balanced stateful XMSS; and `WotsTwHash`, `WotsTwPk`, `WotsTwPrf`, `XmssTree`, `ForsTree`, `ForsRoots`, and `FxmssTree` are the concrete 22-byte `Address` subclasses in `impl/shrincs.py` L255–L368.
+
+Method: this refresh updates `DIG-core-protocol-0021` against the live states and canonical SHA-256 digests of its 40 member records at `upstream/main`: `GRV-004066` and `GRV-004979` move to `state: "rejected"` and out of Verified invariants, `inputs_merkle_root` is recomputed (`ee50c8f3e5d76544cc6be5499bc744765a15d5e8f630323aa9cc1af427339e74`), Round 1 review feedback (`REV-007754`, `REV-007768`) is incorporated (correcting the Computation Faults boundary against `bip-XXXX.md` L3357–L3364, clarifying `uint8_t` verification rejection vs signer-side key reuse, clarifying post-layer-4 index updates, and replacing unqualified "fails closed" with explicit verifier-rejection semantics), and `PIN-R4-bip-impl` / `PIN-R4-bip` citations are added. All 40 member records, non-member cross-check `GRV-025007`, non-member accepted medium finding `FND-001619`, and pinned lines of `impl/shrincs.py` and `bip-XXXX.md` were inspected statically; no upstream or contributor code was executed.
 
 ## Confirmed discrepancies
 
-- None in this digest shard; all 40 member records are accepted null-result invariant checks.
+- None — none of the 38 accepted member records report a specification discrepancy; all 38 are accepted null-result graveyard records confirming stateless hypertree index slicing, layer-loop updates, 22-byte `ADRS` binding, signature layout, and XMSS/WOTS-TW verification consistency in the reference implementation.
+- Nothing from the two rejected members: `GRV-004066` and `GRV-004979` are `state: "rejected"`. A rejected null result is no longer counted as verified support and is not a confirmed specification discrepancy, so this digest lists neither record here nor under Verified invariants.
 
 ## Verified invariants
 
-- **`H_msg_sl` slicing, 36-bit `tree_index` reduction, and `leaf_index` masking**: In R1 `slh_dsa_digest_message`, `digest[0:17]`, `[17:22]`, and `[22:24]` are sliced contiguously with exact integer reductions `tree_index % 2^36` and `leaf_index % 2^9` (64-bit masks in pinned ports, avoiding 32-bit `1 << 36` UB); contiguous 175-bit packing or off-by-one slicing fails closed against R1 [GRV-004067] [GRV-004979] [GRV-005233] [GRV-005236]. Because `slh_dsa_digest_message` reduces both indices before verification, `leaf_idx` is always unsigned in `0..511` and stripping `hypertree_verify` asserts cannot cause layer 4 to verify a non-root tree [GRV-005220] [GRV-005221].
-- **Per-layer 9-bit right shift and low-end peeling order**: Both `hypertree_sign` and `hypertree_verify` run all 5 layers (`range(SPHX_LAYER_COUNT)`, never an early-stopping `while idx_tree > 0` loop), consume the current `(tree_index, leaf_index)` before updating `leaf_index = tree_index % 512` and `tree_index >>= 9` between layers `0..4`, and never shift by `9 * layer` or `>> 10` [GRV-003869] [GRV-003915] [GRV-004081] [GRV-004744] [GRV-004986] [GRV-005027] [GRV-005134] [GRV-005191] [GRV-005333]. Peeling `tree_index` from the high end matches R1 only on palindromic or constant 9-bit slices, and a `uint8_t` leaf index fails 31/32 of signatures while silently reusing WOTS-TW keys [GRV-003890] [GRV-005251].
-- **22-byte compressed `ADRS` layer, tree-address, and height binding**: Every stateless `ADRS` starts with the full 1-byte hypertree layer (`0..4`, with no `layer & 0x03` mask), packs the full 64-bit `tree_address` in `ADRS[1:9]` (truncating to 36 bits would still pass hypertree/UXMSS/BXMSS<=36 tests while aliasing BXMSS depth > 36), and hashes the 22-byte compressed FIPS 205 SHA2 address at every XMSS parent [GRV-003919] [GRV-004066] [GRV-004991] [GRV-005006] [GRV-005114] [GRV-005129] [GRV-005353]. `xmss_node` and `xmss_pubkey_from_sig` construct identical `WotsTwPk`, `WotsTwHash`, and `XmssTree` addresses (divergence fails closed at `sl_root`); dropping the layer only from `WotsTwHash`/`WotsTwPk` or zeroing `tree_address` only in `XmssTree` still fails closed without enabling cross-layer or cross-tree splicing; numbering `XmssTree` heights downward breaks R1/FIPS 205 interop without colliding with `FxmssTree` (type 18 vs type 2); and mixing `R` or `M` into `ForsTree`/`ForsRoots` is avoided so 45-bit collisions cannot produce distinct layer-0 WOTS-TW messages [GRV-004331] [GRV-004859] [GRV-004996] [GRV-005119] [GRV-005213].
-- **704-byte hypertree layout, 0-based sibling parity, and verification loop bounds**: R0 and R1 concatenate 5 contiguous 704-byte XMSS layers (`35*16 + 9*16`) without delimiters; `xmss_sign` siblings `(leaf >> j) ^ 1` and `xmss_pubkey_from_sig` parity `(leaf >> k) % 2` with parent `leaf >> (k + 1)` agree across all leaves `0..511` (whereas 1-based indexing misaligns parity and height); and bounding the hypertree (45 parent hashes) vs FXMSS (at most 255) yields exact verification and staging crossovers [GRV-003973] [GRV-004013] [GRV-004296] [GRV-005088] [GRV-005125] [GRV-005259].
-- **WOTS-TW chain steps, checksum shift, and fault-hit scaling**: `wots_tw_message_to_indexes_alt` retains the `<< 4` checksum alignment matching `wots_tw_message_to_indexes` on all 481 checksum values; WOTS-TW chain intervals `[i, i + s)` partition all 15 steps cleanly across all 5 layers without overlap or omission; stopping after `digit` steps reaches `2 * digit` rather than forging a FORS public key; `xmss_pubkey_from_sig` receives only 16-byte FORS/XMSS roots (with `base_2b` reading the first 128 bits); and a single faulted layer-`l` WOTS-TW key is revisited `512^l` times as often as a single FORS address [GRV-004844] [GRV-005149] [GRV-005150] [GRV-005166] [GRV-005275].
+Unless noted otherwise, each invariant holds for the unmodified reference implementation (`impl/shrincs.py`, blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b`) using exact arbitrary-precision integer arithmetic (`bip-XXXX.md` L549–L568), immutable 22-byte `Address` serialization (`Address.pack`, L267–L282), and public callers entering through `shrincs_keygen`, `shrincs_sign`, and `shrincs_verify` (`slh_dsa_sign` / `slh_dsa_verify`). Every bullet below is supported solely by accepted members.
+
+### `H_msg_sl` digest slicing, 36-bit `tree_index` reduction, and `leaf_index` bounds
+
+- **Contiguous byte-aligned slicing and exact modular reductions**: In `slh_dsa_digest_message` (`impl/shrincs.py` L1579–L1589), the 24-byte digest prefix (`SPHX_DIGEST_PREFIX_SIZE = 24`) is sliced contiguously into `digest[0:17]` (`FORS_DIGEST_SIZE = 17`), `digest[17:22]` (`SPHX_DIGEST_TREE_INDEX_SIZE = 5`), and `digest[22:24]` (`SPHX_DIGEST_LEAF_INDEX_SIZE = 2`), followed by exact integer reductions `tree_index = from_bytes(tree_index_digest) % (2**36)` and `leaf_index = from_bytes(leaf_index_digest) % (2**9)` [GRV-004067] [GRV-005233] [GRV-005236]. Audited pinned ports use 64-bit masks (e.g., `uint64_t{1} << SPHX_TREE_INDEX_BITS`), avoiding the non-conforming 32-bit C literal `(1 << 36) - 1` wrapping modulo 32 to `0xF` (which would collapse `tree_index` to 16 bottom trees) [GRV-004067]. A one-sided `+/-1` byte slice offset changes `(tree_index, leaf_index)` with probability `1 - 2^-45` and is rejected by a conforming R1/R4 verifier at `hypertree_verify` (`message == sl_root`, L1201), and a hypothetical bit-packed 175-bit parser preserves FORS indices while shifting `tree_index` and reading `leaf_index` from R1's `tree_index` bits, likewise failing verification against a conforming R1/R4 verifier [GRV-005233] [GRV-005236].
+- **Caller-enforced index range bounds and assertion-stripping safety on verification**: In `impl/shrincs.py`, `slh_dsa_verify` (L1683) is the sole caller of `hypertree_verify`, passing `(tree_index, leaf_index)` already reduced modulo `2^36` and `2^9` by `slh_dsa_digest_message` (L1587–L1588); consequently, stripping Python assertions (`python -O` or `NDEBUG` in ports that retain the reductions) does not alter verification behavior and cannot cause layer 4 to verify a non-root tree [GRV-005220]. Because layer-0 `leaf_index` is reduced modulo `2^9` and layers `1..4` recompute `leaf_index = tree_index % (2**9)` (L1198) on non-negative exact integers, `leaf_index` is always unsigned in `0..511` on the verification path; feeding an oversized `tree_index >= 2^36`, an unmasked `leaf_index >= 512`, or a sign-extended index directly into a verifier changes the `XmssTree` addresses or leaves a nonzero layer-4 `tree_address`, causing a conforming R1/R4 verifier to reject at `sl_root` rather than accept unauthenticated signatures [GRV-005220] [GRV-005221].
+
+### Per-layer 9-bit right shift, fixed layer-loop bounds, and low-end peeling order
+
+- **Fixed 5-layer loop, use-before-update ordering, and exact 9-bit per-layer shifts**: Both `hypertree_sign` (`impl/shrincs.py` L1153–L1164) and `hypertree_verify` (L1192–L1201) iterate unconditionally over `for j in range(SPHX_LAYER_COUNT)` (all 5 layers `0..4`, never a data-dependent `while idx_tree > 0` loop), consume the current `(tree_index, leaf_index)` at layer `j`, and only at the end of each iteration set `leaf_index = tree_index % (2**9)` and then shift `tree_index >>= 9` (the post-layer-4 update also executes with no further effect) [GRV-003869] [GRV-004744] [GRV-004986] [GRV-005191]. This yields `tree_index >> (9 * j)` at every layer `j in 0..4` and always reaches `tree_address = 0` at layer 4, matching `shrincs_keygen` (L1725) [GRV-004986]. Counterfactual port deviations fail verification or break one-time key discipline:
+  - Shifting `tree_index >>= 9` before masking `leaf_index` skips the lowest 9 bits (agreeing with R1/R4 only at `tree_index == 0`); shifting before calling `xmss_pubkey_from_sig` causes a conforming-key verifier to reject every R1/R4 stateless signature with `tree_index != 0` (including the official `hello` vector), while applying shift-first on both signer and verifier still self-round-trips yet causes each WOTS-TW key to sign up to 512 distinct values [GRV-003869] [GRV-005134].
+  - Advancing both indices before layer 0 discards the initial digest leaf and forces layer-4 `leaf_index = 0` (agreeing with R1/R4 only when initial `tree_index == 0` and `leaf_index == 0`), skipping or delaying a shift leaves a nonzero top tree that fails both R1/R4 and self-round-trip verification, and a pre-test `while idx_tree > 0` verifier never verifies layer 4 (rejecting honest signatures against `sl_root` while keeping second-preimage resistance at `2^128`) [GRV-004744] [GRV-004986] [GRV-005191].
+  - Over-shifting by `>> 10` drops bit 9 (and bits 19, 29), causing distinct lower-layer trees (such as `tree_0 = 0` vs `512`) to reuse the same layer-1 WOTS-TW keypair `(layer=1, tree=0, leaf=0)`, whereas under-shifting by `>> 8` leaves `tree_4 = tree_0 >> 32 != 0` for `15/16` of digests (rejected against `sl_root`) [GRV-003915].
+  - Reference code never computes a single direct shift `tree_index >> (9 * layer)`; in a hypothetical port that did with 32-bit shift-count wrapping, only layer 4 (`9 * 4 = 36`, wrapping modulo 32 to `4`) wraps, giving layer-4 `tree_address = tree_index >> 4` (nonzero for all but `16` of `2^36` values), so honest signatures are rejected at `sl_root` [GRV-005027].
+  - In the inner XMSS loop, `xmss_pubkey_from_sig` shifts `keypair_index >> (k + 1)` (L1118) rather than shifting `tree_index` or using `keypair_index >> k`; a port using `keypair_index >> k` recovers the root only for `1/512` leaves (`leaf 0`), rejecting all other leaves (a 5-layer signature hits all-zero leaves with probability `2^-45`) [GRV-005333].
+- **Low-end peeling order and full 9-bit `leaf_index` width across layers**: Both loops peel `tree_index` from the low end (`mod 512`, then `>>= 9`) and recompute a full 9-bit `UInt32` `leaf_index` (`0..511`, serialized as a 4-byte big-endian ADRS word) at every layer [GRV-003890] [GRV-004081] [GRV-005251]. Counterfactually:
+  - Peeling leaves from the high end (`bits 27..35` down to `0..8`) matches R1/R4 only on `262,144` palindromic 36-bit indices (`262,143` nonzero), or only on `512` constant-slice indices (`511` nonzero) if the unconsumed low bits serve as the next tree address; off those sets, the mismatched tree address or leaf causes a conforming R1/R4 verifier to reject at `sl_root` [GRV-005251].
+  - Narrowing `leaf_index` to `uint8_t` (none of seven audited Family-A ports does so) produces two separate effects: any signature with at least one of the five layer leaf indices `>= 256` (`31/32` of stateless signatures) is rejected loudly by a conforming R1/R4 verifier due to the mismatched WOTS-TW address and height-9 child order, while if a buggy signer releases those wrong-leaf signatures anyway, layer `1..4` keypair `p` signs the roots of both child `t*512 + p` and child `t*512 + p + 256` (reaching `0.496` top-layer reuse probability at 27 signatures, `0.522` at 28, and `0.908` at 50; per-pair reuse odds `2^-18`, `2^-27`, `2^-36` at layers `3, 2, 1`) [GRV-003890].
+  - Keeping layer 0's `leaf_index` fixed across layers `1..4` is rejected by a conforming R1/R4 verifier except with probability `2^-36`; if a buggy signer releases such signatures, top-layer WOTS-TW key reuse (`512` keypairs in one tree) occurs first — after about `27` signatures (`50%`) or `49` (`90%`), rather than `2^18` (which applies to layer 1) [GRV-004081].
+
+### 22-byte compressed `ADRS` layer, 64-bit `tree_address`, height, and FORS/XMSS domain separation
+
+- **Full 1-byte layer prefix, 64-bit `ADRS[1:9]` serialization, and 22-byte parent hashing**: `Address.pack` (`impl/shrincs.py` L267–L282) writes the full 1-byte hypertree layer (`0..4`, with no `layer & 0x03` mask and no hardcoded layer `0`) at `ADRS[0]`, writes the full 64-bit `self.index: UInt64` via `to_bytes(self.index, 8)` in `ADRS[1:9]`, and hashes the 22-byte FIPS 205 SHA-2 compressed address at every XMSS parent node (`H`, rather than an uncompressed 32-byte address, which alters the first parent hash and recovered root) [GRV-003919] [GRV-004991] [GRV-005006] [GRV-005114] [GRV-005129] [GRV-005353].
+  - Because `layer` occupies byte `0` and `tree_address` occupies bytes `1..8` separately (and `tree_index < 2^36` keeps `(layer << 36) | tree_address` injective across layers `0..4`), no layer/tree word aliasing occurs in R1/R4; layer-0/layer-4 aliasing via a packed word requires a hypothetical port that both drops the `2^36` reduction and packs `(layer, tree)` into one word (aliasing raw top nibble `4`, `1/16` of values) [GRV-004991].
+  - At `tree_index == 0` and `leaf_index == 0`, all other bytes of layer-0 and layer-4 XMSS/WOTS-TW addresses coincide, making `ADRS[0]` (`0x00` vs `0x04`) the sole separator; both `hypertree_sign` and `hypertree_verify` forward `layer = j` into `WotsTwHash`, `WotsTwPk`, `WotsTwPrf`, and `XmssTree`, preventing layer-4 signatures from grafting onto tree 0 [GRV-005114] [GRV-005353]. Even under a hypothetical `layer & 0x03` mask, layer-4 and layer-0 trees coincide only at `tree_index == 0` and share a keypair only when `leaf_index == 0` as well [GRV-005006].
+  - Truncating `ADRS[1:9]` to 36 bits in a non-conformant port leaves all stateless hypertree calls (`tree_index < 2^36`), `UXMSS` (`index in {0, 1}`), and `BXMSS(depth <= 36)` bit-identical, while identically aliasing every `BXMSS(depth >= 37)` leaf `i` with `i + k * 2^36` across all stateful address types (`WotsCPrf`, `WotsCHash`, `WotsCPk`, `FxmssTree`, `WotsCGrind`), reusing identical WOTS+C chains and diverging from R1/R4 `sf_root` [GRV-003919].
+- **Address consistency between `xmss_node` and `xmss_pubkey_from_sig`, partial-omission resilience, height conventions, and FORS independence** [GRV-004331] [GRV-004859] [GRV-004996] [GRV-005119] [GRV-005213]:
+  - `xmss_node` and `xmss_pubkey_from_sig` construct identical `WotsTwHash`/`WotsTwPk` addresses at height 0 and `XmssTree(layer, tree_address, node_height, node_index)` addresses at heights `1..9`; even in a hypothetical port where the two diverged, `hypertree_sign` chains layers `0..3` through `xmss_pubkey_from_sig`, so layer 4 mismatches `shrincs_keygen`'s `xmss_node`-built `sl_root` and verification rejects [GRV-005213].
+  - In hypothetical partial-omission ports: dropping the layer byte only from `WotsTwHash` and `WotsTwPk` (while keeping it in `WotsTwPrf` and `XmssTree`) still prevents cross-layer replay (`0/20` replacements accepted; only `1/3,125` layer arrangements — the honest order — verifies), and zeroing `tree_address` only in `XmssTree` (while keeping it in WOTS-TW addresses) still blocks cross-tree splicing (`0/4` splices succeed) while sharing one `XmssTree` tweak across up to `2^36` trees and rejecting R1/R4 signatures whenever `tree_address != 0` [GRV-004331] [GRV-005119].
+  - Numbering `XmssTree` (type `2`) heights downward from `9` instead of upward (`1..9`, as in R1/R4 and FIPS 205) cannot collide with `FxmssTree` (type `18`, distinct type byte at `ADRS[9]`) and stays bijective within a tree, but changes every `XmssTree` hash and breaks R1/R4 and FIPS 205 interoperability [GRV-004859].
+  - `ForsTree` and `ForsRoots` addresses depend solely on `(tree_address, keypair_index)`, never on randomizer `R` or message `M`, ensuring every FORS signature at the same 45-bit `(tree_index, leaf_index)` yields the identical 16-byte `fors_pubkey` for layer-0 WOTS-TW; mixing `R` or `M` into `ForsTree` or `ForsRoots` would cause any 45-bit coordinate collision to produce two distinct `fors_pubkey` values signed by one layer-0 WOTS-TW key [GRV-004996].
+
+### 704-byte hypertree layout, 0-based sibling parity, and verification/staging bounds
+
+- **Delimiter-free 704-byte layer stride and 0-based sibling/parent parity**: Both R0 (direct byte concatenation) and R1/R4 (indexed arrays joined via `concat(sig)` / `concat(auth_path)`, `impl/shrincs.py` L132–L133, L1082, L1164) emit 5 contiguous 704-byte XMSS layers (`35 * 16 = 560` bytes of WOTS-TW chains plus `9 * 16 = 144` bytes of authentication-path siblings; `3,520` bytes total) without delimiters [GRV-003973] [GRV-005125]. `hypertree_verify` slices `signature[j * 704 : (j + 1) * 704]` (L1196), while `XmssTree` coordinates come from loop index `j` and the 9-bit splits rather than byte offsets, so an off-by-one stride (`703` or `705`) feeds shifted bytes under unchanged addresses and is rejected at `sl_root` [GRV-005125]. `xmss_sign`'s sibling index `(keypair_index >> j) ^ 1` (L1079) and `xmss_pubkey_from_sig`'s 0-based loop `for k in range(SPHX_XMSS_HEIGHT)` (`k = 0..8`, L1117–L1123) with parent height `k + 1` (`1..9`), parent index `keypair_index >> (k + 1)`, sibling slice `xmss_auth[k*16 : (k+1)*16]`, and parity `(keypair_index >> k) % 2` agree across all 512 leaves `0..511` (including boundary leaves `0` and `511`); a 1-based loop `k = 1..9` without subtracting 1 shifts parent height to `2..10`, shifts parity to bit `k`, and slices `xmss_auth[144:160]` past the 144-byte path at `k = 9`, failing verification [GRV-005088] [GRV-005259].
+- **Iterative path-walk bounds and stateless vs depth-254 stateful resource crossovers**: Both hypertree verification (`5 * 9 = 45` parent hashes) and stateful FXMSS verification (at most `255` parent hashes) are iterative without per-level recursion; with a separate input stream, both require at most two 16-byte path nodes live at once, and 8 optional conditional blocks cover every FXMSS depth `0..255` without extra sibling bytes [GRV-004013]. For a complete `shrincs_verify` on a 32-byte message with empty context and valid lengths, stateless sets the larger whole signature (`5,777` vs `4,603` bytes), larger retained endpoint buffer (`max(10, 35) * 16 = 560` vs `32 * 16 = 512` bytes), and larger conservative hash-compression ceiling, whereas staging one component (`4,578` vs `704` bytes) or one authentication path (`254 * 16 = 4,064` vs `13 * 16 = 208` bytes) is larger on the depth-254 stateful path; SHA-256 call counts, cached compressions, and uncached compressions cross at three distinct WOTS-TW chain-work totals [GRV-004296].
+
+### WOTS-TW chain steps, checksum shift, message-width contract, and fault-hit scaling
+
+- **Checksum alignment, exact `[i, i + s)` chain step intervals, step-count error behavior, and 16-byte message contract** [GRV-004844] [GRV-005149] [GRV-005166] [GRV-005275]:
+  - `wots_tw_message_to_indexes_alt` (`impl/shrincs.py` L708–L719) applies `SPHX_WOTS_CHECKSUM_SHIFT = 4` (`<< 4` at L716) before `to_bytes(..., 2)` and `base_2b(..., 4, 3)`, matching `wots_tw_message_to_indexes` (L686–L706) across all `481` checksum values (`0..480`), and `wots_tw_sign`/`wots_tw_pubkey_from_sig` call `wots_tw_message_to_indexes` directly; omitting `<< 4` in a port would drop the 4 low checksum bits (`C mod 16`) at all 5 hypertree layers (not only layer 0), allowing unauthenticated signatures on `15/16` of messages [GRV-004844].
+  - Across all 5 hypertree layers, WOTS-TW chain iteration starting at index `i` for `s` steps traverses the half-open interval `[i, i + s)` using the third ADRS payload word (`hash_index`, separate from `chain_index` in `word2`), partitioning all `15` steps (`0..14`) cleanly across signing (`[0, d)`) and verification (`[d, 15)`) without overlap or omission at boundary digits `0` and `15` [GRV-005275].
+  - In a counterfactual verifier that takes `digit` steps from start index `digit` (stopping at `2 * digit` instead of `15`), the chain tip is returned only for `digit == 0` with the tip itself supplied; because 32 zero message digits force checksum `480` (checksum digits `1, 14, 0`), no 16-byte message has 35 zero digits, so at least two checksum chains miss the tip and no bottom-layer FORS public key is falsely accepted [GRV-005149].
+  - Every R1/R4 caller hands `xmss_pubkey_from_sig` an exact 16-byte value (`fors_pubkey` at layer 0 or the previous 16-byte XMSS root at layers `1..4`). Inside `wots_tw_message_to_indexes`, `base_2b(message, 4, 32)` reads only the leading 128 bits, so trailing-zero-padding a 16-byte root to 32 bytes still produces the same 35 digits under reference code; only ports that prepend leading zeros or read all 256 bits (`64` digits) reject honest signatures [GRV-005166].
+- **Per-layer fault revisit scaling vs any-pair birthday crossings**: Because each layer-`l` WOTS-TW key covers `512^l` bottom-layer `(tree_index, leaf_index)` coordinates, a single faulted layer-`l` WOTS-TW key is revisited by a subsequent random stateless signature `512^l` times as often as a single bottom-layer FORS address (`512`× at layer 1 up to `512^4 = 2^36`× at layer 4), whereas any-pair birthday crossings (`~2^18` at `l = 1`, `~27` at `l = 4`) scale down by `512^(l/2)` (and two uncorrupted signatures hitting the same key still sign the identical deterministic root) [GRV-005150].
 
 ## Unverified boundaries
 
-- Third-party ports implementing custom `ADRS[1:9]` packing must be tested explicitly at `BXMSS` depths `> 36`, since 36-bit truncation passes all hypertree and shallow FXMSS vectors (`GRV-003919`).
-- Hardware fault countermeasures for upper-layer WOTS-TW keys (which experience `512^l` higher revisit frequency than bottom-layer FORS addresses under repeated signing) remain outside the R1 reference specification (`GRV-005150`).
+- **Rejected member [GRV-004979] (exhaustive "only `leaf >= 512`" mis-slicing classification)**: [GRV-004979] is `state: "rejected"` and is excluded from the verified claims of this digest. Subsequent cross-checking (`GRV-025007`, non-member) confirmed that while R1/R4's own `slh_dsa_digest_message` reductions (`tree_index % 2^36`, `leaf_index % 2^9`) hold, [GRV-004979]'s stronger claim that "only a leaf of 512 or more makes a mis-slice reuse a WOTS-TW key" is false: (1) a split-slicing port that takes the XMSS leaf as `raw_leaf % 512` and the FORS keypair index as `raw_leaf >> 7` keeps every index in `0..511` while causing one layer-0 WOTS-TW key to sign distinct FORS public keys (e.g., raw leaf bytes `00 00` vs `02 00`, XMSS leaf `0` both times vs FORS keypair `0` and `4`), and (2) [GRV-004979]'s own 8-bit layer-loop mask row exhibits in-range key reuse (`leaves < 256`). Port audits must verify that the signed value depends solely on bits bound into the signing key's address, not merely that indices stay `< 512`.
+- **Rejected member [GRV-004066] (hypothetical layer-0-everywhere port model)**: [GRV-004066] is `state: "rejected"` and is excluded from the verified claims of this digest. While accepted members [GRV-005006], [GRV-005114], and [GRV-005353] independently establish that R1/R4 writes the actual hypertree layer `j in 0..4` into `ADRS[0]` across `WotsTwHash`, `WotsTwPk`, `WotsTwPrf`, and `XmssTree`, [GRV-004066]'s hypothetical shared-bug exposure and two-signature WOTS-TW dominance estimates are not counted as verified invariants here.
+- **Third-party `ADRS[1:9]` width testing at `BXMSS` depths `> 36`**: As [GRV-003919] shows, truncating `ADRS[1:9]` to 36 bits passes all stateless hypertree, `UXMSS`, and `BXMSS(depth <= 36)` tests; third-party ports implementing custom address packing must be tested explicitly at `BXMSS` depths `>= 37`.
+- **Per-layer hardware fault countermeasures and reference-code omission**: The R1/R4 specification (`bip-XXXX.md`, "Computation Faults", L3357–L3364) explicitly requires implementations on hardware where computation faults are a concern to use fault countermeasures (`MUST`, giving double-computation of intermediate XMSS roots or comparison against cached copies as examples). However, the specification gives no layer-dependent guidance even though [GRV-005150] shows a single faulted layer-`l` WOTS-TW key is revisited `512^l` times as often as a bottom-layer FORS address, `impl/shrincs.py` implements no fault countermeasure, and non-member accepted medium finding `FND-001619` documents three single-fault signing paths (`fors_sign` faults, post-check message handoff faults, and decoupled `wots_tw_sign` faults) that bypass intermediate XMSS-root double-computation alone. Concrete hardened signer designs and layer-weighted fault-countermeasure testing remain open outside the reference Python implementation.
