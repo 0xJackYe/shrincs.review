@@ -415,6 +415,12 @@ describe("snapshot.ts effect/sql", () => {
     const rendered = renderIntake(env.ctx, "FND-000123");
     expect(rendered.status).toBe(200);
     expect(rendered.html).toContain("Claim Title");
+
+    // The text is shown as written, escaped and in paragraphs, however long it is.
+    env.ctx.db.prepare("UPDATE intake SET claim = ?, body = ? WHERE id = 'FND-000123'").run("*Plain* <b>claim</b>", "First [link](https://example.com)\nsecond line\r\n\r\nThird & last");
+    expect(renderIntake(env.ctx, "FND-000123").html).toContain(
+      "<h2>Claim</h2><p>*Plain* &lt;b&gt;claim&lt;/b&gt;</p></section>\n<section><h2>Body</h2><p>First [link](https://example.com)<br>\nsecond line</p>\n<p>Third &amp; last</p></section>");
+    env.ctx.db.prepare("UPDATE intake SET claim = 'Claim text', body = 'Body text' WHERE id = 'FND-000123'").run();
     expect(renderIntake(env.ctx, "not-an-id").status).toBe(404);
 
     const dir = mkdtempSync(join(tmpdir(), "shrincs-export-"));

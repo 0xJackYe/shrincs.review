@@ -23,5 +23,5 @@ reproducible from git plus the audit export (REQ-614). The build reads `CONTENT_
 to their data (REQ-1202).
 
 ## Consequences
-Live pages can lag by up to one rebuild interval. The API host's intake renderer (REQ-1211) reuses the same checker
-render code; it is part of the API work package.
+Live pages can lag by up to one rebuild interval. The API host's intake renderer (REQ-1211) shows the
+unreviewed text as written, in escaped paragraphs; the static page renders its Markdown after the merge.

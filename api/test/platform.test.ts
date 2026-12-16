@@ -217,7 +217,8 @@ describe("internal HMAC routes", () => {
     expect(meta("name", "twitter:card")).toBe("summary_large_image");
     expect(meta("name", "twitter:image")).toBe(meta("property", "og:image"));
     expect(html).not.toContain("<script");
-    expect(html).not.toContain("onerror");
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt; text");
+    expect(html).not.toMatch(/<img|<[^>]*onerror/);
     const snap = (await (await env.req("GET", "/api/v1/snapshot")).json()) as any;
     expect(snap.intake.map((i: any) => i.id)).toContain(fnd);
 
