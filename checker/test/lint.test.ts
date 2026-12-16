@@ -105,6 +105,20 @@ describe("quotation limits (REQ-314)", () => {
     const restricted = `> ${words(51)}\n>\n${attrA("d".repeat(40))}\n`;
     expect(lintQuotes(restricted, "x.md", pins, quotes).map((i) => i.rule)).toEqual(["quote.too-long"]);
   });
+  it("never takes the quote class from a licence an unpinned attribution states (PR 50295 review)", () => {
+    // A commit no pin record covers: the stated licence is kept for the message but the limits are the unlicensed ones.
+    const unpinned = (sha: string, lic: string) => `> Quoted from \`o/r\` at commit \`${sha}\`, \`a.md\` lines \`1–2\`. Licensed as stated in that document: \`${lic}\`. Not copied into this repository.`;
+    for (const lic of ["CC0-1.0 OR MIT", "BSD-3-Clause"]) {
+      const q = findQuotes(`> ${words(5)}\n>\n${unpinned("e".repeat(40), lic)}\n`, pins, quotes).quotes[0];
+      expect(q).toMatchObject({ license: lic, className: "restricted" });
+      expect(q?.pin).toBeUndefined();
+      const issues = lintQuotes(`> ${words(51)}\n>\n${unpinned("e".repeat(40), lic)}\n`, "x.md", pins, quotes);
+      expect(issues.map((i) => i.rule)).toEqual(["quote.too-long"]);
+      expect(issues[0]?.message).toContain("matches no pin record");
+    }
+    // The same licence through a pin record keeps the permissive limits.
+    expect(lintQuotes(`> ${words(300)}\n>\n${attrA()}\n`, "x.md", pins, quotes)).toEqual([]);
+  });
   it("enforces per-node totals", () => {
     const one = `> ${words(290)}\n>\n${attrA()}\n\n`;
     expect(lintQuotes(one.repeat(3), "x.md", pins, quotes).map((i) => i.rule)).toEqual(["quote.node-limit"]);
