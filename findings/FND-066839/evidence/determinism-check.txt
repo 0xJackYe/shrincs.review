@@ -1,0 +1,18 @@
+Throwaway check, run in a rootless-style container with no network, on a read-only copy of
+shrincsnet/bitcoin-dev test_framework files at d8b78453361927175ce9c3c4465bd9294659f26a (Python 3.13.5).
+
+1. contrib/p2mr/gen_hybrid_secp256k1_vectors.py run twice:
+   sha256 of run 1 = sha256 of run 2 = sha256 of the committed src/test/data/p2mr_hybrid_secp256k1_vectors.json
+   = f69b0c18d29d092cb0a710fcbc001994cf7366bd855c065f751f96eb47e122c3
+
+2. Own script over test_framework.p2mr, ShrincsKey(b"k", depth=8) built twice:
+   same public key: True
+   key 1 signs a 32-zero-byte message twice, key 2 once (all stateful):
+     fresh key, first signature, equal across both keys: True
+     first signature equal to second signature of key 1: False (lengths 548 and 564)
+   stateless signature equal across two fresh keys: True (5777 bytes); counter unchanged by stateless signing: True
+   BIP 340 signature with default aux equal across calls: True; with aux = 32 bytes of 0x01 differs: True
+   P-521 signature with default aux equal across calls: True; with aux = 32 bytes of 0x01 differs: True
+
+3. Keys in src/test/data/p2mr_script_vectors.json: the 152 entries have only the fields comment, tx, prevout,
+   error, standard_error and ecc. The strings "seed", "counter", "aux" and "sha384" do not occur in the file.
