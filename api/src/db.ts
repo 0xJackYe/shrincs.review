@@ -378,7 +378,12 @@ const MIGRATIONS: string[] = [
 export function openDb(path = ":memory:"): Db {
   const db = new DatabaseSync(path);
   db.exec("PRAGMA busy_timeout = 5000;");
-  if (path !== ":memory:") db.exec("PRAGMA journal_mode = WAL;");
+  if (path !== ":memory:") {
+    db.exec("PRAGMA journal_mode = WAL;");
+    // 128 MiB page cache + 2 GiB mmap avoids tens of thousands of pread64 syscalls/sec on a multi-GB DB.
+    db.exec("PRAGMA cache_size = -131072;");
+    db.exec("PRAGMA mmap_size = 2147483648;");
+  }
   migrate(db);
   return db;
 }

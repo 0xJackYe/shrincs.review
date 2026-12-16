@@ -1768,7 +1768,51 @@ export function hasPendingAnswer(ctx: Ctx, t: Pick<TaskRow, "id" | "kind">): boo
  * Bulk lookup equivalent to `answerOf(ctx, t) !== null` and `hasPendingAnswer(ctx, t)` across all answerable tasks
  * (in-memory repo index + 2 PR/submission queries instead of 3*N queries in hot dispatch and import loops).
  */
+interface AnsweredOrPendingMemo {
+  repo: RepoContent | null;
+  stamp: string;
+  answered: Set<string>;
+  pending: Set<string>;
+}
+const answeredOrPendingMemoCache = new WeakMap<Db, AnsweredOrPendingMemo>();
+
+function answeredOrPendingStamp(ctx: Ctx): string {
+  const row = runSqlRead(
+    ctx.db,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const [r] = yield* sql<{
+        sub_n: number;
+        sub_max: number;
+        sub_cf: number;
+        sub_nz: number;
+        pr_n: number;
+        pr_open: number;
+        pr_merged: number;
+        pr_leased: number;
+        lease_n: number;
+      }>`SELECT
+        (SELECT COUNT(*) FROM submissions) AS sub_n,
+        (SELECT COALESCE(MAX(rowid), 0) FROM submissions) AS sub_max,
+        (SELECT COUNT(*) FROM submissions WHERE closing = 1 OR finding_id IS NOT NULL) AS sub_cf,
+        (SELECT COUNT(*) FROM submissions WHERE closing != 0) AS sub_nz,
+        (SELECT COUNT(*) FROM prs) AS pr_n,
+        (SELECT COUNT(*) FROM prs WHERE state = 'open') AS pr_open,
+        (SELECT COUNT(*) FROM prs WHERE state = 'merged') AS pr_merged,
+        (SELECT COUNT(*) FROM prs WHERE lease IS NOT NULL) AS pr_leased,
+        (SELECT COUNT(*) FROM leases) AS lease_n`;
+      return r;
+    }),
+  );
+  return `${row?.sub_n ?? 0}:${row?.sub_max ?? 0}:${row?.sub_cf ?? 0}:${row?.sub_nz ?? 0}:${row?.pr_n ?? 0}:${row?.pr_open ?? 0}:${row?.pr_merged ?? 0}:${row?.pr_leased ?? 0}:${row?.lease_n ?? 0}`;
+}
+
 export function answeredOrPendingTaskIds(ctx: Ctx): { answered: Set<string>; pending: Set<string> } {
+  const stamp = answeredOrPendingStamp(ctx);
+  const hit = answeredOrPendingMemoCache.get(ctx.db);
+  if (hit && hit.repo === ctx.repo && hit.stamp === stamp) {
+    return { answered: hit.answered, pending: hit.pending };
+  }
   const answered = new Set<string>();
   const pending = new Set<string>();
   const idx = ctx.repo ? answerIndex(ctx.repo) : null;
@@ -1815,6 +1859,7 @@ export function answeredOrPendingTaskIds(ctx: Ctx): { answered: Set<string>; pen
     if (r.state === "merged") answered.add(r.task);
     else pending.add(r.task);
   }
+  answeredOrPendingMemoCache.set(ctx.db, { repo: ctx.repo, stamp, answered, pending });
   return { answered, pending };
 }
 

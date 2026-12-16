@@ -168,7 +168,7 @@ export function storeSnapshot(cache: SnapshotCache, key: string, entry: Snapshot
 }
 
 const SHARED_BODY_MIN_BYTES = 1 << 20;
-const SHARED_BODY_CHUNK_BYTES = 256 << 10;
+const SHARED_BODY_CHUNK_BYTES = 1 << 20;
 const GZIP_CACHE_MIN_BYTES = 16 << 10;
 /** Companion pre-gzipped bytes for large `SnapshotCache` buffers; GC'd automatically on cache eviction. */
 const cachedGzipBodies = new WeakMap<Uint8Array, Uint8Array>();

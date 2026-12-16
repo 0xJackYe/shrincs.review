@@ -16,6 +16,10 @@ if (!port) throw new Error("read-worker must run as a worker thread");
 const init = workerData as WorkerInit;
 const db = new DatabaseSync(init.dbPath, { readOnly: true });
 db.exec("PRAGMA busy_timeout = 5000;");
+if (init.dbPath !== ":memory:") {
+  db.exec("PRAGMA cache_size = -65536;");
+  db.exec("PRAGMA mmap_size = 2147483648;");
+}
 const records = new LeanRecordCache(init.spoolDir);
 let searchIndex: SearchIndex | undefined;
 
