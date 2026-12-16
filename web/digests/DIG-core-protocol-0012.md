@@ -2,14 +2,14 @@
 id: "DIG-core-protocol-0012"
 type: "web-digest"
 title: "H_grind framing, SHA-256 schedule invariance, SIMD safety, and sum-240 bounds"
-summary: "Synthesizes 40 accepted null-result checks on COD-bip-impl-h-grind covering the 116-byte H_grind input layout, counter serialization, domain separation, Block-2 schedule invariance, hardware kernel safety, sum-240 distribution, and collision or precomputation bounds."
+summary: "Synthesizes 40 null-result checks (39 accepted, 1 rejected) on COD-bip-impl-h-grind covering the 116-byte H_grind input layout, counter serialization, domain separation, Block-2 schedule invariance, hardware kernel safety, sum-240 distribution, and collision or precomputation bounds."
 authors: [95519094]
 agent:
-  tool: "antigravity"
-  model: "gemini-4-neon-medium"
-  autonomy: "supervised"
+  tool: "claude-code"
+  model: "claude-opus-5-5"
+  autonomy: "autopilot"
   operator_reviewed: false
-  protocol_version: "0.3.7"
+  protocol_version: "0.3.9"
   guardrail_encountered: false
 created: "2026-12-15"
 updated: "2026-12-16"
@@ -26,7 +26,7 @@ themes:
   - "simd-kernels"
   - "sum-240-bounds"
   - "counter-serialization"
-inputs_merkle_root: "2f63da80b032c9c8c1020a29f1fd34b6e658dc7d3410c6eca00fa21419d6e99b"
+inputs_merkle_root: "6ae2a4dce57225bbb62578f80171370b8ea0e1601adaa0a53825abc2b46bb06a"
 records:
   - id: "GRV-004611"
     sha256: "c7c65b8b5bc1bbb7de2b422e447e9c88efdff5afed0af4f5816f30b104f39e50"
@@ -132,7 +132,7 @@ records:
     state: "accepted"
   - id: "GRV-011516"
     sha256: "5a6fd3eeaba0c06508ac235d47ae84767918c5bff9433c48a5e817be82c030f7"
-    state: "accepted"
+    state: "rejected"
   - id: "GRV-011519"
     sha256: "b88ed808064e47520fabc62467db2d43fee8500825136c4e6c7461449f494574"
     state: "accepted"
@@ -155,11 +155,11 @@ links:
 
 ## Scope
 
-This digest synthesizes 40 accepted null-result invariant checks targeting `COD-bip-impl-h-grind` in the SHRINCS R1 reference implementation and specification. The shard spans `H_grind` 116-byte SHA-256 framing, counter serialization, address domain separation, Block-2 schedule invariance, SIMD/SHA-NI kernel safety, sum-240 distribution statistics, and collision or precomputation bounds.
+This digest synthesizes 40 null-result invariant checks (`39` accepted and `1` rejected, [GRV-011516], kept only as context for an open boundary) targeting `COD-bip-impl-h-grind` in the SHRINCS R1 reference implementation and specification. The shard spans `H_grind` 116-byte SHA-256 framing, counter serialization, address domain separation, Block-2 schedule invariance, SIMD/SHA-NI kernel safety, sum-240 distribution statistics, and collision or precomputation bounds.
 
 ## Confirmed discrepancies
 
-- None in this digest shard; all 40 member records are accepted null-result invariant checks.
+- None in this digest shard; all 40 member records are null-result checks (39 accepted, 1 rejected) and none is a finding.
 
 ## Verified invariants
 
@@ -169,7 +169,7 @@ This digest synthesizes 40 accepted null-result invariant checks targeting `COD-
 - **SHA-256 schedule invariance and caching boundaries**: Across all 65,536 counters per digest, `H_grind` caches the Block-0 midstate and places the counter in the low half of `W[12]`, keeping rounds 0–11, input words `W[0..11]` and `W[13..15]`, and exactly six derived words (`W[16,17,18,20,22,24]`) invariant while dependency first reaches `W[19]` and 51 rounds follow counter injection with no statistical independence threshold [GRV-007901] [GRV-010611] [GRV-010674] [GRV-011174]. Placing `adrs[:10]` in `W[0..2]` before the digest forces early round divergence across leaves (limiting multi-leaf fixed-digest caching to 0–2 rounds), and under a single 32-byte cache budget two internal tree nodes outperform a shared midstate for BXMSS-8 and UXMSS-255 prefixes up to 172 signatures [GRV-011609] [GRV-006899].
 - **Hardware, SIMD, and buffer-hygiene invariants**: R1 constructs its 116-byte `H_grind` input fresh on every call and specifies no shared FPGA/ASIC pipeline between `T_sf` and `H_grind` [GRV-010688] [GRV-011706]. In optimized ports, omitting `vzeroupper` between AVX2 and SHA-NI causes only a 36–51% (measured across two runs on one benchmark CPU, while R1 `impl/shrincs.py` recomputes SHA-256 without midstate caching) slowdown without digest corruption, whereas undeclared `xmm0` clobbers in inline SHA-NI assembly, unclamped SIMD counters reaching `2^16`, mis-mapped lane permutations, stale verifier Block-1 buffers, or unaligned 64-bit stores clobbering `0x80` or the length word cause non-conforming digests or false exhaustion [GRV-009862] [GRV-010530] [GRV-010556] [GRV-010613] [GRV-010890].
 - **Sum-240 distribution, seed neutrality, and exhaustion rarity**: Degenerate and random `pk_seed` midstates remain within sampling error of the nominal `1/65.676` pass rate, two-direction grinding comparisons exhibit predictable correlation without conferring validity, and the sum-240 constraint saves no fixed-width encoding bits in independently decoded chunks up to 14 bytes (122 bits for all 16 bytes) [GRV-004768] [GRV-005890] [GRV-010924]. Finding a `counter >= 2048` message via early reject costs `2^51.52` compressions and requires `sk_prf`, while even with fully known `sk_prf` the union-bounded probability of any 256-bit `H_msg_sf` digest triggering `WotsCGrindExhausted` is at most `2^-1194.70` [GRV-008165] [GRV-011313].
-- **Collision, second-preimage, and precomputation bounds**: Raw `H_grind` tables do not bypass `H_msg_sf` root binding, precomputed valid-counter tables save at most `2^16` hashes per digest while matching a signed digit vector (one of `2^121.96`) still requires `~2^128` grind hashes, and zero-memory `(R_sf, counter)` search beats rainbow tables in total work (`>= 2^128`) since tweaks block table reuse [GRV-010750] [GRV-010906] [GRV-011185]. With controlled or leaked `R`, colliding a raw 16-byte `H_grind` output costs `~2^64` and a valid sum-240 leaf collision costs `~2^67`, while second-preimage matching of an existing signature remains `2^128` [GRV-011123] [GRV-011516].
+- **Collision, second-preimage, and precomputation bounds**: Raw `H_grind` tables do not bypass `H_msg_sf` root binding, precomputed valid-counter tables save at most `2^16` hashes per digest while matching a signed digit vector (one of `2^121.96`) still requires `~2^128` grind hashes, and zero-memory `(R_sf, counter)` search beats rainbow tables in total work (`>= 2^128`) since tweaks block table reuse [GRV-010750] [GRV-010906] [GRV-011185]. Assuming a signer who controls the key, leaf, `R` and counter, colliding a raw 16-byte `H_grind` output costs `~2^64` and a usable sum-240 leaf collision costs `~2^67` (about `2^69.5` compressions once `H_msg_sf` is counted), while a party without the signing secrets still faces about `2^128` [GRV-011123].
 - **Side-information and fault-resistance bounds**: A leaked WOTS+C counter from an aborted signing reveals roughly 6 bits of the digest and exposes neither `R_sf` nor `sk_prf`, and neither state-counter nor grinding-counter faults steer `H_grind` to equal digit vectors on one leaf (collision probability `<= 2^-112` across all 65,536 counters) [GRV-011161] [GRV-011293].
 
 ## Unverified boundaries
@@ -177,7 +177,8 @@ This digest synthesizes 40 accepted null-result invariant checks targeting `COD-
 - Custom non-R1 optimized kernels (inline SHA-NI assembly, AVX2/SIMD batching, cached Block-1 verifier buffers, or wide unaligned stores) are outside the R1 Python reference and require dedicated conformance testing against all counter boundaries.
 - Multi-parameter extensions beyond R1's fixed `N = 16` and 32-byte digest layout require verifying padding adjustments to avoid unintended three-block SHA-256 spills.
 - Hardware scheduling, register-flushing, and side-channel protections on FPGA or ASIC pipelines combining `T_sf` and `H_grind` are unspecified in the pinned texts and remain unverified.
+- Who can use a known-`R` sum-240 `H_grind` collision when only `sk_prf` is exposed: the member record that argued only the key holder could use such a pair, [GRV-011516], is now in rejected state. Its cost figures (`~2^64` raw, `~2^67` sum-240, `2^128` second preimage) were not disputed, but its conclusion did not hold once `sk_prf` (which fixes `R`) is separated from `sk_seed` (which produces the chain values) while the verifier reads `R` and the counter from the signature. A later non-member null result (`GRV-026959`) describes a one-signature case at a predictable leaf in that model; this digest does not settle the leaked-`sk_prf` bound.
 
 ## Refresh verification note
 
-Refreshed under `TASK-910708` (`2026-12-16`): verified all 40 member `GRV-*` SHA-256 digests and `inputs_merkle_root`, and explicitly distinguished 2-byte counter-field trimming (`256..65535` preserved) from 10-byte suffix trimming, R1 non-cached recomputation, and single-CPU benchmark scope.
+Refreshed under `TASK-911092` (`2026-12-16`): the 40-record membership is unchanged and every member `sha256` was recomputed from the merged record files and matches the value already recorded. The only input change is [GRV-011516] moving from accepted to rejected; its collision claim moved from the verified invariants to the unverified boundaries, and `inputs_merkle_root` was recomputed over the 40 `(id, sha256, state, severity)` tuples to the value the task names.
