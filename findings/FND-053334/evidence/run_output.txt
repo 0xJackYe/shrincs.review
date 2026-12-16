@@ -1,0 +1,17 @@
+[PASS] git HEAD == 8d3798fe60f03e12ad71669e55e1e993d7737029
+[PASS] All 13 pinned/cited file git blob SHA-1s verified.
+[INFO] Extracted 721 Check pins from proof/audit/guards.v
+[PASS] Gap 1 (smtcr_rom.SMTCR_rom.GETPP, games.v L1597-1600, `tcr_rev_loc := true`): 0 pins in guards.v and proof/internal/ssprove/rom/guard/smtcr.v.
+[PASS] Gap 1 (smpre_rom.SMPRE_rom.PGETPP, games.v L1699-1702, `pre_rev_loc := true`): 0 pins in guards.v and proof/internal/ssprove/rom/guard/smpre.v.
+[PASS] Gap 1 (stcrp_rom.STCRP_rom.SGETPP, games.v L2000-2003, `smtcr.tcr_rev_loc := true`): 0 pins in guards.v and proof/internal/ssprove/rom/guard/stcrp_rom.v.
+[PASS] Gap 1 (stcrp_option_rom.STCRP_option_rom.SGETPP, games.v L2225-2228, `smtcr.tcr_rev_loc := true`): 0 pins in guards.v and proof/internal/ssprove/rom/guard/stcrp_option_rom.v.
+[PASS] Gap 1 (tcrx_rom.TCRX_rom.XGETPP, games.v L2326-2329, `tcrx_rev_loc := true`): 0 pins in guards.v and proof/internal/ssprove/rom/guard/tcrx.v.
+[PASS] Gap 1 (dspr_rom.DSPR_rom.DGETPP, games.v L2575-2578, `dspr.revealed_loc := true`): 0 pins in guards.v and proof/internal/ssprove/rom/guard/dspr.v.
+[PASS] Control smud_rom.SMUD_rom.UGETPP (games.v L1813-1816): PINNED in guards.v lines [4646] & proof/internal/ssprove/rom/guard/smud.v.
+[PASS] Gap 1 detail: dspr_rom.DGETPP also checks `#assert ~~ done` (unpinned) while rom/guard/dspr.v forward-pins `dspr.done_loc` but not `dspr.revealed_loc`.
+[PASS] Gap 1b (itsr_rom.ITSR_rom.ICHECK, games.v L2439-2448): 0 forward `itsr_done_loc := true` or `guard_then` pins in rom/guard/itsr.v (contrast lib/guard/itsr.v `itsr_query_after_check_abort`).
+[PASS] All 7/7 non-ROM counterparts pin their reveal oracles in proof/audit/guards.v.
+[PASS] Gap 2 (smud.SMUD_game.EVAL, games.v L335-346): 5 SMUD_game Check pins in guards.v, 0 mention EVAL; 0 EVAL lemmas in lib/guard/smud.v.
+[PASS] All 11/11 sibling games defining EVAL have EVAL pins in proof/audit/guards.v (including smud_rom.SMUD_rom).
+
+ALL CHECKS PASSED.
