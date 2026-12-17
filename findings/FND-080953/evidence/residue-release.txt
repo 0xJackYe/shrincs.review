@@ -1,0 +1,47 @@
+--- control partial_k1 (exit=0) ---
+mode=partial_k1 control=1 rc=0 hits=0
+--- run partial_k1 (exit=42) ---
+  residue offset=31748 len=56
+mode=partial_k1 control=0 rc=0 hits=1
+--- control partial_k2 (exit=0) ---
+mode=partial_k2 control=1 rc=0 hits=0
+--- run partial_k2 (exit=42) ---
+  residue offset=31688 len=56
+mode=partial_k2 control=0 rc=0 hits=1
+--- control partial_x (exit=0) ---
+mode=partial_x control=1 rc=0 hits=0
+--- run partial_x (exit=42) ---
+  residue offset=31976 len=56
+mode=partial_x control=0 rc=0 hits=1
+--- control det_x (exit=0) ---
+mode=det_x control=1 rc=0 x_hits=0
+--- run det_x (exit=42) ---
+  residue offset=30744 len=56
+mode=det_x control=0 rc=0 x_hits=1
+--- control master_sk (exit=0) ---
+mode=master_sk control=1 rc=0 master_sk_hits=0
+--- run master_sk (exit=42) ---
+  residue offset=31040 len=56
+  residue offset=31096 len=56
+  residue offset=31152 len=56
+  residue offset=31348 len=56
+  residue offset=32604 len=56
+mode=master_sk control=0 rc=0 master_sk_hits=5
+--- control xpub_x (exit=0) ---
+mode=xpub_x control=1 rc=0 x_hits=0
+--- run xpub_x (exit=42) ---
+  residue offset=32240 len=56
+  residue offset=32296 len=56
+mode=xpub_x control=0 rc=0 x_hits=2
+--- control derive_parent (exit=0) ---
+mode=derive_parent control=1 rc=0 hits=0
+--- run derive_parent (exit=42) ---
+  residue offset=31844 len=56
+  residue offset=32288 len=56
+  residue offset=32400 len=56
+mode=derive_parent control=0 rc=0 hits=3
+--- control derive_child (exit=0) ---
+mode=derive_child control=1 rc=0 hits=0
+--- run derive_child (exit=42) ---
+  residue offset=32088 len=56
+mode=derive_child control=0 rc=0 hits=1
