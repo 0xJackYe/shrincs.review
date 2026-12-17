@@ -1,0 +1,15 @@
+blob_sha1: b6bd92317c1cf0ea57bb8a1b57c010084ba70dbb (1205 lines)
+Appendix B.1 valid vectors:   16, byte_lengths=[56]
+Appendix B.2 invalid vectors: 21, byte_lengths=[56]
+Appendix B.3 MAP vectors:     7, I_lens=[112], O_lens=[56]
+B.2 strict rejection breakdown: {'step1_noncanonical': 7, 'step2_negative': 7, 'step4_nonsquare': 7}
+decode_strict       : B.1 valid=16/16, B.2 rejected=21/21 (total=37/37)
+decode_bug_trailing : B.1 valid=16/16, B.2 rejected=21/21 (total=37/37)
+decode_bug_zeropad  : B.1 valid=16/16, B.2 rejected=21/21 (total=37/37)
+
+Wrong-length probe acceptance (True = erroneously accepted):
+  0B empty                 (len= 0): strict=False trailing_bug=False zeropad_bug=True 
+  55B truncated identity   (len=55): strict=False trailing_bug=False zeropad_bug=True 
+  57B identity + 0x00      (len=57): strict=False trailing_bug=True  zeropad_bug=False
+  57B generator + 0xaa     (len=57): strict=False trailing_bug=True  zeropad_bug=False
+  64B generator + 8B pad   (len=64): strict=False trailing_bug=True  zeropad_bug=False
