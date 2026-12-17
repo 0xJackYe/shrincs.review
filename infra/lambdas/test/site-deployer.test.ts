@@ -7,8 +7,12 @@ import { describe, expect, it } from "vitest";
 import * as d from "../site-deployer/der.ts";
 import { FULCIO, GITHUB_ACTIONS_ISSUER, IN_TOTO_PAYLOAD_TYPE, IN_TOTO_STATEMENT_V1, SLSA_PROVENANCE_V1, certExtensions, loadTrustedRoots, pae, verifyAttestation, verifyInclusionProof, type InclusionProof, type TrustedRoot } from "../site-deployer/attestation.ts";
 import { BUNDLE_ASSET, POINTER_ASSET, PUT_CONCURRENCY, SITE_ASSET, cacheControl, contentType, deploy, htmlPaths, isHashedAsset, parsePointer, validatePrefix, type DeployConfig, type GithubPort, type ReleaseAsset, type StorePort } from "../site-deployer/handler.ts";
-import { DEFAULT_LIMITS, makeTar, safePath, untarGz } from "../site-deployer/untar.ts";
-import { DEFAULTS, OPTIONAL_ENV, REQUIRED_ENV, handler, loadBundledRoots, loadConfig, makeSiteDeployer, readCapped, storePort, uploadPhase } from "../site-deployer/main.ts";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DEFAULT_LIMITS, makeTar, readTarGzEntry, safePath, scanTarGz, streamRawTar, streamSelectedTarGz, untarGz } from "../site-deployer/untar.ts";
+import { DEFAULTS, MAX_INFLIGHT_UPLOAD_BYTES, OPTIONAL_ENV, REQUIRED_ENV, SITE_DOWNLOAD_TIMEOUT_MS, handler, loadBundledRoots, loadConfig, makeSiteDeployer, readCapped, storePort, uploadPhase, uploadStreamPhase } from "../site-deployer/main.ts";
+import { measureSiteOutput } from "../../../scripts/ops/check-site-archive-limits.ts";
 import { makeLogger } from "../lib/env.ts";
 import { FakeCdn, FakeInvoker, MemoryObjectStore, fakeFetch, jsonResponse } from "../lib/fakes.ts";
 
@@ -1147,23 +1151,165 @@ describe("main handler with lib fakes", () => {
 
 describe("unpack caps and Lambda memory", () => {
   const MiB = 1024 * 1024;
-  it("leave at least four times the room the site needed on 2026-12-13, when the old caps refused every deploy", () => {
-    // Measured from that day's site.tgz: 69 MB compressed, 505 MiB of files, 20,963 files, largest file 107 MiB.
-    expect(DEFAULT_LIMITS.maxCompressedBytes).toBeGreaterThanOrEqual(4 * 69 * MiB);
-    expect(DEFAULT_LIMITS.maxTotalBytes).toBeGreaterThanOrEqual(4 * 505 * MiB);
+  const GiB = 1024 * MiB;
+  it("leave ample headroom past the 2026-12-17 >4 GiB site and lift Node's 4 GiB gunzipSync cap (#64150)", () => {
+    // Measured from 2026-12-13 (69 MB / 505 MiB) and 2026-12-17 (~597 MB compressed, >=4.13 GiB unpacked).
+    expect(DEFAULT_LIMITS.maxCompressedBytes).toBeGreaterThanOrEqual(2 * GiB);
+    expect(DEFAULT_LIMITS.maxTotalBytes).toBeGreaterThan(4 * GiB);
+    expect(DEFAULT_LIMITS.maxTotalBytes).toBeGreaterThanOrEqual(16 * GiB);
     expect(DEFAULT_LIMITS.maxFiles).toBeGreaterThanOrEqual(4 * 20_963);
     expect(DEFAULT_LIMITS.maxFileBytes).toBeGreaterThanOrEqual(4 * 107 * MiB);
+    expect(SITE_DOWNLOAD_TIMEOUT_MS).toBeGreaterThanOrEqual(120_000);
   });
 
-  it("stay within what gunzip accepts as an output cap (2^32 bytes, including the 1 MiB of slack)", () => {
-    expect(DEFAULT_LIMITS.maxTotalBytes + MiB).toBeLessThanOrEqual(2 ** 32);
-  });
-
-  it("fit in the deployer's memory: the compressed archive and the whole tar together, with half again to spare", () => {
+  it("fit in the deployer's memory under streaming unpack: compressed archive + bounded upload buffers with headroom", () => {
     const tf = readFileSync(new URL("../../modules/web-host/main.tf", import.meta.url), "utf8");
     const block = tf.slice(tf.indexOf('resource "aws_lambda_function" "deployer"'));
     const mem = Number(/memory_size\s*=\s*(\d+)/.exec(block)?.[1]);
     expect(mem).toBeGreaterThan(0);
-    expect(mem * MiB).toBeGreaterThanOrEqual(1.5 * (DEFAULT_LIMITS.maxCompressedBytes + DEFAULT_LIMITS.maxTotalBytes + MiB));
+    expect(mem * MiB).toBeGreaterThanOrEqual(2 * (DEFAULT_LIMITS.maxCompressedBytes + DEFAULT_LIMITS.maxFileBytes + MAX_INFLIGHT_UPLOAD_BYTES));
+  });
+});
+
+describe("streaming unpack and post-pack archive guard (#64150)", () => {
+  const tgz = (entries: Parameters<typeof makeTar>[0]) => gzipSync(makeTar(entries));
+
+  it("scans, hashes, selects, and extracts entries via streaming gunzip including zero-byte files", async () => {
+    const archive = tgz([
+      { name: "./", type: "5" },
+      { name: "./index.html", body: "<h1>hi</h1>" },
+      { name: "./empty.txt", body: "" },
+      { name: "./_astro/app.js", body: "console.log(1);" },
+    ]);
+    const hashes = await scanTarGz(archive);
+    expect(Object.keys(hashes).sort()).toEqual(["_astro/app.js", "empty.txt", "index.html"]);
+    expect(hashes["index.html"]).toBe(sha256hex(Buffer.from("<h1>hi</h1>")));
+    expect(hashes["empty.txt"]).toBe(sha256hex(Buffer.alloc(0)));
+
+    const selected: { path: string; text: string }[] = [];
+    for await (const f of streamSelectedTarGz(archive, new Set(["_astro/app.js", "empty.txt"]))) {
+      selected.push({ path: f.path, text: Buffer.from(f.body).toString("utf8") });
+    }
+    expect(selected).toEqual([
+      { path: "empty.txt", text: "" },
+      { path: "_astro/app.js", text: "console.log(1);" },
+    ]);
+    const single = await readTarGzEntry(archive, "index.html");
+    expect(Buffer.from(single!).toString("utf8")).toBe("<h1>hi</h1>");
+    expect(await readTarGzEntry(archive, "missing.html")).toBeUndefined();
+  });
+
+  it("rejects gzip bombs, cap violations, symlinks, duplicates, unsafe paths, and truncated archives in streaming mode", async () => {
+    await expect(scanTarGz(tgz([{ name: "../evil.html", body: "x" }]))).rejects.toThrow(/unsafe path/);
+    await expect(scanTarGz(tgz([{ name: "_deploy/state.json", body: "{}" }]))).rejects.toThrow(/reserved path/);
+    await expect(scanTarGz(tgz([{ name: "link", type: "2" }]))).rejects.toThrow(/not allowed/);
+    await expect(scanTarGz(tgz([{ name: "a.html", body: "1" }, { name: "./a.html", body: "2" }]))).rejects.toThrow(/duplicate/);
+    await expect(scanTarGz(tgz([{ name: "a.html", body: "1" }, { name: "b.html", body: "2" }]), { ...DEFAULT_LIMITS, maxFiles: 1 })).rejects.toThrow(/too many/);
+    const big = new Uint8Array(2 * 1024 * 1024);
+    await expect(scanTarGz(tgz([{ name: "a.bin", body: big }]), { ...DEFAULT_LIMITS, maxTotalBytes: 1024 * 1024 })).rejects.toThrow(/size cap/);
+    await expect(scanTarGz(tgz([{ name: "a.bin", body: big }]), { ...DEFAULT_LIMITS, maxFileBytes: 1024 })).rejects.toThrow(/too large/);
+    await expect(scanTarGz(Buffer.from("not gzip"))).rejects.toThrow(/gunzip/);
+    // Post-EOF trailing zero bomb (> 1 MiB after the 512-byte zero marker).
+    const trailingBomb = Buffer.concat([makeTar([{ name: "ok.html", body: "ok" }]), Buffer.alloc(2 * 1024 * 1024)]);
+    await expect(scanTarGz(gzipSync(trailingBomb))).rejects.toThrow(/size cap/);
+  });
+
+  it("handles >4 GiB logical tar streams past 2^32 bytes without 32-bit wraparound or buffering", async () => {
+    const MiB = 1024 * 1024;
+    const chunk = new Uint8Array(MiB); // reused 1 MiB chunk so the test allocates O(1) RAM
+    const fileSize = 256 * MiB; // 17 files * 256 MiB = 4.25 GiB (> 2^32)
+    const fileCount = 17;
+    function makeHeader(name: string, size: number): Uint8Array {
+      const h = new Uint8Array(512);
+      const put = (off: number, len: number, s: string) => h.set(new TextEncoder().encode(s).subarray(0, len), off);
+      put(0, 100, name);
+      put(100, 8, "0000644\0");
+      put(108, 8, "0000000\0");
+      put(116, 8, "0000000\0");
+      put(124, 12, `${size.toString(8).padStart(11, "0")}\0`);
+      put(136, 12, "00000000000\0");
+      h[156] = "0".charCodeAt(0);
+      put(257, 6, "ustar\0");
+      put(263, 2, "00");
+      for (let i = 148; i < 156; i++) h[i] = 0x20;
+      let sum = 0;
+      for (const b of h) sum += b;
+      put(148, 8, `${sum.toString(8).padStart(6, "0")}\0 `);
+      return h;
+    }
+    async function* syntheticOver4GiBTar(): AsyncGenerator<Uint8Array> {
+      for (let i = 0; i < fileCount; i++) {
+        yield makeHeader(`./chunk-${i}.bin`, fileSize);
+        for (let m = 0; m < fileSize / MiB; m++) yield chunk;
+      }
+      yield new Uint8Array(1024);
+    }
+    let seen = 0;
+    for await (const entry of streamRawTar(syntheticOver4GiBTar(), DEFAULT_LIMITS, { hashAll: false })) {
+      seen++;
+      expect(entry.path).toMatch(/^chunk-\d+\.bin$/);
+    }
+    // hashAll: false + no selected yields 0 entries while still validating all 4.25 GiB; confirm cap enforcement too.
+    expect(seen).toBe(0);
+    await expect((async () => {
+      for await (const _ of streamRawTar(syntheticOver4GiBTar(), { ...DEFAULT_LIMITS, maxTotalBytes: 4 * 1024 * MiB }, {})) {
+        // drain
+      }
+    })()).rejects.toThrow(/size cap/);
+  });
+
+  it("uploadStreamPhase bounds concurrency and in-flight bytes, drains started puts, and stops the iterator on failure", async () => {
+    const failure = new Error("stream put boom");
+    let pulled = 0;
+    let closed = false;
+    async function* gen() {
+      try {
+        for (let i = 0; i < 10; i++) {
+          pulled++;
+          yield { path: `${i}.js`, body: new Uint8Array(100) };
+        }
+      } finally {
+        closed = true;
+      }
+    }
+    let active = 0;
+    let peak = 0;
+    let settled = 0;
+    let started = 0;
+    await expect(uploadStreamPhase(gen(), async (file) => {
+      started++;
+      peak = Math.max(peak, ++active);
+      try {
+        await new Promise<void>((resolve) => setTimeout(resolve, file.path === "1.js" ? 1 : 5));
+        if (file.path === "1.js") throw failure;
+      } finally {
+        active--;
+        settled++;
+      }
+    }, 3, 250)).rejects.toBe(failure);
+    expect(peak).toBeLessThanOrEqual(3);
+    expect(closed).toBe(true);
+    expect(pulled).toBeLessThan(10);
+    expect(settled).toBe(started);
+  });
+
+  it("measureSiteOutput validates site/dist + site.tgz against site-deployer limits", () => {
+    const dir = mkdtempSync(join(tmpdir(), "site-guard-"));
+    try {
+      const dist = join(dir, "dist");
+      const archive = join(dir, "site.tgz");
+      writeFileSync(archive, Buffer.alloc(1024));
+      mkdirSync(dist);
+      writeFileSync(join(dist, "index.html"), "<h1>ok</h1>");
+      const ok = measureSiteOutput(dist, archive);
+      expect(ok.violations).toEqual([]);
+      expect(ok.stats.fileCount).toBe(1);
+
+      const fail = measureSiteOutput(dist, archive, { ...DEFAULT_LIMITS, maxTotalBytes: 5, maxCompressedBytes: 512 });
+      expect(fail.violations.some((v) => v.includes("compressed size"))).toBe(true);
+      expect(fail.violations.some((v) => v.includes("uncompressed bytes"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

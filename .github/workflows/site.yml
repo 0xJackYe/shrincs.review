@@ -119,6 +119,8 @@ jobs:
         run: if [ -n "${API_SNAPSHOT:-}" ]; then install -D -m 0644 "$API_SNAPSHOT" site/dist/_build/api-snapshot.json; fi
       - name: pack site.tgz
         run: tar -C site/dist --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -cf - . | gzip -n -9 > site.tgz
+      - name: verify site.tgz fits site-deployer limits
+        run: bun scripts/ops/check-site-archive-limits.ts --dist site/dist --archive site.tgz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: site

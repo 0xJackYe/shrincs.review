@@ -87,6 +87,10 @@ export function loadBundledRoots(file: { roots?: unknown[] } = trustedRootsFile 
 
 /** Default timeout in milliseconds for reading the public release pointer from github.com. */
 export const DEFAULT_PEEK_TIMEOUT_MS = 5000;
+/** Download timeout for large `site.tgz` release assets (~600 MB–2 GiB) within Lambda's 900 s timeout. */
+export const SITE_DOWNLOAD_TIMEOUT_MS = 180_000;
+/** Cap on total buffered file bytes held in flight concurrently during streaming uploads. */
+export const MAX_INFLIGHT_UPLOAD_BYTES = 256 * 1024 * 1024;
 
 /**
  * Read a byte-capped response stream into memory as an Effect, using `Effect.acquireUseRelease` so the stream
@@ -259,6 +263,75 @@ export const uploadPhaseEffect = Effect.fn("siteDeployer.uploadPhase")(
 export const uploadPhase: DeployDeps["uploadPhase"] = (files, put) =>
   Effect.runPromise(uploadPhaseEffect(files, put));
 
+/**
+ * Stream files into S3 with bounded concurrency and bounded in-flight bytes, applying backpressure to
+ * the underlying gunzip stream. On failure, stops pulling new entries, closes the iterator, drains all
+ * already-started writes, and rethrows the first error preserving identity.
+ */
+export async function uploadStreamPhase(
+  files: AsyncIterable<SiteFile>,
+  put: (file: SiteFile) => Promise<void>,
+  maxConcurrency = PUT_CONCURRENCY,
+  maxInFlightBytes = MAX_INFLIGHT_UPLOAD_BYTES,
+): Promise<void> {
+  const iter = files[Symbol.asyncIterator]();
+  const active = new Set<Promise<void>>();
+  let inFlightBytes = 0;
+  let firstError: unknown;
+  let hasError = false;
+  let notify: (() => void) | undefined;
+  const wake = () => {
+    const fn = notify;
+    notify = undefined;
+    fn?.();
+  };
+  const waitSlot = () => new Promise<void>((resolve) => {
+    notify = resolve;
+  });
+
+  try {
+    for (;;) {
+      while (!hasError && active.size > 0 && (active.size >= maxConcurrency || inFlightBytes >= maxInFlightBytes)) {
+        await waitSlot();
+      }
+      if (hasError) break;
+      const next = await iter.next();
+      if (hasError || next.done) break;
+      const file = next.value;
+      const bytes = file.body.byteLength;
+      inFlightBytes += bytes;
+      let runPut: Promise<void>;
+      try {
+        runPut = Promise.resolve(put(file));
+      } catch (err) {
+        runPut = Promise.reject(err);
+      }
+      const p = runPut
+        .catch((err) => {
+          if (!hasError) {
+            hasError = true;
+            firstError = err;
+          }
+        })
+        .finally(() => {
+          active.delete(p);
+          inFlightBytes -= bytes;
+          wake();
+        });
+      active.add(p);
+    }
+  } catch (err) {
+    if (!hasError) {
+      hasError = true;
+      firstError = err;
+    }
+  } finally {
+    await iter.return?.().catch(() => {});
+    await Promise.allSettled(active);
+  }
+  if (hasError) throw firstError;
+}
+
 // ---------------------------------------------------------------- handler
 
 export interface SiteDeployerPorts {
@@ -285,7 +358,7 @@ export function makeSiteDeployer(cfg: SiteDeployerConfig, ports: SiteDeployerPor
   const invokeEffect = Effect.fn("siteDeployer.invoke")(
     function* (event?: unknown): Effect.fn.Return<DeployResult, unknown> {
       const delivery = typeof (event as { delivery?: unknown } | null)?.delivery === "string" ? (event as { delivery: string }).delivery : undefined;
-      const gh = new GitHubClient({ tokens, repo: cfg.repo, baseUrl: cfg.githubApiBase, fetch: ports.fetch, sleep: ports.sleep, budget: cfg.callBudget });
+      const gh = new GitHubClient({ tokens, repo: cfg.repo, baseUrl: cfg.githubApiBase, fetch: ports.fetch, sleep: ports.sleep, budget: cfg.callBudget, downloadTimeoutMs: SITE_DOWNLOAD_TIMEOUT_MS });
       // A run started by a push (it carries a webhook delivery) means something may be new: it takes the full API
       // path. A scheduled or manual run first reads the pointer through the public link, and stops there if nothing
       // changed. Only against github.com; a GITHUB_API_BASE override (tests, another host) always uses the API.
@@ -298,6 +371,7 @@ export function makeSiteDeployer(cfg: SiteDeployerConfig, ports: SiteDeployerPor
         github: githubPort(gh, peek),
         store,
         uploadPhase,
+        uploadStreamPhase,
         cdn,
         roots,
         log: (msg: string, fields?: Record<string, unknown>) => (msg === "rejected" ? log.warn("site-deployer.rejected", { delivery, ...fields }) : log.info(`site-deployer.${msg.replace(/\s+/g, "-")}`, { delivery, ...fields })),

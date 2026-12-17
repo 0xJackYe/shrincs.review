@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import type { gen } from "effect/Effect";
 import { AttestationError, verifyAttestation, type LoadedRoots } from "./attestation.ts";
-import { DEFAULT_LIMITS, RESERVED_TOP, UnpackError, untarGz, type SiteFile, type UntarLimits } from "./untar.ts";
+import { DEFAULT_LIMITS, RESERVED_TOP, UnpackError, scanTarGz, streamSelectedTarGz, type SiteFile, type UntarLimits } from "./untar.ts";
 
 export const POINTER_ASSET = "site-current.json";
 export const SITE_ASSET = "site.tgz";
@@ -82,6 +82,8 @@ export interface DeployDeps {
   store: StorePort;
   /** Drain started writes before rejecting a failed upload phase. */
   uploadPhase(files: readonly SiteFile[], put: (file: SiteFile) => Promise<void>): Promise<void>;
+  /** Optional streaming upload phase for bounded-memory deployment of large archives (>4 GiB unpacked). */
+  uploadStreamPhase?(files: AsyncIterable<SiteFile>, put: (file: SiteFile) => Promise<void>): Promise<void>;
   cdn: CdnPort;
   roots: LoadedRoots;
   log?: (msg: string, fields?: Record<string, unknown>) => void;
@@ -318,22 +320,38 @@ function* run(
     if (state.signed_at && verified.signedAt.getTime() < Date.parse(state.signed_at)) return yield* Effect.fail(new DeployError("stale-run", `attestation signed ${verified.signedAt.toISOString()} predates the deployed one (${state.signed_at})`));
   }
 
-  // Unpacked files are views into the decompressed tar; drop the compressed bytes as soon as possible.
-  const files = yield* validate(() => untarGz(tgz!, limits));
-  tgz = undefined;
-  const next: Record<string, string> = Object.create(null) as Record<string, string>;
-  for (const f of files) next[f.path] = sha256(f.body);
+  // Pass 1: stream gunzip + tar validation & incremental SHA-256 hashing before any S3 write,
+  // enforcing every T-25 path/type/size/count invariant without buffering the full decompressed tar.
+  const next = yield* port(() => scanTarGz(tgz!, limits));
   const before = (p: string) => (state && Object.hasOwn(state.files, p) ? state.files[p] : undefined);
-  const changed = files.filter((f) => before(f.path) !== next[f.path]);
+  const changedPaths: string[] = [];
+  const changedAssets = new Set<string>();
+  const changedHtml = new Set<string>();
+  for (const path of Object.keys(next)) {
+    if (before(path) === next[path]) continue;
+    changedPaths.push(path);
+    if (isHtml(path)) changedHtml.add(path);
+    else changedAssets.add(path);
+  }
 
-  // Assets before HTML so a fresh page never points at an object that isn't there yet; upload each phase in parallel.
-  const assets = changed.filter((f) => !isHtml(f.path));
-  const htmlFiles = changed.filter((f) => isHtml(f.path));
+  // Pass 2 & 3: assets before HTML so a fresh page never points at an object that isn't there yet;
+  // stream only changed entries with bounded concurrency, then drop the compressed archive bytes.
   const putFile = (f: SiteFile) =>
     deps.store.put({ key: prefix + f.path, body: f.body, contentType: contentType(f.path), cacheControl: cacheControl(f.path), sha256: next[f.path]! });
-  yield* port(() => deps.uploadPhase(assets, putFile));
-  yield* port(() => deps.uploadPhase(htmlFiles, putFile));
-  const uploaded = assets.length + htmlFiles.length;
+  const uploadSelected = async (selected: ReadonlySet<string>) => {
+    if (selected.size === 0) return;
+    if (deps.uploadStreamPhase) {
+      await deps.uploadStreamPhase(streamSelectedTarGz(tgz!, selected, limits), putFile);
+      return;
+    }
+    const batch: SiteFile[] = [];
+    for await (const f of streamSelectedTarGz(tgz!, selected, limits)) batch.push(f);
+    await deps.uploadPhase(batch, putFile);
+  };
+  yield* port(() => uploadSelected(changedAssets));
+  yield* port(() => uploadSelected(changedHtml));
+  tgz = undefined;
+  const uploaded = changedAssets.size + changedHtml.size;
 
   // Stale objects last. Never the deployer's own namespace, never outside the prefix.
   // When state.json exists, diff its recorded file map in memory instead of listing 100k+ S3 keys every run.
@@ -351,7 +369,7 @@ function* run(
 
   // Snapshot-only refreshes can wait for the 60 s HTML and protocol-mirror TTL. Avoid purging the whole CDN every ten minutes.
   const scheduledRefresh = verified.trigger === "schedule" && state?.sha === pointer.sha;
-  const touched = scheduledRefresh ? [] : [...changed.map((f) => f.path), ...stale.map((k) => k.slice(prefix.length))];
+  const touched = scheduledRefresh ? [] : [...changedPaths, ...stale.map((k) => k.slice(prefix.length))];
   let paths = [...new Set(touched.flatMap(invalidationPaths))].sort();
   if (paths.length > MAX_INVALIDATION_PATHS) paths = ["/*"];
   if (paths.length) {
