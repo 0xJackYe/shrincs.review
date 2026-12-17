@@ -1,0 +1,19 @@
+valid multiples parsed 16 decode ok 16
+Non-canonical field encodings. 7 full-decode-accepts 0 accepted-if-skipping {'canon': 0, 'neg': 0, 'square': 0}
+Negative field elements. 7 full-decode-accepts 0 accepted-if-skipping {'canon': 0, 'neg': 7, 'square': 0}
+Non-square x^2. 7 full-decode-accepts 0 accepted-if-skipping {'canon': 0, 'neg': 0, 'square': 7}
+--- non-canonical vectors after reduction mod p
+s-p = 0x9e0966691c6004639b ... bits 224 reduced odd True square True also: (p-r) square/odd False
+s-p = 0x43448de269b59fe038 ... bits 223 reduced odd True square True also: (p-r) square/odd False
+s-p = 0xbdc08e7083b33531bd ... bits 224 reduced odd True square True also: (p-r) square/odd False
+s-p = 0xe4ecd5c0ad86a6dfcf ... bits 224 reduced odd True square True also: (p-r) square/odd False
+s-p = 0x9fd759e6448cb0834d ... bits 224 reduced odd True square True also: (p-r) square/odd False
+s-p = 0x5b18af77848cb61aef ... bits 223 reduced odd True square True also: (p-r) square/odd False
+s-p = 0xa186a0f83dfaf8275c ... bits 224 reduced odd True square True also: (p-r) square/odd False
+--- variant: no >= p check, parity of the reduced value (reduce first)
+p+0 ffffffffffffffff...ffffffffffffffff full None skip canon (reduce-first) ok raw LSB odd 1
+even r < 2^224 sampled 4000: accepted by reduce-first decoder without >= p check: 2003 example 3b0434157f82b6049428d8e0...
+length rule: all invalid vectors are 56 bytes; no wrong-length vector present
+--- variant: no >= p check, parity of the raw integer, then reduce
+non-canonical vectors accepted by raw-parity decoder: 7 of 7
+p+0 accepted by raw-parity decoder: None
