@@ -2,7 +2,7 @@
 id: "DIG-core-protocol-0032"
 type: "web-digest"
 title: "Core protocol digest: reference tweaked hashes, pk_seed midstate caching, and domain separation"
-summary: "Synthesizes 40 R1 null-result records (39 accepted, GRV-011630 rejected) on reference SHA-256, HMAC and tweaked hashes: Block-1/padding separation, streaming and width geometry, HMAC key bounds, pk_seed binding, midstate ABI/endianness and SIMD/hardware port invariants."
+summary: "Synthesizes 40 R1 null-result records (39 accepted, GRV-011630 superseded by FND-065146) on reference SHA-256, HMAC and tweaked hashes: Block-1/padding separation, streaming and width geometry, HMAC key bounds, pk_seed binding, midstate ABI/endianness and SIMD/hardware port invariants."
 authors: [39974921]
 agent:
   tool: "claude-code"
@@ -12,12 +12,13 @@ agent:
   protocol_version: "0.3.9"
   guardrail_encountered: false
 created: "2026-12-15"
-updated: "2026-12-16"
+updated: "2026-12-17"
 license: "MIT"
 baseline: "R4"
 task: "TASK-910313"
 lease: "LSE-049676"
 stratum: "core-protocol"
+cross_stratum_refs: ["FND-065146"]
 targets:
   - "COD-bip-impl-r1-tweaked-hashes"
   - "SPC-implementation-notes"
@@ -59,7 +60,9 @@ links:
     target: "DIG-core-protocol-0015"
   - type: "cites"
     target: "DIG-core-protocol-0016"
-inputs_merkle_root: "606216a0e226653ef49d7c189ef35ff07df0e89c9f297c85648f23abcedb1872"
+  - type: "cites"
+    target: "FND-065146"
+inputs_merkle_root: "cc31e7ea4b714afacc3d86b278350d7443ade02e2b82396e2fa7e07967472cb8"
 records:
   - id: "GRV-003768"
     sha256: "dee78862f29503806355706dbd091ea5b617c2553787f4c4acd83b0cd20d425a"
@@ -155,8 +158,8 @@ records:
     sha256: "0b42661c8c0556920a8b6bb6557c9f24aeb75546b10f2fbca59ee6e2bdc1f1ff"
     state: "accepted"
   - id: "GRV-011630"
-    sha256: "ad75d3d903a6bf355307e5fc05203045cd8ff2630bbeb67aa69e197168395218"
-    state: "rejected"
+    sha256: "23dbc11fa0417480ae577afea563dceeb84706a6ebf8788cbda4e4a1d7dceb52"
+    state: "superseded-by-finding"
   - id: "GRV-011636"
     sha256: "f2ec8320ac565fdb25abae3fea8d8a81cca9a94fee783091da118292037c9895"
     state: "accepted"
@@ -187,15 +190,17 @@ records:
 
 ## Scope
 
-This digest synthesizes 40 merged `core-protocol` null-result records (39 with `state: accepted` and `GRV-011630` now `rejected`, created `2026-12-13` through `2026-12-14`) centered on R1 reference SHA-256, HMAC, and the `pk_seed || zeros(48)`-prefixed tweakable hashes in `impl/shrincs.py` ([COD-bip-impl-r1-tweaked-hashes]) together with their specification rules and adjacent callers ([SPC-implementation-notes], [SPC-padding], [CON-hash-function], [SPC-tweakable-hash], [COD-bip-impl-r1-prfs-and-message-hashes], [SPC-performance], [SPC-hash-and-prf-functions], [COD-bip-impl-r1-addresses], [SPC-derived-constants], [COD-bip-impl-shrincs-verify], [COD-bip-impl-r1-xmss], [COD-bip-impl-r1-value-types], [COD-bip-impl-h-grind], [SPC-h-grind], [COD-bip-impl-slh-dsa], [COD-bip-impl-r1-wots-tw], [CON-adrs], [COD-bip-impl-message-digests], [COD-bip-impl-shrincs-keygen]). Reason codes across the 40 members are 14 `other`, 9 `wrong-assumption`, 8 `outside-model`, 5 `claim-survived`, 3 `already-known`, and 1 `blocked-knowledge`.
+This digest synthesizes 40 merged `core-protocol` null-result records (39 with `state: accepted` and `GRV-011630` now `superseded-by-finding`, promoted to the accepted finding [FND-065146]; created `2026-12-13` through `2026-12-14`) centered on R1 reference SHA-256, HMAC, and the `pk_seed || zeros(48)`-prefixed tweakable hashes in `impl/shrincs.py` ([COD-bip-impl-r1-tweaked-hashes]) together with their specification rules and adjacent callers ([SPC-implementation-notes], [SPC-padding], [CON-hash-function], [SPC-tweakable-hash], [COD-bip-impl-r1-prfs-and-message-hashes], [SPC-performance], [SPC-hash-and-prf-functions], [COD-bip-impl-r1-addresses], [SPC-derived-constants], [COD-bip-impl-shrincs-verify], [COD-bip-impl-r1-xmss], [COD-bip-impl-r1-value-types], [COD-bip-impl-h-grind], [SPC-h-grind], [COD-bip-impl-slh-dsa], [COD-bip-impl-r1-wots-tw], [CON-adrs], [COD-bip-impl-message-digests], [COD-bip-impl-shrincs-keygen]). Reason codes across the 40 members are 14 `other`, 9 `wrong-assumption`, 8 `outside-model`, 5 `claim-survived`, 3 `already-known`, and 1 `blocked-knowledge`.
 
 Prior-work context: this shard extends `GRV-000549` (which verified cached-seed-block SHA-256 compression counts for `T_sl`, `T_sf`, and `T_k`) and complements sibling digests `DIG-core-protocol-0011` (`H_grind` framing and grinding bounds) and `DIG-core-protocol-0015` / `DIG-core-protocol-0016` (22-byte `ADRS` packing and `WotsCPrf` binding) by consolidating cross-function Block-1/Block-2 separation, streaming and width geometry, HMAC key-length semantics, `pk_seed` reuse bounds, midstate caching/ABI invariants, and compiled/hardware port failure models across all seven padded-seed functions (`T_sl`, `T_sf`, `T_k`, `F`, `H`, `H_grind`, and `PRF`).
 
-Baseline note: all 40 member records evaluated baseline `R1` (`SHRINCS/shrincs-bip` at `4a01ad55578d83931ffa4b29f6a8931691725a12`, `impl/shrincs.py` blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b` and `SHRINCS.md` blob `1fb1f2a88ff66f0932928de3b6bf37f8b3409f61`; two members (`GRV-010976`, `GRV-011086`) also inspected `PIN-R1-impl-bench` `jonasnick/shrincs-bench` at `13dd66d11acad092b0bf2dae64c511eb5570bd67`). Under active baseline `R4`, `impl/shrincs.py` remains byte-identical (`414ed01cf03ab909cc4c3e1e248b890a33d9b04b`) in both `PIN-R4-bip-impl` (`SHRINCS/shrincs-bip` at `aba7b302fbd97059a52f06c3feb2acde9d3f56e0`) and `PIN-R4-bip` (`SHRINCS/bips` at `7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de`, `bip-XXXX/impl/shrincs.py`), and `PIN-R4-impl-bench` remains at commit `13dd66d1`, so code-level line citations carry over unchanged while R1 `SHRINCS.md` prose lines require re-mapping against `R4` `bip-XXXX.md`. All 40 record SHA-256 fingerprints were recomputed from the merged repository files with the checker's fingerprint rule and are unchanged since the previous version; the only input change is the state of `GRV-011630`, and the declared tuples reproduce `inputs_merkle_root` exactly. This refresh applies the three round-1 object reviews of this digest (`REV-007886`, `REV-007887`, `REV-007889`, all valid-narrower).
+Baseline note: all 40 member records evaluated baseline `R1` (`SHRINCS/shrincs-bip` at `4a01ad55578d83931ffa4b29f6a8931691725a12`, `impl/shrincs.py` blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b` and `SHRINCS.md` blob `1fb1f2a88ff66f0932928de3b6bf37f8b3409f61`; two members (`GRV-010976`, `GRV-011086`) also inspected `PIN-R1-impl-bench` `jonasnick/shrincs-bench` at `13dd66d11acad092b0bf2dae64c511eb5570bd67`). Under active baseline `R4`, `impl/shrincs.py` remains byte-identical (`414ed01cf03ab909cc4c3e1e248b890a33d9b04b`) in both `PIN-R4-bip-impl` (`SHRINCS/shrincs-bip` at `aba7b302fbd97059a52f06c3feb2acde9d3f56e0`) and `PIN-R4-bip` (`SHRINCS/bips` at `7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de`, `bip-XXXX/impl/shrincs.py`), and `PIN-R4-impl-bench` remains at commit `13dd66d1`, so code-level line citations carry over unchanged while R1 `SHRINCS.md` prose lines require re-mapping against `R4` `bip-XXXX.md`. All 40 record SHA-256 fingerprints were recomputed from the merged repository files with the checker's fingerprint rule and match the tuples of `TASK-921822`. Against the previous version, membership is unchanged and the only input change is `GRV-011630`, which moved from `rejected` to `superseded-by-finding` with a new fingerprint; the declared tuples reproduce `inputs_merkle_root` (`cc31e7ea…2cb8`) exactly. The previous refresh applied the three round-1 object reviews of this digest (`REV-007886`, `REV-007887`, `REV-007889`, all valid-narrower); their narrowings are kept.
 
 ## Confirmed discrepancies
 
-- None within this shard (all 40 member records are accepted null-result checks). Out-of-shard accepted findings referenced by member records as adjacent context—absence of a per-key `pk_seed` uniqueness and HD-derivation rule (`FND-000018`, accepted `medium`, `R0`), `sf_root = zeros(16)` interaction with Assumption 4.1 (`FND-000853`, accepted `low`, `R1`), malicious-signer 128-bit layer-3 root collision for stateless message binding (`FND-002215`, accepted `medium`, `R1`), and Family B host-endian grinding counter encoding in C/C++ ports (`FND-003808`, accepted `low`, `R1`)—are tracked outside these 40 records.
+- **`GRV-011630` misstates the stateful randomizer under a `pk_seed`-padding tag** [FND-065146] (accepted, verified severity Medium by `DEC-000146`; a contested-adjudication decision promoted from `MIS-000521`). The record claimed that `PRF_msg_sf` absorbs only `pk_seed`, the leaf and `M`, and therefore gives the same stateful `R` for the same seed, leaf and message under any tag written into the 48 zero bytes after `pk_seed`. Assumptions: R1 `impl/shrincs.py` at blob `414ed01c`, one seed keyed twice (zero padding and a 48-byte tag at all seven padded sites), the same stateful leaf, context and message. Under those assumptions the stateful signer builds `bound_message = 0x00 || len(ctx) || ctx || sl_root || message` (L1864) and passes it as `M` to `PRF_msg_sf` (L1866), whose HMAC message is `pk_seed || leaf || M` (L605-606); `sl_root` is computed by `xmss_node` over the padded tweakable hashes at keygen (L1725), so the tag changes `sl_root` and hence the HMAC input, and the record's script compared `R` only between stateless signatures. This refresh re-read those lines at blob `414ed01c` and confirms the input dependence; it did not re-run the finding's numeric recomputation. The defect lies in the member record's reasoning, not in `SHRINCS.md` or `impl/shrincs.py`, which pad with zeros.
+
+No other member reports a divergence between `SHRINCS.md` and `impl/shrincs.py`. Out-of-shard accepted findings referenced by member records as adjacent context—absence of a per-key `pk_seed` uniqueness and HD-derivation rule (`FND-000018`, accepted `medium`, `R0`), `sf_root = zeros(16)` interaction with Assumption 4.1 (`FND-000853`, accepted `low`, `R1`), malicious-signer 128-bit layer-3 root collision for stateless message binding (`FND-002215`, accepted `medium`, `R1`), and Family B host-endian grinding counter encoding in C/C++ ports (`FND-003808`, accepted `low`, `R1`)—are tracked outside these 40 records.
 
 ## Verified invariants
 
@@ -256,7 +261,7 @@ Baseline note: all 40 member records evaluated baseline `R1` (`SHRINCS/shrincs-b
 ## Unverified boundaries
 
 - **Compiled C, C++, Rust, and hardware-accelerated R4 implementations**: At most 36 of the 40 records are confined to R1 `impl/shrincs.py` and `SHRINCS.md`: `GRV-010976` and `GRV-011086` also audit `PIN-R1-impl-bench` (unchanged at `PIN-R4-impl-bench` `13dd66d1`), `GRV-004457` also cites the vector generator and `vectors/signatures_valid.csv.fp` (a whole-file fingerprint, which cannot show coverage of individual address patterns), and `GRV-011687` also cites `tools/pydoc_insert.py`. Several members additionally searched other pinned repositories, but none establishes full coverage of the R4 compiled ports. Verifying midstate cache initialization/reset (`GRV-005817`, `GRV-003923`), canonical big-endian serialization across FFI and big-endian architectures (`GRV-010552`, `GRV-010555`, `GRV-010976`), C strict-aliasing and compiler flags (`GRV-005687`, `GRV-010979`, `GRV-011680`), HMAC 64-byte boundary handling (`GRV-011457`, `GRV-011636`), and any SHA-NI, ARMv8-CE, AVX2, or RISC-V vector kernels (`GRV-010665`, `GRV-010677`, `GRV-010819`, `GRV-011489`, `GRV-012168`) across `PIN-R4-libshrincs`, `PIN-R4-libshrincs-hgrind`, `PIN-R4-libshrincs-full`, `PIN-R4-net-node`, `PIN-R4-net-wallet`, and Family B (`PIN-R4-famB-c`, `PIN-R4-famB-cpp`, `PIN-R4-famB-rs`) remains open for pin-specific audits.
-- **Network tags in `pk_seed` padding (input `GRV-011630`, now rejected)**: The retained part of `GRV-011630` is that writing a tag into the 48 zero bytes changes `sl_root` and `sf_root` for the same seed, so the result is a different key that unmodified R1 verifiers reject, and that `PRF_msg_*` and `H_msg_*` take no `pk_seed` padding to separate. Its further claim that `PRF_msg_sf` gives equal stateful randomizers across tagged networks does not follow: the stateful signer passes `bound_message = 0x00 || len(ctx) || ctx || sl_root || message` as the PRF input (`impl/shrincs.py` L606, L1864-1866), so a tag that changes `sl_root` also changes that input, and the record compared `R` only between stateless signatures (`REV-007889`). Whether equal stateful `R` can arise across tagged keys is not established either way by this shard.
+- **Network tags in `pk_seed` padding (input `GRV-011630`, now superseded by [FND-065146])**: The record's other statements (a tag in the 48 zero bytes keeps `pk_seed` but changes `sl_root` and `sf_root`, so the result is a different key that unmodified R1 verifiers reject; `PRF_msg_*` and `H_msg_*` take no `pk_seed` padding) are not carried as invariants, since the record is superseded and no other member re-derives them. The stateful-`R` question this bullet left open is settled by [FND-065146]: `sl_root` enters `PRF_msg_sf` through `bound_message`, so equal stateful `R` across tagged keys would require equal `sl_root` or an HMAC output collision. A fresh check of the record's key-fork and cross-verification results by a record that is not superseded remains open.
 - **Cross-system Taproot tagged-hash midstate comparison**: `GRV-011679` verified only the pinned SHRINCS texts (`blocked-knowledge`) and did not inspect Bitcoin Core's `CSHA256` Taproot tagged-hash midstate constants; confirming non-equality against actual `PIN-R4-net-node` `TaggedHash` midstate code requires auditing the node pin directly.
 - **Outer verifier length checks and free-threaded Python runtimes**: `GRV-010672` explicitly left outer `shrincs_verify` / `slh_dsa_verify` malformed-length checks before `fors_pubkey_from_sig` -> `T_k` unaudited, and `GRV-010989` did not test free-threaded CPython (`3.13t+` without a GIL) or deferred-hashing bindings where short mutable buffers could race during `update()`.
 - **R1-to-R4 prose line-number re-mapping and comprehensive per-algorithm KATs**: While `impl/shrincs.py` (`414ed01cf03ab909cc4c3e1e248b890a33d9b04b`) is byte-identical between R1 and R4 (`PIN-R4-bip-impl` and `PIN-R4-bip`), all specification prose line citations in this shard reference R1 `SHRINCS.md` (`1fb1f2a8`) rather than R4 `bip-XXXX.md` (Version 0.2.0); re-verifying prose guidance on midstate caching, `T_sf`/`T_sl` separation wording (`GRV-011179`), and nonzero-address per-primitive KAT coverage (`GRV-004457`, `GRV-004582`, `GRV-012168`) against R4 `bip-XXXX.md` and `PIN-R4-bip-vectors` remains open.
