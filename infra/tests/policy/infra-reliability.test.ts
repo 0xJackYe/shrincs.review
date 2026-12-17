@@ -43,7 +43,7 @@ describe("Lambda concurrency isolation and account limit math", () => {
     expect(Number(variableDefault(mbVars, "broker_reserved_concurrency"))).toBeGreaterThanOrEqual(1);
     expect(Number(variableDefault(mbVars, "translator_reserved_concurrency"))).toBeGreaterThanOrEqual(1);
     expect(Number(variableDefault(mbVars, "sync_reserved_concurrency"))).toBeGreaterThanOrEqual(1);
-    for (const fn of ["broker_mirror", "mirror_webhook", "mirror_translator", "mirror_sync"]) {
+    for (const fn of ["broker_mirror_translator", "broker_mirror_sync", "mirror_webhook", "mirror_translator", "mirror_sync"]) {
       expect(block("modules/mirror-bridge/main.tf", "aws_lambda_function", fn), fn).toMatch(/reserved_concurrent_executions\s*=\s*var\./);
     }
     expect(mbMain).not.toMatch(/reserved_concurrent_executions\s*=\s*-1/);
@@ -89,7 +89,7 @@ describe("Lambda concurrency isolation and account limit math", () => {
       1 + // reconciler
       1 + // sweeper
       brokerTotal +
-      Number(variableDefault(mbVars, "broker_reserved_concurrency")) +
+      2 * Number(variableDefault(mbVars, "broker_reserved_concurrency")) + // translator and sync brokers
       Number(variableDefault(mbVars, "webhook_reserved_concurrency")) +
       Number(variableDefault(mbVars, "translator_reserved_concurrency")) +
       Number(variableDefault(mbVars, "sync_reserved_concurrency"));
@@ -104,7 +104,7 @@ describe("Lambda concurrency isolation and account limit math", () => {
     const optional =
       (1 + 5 + 1) + 1 + // runner-fleet, orchestrator
       ["dispatcher", "collector", "webhost", "orchestrator"].reduce((sum, name) => sum + reservedFor(name), 0) +
-      ["broker", "webhook", "translator", "sync"].reduce((sum, k) => sum + Number(variableDefault(mbVars, `${k}_reserved_concurrency`)), 0);
+      ["broker", "broker", "webhook", "translator", "sync"].reduce((sum, k) => sum + Number(variableDefault(mbVars, `${k}_reserved_concurrency`)), 0);
     expect(ACCOUNT_LIMIT - (totalReserved - optional)).toBeGreaterThanOrEqual(HYGIENE_PEAK);
   });
 });

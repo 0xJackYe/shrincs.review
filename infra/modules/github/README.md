@@ -15,11 +15,12 @@ queue, squash message).
 
 | Ruleset | Target | Bypass list | Rules |
 |---|---|---|---|
-| `M-main` | default branch (`main`) | repository role **Admin** (always) | no deletion, no force push; PR required (0 approvals, Code Owners review, dismiss stale approvals, squash only); `shrincs-gate` from `shrincs-review-bot` plus `ci-merge-group` from GitHub Actions until approved cutover; merge queue (squash) |
+| `M-main` | default branch (`main`) | repository role **Admin** (always); while the merge train is live, its App (always) | no deletion, no force push; PR required (0 approvals, Code Owners review, dismiss stale approvals, approval of the last push, squash only); `shrincs-gate` from `shrincs-review-bot` plus `ci-merge-group` from GitHub Actions until approved cutover; merge queue (squash) |
 | `B1-orchestrator-branches` | `refs/heads/orchestrator/**` | team `maintainers`, App `shrincs-review-orchestrator` | restrict creations, updates, deletions; block force pushes |
 | `B2-other-branches` | all branches except the default, `orchestrator/**` and `gh-readonly-queue/**` | team `maintainers` | restrict creations, updates, deletions; block force pushes |
 | `T1-protected-tags-protocol` | `refs/tags/protocol-v*` | team `maintainers` | restrict creations, updates, deletions; block force pushes |
 | `T1-protected-tags-site-current` | `refs/tags/site-current` | team `maintainers` | restrict creations, updates, deletions; block force pushes |
+| `T2-protected-tags-all` | `refs/tags/*` | team `maintainers` | restrict creations, updates, deletions; block force pushes |
 
 No ruleset has GitHub Actions or `shrincs-review-bot` as a bypass actor. The merge queue writes `main` itself.
 The `merge-queue` Lambda only enqueues PRs (ADR 5034), and `site-publish` never writes a git ref (ADR 5091).
@@ -37,6 +38,10 @@ Contributors never get the Admin role.
 Admin role. A platform PR is approved by a maintainer other than its author and goes through the merge queue. The
 bypass stays as the fallback only (no other maintainer available in time, or the gate or queue itself is broken),
 with the reason stated in the PR.
+
+**Update 2026-12-14 (ADR 5098).** The live merge train pushes its batches to `main` through its App's bypass. The
+module takes the Apps from `github_main_bypass_app_ids`; left null, it keeps only the live train's App. The live
+ruleset had two on 2026-12-17: 6189320 (`shrincs-review-queue`) and 6223702 (`shrincs-review-train`).
 
 ## Manual checklist, in this order
 
@@ -61,11 +66,12 @@ with the reason stated in the PR.
    - Allow auto-merge: off (`merge-queue` enqueues PRs itself). Automatically delete head branches: on.
 2. [ ] **Ruleset `M-main`** (Settings → Rules → Rulesets → New branch ruleset):
    - Enforcement: **Active**. Bypass list: **Repository admin** role, mode **Always allow** (not "For pull
-     requests only", which offers no merge button while the merge queue is required).
+     requests only", which offers no merge button while the merge queue is required). The merge train's App is added at
+     cutover (docs/runbooks/merge-train.md step F), never before.
    - Target branches: **Include default branch**.
    - **Restrict deletions** on. **Block force pushes** on.
    - **Require a pull request before merging:** required approvals **0**; **Dismiss stale pull request approvals
-     when new commits are pushed** on; **Require review from Code Owners** on; most recent push approval off;
+     when new commits are pushed** on; **Require review from Code Owners** on; most recent push approval on;
      conversation resolution off; **Allowed merge methods: Squash** only.
    - **Require status checks to pass:** **Require branches to be up to date** off. Add check **`shrincs-gate`**
      with source **`shrincs-review-bot`**, not "any source" (T-22). Add **`ci-merge-group`** with source GitHub
@@ -88,6 +94,7 @@ with the reason stated in the PR.
    `refs/tags/protocol-v*`; Restrict creations, updates and deletions; Block force pushes.
 6. [ ] **Ruleset `T1-protected-tags-site-current`** (tag): the same as step 5 with `refs/tags/site-current`. The
    only bypass is **team `maintainers`**. Check the prerequisite first: the `site-current` release exists.
+   Then **Ruleset `T2-protected-tags-all`**: the same with `refs/tags/*`.
 7. [ ] **Labels:** applied by `enable_github`. Without the admin App, create the labels in `local.labels` by hand
    or leave them to the owner. Hygiene only sets labels that already exist.
 8. [ ] **Verify** (paste the output into the infra PR):

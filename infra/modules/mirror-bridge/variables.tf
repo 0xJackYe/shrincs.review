@@ -91,8 +91,14 @@ variable "reconcile_schedule" {
   description = "EventBridge schedule expression for missed webhook delivery replay and label reconciliation."
 }
 
+variable "lambda_log_retention_days" {
+  type        = number
+  default     = 30
+  description = "Retention in days for mirror-bridge Lambda CloudWatch log groups."
+}
+
 variable "broker_reserved_concurrency" {
-  description = "Dedicated reserved concurrency for broker-mirror so unreserved bursts cannot starve mirror token minting."
+  description = "Dedicated reserved concurrency for each single-caller mirror broker so unreserved bursts cannot starve mirror token minting."
   type        = number
   default     = 5
   validation {

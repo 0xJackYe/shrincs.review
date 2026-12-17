@@ -134,17 +134,27 @@ describe("Ruleset M and the merge queue agree with the checklist and the workflo
     return tf.slice(i, next === -1 ? undefined : next);
   };
 
-  it("M: default branch, repo-admin bypass only, shrincs-gate from the bot only, squash merge queue", () => {
+  it("M: default branch, repo-admin and live merge-train bypass only, shrincs-gate from the bot only, squash merge queue", () => {
     const m = block("main");
     expect(m).toMatch(/include = \["~DEFAULT_BRANCH"\]/);
-    // Owner decision 2026-12-10 (ADR 0010, 5092): exactly one bypass, the repository Admin role, always.
-    const bypass = [...m.matchAll(/bypass_actors \{([^}]*)\}/g)].map((x) => x[1]!);
+    // Owner decision 2026-12-10 (ADR 0010, 5092): the repository Admin role, always, is the only fixed bypass.
+    const bypass = [...m.matchAll(/\n {2}bypass_actors \{([^}]*)\}/g)].map((x) => x[1]!);
     expect(bypass).toHaveLength(1);
     expect(bypass[0]).toMatch(/actor_id\s+= 5\b/);
     expect(bypass[0]).toMatch(/actor_type\s+= "RepositoryRole"/);
     expect(bypass[0]).toMatch(/bypass_mode = "always"/);
-    expect(m).not.toMatch(/"Integration"|"Team"|OrganizationAdmin|DeployKey/);
-    expect(readme).toMatch(/\| `M-main` \| default branch \(`main`\) \| repository role \*\*Admin\*\* \(always\) \|/);
+    expect(m).not.toMatch(/"Team"|OrganizationAdmin|DeployKey/);
+    // ADR 5098: the merge train pushes through its App's bypass. Only Apps passed in by the environment, none by
+    // default, and the environment passes only the live train's App unless the owner lists others.
+    const apps = [...m.matchAll(/dynamic "bypass_actors" \{\s*for_each = ([^\n]+)\n\s*content \{([^}]*)\}/g)];
+    expect(apps.map((x) => x[1])).toEqual(["var.merge_train_bypass_app_ids"]);
+    expect(apps[0]![2]).toMatch(/actor_id\s+= bypass_actors\.value\n\s*actor_type\s+= "Integration"\n\s*bypass_mode = "always"/);
+    expect(m.match(/bypass_actors" \{|bypass_actors \{/g)).toHaveLength(2);
+    expect(m.match(/"Integration"/g)).toHaveLength(1);
+    expect(vars).toMatch(/variable "merge_train_bypass_app_ids" \{[^}]*default\s+= \[\]/);
+    const prod = readFileSync(join(ROOT, "infra", "envs", "prod", "main.tf"), "utf8");
+    expect(prod).toMatch(/merge_train_bypass_app_ids = var\.github_main_bypass_app_ids != null \? var\.github_main_bypass_app_ids : \(\s*var\.enable_merge_train && var\.merge_train_mode == "live"\s*\? \[tonumber\(var\.merge_train_app == "queue" \? var\.queue_app_id : var\.train_app_id\)\]\s*: \[\]\s*\)/);
+    expect(readme).toMatch(/\| `M-main` \| default branch \(`main`\) \| repository role \*\*Admin\*\* \(always\); while the merge train is live, its App \(always\) \|/);
     expect(readme).toMatch(/Bypass list: \*\*Repository admin\*\* role, mode \*\*Always allow\*\*/);
     expect(m).toMatch(/allowed_merge_methods\s+= \["squash"\]/);
     expect(m).toMatch(/require_code_owner_review\s+= true/);
