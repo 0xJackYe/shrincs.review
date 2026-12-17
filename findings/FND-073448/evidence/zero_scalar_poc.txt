@@ -1,0 +1,23 @@
+Pinned source: otrv4/libgoldilocks d07cb5b423995bae1155702aa949846c95d855c1
+Compiler: gcc (Debian 14.2.0-19) 14.2.0
+Network isolation: generated table programs and PoCs ran with LD_PRELOAD=no_net.so built from evidence/no_net.c; socket, socketpair, connect, sendto and sendmsg fail with EPERM.
+
+Build the library separately for each architecture:
+  LD_PRELOAD=no_net.so make -f Makefile.custom -j2 lib \
+    ARCH_DEF=arch_x86_64 WARNFLAGS='-Wall -Wextra' OFLAGS='-O2 -g' ARCHFLAGS=
+  LD_PRELOAD=no_net.so make -f Makefile.custom -j2 lib \
+    ARCH_DEF=arch_x86_64 WARNFLAGS='-Wall -Wextra' OFLAGS='-O1 -g' \
+    ARCHFLAGS= XCFLAGS='-fsanitize=shift -fno-sanitize-recover=shift' XLDFLAGS='-fsanitize=shift'
+  LD_PRELOAD=no_net.so make -f Makefile.custom -j2 lib \
+    ARCH_DEF=arch_32 WARNFLAGS='-Wall -Wextra' OFLAGS='-O1 -g' \
+    ARCHFLAGS= XCFLAGS='-fsanitize=shift -fno-sanitize-recover=shift' XLDFLAGS='-fsanitize=shift'
+
+Compile evidence/zero_scalar_poc.c against each build with the matching include/lib paths and run it with LD_PRELOAD=no_net.so. The PoC compares the specialized non-secret helper against the library's documented general point_double_scalarmul equivalent for scalar1=1, scalar2=0 and base2=goldilocks_448_point_base.
+
+Observed output, identically for O2 arch_x86_64, sanitized arch_x86_64, and sanitized arch_32:
+  got=0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+  expected=6666666666666666666666666666666666666666666666666666666633333333333333333333333333333333333333333333333333333333
+  equals_expected=0 equals_identity=-1
+  exit=1
+
+GOLDILOCKS_TRUE is -1. The specialized helper returns the identity while the general helper returns the base point, contrary to the documented linear-combination contract.
