@@ -1,0 +1,4 @@
+valid rows: 34
+exact ==132 (node): vector mismatches 0/64; r||00||s (133 B) accepted 0/34; r||s[1:] (131 B, rows with s[0]=0) accepted 0/13
+>=132: vector mismatches 0/64; r||00||s (133 B) accepted 34/34; r||s[1:] (131 B, rows with s[0]=0) accepted 0/13
+132..133: vector mismatches 0/64; r||00||s (133 B) accepted 34/34; r||s[1:] (131 B, rows with s[0]=0) accepted 0/13
