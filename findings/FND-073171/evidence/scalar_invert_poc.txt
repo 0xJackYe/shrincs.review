@@ -1,0 +1,36 @@
+Pinned source: otrv4/libgoldilocks d07cb5b423995bae1155702aa949846c95d855c1
+Compiler: gcc (Debian 14.2.0-19) 14.2.0
+Architecture selected: arch_x86_64
+Network isolation: every generated table program and PoC ran with LD_PRELOAD=no_net.so built from evidence/no_net.c; socket, socketpair, connect, sendto and sendmsg fail with EPERM.
+
+Sanitized library build:
+  make -f Makefile.custom clean
+  LD_PRELOAD=no_net.so make -f Makefile.custom -j2 lib \
+    ARCH_DEF=arch_x86_64 WARNFLAGS='-Wall -Wextra' OFLAGS='-O1 -g' \
+    ARCHFLAGS= XCFLAGS='-fsanitize=shift -fno-sanitize-recover=shift' \
+    XLDFLAGS='-fsanitize=shift'
+  gcc -std=c99 -O1 -g -fsanitize=shift -fno-sanitize-recover=shift \
+    -I src/public_include scalar_invert_poc.c -L build/lib \
+    -Wl,-rpath,$PWD/build/lib -lgoldilocks -o scalar_invert_poc_ubsan
+  LD_PRELOAD=no_net.so ./scalar_invert_poc_ubsan
+
+Observed sanitized output (arch_x86_64, 64-bit limbs):
+  src/scalar.c:140:37: runtime error: shift exponent -1 is negative
+  exit=1
+
+The same sanitized build and PoC with ARCH_DEF=arch_32 (32-bit limbs) produced:
+  src/scalar.c:140:37: runtime error: shift exponent -1 is negative
+  exit=1
+
+Independent non-sanitized build of the same pinned source:
+  LD_PRELOAD=no_net.so make -f Makefile.custom -j2 lib \
+    ARCH_DEF=arch_x86_64 WARNFLAGS='-Wall -Wextra' OFLAGS='-O2 -g' ARCHFLAGS=
+  gcc -std=c99 -O2 -g -I src/public_include scalar_invert_poc.c \
+    -L build/lib -Wl,-rpath,$PWD/build/lib -lgoldilocks -o scalar_invert_poc_o2
+  LD_PRELOAD=no_net.so ./scalar_invert_poc_o2
+
+Observed O2 output:
+  two_times_inverse_is_one=-1
+  exit=0
+
+GOLDILOCKS_TRUE is -1, so the O2 build computes the correct inverse for two on this compiler. The finding is the reachable C undefined behavior, not a claim that GCC 14.2 miscompiles this example.
