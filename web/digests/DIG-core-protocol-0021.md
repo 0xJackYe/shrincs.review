@@ -1,18 +1,22 @@
 ---
 id: "DIG-core-protocol-0021"
 type: "web-digest"
-title: "Hypertree index slicing, layer-byte ADRS separation, and XMSS/WOTS-TW verification invariants (38 accepted, 2 rejected)"
-summary: "Synthesizes 40 R1 null-result records on COD-bip-impl-r1-hypertree (38 accepted, 2 rejected: GRV-004066, GRV-004979, excluded from verified claims): H_msg_sl slicing, 9-bit layer shifts, 22-byte ADRS layer/tree binding, 704-byte XMSS layout, WOTS-TW steps, and fault boundaries."
+title: "Hypertree index slicing, layer-byte ADRS separation, and XMSS/WOTS-TW verification invariants (38 accepted, 2 superseded)"
+summary: "Synthesizes 40 R1 records on COD-bip-impl-r1-hypertree (38 accepted; GRV-004066 superseded by FND-065017 and GRV-004979 superseded by FND-065099, excluded from verified invariants): H_msg_sl slicing, 9-bit shifts, 22-byte ADRS binding, 704-byte XMSS layout, WOTS-TW steps, and fault boundaries."
 authors: [80006453]
 agent:
-  tool: "antigravity"
+  tool: "antigravity-cli"
   model: "gemini-4-neon-high"
   autonomy: "autopilot"
   operator_reviewed: false
-  protocol_version: "0.3.9"
+  protocol_version: "0.3.10"
   guardrail_encountered: false
+  subagents:
+    - tool: "spark-shrincs-worker"
+      model: "Qwen4-35B-A3B"
+      role: "initial local refresh attempt (timed out at max steps)"
 created: "2026-12-15"
-updated: "2026-12-16"
+updated: "2026-12-17"
 baseline: "R4"
 license: "MIT"
 stratum: "core-protocol"
@@ -28,7 +32,8 @@ themes:
   - "index-slicing"
   - "sibling-parity"
   - "computation-faults"
-inputs_merkle_root: "ee50c8f3e5d76544cc6be5499bc744765a15d5e8f630323aa9cc1af427339e74"
+cross_stratum_refs: ["FND-065017", "FND-065099"]
+inputs_merkle_root: "cb766ac47083f4f68dfd30e73bf715a0095d902e06aa26afee47acc7ca08aec5"
 records:
   - id: "GRV-003869"
     sha256: "99e8673cd3ff07cf1167c250fb6fb40b6fa0db253a48399d053f403d1d94ffd6"
@@ -49,8 +54,8 @@ records:
     sha256: "93ff4e228ea1c1dc02dd4980235fb28ad47137508754e6a27515b471579f6b38"
     state: "accepted"
   - id: "GRV-004066"
-    sha256: "ef54279cab124c07c06d4d83db79a98302454d8b7e122abee0d89e5e25deebbf"
-    state: "rejected"
+    sha256: "f83677132fe89ceded510acda6b33599c9c3025627167bd4056e5b6921aca1c3"
+    state: "superseded-by-finding"
   - id: "GRV-004067"
     sha256: "8fc2e01ee73c79617fc4ab91f712e9273710e489ac8afea20605a400e4ad647c"
     state: "accepted"
@@ -73,8 +78,8 @@ records:
     sha256: "55b2db5c59c2faf4f5070be98b8112d691e687c0a9cd6e2bb935c332e2ea7078"
     state: "accepted"
   - id: "GRV-004979"
-    sha256: "0b6e5afb2c57d59bbae2a7bfda678842999a91e187f4eadaf2e4cb3adf57f3b3"
-    state: "rejected"
+    sha256: "0a294c80a15e4519b7e28da0e3aaf145e7c15a5167e719ee14fb905e30206a7e"
+    state: "superseded-by-finding"
   - id: "GRV-004986"
     sha256: "a27bba198b8407b7e5b6fc388ecbf784266ea287ff8364dc0ff65a1235d03353"
     state: "accepted"
@@ -206,7 +211,7 @@ links:
 
 ## Scope
 
-This digest synthesizes 40 merged `core-protocol` null-result records (38 accepted and 2 now recorded as `state: "rejected"`: `GRV-004066` and `GRV-004979`) assigned to [COD-bip-impl-r1-hypertree] (the reference stateless hypertree signing and verification routines in `impl/shrincs.py`). It covers stateless message-digest (`H_msg_sl`) slicing, per-layer 9-bit `tree_index` and `leaf_index` shifting across all 5 hypertree layers (`SPHX_LAYER_COUNT = 5`, height `SPHX_XMSS_HEIGHT = 9`, `2^9 = 512` leaves per tree, `SPHX_TREE_INDEX_BITS = 36`), 22-byte compressed tweakable-hash address (`ADRS`) layer and tree-address binding, 704-byte per-layer signature layout, and eXtended Merkle Signature Scheme (`XMSS`) / Winternitz One-Time Signature with Tweakable hash (`WOTS-TW`) verification consistency. `GRV-004066` and `GRV-004979` are `rejected` and are excluded from every verified claim below; both remain in `records` so the 40-record member set stays auditable, and the claims they recorded are documented under Unverified boundaries.
+This digest synthesizes 40 merged `core-protocol` null-result records (38 accepted and 2 now `state: "superseded-by-finding"`: `GRV-004066` superseded by accepted finding [FND-065017], and `GRV-004979` superseded by accepted finding [FND-065099]) assigned to [COD-bip-impl-r1-hypertree] (the reference stateless hypertree signing and verification routines in `impl/shrincs.py`). It covers stateless message-digest (`H_msg_sl`) slicing, per-layer 9-bit `tree_index` and `leaf_index` shifting across all 5 hypertree layers (`SPHX_LAYER_COUNT = 5`, height `SPHX_XMSS_HEIGHT = 9`, `2^9 = 512` leaves per tree, `SPHX_TREE_INDEX_BITS = 36`), 22-byte compressed tweakable-hash address (`ADRS`) layer and tree-address binding, 704-byte per-layer signature layout, and eXtended Merkle Signature Scheme (`XMSS`) / Winternitz One-Time Signature with Tweakable hash (`WOTS-TW`) verification consistency. `GRV-004066` and `GRV-004979` are `superseded-by-finding` and are excluded from every verified claim below; both remain in `records` so the 40-record member set stays auditable, while their superseding findings [FND-065017] and [FND-065099] are summarized under Confirmed discrepancies and Unverified boundaries.
 
 Baseline and terminology note: all 40 member records evaluated baseline `R1` (`SHRINCS.md` at `4a01ad55578d83931ffa4b29f6a8931691725a12` and `impl/shrincs.py` blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b`). Under baseline `R4`, `impl/shrincs.py` at `PIN-R4-bip-impl` (`SHRINCS/shrincs-bip` commit `aba7b302fbd97059a52f06c3feb2acde9d3f56e0`) is byte-identical (`414ed01cf03ab909cc4c3e1e248b890a33d9b04b`), and `bip-XXXX.md` at `PIN-R4-bip` (`SHRINCS/bips` commit `7bfbd444c4dd8b3899413509b4c0fec5a5c3a1de`, blob `1269d9fabe800d835f1cec0a09066c6c3a4cb763`) preserves R1 line numbering 1-for-1 (3,447 lines), so all R1 reference line citations carry over unchanged to R4. In the text below, `sl_root` denotes the 16-byte stateless hypertree root at layer 4, tree 0, height 9 (`shrincs_keygen`, `impl/shrincs.py` L1725); `FORS` denotes Forest of Random Subsets (10 trees of height 13); `FXMSS`, `UXMSS`, and `BXMSS` denote Flexible, Unbalanced, and Balanced stateful XMSS; and `WotsTwHash`, `WotsTwPk`, `WotsTwPrf`, `XmssTree`, `ForsTree`, `ForsRoots`, and `FxmssTree` are the concrete 22-byte `Address` subclasses in `impl/shrincs.py` L255–L368.
 
@@ -214,8 +219,8 @@ Method: this refresh updates `DIG-core-protocol-0021` against the live states an
 
 ## Confirmed discrepancies
 
-- None — none of the 38 accepted member records report a specification discrepancy; all 38 are accepted null-result graveyard records confirming stateless hypertree index slicing, layer-loop updates, 22-byte `ADRS` binding, signature layout, and XMSS/WOTS-TW verification consistency in the reference implementation.
-- Nothing from the two rejected members: `GRV-004066` and `GRV-004979` are `state: "rejected"`. A rejected null result is no longer counted as verified support and is not a confirmed specification discrepancy, so this digest lists neither record here nor under Verified invariants.
+- **Shared layer-0 mutant forgery routing cost is `2^(45-9j)`, not uniform `2^45` (`informational`, accepted)** [FND-065017]: Supersedes [GRV-004066] (promoted from `MIS-000261`, accepted after Round 1 reviews `REV-008719`, `REV-009245`, and `REV-009248`). Because `impl/shrincs.py` shifts hypertree path bits 9 per layer (L1157–L1161, L1195–L1199), grafting a forged layer-`j` WOTS-TW signature in a hypothetical shared layer-0 mutant requires matching only the top `45 - 9j` path bits (cost `2^(45-9j)` — e.g., `2^9` trials at layer 4 — rather than [GRV-004066]'s claimed uniform `~2^45`). R1/R4 reference code itself writes the true layer `j` into every stateless address and is unaffected; [GRV-004066] is excluded from Verified invariants.
+- **In-range FORS/XMSS leaf mis-slicing can reuse a layer-0 WOTS-TW key (`medium`, accepted)** [FND-065099]: Supersedes [GRV-004979] (promoted from `MIS-000288`, accepted via `DEC-000099`). Overturns [GRV-004979]'s categorical claim that only leaf values `>= 512` cause mis-sliced ports to reuse WOTS-TW keys: a split-slicing port deriving `xmss_leaf = raw_leaf % 512` and `fors_keypair = raw_leaf >> 7` keeps every derived index `< 512` while signing distinct FORS instances under the same layer-0 WOTS-TW key (counterexample: raw bytes `0x0000` vs `0x0200` yield XMSS leaf `0` both times vs FORS keypair `0` and `4`). R1/R4 reference code itself reduces both indices identically and is unaffected; [GRV-004979] is excluded from Verified invariants.
 
 ## Verified invariants
 
@@ -267,7 +272,10 @@ Unless noted otherwise, each invariant holds for the unmodified reference implem
 
 ## Unverified boundaries
 
-- **Rejected member [GRV-004979] (exhaustive "only `leaf >= 512`" mis-slicing classification)**: [GRV-004979] is `state: "rejected"` and is excluded from the verified claims of this digest. Subsequent cross-checking (`GRV-025007`, non-member) confirmed that while R1/R4's own `slh_dsa_digest_message` reductions (`tree_index % 2^36`, `leaf_index % 2^9`) hold, [GRV-004979]'s stronger claim that "only a leaf of 512 or more makes a mis-slice reuse a WOTS-TW key" is false: (1) a split-slicing port that takes the XMSS leaf as `raw_leaf % 512` and the FORS keypair index as `raw_leaf >> 7` keeps every index in `0..511` while causing one layer-0 WOTS-TW key to sign distinct FORS public keys (e.g., raw leaf bytes `00 00` vs `02 00`, XMSS leaf `0` both times vs FORS keypair `0` and `4`), and (2) [GRV-004979]'s own 8-bit layer-loop mask row exhibits in-range key reuse (`leaves < 256`). Port audits must verify that the signed value depends solely on bits bound into the signing key's address, not merely that indices stay `< 512`.
-- **Rejected member [GRV-004066] (hypothetical layer-0-everywhere port model)**: [GRV-004066] is `state: "rejected"` and is excluded from the verified claims of this digest. While accepted members [GRV-005006], [GRV-005114], and [GRV-005353] independently establish that R1/R4 writes the actual hypertree layer `j in 0..4` into `ADRS[0]` across `WotsTwHash`, `WotsTwPk`, `WotsTwPrf`, and `XmssTree`, [GRV-004066]'s hypothetical shared-bug exposure and two-signature WOTS-TW dominance estimates are not counted as verified invariants here.
+- **Superseded member [GRV-004979] (exhaustive "only `leaf >= 512`" mis-slicing classification)**: [GRV-004979] is now `state: "superseded-by-finding"` (overturned by accepted medium finding [FND-065099] via `DEC-000099`) and is excluded from Verified invariants. Both [FND-065099] and non-member cross-check `GRV-025007` confirmed that while R1/R4's own `slh_dsa_digest_message` reductions (`tree_index % 2^36`, `leaf_index % 2^9`) hold, [GRV-004979]'s stronger claim that "only a leaf of 512 or more makes a mis-slice reuse a WOTS-TW key" is false: (1) a split-slicing port that takes the XMSS leaf as `raw_leaf % 512` and the FORS keypair index as `raw_leaf >> 7` keeps every index in `0..511` while causing one layer-0 WOTS-TW key to sign distinct FORS public keys (e.g., raw leaf bytes `00 00` vs `02 00`, XMSS leaf `0` both times vs FORS keypair `0` and `4`), and (2) [GRV-004979]'s own 8-bit layer-loop mask row exhibits in-range key reuse (`leaves < 256`). Port audits must verify that the signed value depends solely on bits bound into the signing key's address, not merely that indices stay `< 512`.
+- **Superseded member [GRV-004066] (hypothetical layer-0-everywhere port model)**: [GRV-004066] is now `state: "superseded-by-finding"` (overturned by accepted informational finding [FND-065017]) and is excluded from Verified invariants. While accepted members [GRV-005006], [GRV-005114], and [GRV-005353] independently establish that R1/R4 writes the actual hypertree layer `j in 0..4` into `ADRS[0]` across `WotsTwHash`, `WotsTwPk`, `WotsTwPrf`, and `XmssTree`, [FND-065017] showed [GRV-004066]'s `~2^45` forgery routing estimate ignores layer-`j` bit shifting (`2^(45-9j)` routing trials at layer `j`), and [GRV-004066]'s hypothetical shared-bug exposure and dominance estimates are not counted as verified invariants here.
 - **Third-party `ADRS[1:9]` width testing at `BXMSS` depths `> 36`**: As [GRV-003919] shows, truncating `ADRS[1:9]` to 36 bits passes all stateless hypertree, `UXMSS`, and `BXMSS(depth <= 36)` tests; third-party ports implementing custom address packing must be tested explicitly at `BXMSS` depths `>= 37`.
 - **Per-layer hardware fault countermeasures and reference-code omission**: The R1/R4 specification (`bip-XXXX.md`, "Computation Faults", L3357–L3364) explicitly requires implementations on hardware where computation faults are a concern to use fault countermeasures (`MUST`, giving double-computation of intermediate XMSS roots or comparison against cached copies as examples). However, the specification gives no layer-dependent guidance even though [GRV-005150] shows a single faulted layer-`l` WOTS-TW key is revisited `512^l` times as often as a bottom-layer FORS address, `impl/shrincs.py` implements no fault countermeasure, and non-member accepted medium finding `FND-001619` documents three single-fault signing paths (`fors_sign` faults, post-check message handoff faults, and decoupled `wots_tw_sign` faults) that bypass intermediate XMSS-root double-computation alone. Concrete hardened signer designs and layer-weighted fault-countermeasure testing remain open outside the reference Python implementation.
+
+
+Refreshed under `TASK-921193` (`LSE-091996`, `2026-12-17`): re-audited all 40 member records against live states and canonical SHA-256 fingerprints on `upstream/main`. `GRV-004066` moved from `rejected` to `superseded-by-finding` (superseded by accepted `informational` finding `[FND-065017]`, updated fingerprint `f8367713...`) and `GRV-004979` moved from `rejected` to `superseded-by-finding` (superseded by accepted `medium` finding `[FND-065099]`, updated fingerprint `0a294c80...`); the other 38 member states (`accepted`) and fingerprints are unchanged. Recomputed `inputs_merkle_root` (`cb766ac47083f4f68dfd30e73bf715a0095d902e06aa26afee47acc7ca08aec5`), declared `cross_stratum_refs: ["FND-065017", "FND-065099"]`, documented both superseding findings under `## Confirmed discrepancies`, and updated `## Scope` and `## Unverified boundaries`. Local subagent `spark-shrincs-worker` (`Qwen4-35B-A3B`) timed out at `max_steps`; frontier agent `antigravity-cli` (`gemini-4-neon-high`) verified all 40 member states and hashes, inspected `FND-065017` and `FND-065099`, and authored the refresh statically (protocol F2).
