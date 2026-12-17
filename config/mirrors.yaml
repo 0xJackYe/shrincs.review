@@ -34,7 +34,7 @@ mirrors:
     trusted_reviewers: []
     patch_writer:
       enabled: true
-      test_command: "cmake -B build -G Ninja -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DBUILD_GUI=OFF -DENABLE_WALLET=OFF -DENABLE_IPC=OFF -DWITH_ZMQ=OFF -DBUILD_BENCH=OFF -DBUILD_TX=OFF -DBUILD_UTIL=OFF -DBUILD_DAEMON=OFF && cmake --build build --target test_bitcoin -j$(nproc) && ./build/bin/test_bitcoin --run_test=shrincs_tests,p2mr_tests"
+      test_command: "cmake -B build -G Ninja -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DBUILD_GUI=OFF -DENABLE_WALLET=OFF -DENABLE_IPC=OFF -DWITH_ZMQ=OFF -DBUILD_BENCH=OFF -DBUILD_TX=OFF -DBUILD_UTIL=OFF -DBUILD_DAEMON=OFF && cmake --build build --target test_bitcoin -j$(nproc) && ./build/bin/test_bitcoin --run_test=shrincs_tests,p2mr_tests,p521_tests"
       test_timeout_sec: 300
 
   - key: net-wallet
@@ -113,3 +113,36 @@ mirrors:
     patch_writer:
       enabled: true
       test_command: "python3 -m unittest discover -s tests/unit -t ."
+
+  - key: ext-aws-lc-p521
+    pin_key: ext-aws-lc-p521
+    extra_pin_keys:
+      - ext-fiat-crypto
+      - ext-openssl-ecc
+      - ext-botan-p521
+      - ext-s2n-bignum-p521
+    source_repo: aws/aws-lc
+    mirror_repo: shrincsnet/review-aws-lc
+    enabled: true
+    sync_mode: pin
+    license_opt_in: "AWS-LC is dual-licensed Apache-2.0 OR ISC; companion P-521 pins carry MIT/Apache-2.0/BSD-1-Clause/BSD-2-Clause/ISC/MIT-0 licenses."
+    upstream_maintainers: []
+    trusted_reviewers: []
+    patch_writer:
+      enabled: false
+
+  - key: ext-schnorr448
+    pin_key: ext-schnorr448
+    extra_pin_keys:
+      - ext-rfc9496-decaf448
+      - ext-libdecaf
+      - ext-golditree-bips
+    source_repo: BP-WG/schnorr448
+    mirror_repo: shrincsnet/review-schnorr448
+    enabled: true
+    sync_mode: pin
+    license_opt_in: "BP-WG/schnorr448 is Apache-2.0; companion Decaf448 pins carry MIT (libdecaf), CC-BY-4.0 (golditree BIPs), and IETF-BCP-78 (RFC 9496 draft)."
+    upstream_maintainers: []
+    trusted_reviewers: []
+    patch_writer:
+      enabled: false

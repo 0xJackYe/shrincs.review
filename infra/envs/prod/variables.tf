@@ -463,6 +463,8 @@ variable "mirror_allowed_repos" {
     "shrincsnet/review-libshrincs",
     "shrincsnet/review-bdk-hashcover",
     "shrincsnet/review-shrincs-bip",
+    "shrincsnet/review-aws-lc",
+    "shrincsnet/review-schnorr448",
   ]
 }
 
@@ -476,5 +478,7 @@ variable "mirror_key_map" {
     "shrincsnet/review-libshrincs"          = "libshrincs"
     "shrincsnet/review-bdk-hashcover"       = "ext-bdk-hashcover"
     "shrincsnet/review-shrincs-bip"         = "shrincs-bip"
+    "shrincsnet/review-aws-lc"              = "ext-aws-lc-p521"
+    "shrincsnet/review-schnorr448"          = "ext-schnorr448"
   }
 }
