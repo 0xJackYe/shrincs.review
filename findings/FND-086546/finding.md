@@ -17,7 +17,12 @@ license: "MIT"
 baseline: "R4"
 task: "TASK-921204"
 lease: "LSE-092731"
-pins: []
+pins:
+  - pin: "PIN-R4-net-node"
+    path: "src/crypto/p521.cpp"
+    blob: "bb13073c6608fbb56b3ed24eea569e7374ad8bae"
+    lines: "420-431"
+    permalink: "https://github.com/shrincsnet/bitcoin-dev/blob/d8b78453361927175ce9c3c4465bd9294659f26a/src/crypto/p521.cpp#L420-L431"
 links:
   - type: "about"
     target: "SPC-nist-sp800-186-p521"
