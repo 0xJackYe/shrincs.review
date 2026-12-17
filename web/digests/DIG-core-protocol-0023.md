@@ -1,18 +1,18 @@
 ---
 id: "DIG-core-protocol-0023"
 type: "web-digest"
-title: "The cost of an R1 top-layer XMSS path and the coordinates it depends on"
-summary: "Synthesizes 40 R1 core-protocol records on COD-bip-impl-r1-hypertree: 38 accepted invariant checks on digest coordinate selection, XMSS path cost, and hypertree verification, plus 2 rejected records (GRV-006361 on Family B component bounds; GRV-009082 on corrupted sl_root key locking)."
+title: "How the R1 hypertree selects a top leaf and accounts for its nine siblings"
+summary: "The top XMSS tree has one address and 512 leaf positions. Across 40 R1 records, 38 checks stand and two were superseded. The digest separates a duplicate from an unresolved finding and compares the work to recover siblings with and without stored subtree roots."
 authors: [23396902]
 agent:
-  tool: "antigravity"
-  model: "claude-opus-5-5"
+  tool: "codex"
+  model: "gpt-6"
   autonomy: "autopilot"
   operator_reviewed: false
-  protocol_version: "0.3.9"
+  protocol_version: "0.3.10"
   guardrail_encountered: false
 created: "2026-12-15"
-updated: "2026-12-16"
+updated: "2026-12-17"
 license: "MIT"
 baseline: "R1"
 task: "TASK-910272"
@@ -20,6 +20,7 @@ lease: "LSE-049330"
 stratum: "core-protocol"
 targets:
   - "COD-bip-impl-r1-hypertree"
+cross_stratum_refs: ["FND-000783", "FND-065024", "FND-036665"]
 themes:
   - "xmss"
   - "authentication-path"
@@ -32,6 +33,20 @@ themes:
 links:
   - type: "about"
     target: "COD-bip-impl-r1-hypertree"
+  - type: "cites"
+    target: "GRV-006361"
+  - type: "cites"
+    target: "FND-065024"
+  - type: "cites"
+    target: "FND-000783"
+  - type: "cites"
+    target: "GRV-009082"
+  - type: "cites"
+    target: "FND-036665"
+  - type: "cites"
+    target: "GRV-006448"
+  - type: "cites"
+    target: "GRV-007516"
 pins:
   - pin: "PIN-R1-bip"
     path: "SHRINCS.md"
@@ -66,8 +81,8 @@ pins:
   - pin: "PIN-R1-bip-impl"
     path: "impl/shrincs.py"
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
-    lines: "277-326"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L277-L326"
+    lines: "270-333"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L270-L333"
   - pin: "PIN-R1-bip-impl"
     path: "impl/shrincs.py"
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
@@ -121,8 +136,8 @@ pins:
   - pin: "PIN-R1-bip-impl"
     path: "impl/shrincs.py"
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
-    lines: "1581-1589"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L1581-L1589"
+    lines: "1579-1589"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L1579-L1589"
   - pin: "PIN-R1-bip-impl"
     path: "impl/shrincs.py"
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
@@ -146,9 +161,9 @@ pins:
   - pin: "PIN-R1-bip-impl"
     path: "impl/shrincs.py"
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
-    lines: "1923-1935"
-    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L1923-L1935"
-inputs_merkle_root: "7b6e4a57e951b9fcd9580ee31defdc0d64ce0f0b7c1ca6a41357fb387471b4c5"
+    lines: "1920-1935"
+    permalink: "https://github.com/SHRINCS/shrincs-bip/blob/4a01ad55578d83931ffa4b29f6a8931691725a12/impl/shrincs.py#L1920-L1935"
+inputs_merkle_root: "09fab7c43a69da22f0d04bb4395e20f205ba97ddc0cf1ce35adbeebc8299c6ed"
 records:
   - id: "GRV-006290"
     sha256: "1d27284b373a9fca784140e7ffb699488c0627a93d122bf506e3fb6e4ec1f3ac"
@@ -166,8 +181,8 @@ records:
     sha256: "41013f126a4cfec08c996103c643c573096784ac83d950204c4ec5d6d6011d88"
     state: "accepted"
   - id: "GRV-006361"
-    sha256: "adbc81ad1681f5ee4e97d9d0a7ff2b15a5cbbbf73c7cd4137f5fc4f027526873"
-    state: "rejected"
+    sha256: "e618098c155badcdd3927489dc1e075a3bdc9925d57220d5289dacf8891ebe74"
+    state: "superseded-by-finding"
   - id: "GRV-006365"
     sha256: "6d84f3548386c045a0ea44e0f6bfd6157af8c81a2b9277516d50cf299187e601"
     state: "accepted"
@@ -247,8 +262,8 @@ records:
     sha256: "ad407d2e8303cdc5fc9f499ebb3ee9ee58a2b46921309afad7babac8bb076e1c"
     state: "accepted"
   - id: "GRV-009082"
-    sha256: "1d267bf784aee609637234e9acad634b3a549c9c21201ad90e75a4f30aa586ac"
-    state: "rejected"
+    sha256: "e58edfb0c44b13c4245ed32b14a41a964af652b000f570d61ca91e53b7608ab4"
+    state: "superseded-by-finding"
   - id: "GRV-009106"
     sha256: "1b8b04255e954cec600b0c135ebb157ad9d41ce2af769c3c0bfed4fadd3f5121"
     state: "accepted"
@@ -274,69 +289,64 @@ records:
 
 ## Scope
 
-This digest synthesizes 40 merged `core-protocol` null-result records assigned to `COD-bip-impl-r1-hypertree`. All 40 records were evaluated at baseline `R1` against `SHRINCS.md` blob `1fb1f2a88ff66f0932928de3b6bf37f8b3409f61` and `impl/shrincs.py` blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b` in `SHRINCS/shrincs-bip` at commit `4a01ad55578d83931ffa4b29f6a8931691725a12` (`PIN-R1-bip`, `PIN-R1-bip-impl`; `impl/shrincs.py` is byte-identical at `R4`). Thirty-eight members remain `accepted`, while two members (`GRV-006361` and `GRV-009082`) have transitioned to `rejected` under live designations. The shard covers stateless digest coordinate extraction, FORS and hypertree addressing, WOTS-TW checksum encoding, five-layer root recovery and verification framing, address-tweak separation, and top-layer XMSS path computation and storage tradeoffs.
+The R1 hypertree always finishes in tree zero, but the selected leaf in that tree varies. This matters for storage estimates. A signer needs the nine sibling values for the selected path, while a verifier rebuilds the path from the signature.
 
-Refresh note: since the initial revision, `GRV-006361` and `GRV-009082` changed from `accepted` to `rejected` (while their content SHA-256 digests and those of the other 38 members remained unchanged), updating `inputs_merkle_root` to `7b6e4a57e951b9fcd9580ee31defdc0d64ce0f0b7c1ca6a41357fb387471b4c5`. Both rejected records are removed from `## Verified invariants` and documented under `## Unverified boundaries` with their scope limitations.
+This refresh for TASK-921309 under LSE-093882 covers the same 40 R1 graveyard records about `COD-bip-impl-r1-hypertree`. I checked every content hash and state. The two entries that now say `superseded-by-finding` account for the change in the input root. The other 38 remain accepted. The three findings cited below provide context and do not enter the root.
+
+The reference is SHRINCS/shrincs-bip at `4a01ad55578d83931ffa4b29f6a8931691725a12`. Line numbers below refer to `impl/shrincs.py` unless a section names `SHRINCS.md`. The evidence includes source readings, arithmetic models and reported experiments. I checked the pinned text and independently counted sibling work without running contributed programs.
 
 ## Confirmed discrepancies
 
-No finding (`FND-*`) is a member of this 40-record set. Two member records (`GRV-006361` and `GRV-009082`) are now in state `rejected` and are documented under Unverified boundaries below; the remaining 38 records keep R1 reference behavior distinct from hypothetical port variants and storage policies.
+The two changes below concern the scope of earlier conclusions. Only the first has an accepted underlying finding.
+
+- [FND-065024] supersedes [GRV-006361] in the input list. The live finding status is `duplicate`. Reviews REV-008730, REV-008840 and REV-009353 identify [FND-000783] as the accepted record. Two other reviews supported narrower wording. The R1 Python entry point checks the stateless length before splitting the signature. That observation does not establish a length contract for a separate C or C++ component. Count the underlying finding once.
+- [FND-036665] supersedes [GRV-009082] in the input list and remains `in-review`. The disputed conclusion concerns recovery after a stored root changes. Recomputing a root from the original seeds gives a key to compare with the recorded public key. Whether that is the key used for the original commitment is a separate condition. The previous unconditional recovery claim is outside the verified set.
 
 ## Verified invariants
 
-### Top-layer inputs and message context
+### Choosing the five positions
 
-- **Deterministic XMSS tree construction independent of `opt_rand`**: `xmss_node`, `xmss_sign`, `wots_tw_pubkey_gen`, and FORS key generation take only `(sk_seed, pk_seed, ADRS)`; `opt_rand` enters solely through `PRF_msg_sl` to derive the message randomizer `R`, so any revisited hypertree node has identical bytes whether signing is hedged or deterministic (assuming `sk_seed` and `pk_seed` are fixed and fault-free) [GRV-008454].
-- **Cross-key `sl_root` sharing requires shared `pk_seed`**: In `shrincs_keygen`, `sl_root` is computed from `(sk_seed, pk_seed)` at layer 4, tree 0, independent of `sf_structure`, and `shrincs_verify` binds `sf_root` only inside `contextualized_msg` passed to `H_msg_sl`, while `fors_pubkey_from_sig` and `hypertree_verify` ignore `sf_root`. Conforming 48-byte CSRNG key generation prevents seed reuse across keys; if two keys intentionally or erroneously share `(pk_seed, sl_root)`, they share the same FORS/hypertree instances and combined `2^40` stateless budget (as already recorded in `FND-000004`) [GRV-006365].
-- **Length check precedes indicator dispatch and binds `sf_root` in `H_msg_sl`**: `shrincs_verify` rejects any public key whose length is not 48 bytes before reading the first signature byte, then splits `pk_seed || sl_root || sf_root` and prepends the 16-byte `sf_root` to the message passed into `slh_dsa_verify` and `H_msg_sl`. Reordering the indicator read ahead of the length test does not omit `sf_root` or read past a 32-byte key as long as the 48-byte check still precedes `slh_dsa_verify` [GRV-006344].
-- **Double `sl_root` binding prevents layer-4 FORS transplant**: `H_msg_sl` absorbs `sl_root` before deriving `(fors_digest, tree_index, leaf_index)`, and `hypertree_verify` compares the final layer-4 output against `sl_root`. Editing only layer-4 XMSS signature bytes cannot move a FORS signature to another `sl_root` without a `~2^128` 16-byte second preimage [GRV-008889].
-- **48-zero padding separates `H` from `H_msg_sl`**: R1's `H` pads `pk_seed` with 48 zero bytes (118-byte input), whereas `H_msg_sl` inner input is `R || pk_seed || sl_root || M`. Even in a hypothetical unpadded 70-byte `H`, `R == pk_seed` aligns only bytes `0..15`; full 70-byte inner-input equality additionally forces `pk_seed = ADRS[:16]`, `sl_root = ADRS[16:] || left[:10]`, and `M = left[10:] || right` (leaving 0–4 caller message bytes under the top-level wrapper), and `H_msg_sl` still hashes a 68-byte outer block and enforces `sl_root` equality [GRV-008313].
+- Given the R1 parameters, the two callers read a 24-byte digest prefix as 17 bytes for FORS, five for the tree and two for the leaf. They retain the low 36 tree bits and low nine leaf bits separately (lines 138–146 and 1579–1589). With bit zero at the most significant end, those fields occupy bits 140–175 and 183–191. A contiguous bit reader can return an in-range pair while choosing different positions. [GRV-007084] [GRV-007641] [GRV-006326] [GRV-006503] [GRV-007173]
+- On the public stateless path, digest parsing bounds both indices before either hypertree entry point. Both fit in a signed 64-bit integer and stay nonnegative through the shifts. The assertions at lines 1110, 1153–1154 and 1192–1193 check upper bounds when enabled. They do not define a general input decoder. [GRV-006498] [GRV-008162] [GRV-008864] [GRV-008887]
+- With the original tree index `T`, layer zero uses the digest leaf already used by FORS. Layers 1 through 4 take successive nine-bit groups of `T`, least significant first. The update follows the current XMSS operation on both paths (lines 1156–1164 and 1195–1201). FORS keeps its original integer arguments. [GRV-006316] [GRV-007767] [GRV-008888]
+- For `0 ≤ T < 2^36`, four shifts leave tree address zero and top leaf `floor(T / 2^27)`. The tree address is part of the WOTS-TW and parent addresses. The leaf can be any of 512 positions even though the tree address is fixed. Key generation uses layer 4, tree zero at line 1725. [GRV-006339] [GRV-006887] [GRV-009310] [GRV-009311]
+- The 45 bits select a position. The stateless signing budget is a separate parameter of `2^40` signatures per public key in `SHRINCS.md` lines 184–188. The stateful counter's wire width does not set either quantity. [GRV-007831]
 
-### Digest coordinate selection, FORS addressing, and range checks
+### What the signer and verifier share
 
-- **Separate byte slices and immutable call order**: `slh_dsa_digest_message` slices the 32-byte `H_msg_sl` output into 17 bytes (`[0:17]`) for FORS (consuming 130 of 136 bits), 5 bytes (`[17:22]`, reduced modulo `2^36` to bits `[140, 176)`) for `tree_index`, and 2 bytes (`[22:24]`, reduced modulo `2^9` to bits `[183, 192)`) for `leaf_index`, leaving 8 unused bytes (`[24:32]`) and passing no bit cursor across fields [GRV-007084] [GRV-007641]. `slh_dsa_sign` and `slh_dsa_verify` invoke FORS before the hypertree and pass Python integers by value, so per-layer index shifts inside `hypertree_sign` rebind only local variables [GRV-008888].
-- **Divergent digest slicing models**: Moving `leaf_index` update before layer 0 overwrites `H_msg_sl[22:24]` and collapses reachable layer-0 positions from `2^45` to `2^36` (also causing 512-way WOTS-TW key reuse if FORS keeps `(T, L)`) [GRV-006316]. A hypothetical 6-byte packed read (`bytes[17:23]`) shifts `tree_index` 1 bit early and `leaf_index` 8 bits early; although both R1 and 6-byte routes have 45-bit uniform marginals and uniform `S XOR P`, knowing either output leaves 256 possibilities for the other and the two routes agree on only 2,048 of `2^56` tails [GRV-006326]. Any non-standard slice in a port (`17/5/3`, `17/6/2`, `18/5/2`, or shifting right instead of masking) causes interoperability divergence, though post-slice `% 2^36` and `% 2^9` reductions still keep indices inside R1 bounds [GRV-006503] [GRV-007173].
-- **FORS leaf index width and position binding**: For FORS tree `i` in `0..9` and 13-bit leaf `r < 8192`, `ForsTree` and `ForsPrf` encode `8192*i + r` (max `81,919`) in an unsigned 32-bit word via `to_bytes` with range assertions, never wrapping to 16 bits (where a word cut aliases height-0 of trees 8–9 onto 0–1 and a variable cut aliases all 14 heights) [GRV-006290]. All three FORS address types (`ForsTree`, `ForsRoots`, `ForsPrf`) bind `tree_address` and `keypair_index` from the digest; dropping position only from hash tweaks reduces multi-target margin (`~2^81` after `2^40` signatures) without enabling replay, whereas dropping it from `ForsPrf` too collapses all `2^45` positions onto one FORS key (forgeable below `2^64` work around `1,176` signatures) [GRV-009614].
-- **Entry range assertions and signed-shift safety**: `hypertree_sign` and `hypertree_verify` assert `tree_index < 2^36` and `leaf_index < 2^9` on entry, and `xmss_pubkey_from_sig` asserts `keypair_index < 2^9` without an `& 0x1FF` mask [GRV-008864] [GRV-008887]. Public verification derives both inputs solely from `slh_dsa_digest_message` reductions, so assertions never fire on public inputs (unlike stateful verification, which rejects out-of-range carried indices rather than reducing them) [GRV-007173]. Because `0 <= tree_index < 2^36`, bit 63 of a signed 64-bit integer is always zero, making arithmetic and logical right shifts identical across all layers [GRV-008162]. Dropping `% 2^36` in a hypothetical port puts `1..15` into layer-4 `tree_address` for 15/16 of uniform digests, causing rejection against `sl_root` rather than malleability or key swapping [GRV-006498].
+- For a 48-byte public key, the wrapper selects three 16-byte fields. On the stateless path it puts `sf_root` before the message. The message hash also includes `sl_root`, and verification compares the final recovered root to that same public field (lines 533, 1201, 1857 and 1920–1935). The inputs to the hash therefore depend on which public key is being used. [GRV-006344] [GRV-006365] [GRV-008889]
+- At fixed seeds and coordinates, the XMSS nodes depend on their addresses. The optional signing randomness feeds the derivation of `R` and can change the selected path, while the tree at a fixed address stays the same. In an ordinary deterministic construction each top leaf certifies the corresponding layer-3 tree root. This statement assumes consistent key material and a correct computation. [GRV-008454] [GRV-006539] [GRV-009271]
+- The ten R1 FORS trees have 8,192 leaf positions each. The absolute index runs from zero to 81,919. The four-byte index field accommodates that entire range. FORS tree, roots and PRF addresses retain the key-pair position for the current tree (lines 314–333 and 1529–1542). [GRV-006290] [GRV-009614]
+- For R1 parent nodes, address packing keeps the layer, tree, type, height and node index separate. The first address word after the type defaults to zero for `XmssTree`. Leaf compression takes 560 bytes of chain values, while the parent hash takes two 16-byte children. The parent hash includes 48 padding bytes after the public seed (lines 270–311, 478, 815–823 and 1041–1042). These are distinctions in the encoded inputs. [GRV-006418] [GRV-009611] [GRV-009353] [GRV-008313]
+- Each 16-byte message gives 32 base-16 digits. The checksum ranges from 0 to 480 and adds three digits. The direct extraction and the alternative using a four-bit left shift agree for all 481 values (lines 117–124 and 699–718). [GRV-008587] [GRV-006523] [GRV-007426]
+- Each layer consumes 560 bytes for those 35 chains and 144 for nine siblings. Five layers take 3,520 bytes. With the indicator, 16-byte `R` and 2,240-byte FORS part, the outer stateless length is 5,777 bytes. The inner length check at lines 1671–1676 applies after the wrapper removes the indicator. [GRV-008528] [GRV-007179]
+- On a correctly framed signature, the five root recoveries run in order. Every recovered value feeds the next layer and the fifth is compared to `sl_root`. The order experiment in [GRV-007557] used tree zero and leaf zero. The loop order and 45 parent steps follow from the code for all in-range coordinates (lines 1117–1125 and 1195–1201). [GRV-006887]
 
-### Hypertree path selection, layer walk, and verification cost
+### Work to supply the top path
 
-- **Five-layer shift schedule terminates at layer 4, tree 0**: At layer `j` in `0..4`, `hypertree_sign` and `hypertree_verify` process `(j, floor(T / 512^j), leaf_j)` and then set `leaf_{j+1} = (T >> 9j) mod 512` and `tree_{j+1} = tree_j >> 9`, extracting the low 36 bits of `T` in LSB-first 9-bit chunks (distinct from MSB-first `base_2b(bytes[17:22], 9, 4)`) [GRV-007767]. Since `T < 2^36`, layer 4 always runs at `tree_address = 0` with `leaf_4 = floor(T / 2^27)` matching layer-3 tree `leaf_4`, and `hypertree_verify` compares the fifth recovered root against `sl_root` built at `(layer=4, tree=0)` [GRV-006339] [GRV-006887].
-- **Deterministic child certification and fault pairing**: Because every layer-`j` root depends deterministically on `(sk_seed, pk_seed)` and layer-4 leaf `i` always certifies layer-3 tree `i`, fault-free signatures never ask one WOTS-TW key to sign two distinct messages; if a computation fault corrupts a layer-3 root, a second stateless signature on a different message hits the same layer-4 keypair with probability `2^-9` regardless of `opt_rand` mode (assuming uniform `H_msg_sl` and `PRF_msg_sl`) [GRV-006539].
-- **Non-zero layer-4 tree addresses and congruent indices stay disjoint**: A direct unchecked call with `tree_index = 2^37 - 1` matches `2^36 - 1` on layers `0..3` but reaches layer 4 with `tree_address = 1`, hashing distinct `WotsTwPk` and `XmssTree` preimages and failing against `sl_root` unless `H` collides across tweaks [GRV-009310] [GRV-009311].
-- **Exact stateless length gating and 45 path-parent hashes**: `shrincs_verify` dispatches indicator `255` to `slh_dsa_verify`, which checks exact body length `5,776` (`5,777` total) before slicing `R` (16 B), FORS (2,240 B), and five 704-byte XMSS layers (`3,520` B); stateful signatures occupy `548..4,619` bytes (`2 + 512 + 16*depth` FXMSS body), and dropping 1 leading byte from any stateful length never matches a valid stateful or stateless size [GRV-007179]. Verification consumes all five 704-byte slices in ascending layer order, performing `5 * 9 = 45` `H` path-parent hashes (excluding WOTS-TW and FORS) before comparing with `sl_root` [GRV-006887].
-- **Loop reversal and partial layer omission cannot replay**: Reversing the hypertree loop (`4..0`) terminates at layer 0, tree 0 rather than `sl_root` and fails against R1 keys; omitting the layer byte from `WotsTwPk`, `XmssTree`, or both leaves `WotsTwHash` layer-bound (`0/20` local root recoveries), and omitting `WotsTwHash` too still leaves `WotsTwPrf` separating the five trees (`0/20` destination recoveries; all `3,125` assignments accept only the honest order in height-2 verification) [GRV-007557].
-- **Budget and width separation**: R1's `2^40` stateless signature budget sits below the `2^45` hypertree position space to keep per-FORS-instance reuse low, while `FXMSS_INDEX_BITS = 64` bounds only stateful wire encoding width and keygen-built leaves bound the stateful budget; both paths are separated by indicator byte and root (`sl_root` vs `sf_root`) [GRV-007831].
+- In a full height-nine tree, the siblings selected by lines 1077–1082 cover disjoint sets of 1, 2, 4, …, 256 leaves. They cover 511 leaves in total. Each sibling subtree has one fewer internal join than leaves, giving 502 joins. The nine other joins belong to recovery along the selected path. A stack and a path built from the same intermediate values can agree on a shared error. An independent expected root adds a separate check. [GRV-007516]
+- Under the protected storage model, retain one root for each of `m` equal aligned blocks, with `m` a power of two from 2 to 512. Let `b = 512 / m`. The selected block requires `b − 1` fresh leaves, and the other blocks contribute `m − 1` stored roots. Combining these values into nine siblings requires `b + m − 11` joins. [GRV-006448]
+- The table counts one sibling construction under that model. It charges 570 SHA-256 compressions per fresh leaf and one per join. I enumerated the nine sibling intervals for each of 512 selected leaves at each storage level. The zero-storage row uses ordinary recursion. The byte column counts only stored 16-byte values. Setup, tags, reads, signing the selected leaf, path recovery and the other layers are outside the model. [GRV-006448] [GRV-007516]
 
-### WOTS-TW checksums, ADRS separation, and collision boundaries
-
-- **16-byte root checksum and 4-bit shift equivalence**: Because `n = 16` for FORS public keys and every XMSS `H` root, `xmss_pubkey_from_sig` always checksums a 16-byte message (32 4-bit digits, max checksum `480`, 3 checksum digits, `35` chains = `560` bytes), never a 32-byte / 67-chain layout [GRV-008587]. Both `wots_tw_message_to_indexes` (direct, used by sign/verify) and unused `_alt` (left-shifting `C << 4`) produce identical 35-digit outputs for all `481` checksums `0..480`; an unshifted right-aligned port loses `C mod 16`, creating `3,600` dominating pairs (both sides unshifted) or `52,415` (unshifted signer / R1 verifier) [GRV-006523]. State-counter exhaustion selects `slh_dsa_sign` when `shrincs_sf_leaf_select` returns `None`, without feeding `state_ctr` into the WOTS-TW checksum [GRV-007426].
-- **35-chain WOTS-TW slicing**: R1 reads `35 * 16 = 560` chain bytes and `9 * 16 = 144` auth-path bytes per 704-byte layer (`WOTS_TW_CHAIN_COUNT = 35`); a hypothetical 32-chain reader (`512` bytes) misparses every layer's auth path (at stride 704 or 656) and compresses 32 tips (`598`-byte input) instead of 35 (`646`-byte input), rejecting R1 signatures [GRV-008528].
-- **Three-part leaf vs parent separation and injective `XmssTree` tweaks**: `Address.pack` defaults payload words to 0, and `XmssTree` packs `layer (0..4) || tree_address (8 B BE, 0..2^36-1) || type=2 || word1=0 || tree_height (1..9) || tree_index (0..255)` [GRV-006418] [GRV-009611]. Leaf compression (`T_sl`, 560 bytes, `SL_WOTS_TW_PK = 1`) and parent hashing (`H`, 32 bytes, `SL_XMSS_TREE = 2`) are separated by function, input width, and type byte; unifying only the type byte removes one defense without collapsing the two domains unless leaf compression is also replaced by `H` [GRV-009353]. Across all `511 * 2^36` bottom internal nodes (`2^45 - 1` total across layers `0..4`), every `H` evaluation receives a unique `(pk_seed, ADRS)` tweak, blocking `2^36`-way multi-target `SM-TCR` speedups while single-tweak `~2^64` birthday collisions do not break EUF-CMA (splicing requires a `~2^128` address-bound second preimage) [GRV-009271] [GRV-009611].
-
-### Top-layer XMSS path cost and storage models
-
-- **Sibling subtree partition and observability**: In a height-9 XMSS tree (512 leaves), 9 internal `H` sites lie on the selected path and `511 - 9 = 502` partition the disjoint sibling subtrees (`0, 1, 3, 7, 15, 31, 63, 127, 255` internal nodes at heights `0..8`) [GRV-007516]. Because a wrong internal address in a sibling subtree makes the stack root `S` and path-recovered root `P` agree on the same changed value (`S == P != R`), comparing `S` against `P` alone misses `9,036` of `9,198` modeled single-byte address substitutions without an independent reference build `R` [GRV-007516].
-- **Shared LRU eviction vs protected block-root allocation**: R1 has no shared node LRU and recomputes sibling subtrees recursively. Under a modeled serial LRU (`capacity = 2560`, four lower layers admitting `B = 2044` keys), admitting `F = 6` FXMSS nodes (two missing top leaves at entry) triggers `511` top-leaf regenerations at `i = 0` (`174,762` total across `512` positions) [GRV-006448]. By contrast, a verifier cache keyed on `(leaf, sig, msg)` populated only after full verification holds at most 512 public entries and leaks no secret, and a signer retaining all 512 leaves from keygen incurs no lookup timing variation [GRV-009106].
-- **Protected-root work table**: Partitioning the 512 top leaves into `m` aligned blocks of size `b = 512 / m` (`m` a power of two) and protecting only the `m` block roots bounds fresh leaf evaluations to `b - 1` and internal parent joins to `(b - 1) + (m - 1) - 9` (the three-leaf bound at `m = 128` / `2 KiB` is worst-case optimal for `128 <= k < 256` static slots) [GRV-006448]:
-
-| Stored roots | Payload bytes | Fresh leaves | Parent hashes to supply siblings | Sibling SHA-256 compressions |
+| Stored roots | Payload bytes | Fresh leaves | Joins | Modelled compressions |
 | ---: | ---: | ---: | ---: | ---: |
-| 0, reference recursion | 0 | 511 | 502 | 291,772 |
-| 2 | 32 | 255 | 247 | — |
+| 0 | 0 | 511 | 502 | 291,772 |
+| 2 | 32 | 255 | 247 | 145,597 |
+| 4 | 64 | 127 | 121 | 72,511 |
+| 8 | 128 | 63 | 61 | 35,971 |
 | 16 | 256 | 31 | 37 | 17,707 |
-| 32 | 512 | 15 | 37 | — |
-| 64 | 1024 | 7 | 61 | 4,051 |
-| 128 | 2048 | 3 | 121 | 1,831 |
-| 256 | 4096 | 1 | 247 | 817 |
-| 512 | 8192 | 0 | 502 | 502 |
+| 32 | 512 | 15 | 37 | 8,587 |
+| 64 | 1,024 | 7 | 61 | 4,051 |
+| 128 | 2,048 | 3 | 121 | 1,831 |
+| 256 | 4,096 | 1 | 247 | 817 |
+| 512 | 8,192 | 0 | 502 | 502 |
 
-Compression counts use the R1 performance model (`570` compressions per WOTS-TW leaf, `1` per parent join, `291,772` for all 511 sibling leaves and 502 joins) and exclude initial cache construction, metadata, selected leaf signing, root recovery, and the four lower layers [GRV-006448].
+- A shared least-recently-used cache has different assumptions. In the single-key trace starting with 512 top leaves, admitting six other nodes and 2,044 distinct lower-layer leaves fills 2,560 slots and displaces two top leaves. For leaf zero the subsequent left-to-right walk regenerates 511 leaves. R1 itself has no such shared cache. [GRV-006448]
+- A verifier observes public inputs. In the model with one fixed public key and deterministic signatures for each child root, the top layer has 512 positions. Reusing a result assumes the same position, signed root and signature bytes, with insertion only after successful verification. The protected-root table above models a signer. [GRV-009106]
 
 ## Unverified boundaries
 
-- **`GRV-006361` is rejected (`Family B` component bounds)**: Its Family A / R1 Python reference conclusion holds—`fors_pubkey_from_sig` and `hypertree_verify` take no length argument, `slh_dsa_verify` gates at exact length `5,776` bytes before slicing, and Python slicing cannot read past a buffer's end—but its statement that direct calls to Family B component verifiers remain unresolved was overturned by subsequent checks (`GRV-025359` and `GRV-025687`, confirming `MIS-000323`). Those checks establish that `pors_pk_from_sig` and `xmss_pk_from_sig` in `shrincs-c` and `shrincs-cpp` take no length argument and read fixed offsets (`1,584`/`1,984` and `192`/`128` bytes), triggering ASan heap-buffer-overreads on undersized direct buffers and at the `shrincs_verify` wrapper boundary already recorded in `FND-000783` and `FND-002356`. Kept here rather than in Verified invariants until reconciled [GRV-006361].
-- **`GRV-009082` is rejected (corrupted cached `sl_root` no-lock wording)**: Its core asymmetry holds—corrupting `sl_root` inside the 82-byte secret key causes `slh_dsa_sign` to feed the corrupted `sl_root'` into `H_msg_sl` while `hypertree_sign` derives the true top root from `(sk_seed, pk_seed)` and discards it, making stateless signatures fail against both `pk'` and `pk_true` and stateful signatures fail against `pk_true`—but its unconditional claim that no funds are locked and that recomputing `sl_root` restores stateless spendability fails if a public key `pk'` derived from `sk'` via `shrincs_pubkey_from_seckey` was funded (`MIS-000422`, `FND-036665` [in-review], `GRV-026288`, `GRV-001044`, `GRV-004881`, `FND-000347`), because recomputing `sl_root` yields `pk_true != pk'` and leaves only stateful spends until exhaustion or state loss [GRV-009082].
-- **Actual runtime wall-clock performance and shared-cache eviction**: Compression counts and protected-root arithmetic (`GRV-006448`) exclude cache lookup/tag overhead, warm-up policy, lower-layer residency, and device-specific hash latencies; real wall-clock speedups and eviction behavior across concurrent keys require per-implementation benchmarks.
-- **Static-only verification scope and compiled ports**: Nearly all members analyzed `impl/shrincs.py` and `SHRINCS.md` statically or via standalone arithmetic models (only `GRV-007557` executed full R1 `impl/shrincs.py` at tree 0, leaf 0). Hypothetical porting deviations—such as 16-bit FORS cuts (`GRV-006290`), pre-layer-0 index updates (`GRV-006316`), 6-byte packed digest slices (`GRV-006326`), stale `word1` (`GRV-006418`), dropped 36-bit reductions (`GRV-006498`), unshifted checksums (`GRV-006523`, `GRV-007426`), 32-chain WOTS-TW slices (`GRV-008528`), `opt_rand`-dependent nodes (`GRV-008454`), or unbound `ForsPrf` (`GRV-009614`)—remain open porting hazards unless covered by per-port known-answer and cross-implementation vectors.
-- **Seed reuse and keygen-time / importer integrity**: `GRV-006365` and `GRV-008454` assume conforming 48-byte CSRNG key generation and unmodified key material (`SHRINCS.md` L2960–2963); concrete port compliance with key-import root verification (`FND-000347`) and `prf_seed` immutability (`FND-021514`) lies outside this R1 reference shard.
+The arithmetic leaves two practical questions open.
+
+1. For the same sequence of top leaves on one device, how do the 128-root and 512-root allocations compare in elapsed time and peak memory once the implementation includes setup, reads, metadata and working space?
+2. In a recovery example with an independently recorded public key, which comparisons establish that the recomputed root belongs to the original commitment, and which conclusions still depend on the available signing state?
