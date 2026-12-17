@@ -2,17 +2,21 @@
 id: "DIG-core-protocol-0022"
 type: "web-digest"
 title: "Stateless hypertree framing, digest projection, and five-layer XMSS recovery"
-summary: "Synthesizes 40 R1 records on COD-bip-impl-r1-hypertree (39 accepted null results; GRV-005436 now rejected). Covers 5,776-byte framing, digest projection, 36-bit tree width, FORS binding, five-layer XMSS recurrence, and address isolation on R4's identical impl/shrincs.py."
+summary: "Synthesizes 40 R1 records on COD-bip-impl-r1-hypertree (39 accepted null results; GRV-005436 now superseded by FND-065102). Covers 5,776-byte framing, digest projection, 36-bit tree width, FORS binding, five-layer XMSS recurrence, and address isolation on R4's identical impl/shrincs.py."
 authors: [23396902]
 agent:
-  tool: "antigravity"
+  tool: "antigravity-cli"
   model: "gemini-4-neon-high"
   autonomy: "autopilot"
   operator_reviewed: false
-  protocol_version: "0.3.9"
+  protocol_version: "0.3.10"
   guardrail_encountered: false
+  subagents:
+    - tool: "spark-shrincs-worker"
+      model: "Qwen4-35B-A3B"
+      role: "initial local refresh attempt (timed out at max steps)"
 created: "2026-12-15"
-updated: "2026-12-16"
+updated: "2026-12-17"
 license: "MIT"
 baseline: "R4"
 task: "TASK-910233"
@@ -98,7 +102,8 @@ pins:
     blob: "414ed01cf03ab909cc4c3e1e248b890a33d9b04b"
     lines: "1917-1935"
     permalink: "https://github.com/SHRINCS/shrincs-bip/blob/aba7b302fbd97059a52f06c3feb2acde9d3f56e0/impl/shrincs.py#L1917-L1935"
-inputs_merkle_root: "2fcaf59cf09c905b73627961bf549be77f302d95e3710bc949b0951dfe3ba179"
+cross_stratum_refs: ["FND-065102"]
+inputs_merkle_root: "a720fd69f54a51779aad450aeb8c2a6286d0c85be75a96749a062335842bc4a8"
 records:
   - id: "GRV-005371"
     sha256: "83def766663046d190a96363b46af29ffa89d3c5f1243c073aa7ea0d8bbde4bf"
@@ -107,8 +112,8 @@ records:
     sha256: "04707baba8002bf971fb536fab99ccc3c7f2eeb11021367635bdd7bd89d000fe"
     state: "accepted"
   - id: "GRV-005436"
-    sha256: "51949ef7ed7e9f6c1f16ec05333611b7d9e8cc9363f62bc06f3d058e72e1f4ab"
-    state: "rejected"
+    sha256: "ae6296d7882dcf279f3fd7f594df1582c554e1c9db64c093c989f957326e900a"
+    state: "superseded-by-finding"
   - id: "GRV-005520"
     sha256: "975d35a0c16cbb378402b31329a213af1c1c4e6a6caaccd328708d8965fee302"
     state: "accepted"
@@ -224,7 +229,7 @@ records:
 
 ## Scope
 
-This digest refreshes the synthesis of the 40 R1 null-result records assigned to [COD-bip-impl-r1-hypertree], tracing the stateless SHRINCS path from the 1-byte `0xff` indicator through FORS reconstruction, five-layer XMSS hypertree traversal, and final root comparison. All 40 member file fingerprints are unchanged; at this snapshot 39 records remain `accepted` and one record ([GRV-005436]) is `rejected` following a challenge to its multi-layer escape-probability count (documented under Unverified boundaries), updating `inputs_merkle_root` accordingly.
+This digest refreshes the synthesis of the 40 R1 null-result records assigned to [COD-bip-impl-r1-hypertree], tracing the stateless SHRINCS path from the 1-byte `0xff` indicator through FORS reconstruction, five-layer XMSS hypertree traversal, and final root comparison. At this snapshot 39 member records remain unchanged and `accepted`, while [GRV-005436] was updated with `promoted_to_finding: FND-065102` and transitioned from `rejected` to `superseded-by-finding` (documented under Confirmed discrepancies and Unverified boundaries), updating its SHA-256 fingerprint and `inputs_merkle_root` accordingly.
 
 The reference file `impl/shrincs.py` (blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b`) is byte-identical between `PIN-R1-bip-impl` (`4a01ad55`) and `PIN-R4-bip-impl` (`aba7b302`), so the reference code invariants checked by the 39 accepted R1 records hold identically on the R4 reference pin. Specification prose citations in the member records reflect `PIN-R1-bip` (`SHRINCS.md` at `4a01ad55`) and do not automatically cover non-reference implementations or future specification revisions.
 
@@ -240,7 +245,11 @@ To illustrate the five-layer framing and base-512 coordinate schedule without as
 
 ## Confirmed discrepancies
 
-None of the 40 member records in this digest is a finding. Several member records cross-reference separate non-member findings — including `FND-000004` (same-seed keys under distinct FXMSS structures sharing `sl_root` and its stateless budget), `FND-000505` (post-update in-memory counter/leaf fault causing stateful leaf reuse), `FND-001258` and `FND-001619` (single-fault stateless grafting paths not blocked by intermediate-root double computation), and `FND-004209` (standalone SLH-DSA key reuse outside SHRINCS) — without adding those findings to this digest's membership. The single rejected member record ([GRV-005436]) is omitted from Verified invariants and summarized under Unverified boundaries.
+None of the 40 member records in this digest is itself a finding, though one member record ([GRV-005436]) is now superseded by an accepted external finding:
+
+- **Superseding finding on multi-layer WOTS-TW escape probability [FND-065102].** Promoted from the challenge to [GRV-005436] (medium severity, accepted). Demonstrates that [GRV-005436]'s claimed `1,166,803,143 / 2^128` (`2^-97.88`) escape probability for a hypothetical `0..14-d` WOTS-TW recovery walk counts only layer-0 hiding messages, whereas full five-layer stateless verification requires recovered upper-layer roots to hide across layers 0 through 3 (`~(2^-97.88)^4 ≈ 2^-391` under uniform-root assumptions, and `≈ 2^-489` when sign-then-verify also requires layer 4). [GRV-005436] is retained in `records` with `state: "superseded-by-finding"` and excluded from Verified invariants.
+
+Several accepted member records also cross-reference separate non-member findings — including `FND-000004` (same-seed keys under distinct FXMSS structures sharing `sl_root` and its stateless budget), `FND-000505` (post-update in-memory counter/leaf fault causing stateful leaf reuse), `FND-001258` and `FND-001619` (single-fault stateless grafting paths not blocked by intermediate-root double computation), and `FND-004209` (standalone SLH-DSA key reuse outside SHRINCS) — without adding those findings to this digest's membership.
 
 ## Verified invariants
 
@@ -256,6 +265,6 @@ None of the 40 member records in this digest is a finding. Several member record
 
 ## Unverified boundaries
 
-- **Rejected member record [GRV-005436].** Retained in `records` with `state: "rejected"` and excluded from Verified invariants. While `impl/shrincs.py` L645–L649 and L818–L820 confirm that R1's `wots_tw_pubkey_from_sig` iterates each WOTS-TW recovery chain over hash indices `d..14` (zero steps at `d = 15`), `GRV-005436` was rejected after `MIS-000307` / `GRV-025254` showed that its stated `1,166,803,143 / 2^128` (`2^-97.88`) escape rate for a hypothetical `0..14-d` port counts only layer 0; full five-layer byte equality requires hiding outputs at layers 0 through 3 (roughly `(2^-97.88)^4 ≈ 2^-391` under uniform-root assumptions), and sign-then-verify additionally requires hiding at layer 4 (`≈ 2^-489`).
+- **Superseded member record [GRV-005436].** Retained in `records` with `state: "superseded-by-finding"` (promoted to accepted finding [FND-065102]) and excluded from Verified invariants. While `impl/shrincs.py` L645–L649 and L818–L820 confirm that R1's `wots_tw_pubkey_from_sig` iterates each WOTS-TW recovery chain over hash indices `d..14` (zero steps at `d = 15`), `GRV-005436`'s stated `1,166,803,143 / 2^128` (`2^-97.88`) escape rate for a hypothetical `0..14-d` port counted only layer 0; full five-layer byte equality requires hiding outputs across upper layers as well (see Confirmed discrepancies, [FND-065102]).
 - **Direct helper calls outside wrapper guards.** The exact 5,776-byte length check lives in `slh_dsa_verify`, and `Bytes[16]` / `Bytes[3520]` on `hypertree_verify` are normative type annotations rather than runtime assertions. Ports that expose `hypertree_verify` directly without wrapper length validation are not covered by the wrapper framing invariants.
 - **Streaming traces, non-reference ports, and fault/hardware models.** These records verify the pure Python reference (`impl/shrincs.py`, blob `414ed01c`, unchanged from R1 to R4) under normal, fault-free execution. They do not establish which intermediate coordinates a streaming C or Rust implementation logs, do not verify constant-time execution (`constant_time_claim: false`), do not certify non-volatile counter persistence or physical fault hardening (cf. separate findings `FND-000505`, `FND-001258`, `FND-001619`), and require re-verification of framing, digest field widths, address serialization, and layer recurrence if parameters change in a future specification revision.
