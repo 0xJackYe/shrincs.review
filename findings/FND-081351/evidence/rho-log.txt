@@ -1,0 +1,6 @@
+FACTOR: 8000067766243453 mult=1 prime=True | remaining N bits=468 | iters=232201854 | elapsed=244s
+RESULT factors (value, mult, prime): [(8000067766243453, 1, True)]
+TOTAL ITERATIONS: 769072764
+coverage (heuristic 1.18*sqrt(p) = I): p ~ 4.248e+17 ~ 2^58.6
+remaining cofactor hex: e2f2af136954bb746ddf73c640c4c5f7c66a1266de68cdb4b331823b169f19a7b7d44f272438dca16134aba7901918e9809f065e0135abfe8c1db
+RHO DONE

@@ -1,0 +1,8 @@
+reconstruction: q1 * C == d521: True
+q1 = 8000067766243453 (53 bits ~ 2^52.83); multiplicity check: d521 % q1 == 0: True; (d521//q1) % q1 == 0 (mult >= 2?): False -> multiplicity exactly 1
+C (cofactor) = 468 bits ~ 2^467.83; hex (117 digits): e2f2af136954bb746ddf73c640c4c5f7c66a1266de68cdb4b331823b169f19a7b7d44f272438dca16134aba7901918e9809f065e0135abfe8c1db
+q1 primality: DETERMINISTIC strong-MR with bases {2,3,5,7,11,13,17} (bound n < 3.317e24; q1 ~ 8e15) -> PRIME (rigorous)
+C compositeness: strong-MR base 2 FAILS -> composite (rigorous proof; one failed round is conclusive)
+C perfect-power check (prime exponents <= 47): NONE
+rho run 1: factor at 232,201,854 iterations; cofactor phase 536,870,910 iterations, no further factor; coverage (heuristic 1.18*sqrt(p)): ~2^57.5 (flagged)
+trial division: (10^6, 10^10] - 454,974,013 primes = pi(10^10) - pi(10^6) exactly - no prime factor of d521 <= 10^10 (rigorous)
