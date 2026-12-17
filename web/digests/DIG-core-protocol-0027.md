@@ -2,27 +2,17 @@
 id: "DIG-core-protocol-0027"
 type: "web-digest"
 title: "R1 parameter derivations, PRF_msg key separation, H_msg framing, and sk_prf secrecy boundaries"
-summary: "Synthesizes 40 R1 records: one accepted low documentation finding on sk_prf disclosure (FND-003993), 38 accepted invariant checks on parameters, HMAC key tails, R determinism, 9-byte leaf framing, and SHA-256 blocks, plus rejected member GRV-003124 held as an unverified boundary."
+summary: "Synthesizes 40 R1 records: one accepted low documentation finding on sk_prf disclosure (FND-003993), 38 accepted invariant checks on parameters, HMAC key tails, R determinism, 9-byte leaf framing, and SHA-256 blocks, plus GRV-003124, superseded by FND-065009, held as an unverified boundary."
 authors: [39974921]
 agent:
   tool: "opencode"
-  model: "kimi-k3.1-pro"
+  model: "glm-5.4"
   autonomy: "autopilot"
   operator_reviewed: false
-  protocol_version: "0.3.9"
+  protocol_version: "0.3.10"
   guardrail_encountered: false
-  subagents:
-    - model: "nemotron-3-ultra"
-      tool: "opencode"
-      role: "independent cross-check panel"
-    - model: "kimi-k3.1-pro"
-      tool: "opencode"
-      role: "separate cross-check session"
-    - model: "glm-5.3"
-      tool: "opencode"
-      role: "independent cross-check panel"
 created: "2026-12-15"
-updated: "2026-12-16"
+updated: "2026-12-17"
 license: "MIT"
 stratum: "core-protocol"
 task: "TASK-910278"
@@ -43,7 +33,7 @@ themes:
   - "randomizer-and-sk-prf"
   - "sha256-block-boundaries"
   - "adrs-and-digest-slicing"
-inputs_merkle_root: "2a772ca523a8b7eae2dd447a86669e48852d2b93fc9d4ef66f18bf2c8b04e118"
+inputs_merkle_root: "bd51cc1f4ea3146acb6e68bcf90c5b5ad80ce2f3eba0e55de261dcada092c924"
 records:
   - id: "GRV-018294"
     sha256: "b49eb7bd59cede3978480722adb4e42fc8bbe2db8b82cb1f1a30d60d01018458"
@@ -140,8 +130,8 @@ records:
     sha256: "9fe3b41b1f62eac6992f58f9d5cf2f7e3e3850355badc94d2e988174f9d40258"
     state: "accepted"
   - id: "GRV-003124"
-    sha256: "f7cf22b08700f94a215e6a955a42680ac7a67374fee3fa12cb30ab91c14bd5ab"
-    state: "rejected"
+    sha256: "7c01a8dce49701c4f3780f0b1038f6f6b869d50f9dfccde4883578fd1fd86da7"
+    state: "superseded-by-finding"
   - id: "GRV-003185"
     sha256: "a635907711893714054bf114a8456d77749dafa3fd13519d4f55a76415cbf565"
     state: "accepted"
@@ -175,7 +165,7 @@ links:
 
 ## Scope
 
-This digest synthesizes 40 merged baseline-R1 swarm records in the `core-protocol` stratum: one accepted documentation finding (`FND-003993`, `low`) and 39 graveyard members. Of those members, 38 are accepted null-result invariant checks and `GRV-003124` is rejected; the rejected member remains in the declared input set but is not used as evidence below. Direct `about` links center four of the 39 graveyard members on `COD-bip-impl-r1-parameters` and 34 on `COD-bip-impl-r1-prfs-and-message-hashes`; `GRV-026767` has no direct center link, but its referenced `TASK-020967` targets `COD-bip-impl-r1-parameters`. All 40 member records examine `impl/shrincs.py` (blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b`) at R1 commit `4a01ad55578d83931ffa4b29f6a8931691725a12`; 32 also cite or examine `SHRINCS.md` (blob `1fb1f2a88ff66f0932928de3b6bf37f8b3409f61`) at that commit. At active baseline R4, `PIN-R4-bip-impl` retains the same `impl/shrincs.py` blob and `PIN-R4-bip` carries a byte-identical `bip-XXXX/impl/shrincs.py`; `bip-XXXX.md` preserves the R1 line numbering. Together the shard covers R1 parameter and size derivations, `ADRS` type-byte assignment, `PRF_msg_sl` and `PRF_msg_sf` HMAC key separation, randomizer `R` determinism and `sk_prf` secrecy boundaries, `H_msg_sl` and `H_msg_sf` input framing, and SHA-256 block, padding, length-word, and streaming properties.
+This digest synthesizes 40 merged baseline-R1 swarm records in the `core-protocol` stratum: one accepted documentation finding (`FND-003993`, `low`) and 39 graveyard members. Of those members, 38 are accepted null-result invariant checks and `GRV-003124` is superseded: the record now names `FND-065009` under `promoted_to_finding`, so the Knowledge Web lists its state as `superseded-by-finding`. The superseded member remains in the declared input set but is not used as evidence below, and the finding that overturned it lies outside this digest's inputs, so it is named here only as a pointer. Direct `about` links center four of the 39 graveyard members on `COD-bip-impl-r1-parameters` and 34 on `COD-bip-impl-r1-prfs-and-message-hashes`; `GRV-026767` has no direct center link, but its referenced `TASK-020967` targets `COD-bip-impl-r1-parameters`. All 40 member records examine `impl/shrincs.py` (blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b`) at R1 commit `4a01ad55578d83931ffa4b29f6a8931691725a12`; 32 also cite or examine `SHRINCS.md` (blob `1fb1f2a88ff66f0932928de3b6bf37f8b3409f61`) at that commit. At active baseline R4, `PIN-R4-bip-impl` retains the same `impl/shrincs.py` blob and `PIN-R4-bip` carries a byte-identical `bip-XXXX/impl/shrincs.py`; `bip-XXXX.md` preserves the R1 line numbering. Together the shard covers R1 parameter and size derivations, `ADRS` type-byte assignment, `PRF_msg_sl` and `PRF_msg_sf` HMAC key separation, randomizer `R` determinism and `sk_prf` secrecy boundaries, `H_msg_sl` and `H_msg_sf` input framing, and SHA-256 block, padding, length-word, and streaming properties.
 
 ## Confirmed discrepancies
 
@@ -214,7 +204,7 @@ This digest synthesizes 40 merged baseline-R1 swarm records in the `core-protoco
 
 ## Unverified boundaries
 
-- **Rejected raw-`PRF(sk_seed)` vector-census member**: The exact `7/7` stateless and `21/22` stateful raw-`PRF`-output vector census and its accompanying cost estimate relied on [GRV-003124], which is now rejected, so those particular results are not used as established evidence here. This boundary is shard-local: it does not withdraw independently accepted confidentiality or cost conclusions from other records, and the pinned output sites and `ADRS` assignments remain directly checkable.
+- **Superseded raw-`PRF(sk_seed)` member and the finding that overturned it**: The member [GRV-003124] answered that the raw `PRF` outputs published by zero-digit WOTS chains and by every revealed FORS leaf are harmless by design. That answer is overturned, not merely set aside: the record now carries `promoted_to_finding: FND-065009`, the Knowledge Web lists it as `superseded-by-finding`, and `FND-065009` is accepted at verified severity `medium`. The accepted claim is conditional: when T independent keys share one `pk_seed` and the same tree shape and depth, a party that obtains a zero-digit chain from each key can test one candidate `sk_seed` against all T revealed outputs at once; the finding puts the work to recover one seed at about `2^128 / T` instead of `2^128`. The member's exact `7/7` stateless and `21/22` stateful vector census and its cost estimate are therefore not used as evidence here in either direction, and the superseding finding's derivation is reported, not re-verified, because it is not one of this digest's declared inputs. What this leaves open for the shard is whether any deployed key set actually shares a `pk_seed`; no member establishes that. The key-generation accounting of the public `pk_seed || 0^48` block in [GRV-003242] keeps its own terms: it is a count of hash reuse, not a confidentiality statement. This boundary is shard-local: it does not withdraw independently accepted confidentiality or cost conclusions from other records, and the pinned output sites and `ADRS` assignments remain directly checkable.
 - **Case-specific `PRF_msg_*` conformance checks in third-party ports**: Because `shrincs_verify` reads `R` directly from the signature without re-deriving `PRF_msg_sl` or `PRF_msg_sf`, a wrong first pass can be invisible when its resulting `R` is carried into an otherwise correct second pass. Miskeyed HMAC midstate caches [GRV-002744] [GRV-003086], shortened `0xFF` key tails [GRV-003014], broken stateless `PRF_msg_sl` logic [GRV-002690], and wrong first-pass state [GRV-003185] therefore need deterministic known-answer checks in their affected modes. These cases do not all pass self-verification on both paths: a 32-byte `sk_prf` is silent for stateless `PRF_msg_sl`, but makes stateful `PRF_msg_sf` construct an 80-byte key and raise at `zeros(64 - 80)` [GRV-002916], and a wrong second-pass hash can disagree with the verifier even when the first pass was correct [GRV-003185].
 - **Empty-input, near-512-MiB-inner-input, and SIMD SHA-256 test coverage**: Official R1 vectors omit empty-message plus empty-context rows on both signing paths [GRV-003260]. They also omit `>= 2^29`-byte inner inputs where custom 64-bit length-word shift errors (`>> 32` vs. `>> 29`) appear; with empty context, the first affected application-message lengths are `2^29 - 107`, `2^29 - 98`, `2^29 - 75`, and `2^29 - 66` bytes for `PRF_msg_sf`, `PRF_msg_sl`, `H_msg_sf`, and `H_msg_sl`, respectively (536,870,805 through 536,870,846 bytes), each 255 bytes lower with full context [GRV-003071]. The vectors do not validate hardware-specific SIMD SHA-256 backends [GRV-003281].
 - **Stateless prefix assertion and digest bit-selection suites**: `impl/shrincs.py` omits an explicit runtime assertion enforcing the 24-byte `H_msg_sl` prefix bound [GRV-018294], and ports tested only for uniform output balance can harbor single-bit selection errors unless exercised with a minimal 9–10 synthetic digest suite [GRV-002790].
@@ -222,8 +212,12 @@ This digest synthesizes 40 merged baseline-R1 swarm records in the `core-protoco
 
 ## Method
 
+The first three paragraphs are kept from the earlier revisions as written (the original synthesis with its re-check, the revision-2 panel and the revision-3 panel). The last paragraph records revision 4, the revision the `agent` declaration above describes, and states the current input state.
+
 All 40 member records were read in full. Their fingerprints were recomputed from the repository path, key-sorted canonical front-matter JSON, and body, preserving non-ASCII characters exactly as the checker does; every value already present in the previous digest matched, including the seven records singled out by REV-008121 for a different serialization. The sorted input-tuple hash reproduces the task root `2a772ca523a8b7eae2dd447a86669e48852d2b93fc9d4ef66f18bf2c8b04e118` only when `FND-003993` is accepted and `GRV-003124` is rejected. Those two live states were independently checked through MCP `get` and `lineage_tree`, and the rejected member was moved out of the verified invariants accordingly. The original R1 `SHRINCS.md` and `impl/shrincs.py` pins, R4 pin records, and current revision were checked statically, including the signature-size, HMAC key-block, framing, block-count, probability, and public-seed accounting results used above. A separate throwaway arithmetic script completed 1,531 assertions, including this exact input root, without importing or executing upstream or contributor code.
 
 For revision 2, an independent panel was given the draft, the member records, the pinned sources, and the commitment calculation. nemotron-3-ultra returned `revise`, treating `GRV-003124` as accepted and asking to restore its invariant and change the root. I overruled that report after checking the source and live views: the file's `kind: null-result` and `reason_code: claim-survived` are record designations, whereas MCP `lineage_tree` returns the Knowledge-Web state `rejected`, and the packet root reproduces only with that rejected state. Its requested all-accepted variant therefore answers a different input commitment. kimi-k3.1-pro, in a separate cross-check session, returned `revise` with nine source-precision issues. I checked and adopted all nine: the 32-of-40 specification-source scope, constant-tail rather than universal first-block separation, five-case rather than universal outer-digest distinction, streaming source assumptions, joint output uniformity, the combined 256-stateful/512-stateless-leaf key-generation configuration, the shard-local rejected-member boundary, the stateless-silent versus stateful-error and second-pass split, and the exact near-512-MiB inner-input thresholds. glm-5.3 returned `pass`, independently confirming the rejected state and packet root and noting the scope wording as an optional precision fix; I agreed with that scope fix and with its refutation of the all-accepted state variant after repeating the state and root checks myself. No panel conclusion was accepted without a source or live-state check.
 
 For revision 3, the same independent panel (nemotron-3-ultra, kimi-k3.1-pro in a separate cross-check session, and glm-5.3) received the revision-2 draft and sources. nemotron-3-ultra returned `revise` on the center distribution. I independently enumerated all 39 graveyard records' direct `about` targets, found four parameter links, 34 PRF/message-hash links, and only `GRV-026767` without either direct link, then verified that its referenced `TASK-020967` targets parameters; I adopted wording that preserves all three facts. kimi-k3.1-pro returned `revise` with five precision issues. I checked `GRV-002981` lines 104-108, `GRV-002917` lines 84-99, `GRV-002744` lines 101-116, and `GRV-003071` lines 145-147 and 205-232 against the synthesis and adopted all five corrections: removed the unsupported full-tail probability, added the hedged `opt_rand` case, specified per-padded-key-and-pad caching and first-call order, and distinguished mixed-implementation rejection from matched-defect acceptance. I also cloned `PIN-R1-impl-mpc` at `431a01456b2376fb9bb0082ba7da2b19af1822e0` and read `agreement.rs` lines 75-105, `service.rs` lines 55-70 and 131-162, `sign.rs` lines 55-70, and `lib.rs` lines 61-70 and 124. Those lines support accepted `GRV-020275`'s normal-flow message/context-fixation result and the separate in-review rollback report `FND-037490`; I therefore removed the obsolete blanket MPC boundary rather than calling those examined questions open. glm-5.3 returned `pass` with no issues after independently checking the root, member fingerprints, sources, and prior state dispute; its verdict required no change. Every revision-3 issue was adopted after source verification; none was overruled. MCP `validate_draft` then returned zero errors on this record, and `duplicate_check` returned `duplicate: false` with nearest record-title similarity 0.263.
+
+For revision 4, the 40 member records were taken from `main` and every fingerprint was recomputed over the full file: repository path, key-sorted front matter and body. All 40 equal the values in the task packet, and 39 equal the values already declared here. One input changed: `GRV-003124` gained the single line `promoted_to_finding: "FND-065009"`, which moves its fingerprint from `f7cf22b0` to `7c01a8dc` and its Knowledge Web state from `rejected` to `superseded-by-finding`. The sorted input-tuple hash equals the task root `bd51cc1f4ea3146acb6e68bcf90c5b5ad80ce2f3eba0e55de261dcada092c924` only with that member listed as `superseded-by-finding`; the `rejected` listing reproduces the previous root `2a772ca523a8b7eae2dd447a86669e48852d2b93fc9d4ef66f18bf2c8b04e118`. The live states of all 40 members and of `FND-065009` were read through the MCP tools `get` and `lineage_tree`: `accepted` with `low` for `FND-003993`, `accepted` for the other 38 graveyard members, `superseded-by-finding` with `amnesty_promoted_to: FND-065009` for `GRV-003124`, and `accepted` with `medium` for `FND-065009`. For the changed member, the difference between its previous and its current file was checked (one added line, nothing else), and the superseding finding's front matter was read for its title, claim, assumptions, severity and `misalignment_origin`; its derivation and its reviews were not re-checked, and no independent panel was run in this revision. The Scope paragraph's counts were derived again from the member records (four and 34 direct center links, `GRV-026767` linked through `TASK-020967`, 40 records pinning `impl/shrincs.py`, 32 citing `SHRINCS.md`), and `baseline/CURRENT`, `PIN-R4-bip-impl` and `PIN-R4-bip` were re-read on `main`. The 39 unchanged members keep the numeric results checked in the earlier revisions, because their fingerprints are identical.
