@@ -83,10 +83,13 @@ if ! getent passwd "$CHECK_USER" >/dev/null; then
 fi
 id -nG "$CHECK_USER" | tr ' ' '\n' | grep -qx "$TRAIN_USER" && die "$CHECK_USER must not be in group $TRAIN_USER"
 
-# 0751: the checker may traverse to work/ and deps/, but cannot list the data dir or read the mirror.
+# 0751: the checker may traverse to work/, context/, and deps/, but cannot list the data dir or read mirror/staging.
 install -d -o "$TRAIN_USER" -g "$TRAIN_USER" -m 0751 "$DATA_DIR"
 install -d -o "$TRAIN_USER" -g "$TRAIN_USER" -m 0700 "$DATA_DIR/mirror.git"
-install -d -o "$TRAIN_USER" -g "$WORK_GROUP" -m 2770 "$DATA_DIR/work"
+install -d -o "$TRAIN_USER" -g "$TRAIN_USER" -m 0700 "$DATA_DIR/staging"
+install -d -o "$TRAIN_USER" -g "$WORK_GROUP" -m 0750 "$DATA_DIR/work"
+chmod g-s "$DATA_DIR/work" # releases before the staging directory made it 2770, and install -m keeps a setgid bit
+install -d -o "$TRAIN_USER" -g "$WORK_GROUP" -m 0750 "$DATA_DIR/context"
 install -d -o "$TRAIN_USER" -g "$TRAIN_USER" -m 0755 "$DATA_DIR/deps"
 install -d -o "$CHECK_USER" -g "$CHECK_USER" -m 0700 "$CHECK_HOME"
 install -d -o root -g "$TRAIN_USER" -m 0750 "$(dirname "$ENV_FILE")"
@@ -131,6 +134,8 @@ if [ "${SHRINCS_SKIP_SYSTEMCTL:-0}" != 1 ]; then
   systemctl daemon-reload
   systemctl enable "${UNITS[@]}"
   if [ "$START" = 1 ]; then
+    # Stop the daemon first: a checker restarted under a running cycle could answer for a check it never finished.
+    systemctl stop shrincs-merge-train.service
     # The firewall must load before the checker runs anything: a failure here is fatal, never "start anyway".
     systemctl restart shrincs-train-firewall.service || die "train.nft did not load; the checker is not started"
     nft list table inet shrincs_train >/dev/null || die "nft table shrincs_train is missing after load"
