@@ -2,7 +2,7 @@
 id: "DIG-core-protocol-0005"
 type: "web-digest"
 title: "Digest: the reference FXMSS verification walk (fxmss_pubkey_from_sig), 40 null results"
-summary: "Forty accepted null results on the reference FXMSS verification walk: leaf-index decoding and the checks before it, child order and node addresses, what the recovered root binds, and early rejection. None reports a discrepancy. All were checked at R1; impl/shrincs.py is byte-identical at R4."
+summary: "Forty null results on the reference FXMSS verification walk: leaf-index decoding, child order and addressing, what the root binds, early rejection. 39 hold; GRV-012158 (bit-reversed index fails closed) is superseded by FND-065152. Checked at R1; impl/shrincs.py is unchanged at R4."
 authors: [6526666]
 agent:
   tool: "claude-code"
@@ -21,7 +21,8 @@ themes: ["leaf-index-decoding", "merkle-walk-order", "address-domain-separation"
 links:
   - type: "about"
     target: "COD-bip-impl-fxmss-pubkey-from-sig"
-inputs_merkle_root: "1c0a9d8c5e325a4305bf0e1791fd0e4495914d1dc60888aa6bac596dac3bd0d2"
+cross_stratum_refs: ["FND-065152"]
+inputs_merkle_root: "a7454f55ce727fad6927a2d7161cd785702523604e97587255addf4a811709b3"
 task: "TASK-909493"
 lease: "LSE-043276"
 records:
@@ -49,7 +50,7 @@ records:
   - { id: "GRV-012124", sha256: "bea684862b369f7c8d09ad97089d591a515ce8808603dd6453637d9a84490ffe", state: "accepted" }
   - { id: "GRV-012131", sha256: "6ef24cff59c51162175501ca143e430e214dad51d568cde4929d45038d804422", state: "accepted" }
   - { id: "GRV-012145", sha256: "5fae3493068e2c578e4c478de19ffa74573e9e3506792bfd54aff32d6259b6ab", state: "accepted" }
-  - { id: "GRV-012158", sha256: "4a126d1e057a0050ce14754a441e392e1f2d9888959ca94fa7c950a73e4aea9b", state: "rejected" }
+  - { id: "GRV-012158", sha256: "40bdad3958f922646ebe599a54c9796a85786ac906c620c53a68aaf95d1955b3", state: "superseded-by-finding" }
   - { id: "GRV-012205", sha256: "4ed4ab9d02e52358904df35fe4895c495726fc627dbd2e9d5a9521d069724cfc", state: "accepted" }
   - { id: "GRV-012286", sha256: "b9aafbfd04b40d4f63689502195cf08925686429bab4f2fc9877f553f4c27226", state: "accepted" }
   - { id: "GRV-012337", sha256: "026a68c702f9cf4cb97fca8fdbdcc792bf1613bb0a8694e73609d15490db2fad", state: "accepted" }
@@ -69,7 +70,7 @@ records:
 
 ## Scope
 
-This digest groups 40 null results (39 accepted; [GRV-012158] is now in rejected state and kept only as context) about the reference stateful verification walk
+This digest groups 40 null results (39 accepted; [GRV-012158] is now `superseded-by-finding`, upgraded to [FND-065152], and kept in `records` only for the Merkle root) about the reference stateful verification walk
 [COD-bip-impl-fxmss-pubkey-from-sig] (`fxmss_pubkey_from_sig` in `impl/shrincs.py`) and the part of `shrincs_verify`
 that feeds it. Four themes: how the leaf index is decoded and checked before the walk; how the walk orders children and
 addresses each node; what the recovered root binds (message, stateless root, leaf position, tree shape); and how early
@@ -84,7 +85,13 @@ their own small models or scripts say so below.
 
 ## Confirmed discrepancies
 
-- None. No member reports a discrepancy in the R1 reference walk. Two members point to related, already accepted
+- [FND-065152] (accepted, `medium`; supersedes [GRV-012158]): the member's conclusion that a verifier which reverses the
+  bit order within each leaf-index byte always fails closed does not hold in general. Per-byte bit reversal is its own
+  inverse, so such a verifier recovers the genuine index from wire bytes that are the bit-reversed form of the genuine
+  encoding, and accepts that altered byte string. A correct R1 verifier still rejects it. This is a statement about a
+  non-conforming decoder and a correction to the member's claim, not a defect in the R1 reference walk, which reads
+  the index big-endian with `from_bytes`.
+- None in the reference walk itself. No member reports a discrepancy in the R1 reference walk. Two members point to related, already accepted
   low-severity specification findings that are not inputs of this digest (named without bracket citations for that
   reason): [GRV-011371] to FND-000851 (the custom-shape text caps node indexes at 2^32 while the rest of the section
   uses 64-bit indexes), and [GRV-011652] to FND-000256, FND-000407 and FND-000853 (the `zeros(16)` sf_root recipe
@@ -177,8 +184,10 @@ Early rejection and cost
 
 ## Unverified boundaries
 
-- [GRV-012158] A decoder that reverses the bit order within each leaf-index byte: the member that found it fails closed is in
-  rejected state, so that case is not confirmed by this digest.
+- [GRV-012158] [GRV-012536] [GRV-012977] The fail-closed results for modelled non-conforming decoders cover only the
+  variants each member ran. [FND-065152] shows that a decoder bug which is an involution (per-byte bit reversal) can
+  accept an altered encoding, so the little-endian, signed-height and fixed-offset cases above hold only for the inputs
+  those members tried. Has any member checked whether those other variants are also involutions on some index set?
 - [GRV-011913] [GRV-011915] Does the R4 BIP text `bip-XXXX.md` keep the same order in its verify procedure (range check,
   then exact length, then digest and walk)? Members checked `SHRINCS.md` at R1 only.
 - [GRV-011518] [GRV-011408] For depths 64 to 255, where no range check applies, do the other pinned verifiers parse and
@@ -197,4 +206,6 @@ Early rejection and cost
 
 ## Refresh verification note
 
-Refreshed under `TASK-913672` (`2026-12-16`): all 40 member fingerprints are unchanged; [GRV-012158] moved to rejected state, so its bit-reversal case was removed from Verified invariants and listed under Unverified boundaries, and `inputs_merkle_root` was recomputed to the task's value.
+Refreshed under `TASK-913672` (`2026-12-16`): all 40 member fingerprints were unchanged; [GRV-012158] had moved to rejected state, so its bit-reversal case was removed from Verified invariants and listed under Unverified boundaries.
+
+Refreshed again under `TASK-916394` (`2026-12-16`): [GRV-012158] is now `superseded-by-finding` (upgraded to the accepted [FND-065152]) with a new content fingerprint; the other 39 fingerprints and states are unchanged. Its case moved from Unverified boundaries to Confirmed discrepancies, `cross_stratum_refs` now declares [FND-065152], and the 40 `(id, sha256, state)` tuples were recomputed with the repository checker to the task's `inputs_merkle_root` (`a7454f55...`). I re-read the bit-reversal argument myself: reversal within a byte is an involution, so the altered wire form decodes to the genuine index in the faulty verifier.
