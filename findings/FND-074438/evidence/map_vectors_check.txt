@@ -1,0 +1,32 @@
+Input file git-blob SHA-1: b6bd92317c1cf0ea57bb8a1b57c010084ba70dbb
+
+=== decaf448 uniform-byte-string vectors (7 vectors, 14 halves) ===
+  V1: half1>=p=False (byte55=0xe6), half2>=p=False (byte55=0xc0)
+  V2: half1>=p=False (byte55=0x69), half2>=p=False (byte55=0x5a)
+  V3: half1>=p=False (byte55=0xfc), half2>=p=False (byte55=0xf4)
+  V4: half1>=p=False (byte55=0xf3), half2>=p=False (byte55=0x99)
+  V5: half1>=p=False (byte55=0x4c), half2>=p=False (byte55=0x51)
+  V6: half1>=p=False (byte55=0x8a), half2>=p=False (byte55=0xb5)
+  V7: half1>=p=False (byte55=0xd3), half2>=p=False (byte55=0xfa)
+
+Summary on decaf448 uniform-byte-string vectors:
+  non-canonical halves (r >= p):     0/14 (max top byte: 0xfc)
+  halves with bit 447 set:           10/14
+  conforming MAP passes:             7/7
+  buggy MAP (rejects r >= p) passes: 7/7
+  buggy MAP (masks bit 447) passes:  2/7
+
+=== ristretto255 equivalence-class vectors (contrast: 4 inputs) ===
+  R1: h1_masked>=p255=True (msb=1, mod_p=0), h2_masked>=p255=False (msb=0, mod_p=18)
+  R2: h1_masked>=p255=True (msb=0, mod_p=0), h2_masked>=p255=True (msb=1, mod_p=18)
+  R3: h1_masked>=p255=False (msb=1, mod_p=0), h2_masked>=p255=True (msb=0, mod_p=18)
+  R4: h1_masked>=p255=False (msb=0, mod_p=0), h2_masked>=p255=False (msb=1, mod_p=18)
+
+Non-canonical 56-byte range [p, 2^448 - 1]: 26959946667150639794667015087019630673637144422540572481103610249217 = 2^224 + 1 values
+Proposed decaf448 equivalence class (all 4 map to the same non-identity output):
+  Common O: 8c701b31c7eedf44c6eee2cfc7f137a00657932bdcb79229d7e231ced76a2e0c7211b4bf9e7a1a2cea1b0f96f00a6f3887aa03fdda9d7bc9
+  - canonical (2, 2^224): reject_noncanon_fails=False
+  - half1 non-canonical (p+2, 2^224): reject_noncanon_fails=True
+  - half2 non-canonical (2, 2^448-1): reject_noncanon_fails=True
+  - both non-canonical (p+2, 2^448-1): reject_noncanon_fails=True
+Boundary check (p, 2^448-1) == (0, 2^224): b818dab07d81311a4eca5e56a62dfbf6bc7a2d76ef8d6c5546aac6e53dff2b2afaccbe14cd180459c77e79b7d61cfea5d44a40ef14e2c5b3
