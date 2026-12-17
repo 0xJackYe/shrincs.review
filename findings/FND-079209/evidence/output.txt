@@ -1,0 +1,15 @@
+e33b4a62 a_recorded: generator ok, cases=1; rocq compile exit 0; case_001.vo written
+e33b4a62 b_wrong_counter: generator ok, cases=1; rocq compile exit 1; case_001.vo absent
+e33b4a62 c_injected: generator ok, cases=1; rocq compile exit 0; case_001.vo written
+8d3798f a_recorded: generator ok, cases=1; rocq compile exit 0; case_001.vo written
+8d3798f b_wrong_counter: generator ok, cases=1; rocq compile exit 1; case_001.vo absent
+8d3798f c_injected: generator ok, cases=1; rocq compile exit 0; case_001.vo written
+8d3798f d_recorded: generator ok, cases=1; rocq compile exit 0; case_001.vo written
+8d3798f e_wrong_leaf: generator ok, cases=1; rocq compile exit 1; case_001.vo absent
+8d3798f f_injected: generator ok, cases=1; rocq compile exit 0; case_001.vo written
+--- last two lines of the generated file, e33b4a62 c_injected (inputs shortened)
+  (omap grinded_of (wots_c_grind_to_constant_sum (fixed ..) (fixed ..) (wrepr U8 Z0) (wrepr U64 Z0)) == Some (281, [:: 0])) = true. Abort. Example case_001: ((0, [:: 9; 9]) == (0, [:: 9; 9])) = true.
+Proof. run. Qed.
+--- last two lines of the generated file, 8d3798f f_injected
+  (omap (fun p => (wunsigned p.1, Z.to_nat (wunsigned p.2))) (shrincs_sf_leaf_select (fixed 2 [:: 0; 1]) (Some (wrepr U64 Z0))) == Some ((Zpos 1%positive), 253)) = true. Abort. Example case_001: ((1, 2) == (1, 2)) = true.
+Proof. run. Qed.

@@ -1,0 +1,6 @@
+function = wots_c_grind_to_constant_sum
+pk_seed = 9995817a529c9fc99fbfec73da30500e
+message_digest = 3575e31e45761f8e5b3f76dc1df1efb5d5652b7565bc2ee42ee98e526cdaa5fa
+node_height = 0
+node_index = 0
+output = 281 : 15 5 15 5 8 4 15 12 12 7 8 5 11 8 3 1 9 7 6 0 4 11 0 15 11 7 2 0 10 9 8 7

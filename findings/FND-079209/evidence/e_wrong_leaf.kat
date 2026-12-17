@@ -1,0 +1,4 @@
+function = shrincs_sf_leaf_select
+structure = 0001
+state = 0
+output = 1 : 253
