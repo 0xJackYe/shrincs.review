@@ -30,7 +30,7 @@ pub fn parse_front_matter_marked(text: &str, path: &str) -> Result<(Value, Strin
         text
     };
     let rest = text.strip_prefix("---\n").ok_or_else(|| format!("{path}: missing front matter"))?;
-    let end = rest.find("\n---").ok_or_else(|| format!("{path}: unterminated front matter"))?;
+    let (end, body_at) = closing_fence(rest).ok_or_else(|| format!("{path}: unterminated front matter"))?;
     if has_forbidden_chars(&rest[..end]) {
         return Err(format!("{path}: control or bidirectional characters in front matter"));
     }
@@ -39,6 +39,15 @@ pub fn parse_front_matter_marked(text: &str, path: &str) -> Result<(Value, Strin
     if !data.is_object() {
         return Err(format!("{path}: front matter is not a mapping"));
     }
-    let body = rest[end + 1..].find('\n').map(|i| rest[end + 1 + i + 1..].to_owned()).unwrap_or_default();
-    Ok((data, body, non_finite))
+    Ok((data, rest[body_at..].to_owned(), non_finite))
+}
+
+/// The closing `---` line, which may only be followed by blanks: where its line break starts, and where the body starts.
+fn closing_fence(rest: &str) -> Option<(usize, usize)> {
+    rest.match_indices("\n---").find_map(|(at, fence)| {
+        let after = at + fence.len();
+        let line = rest[after..].find('\n').map_or(&rest[after..], |i| &rest[after..after + i]);
+        let next = (after + line.len() + 1).min(rest.len());
+        line.bytes().all(|b| matches!(b, b' ' | b'\t')).then_some((at, next))
+    })
 }
