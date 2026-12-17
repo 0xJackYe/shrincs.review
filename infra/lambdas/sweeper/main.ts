@@ -21,7 +21,7 @@ import { runHttpClient } from "../lib/http-attempt.ts";
 import type { FetchLike, FunctionInvoker, ObjectStore, SecretStore, TokenSource } from "../lib/ports.ts";
 import { TaskApiClient } from "../lib/task-api.ts";
 import { extractTarGzEffect } from "../lib/tar.ts";
-import { Sweeper, type SweepResult } from "./handler.ts";
+import { Sweeper, type SweepPullMetadata, type SweepResult } from "./handler.ts";
 import type { SweepCheckRun, SweepDiscussion, SweepPull, SweeperConfig, SweeperGithubPort } from "./ports.ts";
 
 export const REQUIRED_ENV = [
@@ -129,7 +129,7 @@ export function githubPort(gh: GitHubClient, repo: string): SweeperGithubPort {
 
   return {
     listPulls: (q) => runHttpClient(Effect.tryPromise({
-      try: () => gh.request<SweepPull[]>("GET", `/repos/${repo}/pulls`, {
+      try: () => gh.request<(SweepPull & SweepPullMetadata)[]>("GET", `/repos/${repo}/pulls`, {
         query: { state: q.state, per_page: q.per_page, page: q.page, sort: "created", direction: "asc" },
       }),
       catch: (error) => error,
@@ -137,7 +137,11 @@ export function githubPort(gh: GitHubClient, repo: string): SweeperGithubPort {
       Effect.map((res) => res.data.map((p) => ({
         number: p.number,
         draft: p.draft === true,
-        head: { sha: p.head.sha, ref: p.head.ref },
+        // `isTrustedMaintainerPull` needs the author and both repositories: without them every m/* PR looks untrusted
+        // and is closed as stale or conflicting.
+        user: p.user ? { id: p.user.id, login: p.user.login } : null,
+        head: { sha: p.head.sha, ref: p.head.ref, repo: p.head.repo ? { full_name: p.head.repo.full_name } : null },
+        base: { repo: p.base?.repo ? { full_name: p.base.repo.full_name } : null },
         labels: (p.labels ?? []).map((l) => ({ name: l.name })),
       }))),
     )),

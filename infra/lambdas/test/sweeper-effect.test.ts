@@ -18,6 +18,7 @@ import { BaseBranchMissingError, BudgetExhaustedError, GitHubClient, GitHubError
 import type { FetchLike } from "../lib/ports.ts";
 import { extractTarGz } from "../lib/tar.ts";
 import { writeTar } from "../result-collector/result.ts";
+import { isTrustedMaintainerPull } from "../sweeper/handler.ts";
 import {
   DEFAULT_LAMBDA_DEADLINE_MS,
   githubPort,
@@ -473,6 +474,21 @@ describe("githubPort Effect adapters", () => {
       { op: "add", id: "D_1", l: ["L_1"] },
       { op: "remove", id: "D_1", l: ["L_1"] },
     ]);
+  });
+
+  it("keeps the author and both repositories of a listed PR, so maintainer m/* PRs stay exempt from closure", async () => {
+    const listed = (number: number, user: { id: number; login: string }, headRepo: string | null) => ({
+      number, draft: false, user, labels: [],
+      head: { sha: SHA, ref: "m/change", repo: headRepo ? { full_name: headRepo } : null },
+      base: { repo: { full_name: REPO } },
+    });
+    const f = fakeFetch((req) => req.url.pathname === `/repos/${REPO}/pulls`
+      ? jsonResponse([listed(1, { id: 100, login: "rob" }, REPO), listed(2, { id: 999, login: "mallory" }, "mallory/shrincs.review"), listed(3, { id: 999, login: "mallory" }, null)])
+      : undefined);
+    const pulls = await githubPort(makeGh(f), REPO).listPulls({ state: "open", per_page: 50, page: 1 });
+    const trusted = (ids: number[]) => pulls.map((p) => isTrustedMaintainerPull(p, { ids: new Set(ids), logins: new Set() }));
+    expect(trusted([100])).toEqual([true, false, false]);
+    expect(trusted([])).toEqual([true, false, false]);
   });
 
   it("preserves exact GitHub error identity across REST and GraphQL port calls", async () => {

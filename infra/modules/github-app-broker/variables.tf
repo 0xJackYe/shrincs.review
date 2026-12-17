@@ -297,6 +297,16 @@ variable "orchestrator_bot_user_id" {
   }
 }
 
+variable "pr_broker_bot_user_ids" {
+  description = "Numeric GitHub user IDs of the bots that open pull requests for contributors (POST /api/v1/pulls). Only their fork PRs are credited to the fork's owner; an empty list credits them to the bot."
+  type        = list(string)
+  default     = ["367481114"] # shrincs-review-bot[bot]
+  validation {
+    condition     = alltrue([for id in var.pr_broker_bot_user_ids : can(regex("^[1-9][0-9]*$", id))])
+    error_message = "Each entry must be a positive decimal GitHub user ID."
+  }
+}
+
 variable "bot_sender_ids" {
   description = "Numeric GitHub user IDs of the bot accounts (webhook-ingest BOT_SENDER_IDS); empty leaves it unset."
   type        = list(string)
