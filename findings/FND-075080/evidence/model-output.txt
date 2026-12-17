@@ -1,0 +1,21 @@
+== A. sampler (bn_rand_range_words) ==
+64-bit words: width 9, words used 9, top-word mask 0x1ff, random bits kept 521, order bit length 521
+32-bit words: width 17, words used 17, top-word mask 0x1ff, random bits kept 521, order bit length 521
+per-draw rejection probability: 657877501894328237357444332315020117536923257219387276263472201219398408051704 / 2^521, about 2^-263
+draw cap: count starts at 100 and is pre-decremented, so at most 99 draws; chance all 99 are rejected is below 2^-26037
+toy exhaustive check (9-bit orders 0x1a5, 0x1ff, 0x101, 0x1c3): every accepted value hit exactly once
+== B. ECDSA_do_sign SHA512_CTX after SHA512_Final ==
+64-bit build: hashed key words 72 bytes; all 66 significant key bytes remain for digest lengths 0..39; partial remainders: none
+   SHA-1    digest  20 bytes -> 66 of 66 key bytes remain
+   SHA-224  digest  28 bytes -> 66 of 66 key bytes remain
+   SHA-256  digest  32 bytes -> 66 of 66 key bytes remain
+   SHA-384  digest  48 bytes -> 0 of 66 key bytes remain
+   SHA-512  digest  64 bytes -> 0 of 66 key bytes remain
+32-bit build: hashed key words 68 bytes; all 66 significant key bytes remain for digest lengths 0..43; partial remainders: none
+   SHA-1    digest  20 bytes -> 66 of 66 key bytes remain
+   SHA-224  digest  28 bytes -> 66 of 66 key bytes remain
+   SHA-256  digest  32 bytes -> 66 of 66 key bytes remain
+   SHA-384  digest  48 bytes -> 0 of 66 key bytes remain
+   SHA-512  digest  64 bytes -> 0 of 66 key bytes remain
+== C. scalar_rwnaf digits in ec_nistp_scalar_mul_base ==
+4000 scalars (incl. 1, 2, n-1, n-2): 105 int16 digits each (210 bytes); sum of d_i * 2^(5i) equals k | 1 every time; inner digits odd in [-31, 31]
