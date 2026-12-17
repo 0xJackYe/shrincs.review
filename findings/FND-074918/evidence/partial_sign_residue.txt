@@ -1,0 +1,107 @@
+Pinned source and toolchain
+===========================
+BP-WG/schnorr448 commit: 96710ea251eceb396934b4457f611421f7b0b9f8
+src/c_api.zig blob:      a0243f05045593318e11b63919b7326aa06f97f0
+src/musig2.zig blob:     1969a40bf1f0720fbd18d5e12cb7206264332dbc
+include/schnorr448.h:    56882da8c8b8f608b5ac078170f5919a707eefa6
+decaf448.zig submodule:  af7a0c50c7006fb14a4b2c826fffaf4b6a1127c7
+Zig:                     0.17.1
+C compiler:              gcc (Debian 14.2.0-19) 14.2.0
+Host:                    x86-64 Debian
+
+Build
+=====
+EVIDENCE=/tmp/shrincs-fnd-074918/findings/FND-074918/evidence
+gcc -shared -fPIC -O2 "$EVIDENCE/no_net.c" -o /tmp/no_net.so
+
+cd /tmp/schnorr448-ecc
+LD_PRELOAD=/tmp/no_net.so /tmp/zig-0.17.1/zig build test --summary all
+# Build Summary: 24/24 steps succeeded; the uncached run reported 194/194 tests passed
+LD_PRELOAD=/tmp/no_net.so /tmp/zig-0.17.1/zig build -Doptimize=Debug --prefix /tmp/schnorr448-debug
+LD_PRELOAD=/tmp/no_net.so /tmp/zig-0.17.1/zig build -Doptimize=ReleaseFast --prefix /tmp/schnorr448-release
+
+INC="-I/tmp/schnorr448-release/include -I/tmp/schnorr448-ecc/.zig-cache/o/41c3b796e2507f0e5cc18ee73c438705"
+gcc -std=c11 -O0 -g -fno-omit-frame-pointer -no-pie $INC \
+  "$EVIDENCE/partial_sign_residue.c" \
+  /tmp/schnorr448-release/lib/libschnorr448.a \
+  -o /tmp/fnd-partial-release
+gcc -std=c11 -O0 -g -fno-omit-frame-pointer -no-pie $INC \
+  "$EVIDENCE/partial_sign_residue.c" \
+  /tmp/schnorr448-debug/lib/libschnorr448.a \
+  /tmp/schnorr448-ecc/.zig-cache/o/843fa8229f8d3ffce8ac26446453f3ed/libdecaf448.a \
+  -o /tmp/fnd-partial-debug
+
+The C caller keeps all long-lived inputs and outputs in static storage. It
+creates a one-signer MuSig2 session, saves the deterministic test k1/k2 in
+static arrays, sprays a 32 KiB frame with 0xa5, calls partial_sign, and scans
+the reused stack frame for exact 56-byte k1/k2 strings. The paired control
+omits only partial_sign. Exit 42 means residue was found. Network creation and
+transmission are denied by LD_PRELOAD=/tmp/no_net.so for every run.
+
+ReleaseFast results (three consecutive partial_sign runs were identical)
+=======================================================================
+$ LD_PRELOAD=/tmp/no_net.so /tmp/fnd-partial-release control
+mode=control rc=0 k1_hits=0 k2_hits=0
+exit=0
+
+$ LD_PRELOAD=/tmp/no_net.so /tmp/fnd-partial-release partial > /tmp/fnd-partial-release-partial.out 2>&1
+residue offset=31980 len=56
+residue offset=31920 len=56
+mode=partial_sign rc=0 k1_hits=1 k2_hits=1
+secnonce_zero=1
+k1=dd93ddb24666f1272df6464bdf30fe5d6bb90570a93164ce6a039a5e1fc201484aed02c7672f0a6aa620fb92be44d3e03425781474363c2e
+k2=419b2e33461a855d092e9c38499594842a9bba0979b02c78ea6ad08c1bb901f56cd56bea85d440f8dd7e0256894f7ce8007f91e35e746c37
+psig=383bb11ab483d338a8dba5891889f58a9d86be72a75a32a4242347cdfa96f2a04d9c785ac427563986cb5659a6f9557ecb0b7dcc76fa6e1a
+b=01874f402e3f97f37875c8999a4aab173eb2122f2512651dbc666c1f742c25d46aa3f5fcd49bb27689e0274b3e4b005d581101a76510d00c
+e=a5485fe38502f83021e0b37b6b83c16aae9659628b3e34a51cbbfcab0881682b01091aab26812e3f7b93af767087b1a8e0acdd75936f1b2b
+L=c619d045967fd50185cbc8877179ee2ca31d874632011f65aa293944ee086737
+pk=1aeef17b4b0ef2f64f95fece9df016bab3897f7f0157f3254b9d70178ce5b4cb6e248e34825a67f7cb704b211c9df55fe4e07245b0f8d963
+x=037229262391d3d21972cd792f2c9817389342f74f5babea1f933bdd32f94bb84aae6e93d940dc829a5a6d7dddd922ea9cb306069178011c
+exit=42
+
+Repeated partial_sign runs 2 and 3:
+mode=partial_sign rc=0 k1_hits=1 k2_hits=1
+secnonce_zero=1
+exit=42
+
+Debug results
+=============
+$ LD_PRELOAD=/tmp/no_net.so /tmp/fnd-partial-debug control
+mode=control rc=0 k1_hits=0 k2_hits=0
+exit=0
+
+$ LD_PRELOAD=/tmp/no_net.so /tmp/fnd-partial-debug partial
+residue offset=29184 len=56
+residue offset=29400 len=56
+residue offset=29456 len=56
+residue offset=29520 len=56
+residue offset=29576 len=56
+residue offset=30448 len=56
+residue offset=29240 len=56
+residue offset=29632 len=56
+residue offset=29688 len=56
+residue offset=29752 len=56
+residue offset=29808 len=56
+residue offset=30280 len=56
+mode=partial_sign rc=0 k1_hits=6 k2_hits=6
+secnonce_zero=1
+exit=42
+
+Key-recovery check
+==================
+For one signer, partial_sign computes s = k1 + b*k2 + e*a*x mod l. The
+clean-room recover_x.py independently derives a from the pinned tagged-SHA256
+key-aggregation transcript, then calculates x = (s-k1-b*k2)/(e*a) mod l using
+only residue k1/k2 and public session/signature data:
+
+$ python3 "$EVIDENCE/recover_x.py" /tmp/fnd-partial-release-partial.out
+keyagg_coeff=5e2287aa1c72b721b6648b4e15a744f1f3cd60fc58e80181c8bbb50b60c3e74d334deb4dd528d84b6875d3e3ae40ef0cbe1210ed8c99d033
+recovered_x=037229262391d3d21972cd792f2c9817389342f74f5babea1f933bdd32f94bb84aae6e93d940dc829a5a6d7dddd922ea9cb306069178011c
+expected_x=037229262391d3d21972cd792f2c9817389342f74f5babea1f933bdd32f94bb84aae6e93d940dc829a5a6d7dddd922ea9cb306069178011c
+MATCH=True
+exit=0
+
+The exact offsets are compiler/layout dependent. The security-relevant facts
+are the full-length matches after successful return, zero matches in the paired
+controls, a completely zero caller secnonce, and exact test-key recovery from
+the residue. No network access or live key material was used.
