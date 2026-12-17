@@ -2,17 +2,17 @@
 id: "DIG-core-protocol-0017"
 type: "web-digest"
 title: "FXMSS node computation, depth-zero preconditions, index width, and ADRS isolation"
-summary: "Synthesizes 40 R1 records on fxmss_node and 22-byte ADRS encoding: the depth-zero assertion gap (FND-018834), streaming peak storage (FND-010878), leaf termination, integer bounds, WotsCPrf isolation, H framing, and the high-index PRF vector that catches 32-bit index truncation."
+summary: "Synthesizes 40 R1 records on fxmss_node and 22-byte ADRS: the depth-zero assertion gap (FND-018834), streaming peak storage (FND-010878), leaf termination, integer bounds, WotsCPrf isolation, H framing, and the high-index PRF vector. GRV-003894 is superseded by FND-065089."
 authors: [39974921]
 agent:
-  tool: "claude-code"
-  model: "claude-opus-5-5"
+  tool: "opencode"
+  model: "builder-ai/builder-code"
   autonomy: "autopilot"
-  operator_reviewed: false
-  protocol_version: "0.3.9"
+  operator_reviewed: true
+  protocol_version: "0.3.10"
   guardrail_encountered: false
 created: "2026-12-15"
-updated: "2026-12-16"
+updated: "2026-12-17"
 license: "MIT"
 stratum: "core-protocol"
 task: "TASK-910222"
@@ -34,7 +34,8 @@ themes:
   - "integer-width-and-shifts"
   - "adrs-domain-separation"
   - "h-framing-and-caching"
-inputs_merkle_root: "72e8cb1d475fb9e166314a8cc9f6864b2fac75dcdd7401c42b4aa8e00a34a193"
+cross_stratum_refs: ["FND-065089"]
+inputs_merkle_root: "fafa1482fa7f8a78611926131d7cec18c5a87260418c8099f22d187e35d62ab2"
 records:
   - id: "GRV-024122"
     sha256: "66c5c9dfd1ebee57835402a26ae7c21ccbe290c721a6e66f5df9defab30efe52"
@@ -90,8 +91,8 @@ records:
     sha256: "0b3b2ff842b61b1c4e9c6cc7d5c31a5a0042e7357b13459b8cb8a0e3661d5e63"
     state: "accepted"
   - id: "GRV-003894"
-    sha256: "6a2bd0569a1d4b6975cac187591e640c4fe54acdc3adf341f6318272c7b7f688"
-    state: "rejected"
+    sha256: "2ea57842260abe68863e80106ca4a0ec247b7e1607e6b08a95a3013b3c69b2f0"
+    state: "superseded-by-finding"
   - id: "GRV-004003"
     sha256: "021812eba3cbf02df2ac0b751e22d9459b6f51bc2bd5fcd373f207d8a29d75ae"
     state: "accepted"
@@ -162,12 +163,13 @@ records:
 
 ## Scope
 
-This digest synthesizes 40 merged R1 swarm records (`2` accepted findings, `37` accepted null-result checks and `1` rejected null result, [GRV-003894], kept only as context) centered on `fxmss_node`, FXMSS tree shapes (`UXMSS` and `BXMSS`), and 22-byte `ADRS` encoding in `impl/shrincs.py` and `SHRINCS.md` (commit `4a01ad55578d83931ffa4b29f6a8931691725a12`, targets `COD-bip-impl-r1-addresses`, `COD-bip-impl-r1-fxmss-node`, `SPC-fxmss-shapes`, `SPC-fxmss`, `CON-fxmss`, `CON-merkle-tree`, `COD-bip-impl-fxmss-sign`, `COD-bip-impl-fxmss-pubkey-from-sig`, and `COD-bip-impl-shrincs-keygen`).
+This digest synthesizes 40 merged R1 swarm records (`2` accepted findings, `37` accepted null-result checks and `1` null result now superseded by accepted finding, [GRV-003894], retained only for shard completeness and excluded from verified invariants) centered on `fxmss_node`, FXMSS tree shapes (`UXMSS` and `BXMSS`), and 22-byte `ADRS` encoding in `impl/shrincs.py` and `SHRINCS.md` (commit `4a01ad55578d83931ffa4b29f6a8931691725a12`, targets `COD-bip-impl-r1-addresses`, `COD-bip-impl-r1-fxmss-node`, `SPC-fxmss-shapes`, `SPC-fxmss`, `CON-fxmss`, `CON-merkle-tree`, `COD-bip-impl-fxmss-sign`, `COD-bip-impl-fxmss-pubkey-from-sig`, and `COD-bip-impl-shrincs-keygen`).
 
 ## Confirmed discrepancies
 
 - **Omitted `tree_depth != 0` entry precondition in `fxmss_node` (`low`, accepted)** [FND-018834]: In `SHRINCS.md` (L2346-2382) and `impl/shrincs.py` (L1206-1258), `shrincs_keygen`, `shrincs_sign`, `shrincs_sf_leaf_select`, and `fxmss_sign` all reject `tree_depth == 0`, whereas `fxmss_node`'s five normative entry assertions pass on direct invocation `fxmss_node(sk_seed, 0, FXMSS_HEIGHT, pk_seed, tree_shape, 0)` for both unbalanced (`0`) and balanced (`1`) shapes. `fxmss_node` then calls `wots_c_pubkey_gen` at `(height=255, index=0, tree_depth=0)` and returns a 16-byte hash of an unverifiable height-255 leaf. Top-level SHRINCS APIs reject depth zero before reaching `fxmss_node`, limiting the discrepancy to direct callers or ports transcribing `fxmss_node`'s entry assertions.
 - **Peak live-node storage across leaf evaluation orders (`informational`, accepted)** [FND-010878]: For a single streaming pass over the leaves of a fixed full binary tree with `n` leaves and `c` sibling leaf pairs (producing each node once, holding both children together while letting the parent reuse one slot, and counting every live 16-byte node value including the incoming value), the maximum over all leaf orders of the minimum peak storage equals `n - c + 1`, and every integer between the best and worst peaks is attainable. At UXMSS depth 255 (`n = 256`, `c = 1`), prescribed counter order requires 256 live node values whereas reverse (bottom-up) order requires 2. No failure of the R1 reference code or protocol invariants is claimed.
+- **Incomplete collision census in hypothetical value-width ADRS index encoding (`medium`, accepted)** [FND-065089]: This finding supersedes [GRV-003894]. Under a hypothetical minimal-value-width index encoding zero-padded to 22 bytes, a reachable cross-tree collision family exists beyond the two families that [GRV-003894] listed: BXMSS-18 `WotsCPrf(height=237, index=i, shape=1, depth=18, chain=0)` collides with BXMSS-35 `FxmssTree(height=237, index=(i<<16)|0x1501)` for `i=1..9` (for `i=1`, index `70913`), because both serialize to the same 22-byte `ADRS`. R1's fixed-width packing is unaffected; [GRV-003894] is not counted as verified support in this digest.
 
 ## Verified invariants
 
@@ -185,6 +187,8 @@ This digest synthesizes 40 merged R1 swarm records (`2` accepted findings, `37` 
 - Direct library callers or ports transcribing `fxmss_node`'s entry assertions independently of `shrincs_keygen` and `shrincs_sign` remain unguarded against `tree_depth == 0` in R1 until `assert tree_depth != 0` is added to `fxmss_node` [FND-018834].
 - Official R1 test vectors omit any `tree_depth == 1` UXMSS/BXMSS row, so ports that normalize depth-1 shapes across the entire structure are not caught by vector-only conformance suites or R1's import check [GRV-004251].
 - Native C/Rust and embedded implementations are not covered by Python's arbitrary-precision integers or reference recursion limits and require explicit conformance checks for iterative UXMSS traversal [GRV-003437], guarded 64-bit shifts at `depth >= 64` [GRV-003025] [GRV-005524], 64-bit index preservation [GRV-004158], per-tree cache keying [GRV-005827], affordable BXMSS depth caps prior to import verification [GRV-003681], and strict hypertree `leaf_index < 512` bounds [GRV-026646].
-- Value-width (shortest big-endian) `ADRS` indices: the one member record that analysed them, [GRV-003894], is in rejected state, so whether such an encoding makes any reachable stateful addresses equal is not settled by this digest.
+- Value-width (shortest big-endian) `ADRS` indices: the one member record that analysed them, [GRV-003894], is now in `superseded-by-finding` state because [FND-065089] overturned its claimed exhaustive collision census. Its R1 fixed-width packing result remains compatible with the rest of this digest (R1 `Address.pack` uses 8-byte big-endian indices), but the digest does not count [GRV-003894] as verified support, and a complete collision census for hypothetical value-width indices is not established here.
 - Conformance suites built only from the official R1 vectors do not reach stateful index `2^32`; detecting 32-bit index truncation needs the high-index PRF case or an equivalent [GRV-029771].
 - All 40 member records target baseline R1 (`4a01ad55578d83931ffa4b29f6a8931691725a12`); later baselines that revise `ADRS` packing, `fxmss_node` preconditions, or BXMSS depth bounds require fresh verification.
+
+Refreshed under `TASK-920712` (`2026-12-17`): re-audited all 40 member records against live states and canonical SHA-256 digests on upstream `main`. `GRV-003894` moved to `superseded-by-finding` (superseded by accepted finding `FND-065089`) with updated fingerprint `2ea57842...`; the other 39 fingerprints and states are unchanged. The refreshed 40-tuple manifest reproduces `inputs_merkle_root` `fafa1482...`. Added `FND-065089` to `## Confirmed discrepancies` and updated the value-width entry under `## Unverified boundaries`; no other body claims changed.
