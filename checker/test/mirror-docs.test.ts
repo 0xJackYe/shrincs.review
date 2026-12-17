@@ -3,6 +3,7 @@ import {
   MIRROR_LABELS,
   extractMirrorFindingIds,
   lintMirrorText,
+  mirrorLabelsForFinding,
   renderFeedbackAckComment,
   renderMirrorFindingPost,
   renderMirrorWelcomeIssue,
@@ -77,6 +78,18 @@ describe("mirror-docs plain-English renderer & F5/jargon linter", () => {
     expect(ack).toContain("TASK-914001");
     expect(MIRROR_LABELS.map((l) => l.name)).toContain("useful");
     expect(MIRROR_LABELS.map((l) => l.name)).toContain("not-useful");
+    expect(MIRROR_LABELS.map((l) => l.name)).toContain("review-needed");
+  });
+
+  it("adds review-needed label when requested", () => {
+    expect(
+      mirrorLabelsForFinding({
+        severity: "medium",
+        findingType: "impl-bug",
+        kind: "fix-pr",
+        reviewNeeded: true,
+      }),
+    ).toEqual(["severity: medium", "type: bug", "proposal: code-fix", "review-needed"]);
   });
 
   it("extracts both singular and plural hyphenated finding IDs from HTML comment markers", () => {

@@ -241,6 +241,36 @@ describe("mirror-patcher curated proposal pipeline", () => {
       expect(decision.labels).toContain("type: design-decision");
       expect(decision.labels).toContain("severity: low");
 
+      const reviewNeededDecision = renderGroupedDecisionIssue({
+        siteOrigin: "https://shrincs.review",
+        sourceRepo: "SHRINCS/shrincs-bip",
+        pinnedCommit: "aba7b302fbd97059a52f06c3feb2acde9d3f56e0",
+        plan: {
+          slug: "prover-gated-question",
+          bucket: "decision_issue",
+          title: "Check prover-gated lemma boundary",
+          question: "Should this lemma be tightened?",
+          summary: "Pending formal prover verification.",
+          findingIds: ["FND-001002"],
+          severity: "medium",
+          findingType: "ambiguity",
+          targetFiles: ["app.py"],
+          rationale: "Awaiting final prover verification.",
+        },
+        findings: [
+          {
+            ...SAMPLE_FINDINGS[1]!,
+            reviewNeeded: true,
+            reviewState: "in-review",
+            reviewNeededReason: "marked valid pending formal prover verification",
+          },
+        ],
+      });
+      expect(reviewNeededDecision.labels).toContain("review-needed");
+      expect(reviewNeededDecision.body).toContain("Review needed:");
+      expect(reviewNeededDecision.body).toContain("marked valid pending formal prover verification");
+      expect(lintMirrorText(`${reviewNeededDecision.title}\n${reviewNeededDecision.body}`)).toEqual([]);
+
       const dossier = renderReviewDossierFiles({
         siteOrigin: "https://shrincs.review",
         manifest: {

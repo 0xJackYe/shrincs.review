@@ -43,6 +43,7 @@ export const MIRROR_LABELS: readonly MirrorLabelSpec[] = [
   { name: "type: design-decision", color: "5319e7", description: "Grouped design question requiring a maintainer choice before proposing code" },
   { name: "proposal: code-fix", color: "1f883d", description: "Draft PR proposing a verified code, spec, or test change" },
   { name: "proposal: repro-test", color: "0969da", description: "Draft PR adding a reproduction test" },
+  { name: "review-needed", color: "d4c5f9", description: "Includes findings still awaiting final confirmation, maintainer decision, or prover verification" },
 ];
 
 const SEVERITY_LABEL_MAP: Record<string, string> = {
@@ -88,6 +89,7 @@ export function mirrorLabelsForFinding(opts: {
   severity: string;
   findingType: string;
   kind?: "issue" | "draft-pr" | "fix-pr";
+  reviewNeeded?: boolean;
 }): string[] {
   const out: string[] = [];
   const sev = SEVERITY_LABEL_MAP[opts.severity.trim().toLowerCase()];
@@ -96,6 +98,7 @@ export function mirrorLabelsForFinding(opts: {
   if (typ) out.push(typ);
   if (opts.kind === "fix-pr") out.push("proposal: code-fix");
   else if (opts.kind === "draft-pr") out.push("proposal: repro-test");
+  if (opts.reviewNeeded) out.push("review-needed");
   return out;
 }
 

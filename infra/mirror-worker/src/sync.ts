@@ -51,6 +51,12 @@ export interface AcceptedFindingForMirror {
   fixBranch?: string;
   reproBranch?: string;
   misalignment?: boolean;
+  /** Live derived state (e.g. "accepted", "escalated-review", "maintainer-decision", "in-review"). */
+  reviewState?: string;
+  /** True when shared ahead of final acceptance/prover verification and tagged `review-needed`. */
+  reviewNeeded?: boolean;
+  /** Plain-English explanation of why the finding is still awaiting review/confirmation. */
+  reviewNeededReason?: string;
 }
 
 export interface ExistingMirrorIssue {
@@ -351,6 +357,7 @@ export async function runMirrorSyncCycle(opts: MirrorSyncOptions, deps: MirrorSy
             continue;
           }
           if (ex.kind !== "issue" || !deps.github.closeIssue) continue;
+          if (ex.labels?.includes("review-needed")) continue;
           const comment = renderHoldCloseComment(findingId, opts.siteOrigin);
           const commentLint = lintMirrorText(comment);
           if (commentLint.length > 0) continue;

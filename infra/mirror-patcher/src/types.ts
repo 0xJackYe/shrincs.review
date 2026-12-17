@@ -17,6 +17,9 @@ export interface EnrichedMirrorFinding {
   whatWouldFixIt?: string;
   supportingReviews: number;
   pinnedPaths: Array<{ path: string; lines?: string; symbol?: string }>;
+  reviewState?: string;
+  reviewNeeded?: boolean;
+  reviewNeededReason?: string;
 }
 
 export interface ProposalPlan {

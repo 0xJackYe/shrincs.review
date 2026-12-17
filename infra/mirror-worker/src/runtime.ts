@@ -8,13 +8,16 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   deriveFinding,
+  escalationClosedFromSnapshot,
   extractMirrorFindingIds,
   findingBelongsToMirror,
+  hasUnverifiedExecutionCaveat,
   loadGovernance,
   loadPolicy,
   loadRepo,
   mirrorPinKeys,
   parseFrontMatter,
+  requireFinalAutoReviewFromSnapshot,
   type DeriveContext,
   type FindingBundle,
   type MirrorsConfig,
@@ -38,15 +41,25 @@ const SEV_ORDER: Record<string, number> = {
 export interface PublicSnapshotData {
   generated_at?: string;
   require_final_auto_review?: boolean;
+  escalations_closed?: unknown;
+  leases?: Array<{
+    issued_at?: string;
+    reserved_ids?: unknown[];
+  }>;
   designations?: Array<{
     object: string;
     verdict: string;
     severity: string | null;
     effect: string;
+    status?: string;
     confirmed_by?: string | null;
     confirmed?: boolean;
-    finding_hash: string | null;
+    finding_hash?: string | null;
     duplicate_of?: string | null;
+    confidence?: number;
+    reasoning?: string;
+    advisory?: boolean;
+    prover_verification?: { at?: string } | null;
     prover_verified_by?: string | null;
     prover_verified?: boolean;
     proof_related?: boolean | number;
@@ -54,6 +67,18 @@ export interface PublicSnapshotData {
   }>;
   people?: Array<{ id: number; tier: string }>;
 }
+
+export interface CollectMirrorFindingsOptions {
+  /**
+   * Also include non-terminal findings needing review/confirmation/prover verification
+   * (`escalated-review`, `maintainer-decision`, `contested`, `reopened`, prover-gated or provisional `valid`,
+   * and swarm-supported `in-review` findings awaiting final auto-review), tagged with `reviewNeeded: true`.
+   */
+  includeReviewNeeded?: boolean;
+}
+
+const REJECTED_DESIGNATION_VERDICTS = new Set(["invalid", "duplicate", "out-of-scope", "trivial"]);
+const REVIEW_NEEDED_STATES = new Set(["escalated-review", "maintainer-decision", "contested", "reopened"]);
 
 export function extractSection(body: string, heading: string): string | undefined {
   const re = new RegExp(`^##\\s+${heading}\\s*\\n([\\s\\S]*?)(?=^##\\s+|$(?!\\n))`, "im");
@@ -86,6 +111,7 @@ export function collectAcceptedFindingsFromSnapshot(
   repoRoot: string,
   cfg: MirrorsConfig,
   snapshot: PublicSnapshotData,
+  opts: CollectMirrorFindingsOptions = {},
 ): AcceptedFindingForMirror[] {
   const repo = loadRepo(repoRoot);
   const policy = loadPolicy(repoRoot);
@@ -93,22 +119,39 @@ export function collectAcceptedFindingsFromSnapshot(
   const badgeIds = new Set((governance.badges ?? []).filter((b) => !b.revoked).map((b) => b.id));
   const conflictIds = new Set((governance.conflicts ?? []).map((c) => c.id));
   const tierById = new Map((snapshot.people ?? []).map((p) => [p.id, p.tier]));
+  const reviewLeaseIssuedAt = new Map<string, string>();
+  for (const l of snapshot.leases ?? []) {
+    if (!l || typeof l.issued_at !== "string") continue;
+    for (const rid of l.reserved_ids ?? []) {
+      if (typeof rid === "string" && rid.startsWith("REV-")) {
+        const prev = reviewLeaseIssuedAt.get(rid);
+        if (!prev || l.issued_at > prev) reviewLeaseIssuedAt.set(rid, l.issued_at);
+      }
+    }
+  }
   const desigMap = new Map(
-    (snapshot.designations ?? []).map((d) => [
-      d.object,
-      {
-        object: d.object,
-        verdict: d.verdict as never,
-        severity: d.severity as never,
-        effect: d.effect as never,
-        confirmed: Boolean(d.confirmed_by ?? d.confirmed),
-        duplicate_of: d.duplicate_of ?? null,
-        finding_hash: d.finding_hash,
-        proof_related: d.proof_related === true || d.proof_related === 1,
-        prover_verified: Boolean(d.prover_verified_by ?? d.prover_verified),
-        at: d.at,
-      },
-    ]),
+    (snapshot.designations ?? []).map((d) => {
+      const proofRelated = d.proof_related === true || d.proof_related === 1;
+      const proverVerified = Boolean(d.prover_verification?.at ?? d.prover_verified_by ?? d.prover_verified);
+      return [
+        d.object,
+        {
+          object: d.object,
+          verdict: d.verdict as never,
+          severity: d.severity as never,
+          effect: d.effect as never,
+          confirmed: d.status === "confirmed" || Boolean(d.confirmed_by ?? d.confirmed),
+          duplicate_of: d.duplicate_of ?? null,
+          finding_hash: d.finding_hash ?? null,
+          proof_related: proofRelated,
+          prover_verified: proverVerified,
+          advisory: d.advisory === true || (proofRelated && !proverVerified),
+          confidence: typeof d.confidence === "number" ? d.confidence : undefined,
+          unverified_execution: hasUnverifiedExecutionCaveat(d.reasoning),
+          at: d.at,
+        },
+      ] as const;
+    }),
   );
 
   const deriveCtx: DeriveContext = {
@@ -120,17 +163,48 @@ export function collectAcceptedFindingsFromSnapshot(
       conflicted: conflictIds.has(id),
     }),
     designation: (id) => desigMap.get(id),
-    requireFinalAutoReview: snapshot.require_final_auto_review ?? true,
+    reviewRecordedAt: (reviewId) => reviewLeaseIssuedAt.get(reviewId),
+    requireFinalAutoReview: requireFinalAutoReviewFromSnapshot(snapshot),
+    escalationClosed: escalationClosedFromSnapshot(snapshot),
   };
 
   const enabledMirrors = cfg.mirrors.filter((m) => m.enabled);
-  const rows: Array<{ sevRank: number; item: AcceptedFindingForMirror }> = [];
+  const rows: Array<{ sevRank: number; reviewNeededRank: number; item: AcceptedFindingForMirror }> = [];
 
   for (const b of repo.findings as FindingBundle[]) {
     const id = b.finding.data.id;
     const o = deriveFinding(b, deriveCtx);
-    if (o.state !== "accepted") continue;
-    const sev = String(o.verified_severity ?? b.finding.data.claimed_severity ?? "low");
+    const des = desigMap.get(id);
+    let reviewNeeded = false;
+    let reviewNeededReason: string | undefined;
+
+    if (o.state !== "accepted") {
+      if (!opts.includeReviewNeeded) continue;
+      if (des && REJECTED_DESIGNATION_VERDICTS.has(String(des.verdict))) continue;
+      if (REVIEW_NEEDED_STATES.has(o.state)) {
+        reviewNeeded = true;
+        reviewNeededReason =
+          o.state === "maintainer-decision"
+            ? "awaiting maintainer decision after split review"
+            : o.state === "escalated-review"
+              ? "escalated review in progress"
+              : o.state === "contested"
+                ? "contested review awaiting escalation"
+                : "reopened for further review";
+      } else if (o.state === "in-review" && des && String(des.verdict) === "valid") {
+        reviewNeeded = true;
+        reviewNeededReason = des.proof_related && !des.prover_verified
+          ? "marked valid pending formal prover verification"
+          : "marked valid pending maintainer confirmation";
+      } else if (o.state === "in-review" && !des && (o.support ?? 0) >= 2 && (o.support ?? 0) > (o.refute ?? 0)) {
+        reviewNeeded = true;
+        reviewNeededReason = "supported by peer reviews, awaiting final review";
+      } else {
+        continue;
+      }
+    }
+
+    const sev = String(o.verified_severity ?? des?.severity ?? b.finding.data.claimed_severity ?? "low");
     const findingPins = [
       ...new Set(
         (b.finding.data.pins ?? [])
@@ -161,6 +235,7 @@ export function collectAcceptedFindingsFromSnapshot(
       const matchedPin = findingPins.find((k) => mKeys.has(k)) ?? mirror.pin_key;
       rows.push({
         sevRank: SEV_ORDER[sev] ?? 9,
+        reviewNeededRank: reviewNeeded ? 1 : 0,
         item: {
           findingId: id,
           pinKey: matchedPin,
@@ -175,12 +250,19 @@ export function collectAcceptedFindingsFromSnapshot(
           whatWouldFixIt: extractSection(body, "What would fix it"),
           supportingReviews: o.support ?? b.reviews.length,
           misalignment: isMis,
+          reviewState: o.state,
+          ...(reviewNeeded ? { reviewNeeded: true, reviewNeededReason } : {}),
         },
       });
     }
   }
 
-  rows.sort((a, b) => a.sevRank - b.sevRank || a.item.findingId.localeCompare(b.item.findingId));
+  rows.sort(
+    (a, b) =>
+      a.reviewNeededRank - b.reviewNeededRank ||
+      a.sevRank - b.sevRank ||
+      a.item.findingId.localeCompare(b.item.findingId),
+  );
   return rows.map((r) => r.item);
 }
 

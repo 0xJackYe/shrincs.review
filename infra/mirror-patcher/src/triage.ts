@@ -100,6 +100,9 @@ export function enrichFindingsWithPaths(
       whatWouldFixIt: f.whatWouldFixIt,
       supportingReviews: f.supportingReviews,
       pinnedPaths,
+      ...(f.reviewState ? { reviewState: f.reviewState } : {}),
+      ...(f.reviewNeeded ? { reviewNeeded: true } : {}),
+      ...(f.reviewNeededReason ? { reviewNeededReason: f.reviewNeededReason } : {}),
     });
   }
   return out;

@@ -246,6 +246,18 @@ describe("mirror-worker clean sync & F5/jargon-gated publisher", () => {
               body: "old high-severity body",
             },
           ],
+          [
+            "FND-065099",
+            {
+              number: 99,
+              url: "https://github.com/shrincsnet/review-libshrincs/issues/99",
+              kind: "issue",
+              state: "open",
+              labels: ["severity: medium", "type: design-decision", "review-needed"],
+              title: "Escalated finding tagged review-needed",
+              body: "shared with review-needed label",
+            },
+          ],
         ]),
       openIssue: async (_repo, title) => {
         opened.push(title);

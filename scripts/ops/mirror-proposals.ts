@@ -70,6 +70,7 @@ interface CliArgs {
   triageOnly: boolean;
   verifyToolchains: boolean;
   skipPreflight: boolean;
+  includeReviewNeeded: boolean;
   dryRun: boolean;
   testTimeoutSec: number;
 }
@@ -86,6 +87,7 @@ function parseArgs(argv: string[]): CliArgs {
     triageOnly: false,
     verifyToolchains: false,
     skipPreflight: false,
+    includeReviewNeeded: false,
     dryRun: false,
     testTimeoutSec: 300,
   };
@@ -109,6 +111,7 @@ function parseArgs(argv: string[]): CliArgs {
       case "--triage-only": out.triageOnly = true; break;
       case "--verify-toolchains": out.verifyToolchains = true; break;
       case "--skip-preflight": out.skipPreflight = true; break;
+      case "--include-review-needed": out.includeReviewNeeded = true; break;
       case "--dry-run": out.dryRun = true; break;
       case "--test-timeout": out.testTimeoutSec = Number.parseInt(val(), 10); break;
       default: throw new Error(`Unknown flag: ${a}`);
@@ -399,7 +402,10 @@ async function processMirror(opts: {
   const enrichedAll = enrichFindingsWithPaths(args.repoRoot, allMirrorFindings, mirror.key);
   const enrichedById = new Map(enrichedAll.map((f) => [f.findingId, f]));
 
-  console.log(`\n=== [${mirror.key}] ${mirror.mirror_repo} (${enrichedAll.length} clean accepted findings) ===`);
+  const reviewNeededCount = enrichedAll.filter((f) => f.reviewNeeded).length;
+  console.log(
+    `\n=== [${mirror.key}] ${mirror.mirror_repo} (${enrichedAll.length} clean findings${reviewNeededCount > 0 ? `, incl. ${reviewNeededCount} review-needed` : ""}) ===`,
+  );
   if (!args.dryRun) await ensureMirrorLabels(mirror.mirror_repo);
 
   const openItems = await listOpenMirrorItems(mirror.mirror_repo);
@@ -679,7 +685,12 @@ async function processMirror(opts: {
       continue;
     }
 
-    const labels = mirrorLabelsForFinding({ severity: v.plan.severity, findingType: v.plan.findingType, kind: "fix-pr" });
+    const labels = mirrorLabelsForFinding({
+      severity: v.plan.severity,
+      findingType: v.plan.findingType,
+      kind: "fix-pr",
+      reviewNeeded: planFindings.some((f) => f.reviewNeeded),
+    });
     if (args.dryRun) {
       console.log(`  [dry-run] would push ${v.branch} and open Draft PR "${v.plan.title}" [${labels.join(", ")}]`);
       continue;
@@ -953,7 +964,9 @@ async function main(): Promise<void> {
   if (!snapRes.ok) throw new Error(`GET ${snapUrl} failed (${snapRes.status})`);
   const snapshot = (await snapRes.json()) as PublicSnapshotData;
 
-  const allAccepted = collectAcceptedFindingsFromSnapshot(args.repoRoot, cfg, snapshot);
+  const allAccepted = collectAcceptedFindingsFromSnapshot(args.repoRoot, cfg, snapshot, {
+    includeReviewNeeded: args.includeReviewNeeded,
+  });
   const llmComplete = makeBedrockConverseComplete({ region: DEFAULT_REGION, modelId: args.modelId });
   const internalHmacSecret = args.dryRun || args.triageOnly ? "dry-run" : getInternalHmacSecret();
 
@@ -975,9 +988,13 @@ async function main(): Promise<void> {
     mirrorReports: [],
   };
 
-  for (const mirror of cfg.mirrors) {
-    if (!mirror.enabled) continue;
-    if (onlySet && !onlySet.has(mirror.key)) continue;
+  const orderedMirrors = args.only
+    ? args.only
+        .map((key) => cfg.mirrors.find((m) => m.key === key))
+        .filter((m): m is MirrorEntryConfig => Boolean(m && m.enabled))
+    : cfg.mirrors.filter((m) => m.enabled);
+
+  for (const mirror of orderedMirrors) {
     const pin = pinsByKey.get(mirror.pin_key);
     if (!pin) continue;
 

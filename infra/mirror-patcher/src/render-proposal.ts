@@ -48,11 +48,21 @@ export function renderCuratedDraftPrBody(opts: {
 }): string {
   const origin = opts.siteOrigin.replace(/\/$/, "");
   const shortSha = opts.pinnedCommit.slice(0, 12);
+  const hasReviewNeeded = opts.findings.some((f) => f.reviewNeeded);
   const evidenceLinks = opts.findings
-    .map((f) => `[${f.findingId}](${origin}/findings/${f.findingId}/) (${f.severity}, ${f.supportingReviews} review${f.supportingReviews === 1 ? "" : "s"})`)
+    .map(
+      (f) =>
+        `[${f.findingId}](${origin}/findings/${f.findingId}/) (${f.severity}${f.reviewNeeded ? ", review-needed" : ""}, ${f.supportingReviews} review${f.supportingReviews === 1 ? "" : "s"})`,
+    )
     .join(" · ");
 
   const lines: string[] = [
+    ...(hasReviewNeeded
+      ? [
+          "> **Review needed:** One or more findings in this draft proposal are still awaiting final confirmation, maintainer decision, or formal prover verification on shrincs.review. Shared with the `review-needed` label so maintainers have the full picture.",
+          "",
+        ]
+      : []),
     `**${opts.plan.question}** ${opts.plan.summary}`,
     "",
     "## Evidence and scope",
@@ -62,7 +72,8 @@ export function renderCuratedDraftPrBody(opts: {
   ];
 
   for (const f of opts.findings) {
-    lines.push(`- **${f.findingId}** (${f.severity}): ${f.title}`);
+    const statusNote = f.reviewNeeded ? ` — _review-needed: ${f.reviewNeededReason ?? "awaiting final review"}_` : "";
+    lines.push(`- **${f.findingId}** (${f.severity}): ${f.title}${statusNote}`);
   }
 
   if (opts.changeNotes.length > 0) {
@@ -109,7 +120,14 @@ export function renderGroupedDecisionIssue(opts: {
   const shortSha = opts.pinnedCommit.slice(0, 12);
   const title = sanitizeMirrorOutbound(opts.plan.title).slice(0, 180);
 
+  const hasReviewNeeded = opts.findings.some((f) => f.reviewNeeded);
   const lines: string[] = [
+    ...(hasReviewNeeded
+      ? [
+          "> **Review needed:** One or more findings in this issue are still awaiting final confirmation, maintainer decision, or formal prover verification on shrincs.review. Shared with the `review-needed` label so maintainers have the full picture.",
+          "",
+        ]
+      : []),
     `**${opts.plan.question}**`,
     "",
     opts.plan.summary,
@@ -128,7 +146,8 @@ export function renderGroupedDecisionIssue(opts: {
 
   for (const f of opts.findings) {
     const cleanTitle = f.title.replace(/\|/g, "\\|");
-    lines.push(`| [${f.findingId}](${origin}/findings/${f.findingId}/) | ${f.severity} | ${cleanTitle} |`);
+    const statusTag = f.reviewNeeded ? ` _(review-needed: ${f.reviewNeededReason ?? "awaiting final review"})_` : "";
+    lines.push(`| [${f.findingId}](${origin}/findings/${f.findingId}/) | ${f.severity} | ${cleanTitle}${statusTag} |`);
   }
 
   lines.push(
@@ -143,8 +162,19 @@ export function renderGroupedDecisionIssue(opts: {
   );
 
   const body = sanitizeMirrorOutbound(lines.join("\n"));
-  const baseLabels = mirrorLabelsForFinding({ severity: opts.plan.severity, findingType: opts.plan.findingType, kind: "issue" });
-  const labels = [...new Set([...baseLabels.filter((l) => l.startsWith("severity: ")), "type: design-decision"])];
+  const baseLabels = mirrorLabelsForFinding({
+    severity: opts.plan.severity,
+    findingType: opts.plan.findingType,
+    kind: "issue",
+    reviewNeeded: hasReviewNeeded,
+  });
+  const labels = [
+    ...new Set([
+      ...baseLabels.filter((l) => l.startsWith("severity: ")),
+      "type: design-decision",
+      ...(hasReviewNeeded ? ["review-needed"] : []),
+    ]),
+  ];
 
   const lint = lintMirrorText(`${title}\n${body}`);
   if (lint.length > 0) {
