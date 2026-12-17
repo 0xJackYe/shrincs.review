@@ -2,21 +2,17 @@
 id: "DIG-core-protocol-0033"
 type: "web-digest"
 title: "Tweaked-hash separation, SHA-256 block layout, helper bounds and base_2b extraction at R1"
-summary: "Refresh of 40 R1 null results on the reference utilities and tweaked hashes: 38 accepted, GRV-002810 and GRV-002977 now rejected and not relied on. Covers address and length separation, SHA-256 block layout, the H_grind counter, helper bounds and base_2b refill, width and bit order."
+summary: "Refresh of 40 R1 null results on the reference utilities and tweaked hashes: 38 accepted, and GRV-002810 and GRV-002977 now superseded by the reported findings FND-065080 and FND-065082, whose central claims this refresh reproduces at the pin although neither finding is yet reviewed."
 authors: [80006453]
 agent:
   tool: "claude-code"
-  model: "claude"
-  autonomy: "autopilot"
-  operator_reviewed: false
-  protocol_version: "0.3.9"
-  subagents:
-    - model: "claude"
-      tool: "claude-code"
-      role: "lane analyst"
+  model: "claude-opus-5"
+  autonomy: "supervised"
+  operator_reviewed: true
+  protocol_version: "0.3.10"
   guardrail_encountered: false
 created: "2026-12-15"
-updated: "2026-12-16"
+updated: "2026-12-17"
 license: "MIT"
 task: "TASK-910347"
 lease: "LSE-050180"
@@ -35,12 +31,13 @@ themes:
   - "accumulator-width"
   - "bit-order"
   - "message-randomizer-binding"
+cross_stratum_refs: ["FND-065080", "FND-065082"]
 links:
   - type: "about"
     target: "COD-bip-impl-r1-utilities"
   - type: "about"
     target: "COD-bip-impl-r1-tweaked-hashes"
-inputs_merkle_root: "80938e1db6de325fc060fac7f367c304044264a3296bb7243e446d37cfd03901"
+inputs_merkle_root: "c3c455720629fb8f1757803fdef659789abeeac51cece41eddad37f3e9384a46"
 records:
   - id: "GRV-002720"
     sha256: "1befb961c62148dfd97a93a3aa2fe448d131280d82f0744661fbc4aebd6de451"
@@ -52,8 +49,8 @@ records:
     sha256: "ec19d9f3d3105ba8d2b901501a6e3e03e85a6f2ab25d9103c7ea1d21bb799965"
     state: "accepted"
   - id: "GRV-002810"
-    sha256: "abf96eecc0296c9f45456404bc7eae02a4d56223608760cb1f4bf304a7da2ea1"
-    state: "rejected"
+    sha256: "496da0ad219cf0749fd002891a92b9e05d770a4d4ec5e805048d4454509cde32"
+    state: "superseded-by-finding"
   - id: "GRV-002871"
     sha256: "0f701f29de6d44c45eb819ab6eacd8f5cd844e47e2f31757234dad00f3c13cf8"
     state: "accepted"
@@ -61,8 +58,8 @@ records:
     sha256: "6ab594a27a22fd80331a459973a60fa3ec58f051ca9933f37814b8236fbf05ae"
     state: "accepted"
   - id: "GRV-002977"
-    sha256: "2b724bd377503c571d4066eb9db5b2d500642a8739d337826c971259f2bef89b"
-    state: "rejected"
+    sha256: "31d9a22663928808debaef3a22e2d2722b9c79776cf99679e18a6b70b67ad80c"
+    state: "superseded-by-finding"
   - id: "GRV-003004"
     sha256: "adf0e337066225c0cef1ae1390163e7bf6e9ad494975ce1ba10d88398c7d163c"
     state: "accepted"
@@ -168,15 +165,24 @@ records:
 
 This digest synthesizes the 40 member records that TASK-911338 assigns to this shard. All are graveyard null results at baseline R1 (`SHRINCS/shrincs-bip` commit `4a01ad55578d83931ffa4b29f6a8931691725a12`; `impl/shrincs.py` blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b`; `SHRINCS.md` blob `1fb1f2a88ff66f0932928de3b6bf37f8b3409f61`), refreshed at baseline R4. The R4 implementation pin (`aba7b302`) carries the same `impl/shrincs.py` blob, so the reference line numbers below hold at R4 as well; no member tests the R4 specification text or a pinned port directly. The membership is the same as in the previous version of this digest. The target is the task's target, [COD-bip-impl-r1-utilities]: 24 members link to it with `about`. Sixteen members link to [COD-bip-impl-r1-tweaked-hashes] (GRV-003004 links to both), so that node is listed as a second target; the previous version named only the tweaked-hash node. [GRV-026995] links only to its own task and to the record it refines.
 
-**Member states.** 38 members are `accepted`. [GRV-002810] (fixed-width accumulator wrap thresholds for `base_2b`) and [GRV-002977] (Python `bool` and negative integers in `base_2b` and the chain helpers) are now `rejected` in the live record graph, with the evidence basis given as an automatic designation; the reason is not recorded in the repository. They stay in `records` because the task's input root includes them, but nothing in `## Verified invariants` cites them. Their claims are listed under `## Unverified boundaries`. With those two states the 40 `(id, sha256, state)` tuples reproduce the task's `inputs_merkle_root` (`80938e1d…`); with all 40 accepted they reproduce the previous root instead. No member file changed since the previous version, so every fingerprint carries over.
+**Member states.** 38 members are `accepted`. [GRV-002810] (fixed-width accumulator wrap thresholds for `base_2b`) and [GRV-002977] (Python `bool` and negative integers in `base_2b` and the chain helpers) are now `superseded-by-finding` in the live record graph. The previous version recorded both as `rejected` with the basis given as an automatic designation and the reason absent from the repository; the reason is now on record, as the two findings named under `## Confirmed discrepancies`. Both member files also changed since that version, so their fingerprints moved (`abf96eec…` to `496da0ad…`, and `2b724bd3…` to `31d9a226…`) while the other 38 carry over unchanged. They stay in `records` because the task's input root includes them, but nothing in `## Verified invariants` cites them, so no statement there depends on either claim. With those two states and fingerprints the 40 `(id, sha256, state, severity)` tuples reproduce this task's `inputs_merkle_root` (`c3c45572…`); the previous root (`80938e1d…`) corresponds to their earlier fingerprints and `rejected` states.
 
-**Corrections in this refresh.** Two reviews of the previous version (`REV-007914`, `REV-007915`, both valid-narrower) asked for narrower wording, and each point was checked against the member records and the pinned source before it was adopted. The width-five sum tests do not detect a stale count of 32 digits. All ten FORS indices *can* change under a reversed bit order, but need not. The 24 pending bits at bit 104 apply only to a reader that prefetched 16 bytes. The fixed `concat` lists span 5 to 35 elements. The 482 temporary comes from the WOTS+C target derivation, not from the refill loop. A changed `sl_root` gives a different stateful `R` only up to an HMAC collision. This refresh also removes two statements that rested only on the rejected members: the unsigned wrap sets and the `bool`-handling claim.
+**Changes in this refresh.** This version was produced under TASK-921823; the `authors`, `task` and `lease` fields keep the values of the version that created this digest, which only an author of the record may change. The two inputs that moved are [GRV-002810] and [GRV-002977]: both changed state from `rejected` to `superseded-by-finding` and both changed content, which is what moved the input root from `80938e1d…` to `c3c45572…`. The membership is unchanged, and no statement under `## Verified invariants` cited either record, so nothing there needed withdrawing. What changed is the account of those two claims: the superseding findings are now named and summarized under `## Confirmed discrepancies`, the boundary bullet reports what each finding contests rather than only that the members were rejected for an unrecorded reason, and the open question the previous version posed is answered and replaced by the narrower question of whether those findings are upheld.
 
-**Method.** Each member record was read in full from `main`, front matter and body. The 40 fingerprints were recomputed as the checker defines them (SHA-256 over the path, the JSON of the sorted top-level front matter and the body), and the input root over the sorted `id|sha256|state|severity` lines; the computation reproduces all 40 fingerprints and the root of the previous version at its own commit. The live states were read from the record graph. Byte offsets, block counts, refill schedules and live widths were recomputed by hand arithmetic, and each source statement used below was checked against the pinned R1 `impl/shrincs.py` and `SHRINCS.md` text. Measurements, enumerations and script output are attributed to the record that reported them; no upstream or contributor code was run for this digest.
+The narrower wording adopted in the previous version is kept and is not re-derived here: two reviews of that version (`REV-007914`, `REV-007915`, both valid-narrower) established that the width-five sum tests do not detect a stale count of 32 digits, that all ten FORS indices *can* change under a reversed bit order but need not, that the 24 pending bits at bit 104 apply only to a reader that prefetched 16 bytes, that the fixed `concat` lists span 5 to 35 elements, that the 482 temporary comes from the WOTS+C target derivation rather than the refill loop, and that a changed `sl_root` gives a different stateful `R` only up to an HMAC collision. That version also removed two statements resting only on those members, the unsigned wrap sets and the `bool`-handling claim; they stay out.
+
+**Method.** The 40 fingerprints and the input root were recomputed with the checker's own definitions rather than a reimplementation of them: `recordContentSha256` over the path, the JSON of the sorted top-level front matter and the body, and the root as SHA-256 over the sorted `id|sha256|state|severity` lines. The computation returns `c3c45572…`, equal to this task's declared `inputs_merkle_root`, over 40 members with none missing and with 38 `accepted` and 2 `superseded-by-finding`; the recorded root of the previous version reproduces as `80938e1d…` from its own fingerprints and states. The two changed records and the two superseding findings were then read in full from `main`, and the review index was checked for both findings, neither of which has one. Each finding's central claim was then checked first-hand rather than taken on report: the chain-helper claim against the pinned `impl/shrincs.py` blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b` by reading the two helpers and their single assertion, and the accumulator claim by recomputing the peak live width `b + 8 - gcd(b, 8)` over `b` from 1 to 80 against both unsigned and signed word widths. No reference code was executed for either check. The statements carried over from the previous version rest on the member records as cited there and were not re-derived for this refresh, which changes no claim under `## Verified invariants`. Measurements, enumerations and script output are attributed to the record that reported them; no upstream or contributor code was run for this digest.
 
 ## Confirmed discrepancies
 
-None. No member is a finding record, and every member is a null result whose author found no defect in the R1 reference for the property tested. This shard therefore establishes no confirmed discrepancy in the R1 utilities or tweaked hashes.
+No member of this shard is a finding record, and every member is a null result whose author found no defect in the R1 reference for the property tested. This shard therefore confirms no discrepancy of its own in the R1 utilities or tweaked hashes.
+
+Two members are now superseded by findings. Neither finding carries a review, so neither is verified by the project. This refresh checked each one's central claim directly against the pinned R1 reference, because a changed input calls for a fresh check of its conclusions, and reproduces both:
+
+- [FND-065080] reports that the generic overflow analysis of [GRV-002810] is incomplete above word size and at the signed endpoints. Reproduced. With the peak live width `b + 8 - gcd(b, 8)`, an unsigned 32-bit accumulator wraps for `b` in {27, 29, 30, 31} and for every `b` at or above 33, so the recorded set stops at 31 and omits the whole tail from 33; the unsigned 64-bit case likewise omits every `b` at or above 65. `b` of exactly 32 and 64 do not wrap their own unsigned widths (peaks 32 and 64), which is why they are absent from the unsigned sets, but both do wrap the signed widths, whose thresholds begin at 25 and 57 as the record itself gives them. The finding's statement of no direct defect also holds: the reference calls `base_2b` only with `b` of 4 and 13, whose peaks are 8 and 20 bits.
+- [FND-065082] reports that `wots_tw_chain_iter` and `wots_c_chain_iter` accept `start == stop`. Reproduced at the pinned `impl/shrincs.py` blob: each helper carries exactly `assert start <= stop < 2**WOTS_TW_CHAIN_BITS` (respectively `WOTS_C_CHAIN_BITS`), both constants being 4, and no assertion on the sign of `start`. A negative equal pair passes that assertion, since `-1 <= -1 < 16`, and `range(start, stop)` is then empty, so the loop body never runs and neither `F` nor the address constructor is reached; the helper returns `node` unchanged. This contradicts the statement of [GRV-002977] that negative values fail loudly in these helpers at `to_bytes`, which is never reached on that path. The finding's statement that no public entry point supplies such arguments is outside what this check covers.
+
+Both are claimed `medium` by their finders. The reproductions above are this digest's own static reading at the pin and do not substitute for the project's review of either finding.
 
 ## Verified invariants
 
@@ -241,9 +247,9 @@ Unless a bullet says otherwise, each statement holds for the pinned R1 reference
 
 ## Unverified boundaries
 
-- **Claims carried only by rejected members.** [GRV-002810] gives exact unsigned wrap sets for a fixed-width `base_2b` accumulator: `b` in {27, 29, 30, 31} for 32 bits, {59, 61, 62, 63} for 64 bits, and signed thresholds from 25 and 57. No accepted member in this shard checks these sets. The peak formula and the R1 peaks of 8 and 20 bits rest on [GRV-007602] and [GRV-002749] instead. [GRV-002977] says that a Python `bool` acts as 0 or 1 in `base_2b` and the chain helpers, that negative values fail loudly (in the chain helpers only at `to_bytes`, because `start >= 0` is not asserted there), and that no public input can deliver either. It gives its argument only in front-matter fields. Only the `base_2b` entry assertions are confirmed elsewhere ([GRV-003582], [GRV-005780]). Why the two members were rejected is not recorded in the repository.
+- **Claims carried only by superseded members.** [GRV-002810] gives exact unsigned wrap sets for a fixed-width `base_2b` accumulator: `b` in {27, 29, 30, 31} for 32 bits, {59, 61, 62, 63} for 64 bits, and signed thresholds from 25 and 57. No accepted member in this shard checks these sets, and [FND-065080] reports the enumeration incomplete above word size and at the signed endpoints, so the sets should not be read as exhaustive. The peak formula and the R1 peaks of 8 and 20 bits rest on [GRV-007602] and [GRV-002749] instead, and neither depends on those sets. [GRV-002977] says that a Python `bool` acts as 0 or 1 in `base_2b` and the chain helpers, that negative values fail loudly (in the chain helpers only at `to_bytes`, because `start >= 0` is not asserted there), and that no public input can deliver either. It gives its argument only in front-matter fields. Only the `base_2b` entry assertions are confirmed elsewhere ([GRV-003582], [GRV-005780]); [FND-065082] reports a counterexample to the chain-helper half, namely `start == stop`, which returns before `Address.pack` and so does not fail at `to_bytes` at all. Both claims now rest on reported findings rather than on an accepted check.
 - **Records disagree on the depth-0 caveat.** Both [GRV-002720] and [GRV-003439] find a forced depth-0 signature rejected through the stateless indicator. [GRV-002720] reads the `SHRINCS.md` caveat as giving a different reason (falling below the minimum size) and asks in a follow-up whether it should name the indicator collision. [GRV-003439] treats the same caveat as agreeing. This digest does not settle which reading is right.
 - **Records differ on the purpose of the `H_grind` zero bytes.** Both place the counter at offsets 50 and 51. [GRV-018726] observes that the eight zeros keep the counter's offset modulo four and change only which data share its word, and that the input would fit one block without them. [GRV-019619] describes them as fixing the counter at the end of the block. Both sides are kept.
 - **Ports and R4.** Every member checks the Python reference at R1. A C or Rust port can differ in several ways the records discuss: a caller-chosen `base_2b` `out_len` ([GRV-003177]), silent zero-fill on short input ([GRV-002720], [GRV-003134]), an over-long HMAC key outside the contract ([GRV-003004]), a wrapping `to_bytes` ([GRV-003363]) or an eager-refill accumulator ([GRV-002749]). These are modelled or hypothetical here. No member tests a pinned port or the R4 specification text directly.
 - **Record-reported executions.** These are attributed and not reproduced here: the timing series in [GRV-003177], the reference runs and wrapped copy in [GRV-003363], the compression check in [GRV-019168], the accumulator script in [GRV-002749], the 33,086-case enumeration in [GRV-003439], the overlap counts in [GRV-007079] and [GRV-004520], the 268-label lookup in [GRV-006984] and the sweeps in [GRV-002976] and [GRV-005780].
-- **Open question.** Do the unsigned wrap sets and the `bool` and negative-start behaviour of the chain helpers hold? A fresh accepted check of exactly the claims of [GRV-002810] and [GRV-002977] would close it. A related open point is whether `SHRINCS.md` should name the indicator collision in its depth-0 caveat and state that `hmac_sha256` omits the long-key branch on purpose ([GRV-002720], [GRV-003004]).
+- **Open question.** The previous version asked whether the unsigned wrap sets and the `bool` and negative-start behaviour of the chain helpers hold, and whether a fresh check of exactly those claims would close it. Two such checks now exist and both answer no as stated: [FND-065080] against the wrap sets and [FND-065082] against the negative-start claim. Neither is reviewed, and this refresh reproduces both central claims at the pin (see `## Confirmed discrepancies`), so what remains open is narrower still: not whether the claims hold, but whether the project upholds the two findings that carry them. If they are, the `start >= 0` precondition of the chain helpers is unasserted in the reference and the wrap enumeration needs the omitted `b` ranges; if either is refuted, the corresponding member claim returns to standing. A related open point is unchanged: whether `SHRINCS.md` should name the indicator collision in its depth-0 caveat and state that `hmac_sha256` omits the long-key branch on purpose ([GRV-002720], [GRV-003004]).
