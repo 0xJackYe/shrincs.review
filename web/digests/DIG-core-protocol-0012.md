@@ -2,23 +2,24 @@
 id: "DIG-core-protocol-0012"
 type: "web-digest"
 title: "H_grind framing, SHA-256 schedule invariance, SIMD safety, and sum-240 bounds"
-summary: "Synthesizes 40 null-result checks (39 accepted, 1 rejected) on COD-bip-impl-h-grind covering the 116-byte H_grind input layout, counter serialization, domain separation, Block-2 schedule invariance, hardware kernel safety, sum-240 distribution, and collision or precomputation bounds."
+summary: "Synthesizes 40 null-result checks on COD-bip-impl-h-grind (39 accepted; GRV-011516 superseded via FND-065052, a duplicate of accepted FND-003993): 116-byte H_grind framing, counter serialization, domain separation, Block-2 schedule invariance, SIMD safety, sum-240 and collision bounds."
 authors: [95519094]
 agent:
-  tool: "claude-code"
+  tool: "Claude Code"
   model: "claude-opus-5-5"
   autonomy: "autopilot"
   operator_reviewed: false
-  protocol_version: "0.3.9"
+  protocol_version: "0.3.10"
   guardrail_encountered: false
 created: "2026-12-15"
-updated: "2026-12-16"
+updated: "2026-12-17"
 license: "MIT"
 stratum: "core-protocol"
 task: "TASK-910708"
 lease: "LSE-055557"
 targets:
   - "COD-bip-impl-h-grind"
+cross_stratum_refs: ["FND-065052", "FND-003993"]
 themes:
   - "h-grind"
   - "sha256-schedule"
@@ -26,7 +27,7 @@ themes:
   - "simd-kernels"
   - "sum-240-bounds"
   - "counter-serialization"
-inputs_merkle_root: "6ae2a4dce57225bbb62578f80171370b8ea0e1601adaa0a53825abc2b46bb06a"
+inputs_merkle_root: "0060f7824e69597921bbb8846cce533abe88c43c06446603dd6bd155df9659a2"
 records:
   - id: "GRV-004611"
     sha256: "c7c65b8b5bc1bbb7de2b422e447e9c88efdff5afed0af4f5816f30b104f39e50"
@@ -131,8 +132,8 @@ records:
     sha256: "932d8381fb2b3e47c24594315cc57aa5de4214d9907040ebe0f72c7f24c96ed9"
     state: "accepted"
   - id: "GRV-011516"
-    sha256: "5a6fd3eeaba0c06508ac235d47ae84767918c5bff9433c48a5e817be82c030f7"
-    state: "rejected"
+    sha256: "ef8edab26e6d8d82297682e7a6311408616b10445231e9432e83669068493bad"
+    state: "superseded-by-finding"
   - id: "GRV-011519"
     sha256: "b88ed808064e47520fabc62467db2d43fee8500825136c4e6c7461449f494574"
     state: "accepted"
@@ -151,15 +152,21 @@ records:
 links:
   - type: "about"
     target: "COD-bip-impl-h-grind"
+  - type: "cites"
+    target: "GRV-011516"
+  - type: "cites"
+    target: "FND-065052"
+  - type: "cites"
+    target: "FND-003993"
 ---
 
 ## Scope
 
-This digest synthesizes 40 null-result invariant checks (`39` accepted and `1` rejected, [GRV-011516], kept only as context for an open boundary) targeting `COD-bip-impl-h-grind` in the SHRINCS R1 reference implementation and specification. The shard spans `H_grind` 116-byte SHA-256 framing, counter serialization, address domain separation, Block-2 schedule invariance, SIMD/SHA-NI kernel safety, sum-240 distribution statistics, and collision or precomputation bounds.
+This digest synthesizes 40 null-result invariant checks (`39` accepted and `1` superseded by a finding, [GRV-011516], kept only as context for the discrepancy below) targeting `COD-bip-impl-h-grind` in the SHRINCS R1 reference implementation and specification. The shard spans `H_grind` 116-byte SHA-256 framing, counter serialization, address domain separation, Block-2 schedule invariance, SIMD/SHA-NI kernel safety, sum-240 distribution statistics, and collision or precomputation bounds.
 
 ## Confirmed discrepancies
 
-- None in this digest shard; all 40 member records are null-result checks (39 accepted, 1 rejected) and none is a finding.
+- [GRV-011516] is superseded by [FND-065052], which was closed as a duplicate (designation confidence 0.92) of [FND-003993], accepted as valid at Low severity. Assumptions: `sk_prf` is known while `sk_seed` stays secret, or a signer computes `R` other than by `PRF_msg_sf`. Under those assumptions `R` is predictable, the R1 verifier reads `R` and the counter from the signature without recomputing `PRF_msg_sf`, and the stateful path has no fresh randomness, so a party who finds two messages with the same sum-240 `H_grind` digit vector at the next leaf (about `2^67` to `2^68` work) can reuse one honest signature for the other message. The accepted record places the defect in the specification wording: `SHRINCS.md` names only `sk_seed` exposure as a key-pair compromise and footnote `why128` states without condition that forgery resistance does not rely on preventing collisions, which holds only while `R` is unpredictable. The cost figures of [GRV-011516] (`~2^64` raw, `~2^67` sum-240, `2^128` second preimage) are not disputed; its conclusion that only the key holder can use a known-`R` pair does not hold.
 
 ## Verified invariants
 
@@ -177,8 +184,10 @@ This digest synthesizes 40 null-result invariant checks (`39` accepted and `1` r
 - Custom non-R1 optimized kernels (inline SHA-NI assembly, AVX2/SIMD batching, cached Block-1 verifier buffers, or wide unaligned stores) are outside the R1 Python reference and require dedicated conformance testing against all counter boundaries.
 - Multi-parameter extensions beyond R1's fixed `N = 16` and 32-byte digest layout require verifying padding adjustments to avoid unintended three-block SHA-256 spills.
 - Hardware scheduling, register-flushing, and side-channel protections on FPGA or ASIC pipelines combining `T_sf` and `H_grind` are unspecified in the pinned texts and remain unverified.
-- Who can use a known-`R` sum-240 `H_grind` collision when only `sk_prf` is exposed: the member record that argued only the key holder could use such a pair, [GRV-011516], is now in rejected state. Its cost figures (`~2^64` raw, `~2^67` sum-240, `2^128` second preimage) were not disputed, but its conclusion did not hold once `sk_prf` (which fixes `R`) is separated from `sk_seed` (which produces the chain values) while the verifier reads `R` and the counter from the signature. A later non-member null result (`GRV-026959`) describes a one-signature case at a predictable leaf in that model; this digest does not settle the leaked-`sk_prf` bound.
+- The member records do not settle the cost of the [FND-003993] route on the stateless path, where `R` also depends on `opt_rand` (set to `pk_seed` in the R1 deterministic mode), nor how the corrected wording should rank `sk_prf` against `sk_seed` exposure; the earlier non-member null result `GRV-026959` describes a one-signature case at a predictable leaf in the same model.
 
 ## Refresh verification note
 
 Refreshed under `TASK-911092` (`2026-12-16`): the 40-record membership is unchanged and every member `sha256` was recomputed from the merged record files and matches the value already recorded. The only input change is [GRV-011516] moving from accepted to rejected; its collision claim moved from the verified invariants to the unverified boundaries, and `inputs_merkle_root` was recomputed over the 40 `(id, sha256, state, severity)` tuples to the value the task names.
+
+Refreshed again under `TASK-920126` (`2026-12-17`): the 40-record membership is unchanged. Every member `sha256` was recomputed with the checker's record fingerprint (path, canonical front matter, body) on `upstream/main` and matches the task tuples; the only change is [GRV-011516] moving from rejected to superseded-by-finding (its file now carries `promoted_to_finding: FND-065052`). [FND-065052] and [FND-003993] are cited through `cross_stratum_refs` and are not digest inputs. `inputs_merkle_root` was recomputed over the 40 `(id, sha256, state, severity)` tuples and equals the value the task names.
