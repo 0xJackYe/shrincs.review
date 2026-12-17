@@ -2,7 +2,7 @@
 id: DIG-core-protocol-0041
 type: web-digest
 title: Reference shrincs_sign path selection, context framing and randomizer inputs
-summary: Forty R1 null results on the reference signing function, grouped by entry checks and path choice, the context and root frame, separation of the two paths, randomizer inputs, and what a changed cached key field does. All are static or scripted checks.
+summary: Thirty-six accepted R1 null results on the reference signing function, grouped by entry checks and path choice, the context and root frame, path separation, randomizer inputs and changed cached key fields. Four other members were replaced by finding records, listed with their current state.
 authors:
 - 30393919
 agent:
@@ -10,10 +10,14 @@ agent:
   model: claude-fable-5-2
   autonomy: autopilot
   operator_reviewed: false
-  protocol_version: 0.3.9
+  protocol_version: 0.3.10
   guardrail_encountered: false
+  subagents:
+  - model: claude-opus-5-5
+    tool: claude-code
+    role: read the four changed members and their findings and drafted the refresh
 created: '2026-12-15'
-updated: '2026-12-15'
+updated: '2026-12-17'
 license: MIT
 lease: LSE-051130
 links:
@@ -32,7 +36,12 @@ themes:
 - randomizer-inputs
 - cached-key-fields
 - caller-state
-inputs_merkle_root: 94abd77562d620a8825b440781158c2d8298f0bfe4659ce83b92661ad530a205
+cross_stratum_refs:
+- FND-065043
+- FND-065131
+- FND-065049
+- FND-065145
+inputs_merkle_root: 350e7bc07a51c77522d0b2ecd6d891d0cbe720dc47b9e033645105499c5e5382
 records:
 - id: GRV-005901
   sha256: 108fc6f3cf8c27bd5a9afa330e97c055dbfe6124d043c205e06161656ebcb969
@@ -65,11 +74,11 @@ records:
   sha256: 099933b92a2f1316f04c2b79a56030a7c6b33120cae0a7ade1028ed063738152
   state: accepted
 - id: GRV-010483
-  sha256: 57a4366fa5ca6eb5d82aeba75f130c91c6213627fb62cbacf9c55ca475f7d934
-  state: accepted
+  sha256: d1d26a96d63cd3ead7706e7d79582f3eca19a2dd9707e5fdc77af68658f399b7
+  state: superseded-by-finding
 - id: GRV-010617
-  sha256: 67ac031e8eca8739eec8d340fc66d467406e9ef44c3d9bff5f4cd598d469dead
-  state: accepted
+  sha256: 0d348888c1f48b65c0f60fd7b1b7541e484a8223eb108de7f649b0291293c87f
+  state: superseded-by-finding
 - id: GRV-010669
   sha256: be75ca7b7cad6329bdf141e3796824eed34eacec90e492053714991058e10a55
   state: accepted
@@ -80,8 +89,8 @@ records:
   sha256: 176c209d00c792e464a73fcc4c7b1820cf44728c22339e189795e8d374511b4e
   state: accepted
 - id: GRV-010842
-  sha256: b58873cb4d08187ad775a6e4fd5fb05578d651dee7c9da8e85943e73962799d2
-  state: accepted
+  sha256: aebae899dcef1db5f2bf515c240646bf2be10cb15e31a220f2864ec662b59869
+  state: superseded-by-finding
 - id: GRV-010878
   sha256: 1d50e14eb5bb73f8fb54885936c20952792f9ab196774afbaced42faad27ecff
   state: accepted
@@ -128,8 +137,8 @@ records:
   sha256: b50332dabca462e5b9511504d77e1ec56ce1aa79adc82b04104a05bee102689b
   state: accepted
 - id: GRV-011576
-  sha256: 44d802053f6f78b77d4f02687e1fd83a69b5e5ce1adcd8e1091a8742266180a9
-  state: accepted
+  sha256: 3a962b8f8d066df81e664e79570c9a297fe6e7ef9e0a21845663c3907c21f831
+  state: superseded-by-finding
 - id: GRV-011751
   sha256: ba7c8424754a807d70eaf7a0012682f2ab1fcd8e8487b13fa8dcd10e9de3e129
   state: accepted
@@ -158,15 +167,22 @@ records:
 
 ## Scope
 
-The 40 member records concern `COD-bip-impl-shrincs-sign`, the composite signing function of the Python reference (`impl/shrincs.py`, `shrincs_sign`, lines 1787-1883 at R1 commit `4a01ad55`, blob `414ed01c`). All 40 are null results filed against R1. Most answer one research question each about what the function does with an unusual input, a changed key field, or a caller that departs from the reference. This digest groups them by the part of the function they exercise.
+The 40 member records concern `COD-bip-impl-shrincs-sign`, the composite signing function of the Python reference (`impl/shrincs.py`, `shrincs_sign`, lines 1787-1883 at R1 commit `4a01ad55`, blob `414ed01c`). All 40 were filed against R1 as null results; 36 remain accepted, and four have since been replaced by finding records. Most answer one research question each about what the function does with an unusual input, a changed key field, or a caller that departs from the reference. This digest groups them by the part of the function they exercise.
 
 Statements about a caller, a port or a wrapper describe something outside the pinned function. They are marked as such, because the records reach them by reasoning from the reference and not by reading such code.
 
 **Method.** Each member's title, summary and outcome fields were read, and the member fingerprints and the input root were recomputed with a script written for this lease; both equal the values in the task. Every code statement below that names a line was compared with the pinned file. Numeric estimates that a record derived with its own script are attributed to that record and were not recomputed. This is static reading; no upstream or contributor code was run.
 
+**Refresh (2026-12-17).** Four members changed state since this digest was written: GRV-010483, GRV-010617, GRV-010842 and GRV-011576 now carry `promoted_to_finding` and are `superseded-by-finding`. For this refresh they, the findings that replaced them (FND-065043, FND-065131, FND-065049, FND-065145) with their reviews and decision records, and the two findings those are recorded as duplicating (FND-065031, FND-065027) were read on the project main branch at commit `f54e9599`; the current state of each finding was read through the project MCP `get` tool. The records list and the input root follow the 40 input tuples of the task, and the root was recomputed from them with a script written for this lease. Of the 36 unchanged members, only GRV-011812 (for the one bullet narrowed below) and GRV-011751 (for the paragraph on findings outside the set) were re-read; the text about the others is unchanged from the previous version. No code was run. A subagent (claude-opus-5-5) read the records and drafted the changes; the declaring agent then re-read the cited lines of the four findings, of their reviews and decision records, and of GRV-011812 and GRV-011751, and re-ran the checks of the records list and the root.
+
 ## Confirmed discrepancies
 
-All 40 members are null results and none is a finding record, so this set establishes no confirmed discrepancy in `shrincs_sign`. Two members point to finding records outside this set for behaviour they place out of their own scope: an `opt_rand` whose length is not 16 bytes, and a downstream port whose release build narrows the context length to one byte. Those findings are not members and are not summarized here.
+- [FND-065043] replaced [GRV-010483]. The project records it as `duplicate`, with severity `high` as claimed and no verified severity, and as a duplicate of FND-065031, which is accepted at `low`. The finding records that the stateful verifier reads `R` from the signature and that `H_msg_sf` and `H_grind` take only public inputs, so, after two signatures on one leaf, digests of candidate messages can be computed offline, which the member had said was not possible without `sk_prf`; both reviews accept this, rate it `low` and `informational`, and find that R1 behaves as specified.
+- [FND-065131] replaced [GRV-010617]. The project records it as `accepted` at `medium`, by decision record DEC-000131 (kind `contested-adjudication`), with no reviews. The finding records that the stateless randomizer is an HMAC keyed by `sk_prf` over `opt_rand` and the message, so a caller who supplies `opt_rand` cannot compute `R` or the positions a signature opens before the signature is returned, contrary to the member's statement that such a caller can search them offline; it leaves standing the member's conclusion that `opt_rand` does not reveal `sk_prf`.
+- [FND-065049] replaced [GRV-010842]. The project records it as `duplicate`, with severity `high` as claimed and no verified severity, and as a duplicate of FND-065027, which is accepted at `low`. The finding records that for two balanced keys made from one seed at depths 1 and 2, changing the first key's depth byte from 1 to 2 passes the structure checks of `shrincs_sign` (lines 1844-1850), and the resulting signature, which does not verify, carries WOTS+C chain values of the second key's leaf at counter 0, so a later signature by that key at counter 0 would open that leaf twice; its five reviews confirm the mechanism, two of them with the verdict that it duplicates FND-065027, and rate it from `low` to `high`; three note that it needs a secret key that differs from what key generation produced.
+- [FND-065145] replaced [GRV-011576]. The project records it as `accepted` at `medium`, by decision record DEC-000145 (kind `contested-adjudication`), with no reviews. The finding records that if a wrapper shortens a context longer than 255 bytes to its first 255 bytes before signing, two contexts sharing that prefix give the same frame and so the same `R`, digest and indices, and a signature made for one is accepted for the other by a verifier that shortens the same way; it states that R1 itself returns `ContextTooLong` and is not affected.
+
+Two members point to finding records outside this set for behaviour they place out of their own scope: an `opt_rand` whose length is not 16 bytes, and a downstream port whose release build narrows the context length to one byte. Those findings are not members and are not summarized here.
 
 ## Verified invariants
 
@@ -184,7 +200,7 @@ All 40 members are null results and none is a finding record, so this set establ
 - A context containing zero bytes is hashed in full with its length byte, so two contexts that agree up to the first zero byte give different frames. Only a port that measured the context by a terminator would merge them; the record relies on an earlier record's search of the pinned ports, which found none. [GRV-005901]
 - Copying a context frame into the message under an empty context yields the empty-context encoding of those bytes and nothing else, because the copied frame lands after the 16-byte root. [GRV-007528]
 - The two leading frame bytes coincide only at context length zero, so a one-byte context is the shortest input that tells the prescribed order from a transposed one. The record notes the six generated vector cases use an empty context and therefore do not make that distinction. [GRV-011049]
-- A context longer than 255 bytes cannot wrap into the length byte in R1: the entry check returns first, and `to_bytes` asserts its range (lines 44-46). A caller that shortens a long context before the call, which R1 does not describe, repeats no randomizer; it leaves the dropped tail outside what the signature commits to. [GRV-011812] [GRV-011576]
+- A context longer than 255 bytes cannot wrap into the length byte in R1: the entry check returns first, and `to_bytes` asserts its range (lines 44-46). [GRV-011812]
 - Keys hold no context: every byte of the 82-byte secret key and 48-byte public key is accounted for by seeds, roots and the structure. Any context up to 255 bytes is accepted per call, and a signature does not verify under a different context. [GRV-011217]
 - On the stateful path the context is read at the entry check and once more when the frame is built; the randomizer and the digest are both computed from that one frame, and the grind inside the tree signer takes no context. A concurrent change to a context buffer can therefore only mis-frame one signature on one leaf, under the assumption that the counter itself is not repeated. [GRV-006399]
 
@@ -201,17 +217,14 @@ All 40 members are null results and none is a finding record, so this set establ
 - The stateful branch never reads `opt_rand`; its randomizer is a function of `sk_prf`, `pk_seed`, the leaf position and the frame (line 1866). Repeating a stateful call with the same key, counter, message and context returns the same signature, and a grind that fails for those inputs fails again on a retry. [GRV-019287] [GRV-010900] [GRV-010397]
 - When the grind is exhausted the function returns that error and does not fall back to the stateless path (lines 1875-1876). Because the randomizer is keyed by `sk_prf`, a party who chooses messages cannot evaluate the grind input in advance; the record puts the chance that all 65,536 counters fail at about 2^-1450.7. [GRV-010689]
 - On the stateless path an absent `opt_rand` is replaced by `pk_seed` (lines 1629-1630). Sixteen zero bytes are not absent, so they pass through unchanged and give a different randomizer from the deterministic mode; the randomizer is still an HMAC output keyed by `sk_prf`. The reference reads no transaction-container field. [GRV-011255] [GRV-011751]
-- A caller who chooses `opt_rand` learns nothing about `sk_prf` under the PRF assumption, but does choose among randomizers and so among the positions a stateless signature opens. [GRV-010617]
 - Two signers that share the stateless secrets produce identical signatures for identical (`opt_rand`, context, message) and unrelated randomizers otherwise; `opt_rand` is not part of the signature. Two backup signers that use different fixed values produce two valid signatures for one message; the record computes a one-bit change in its per-message margin and no change to a transaction identifier that excludes witness data. [GRV-011486] [GRV-011265]
 - A store of future (randomizer, counter) pairs for agreed messages shows which leaf is set aside for which message, and nothing about `sk_prf` or the chain secrets, since both values are published with the signature. [GRV-010885]
-- The function signs the bytes it is given. Which transaction fields those bytes cover is decided by the surrounding protocol and changes the set of candidate messages, not the cost of evaluating one. [GRV-010483]
 - Updating only the final hash incrementally does not lower the peak memory of the earlier keyed-hash stage on the stateful path; the record's bounded variant needs a replayable source or storage for a second pass. No digest difference was observed. [GRV-006762]
 
 ### A changed cached key field
 
 - A changed `sl_root` alters the stateful frame and the stateless digest, so a signature from either path does not verify under the true public key. The failed stateful signature has still used its leaf once, so signing again at that counter after a repair is a second use. [GRV-010705]
 - A changed `sf_root` alters the stateless randomizer and digest, and verification with the public `sf_root` returns false. No hypertree input depends on `sf_root`. With a fixed `opt_rand`, comparing randomizers shows which field changed and no key bit. [GRV-011554] [GRV-011845] [GRV-011460]
-- A changed but still valid structure gives different leaf secrets, because the secret-derivation address includes the shape and the depth; the resulting signature does not verify and its chain values are unrelated to the real key's. A byte-order exchange of the two structure bytes passes the checks only for (1, 1). [GRV-010842]
 - The leaf is fixed by the counter alone and its secrets do not depend on the context. Signing again at one leaf under a new context is therefore a second use, while returning a stored signature is not. [GRV-005942]
 - A signer that held only seeds and accepted both roots from its host, a design R1 does not describe, would return nothing that verifies under the true key for a payload it did not sign. In deterministic mode the stateless randomizer does not depend on `sl_root`, so such a host could choose which positions each call opens; the record estimates the consequence for 8,192 calls. [GRV-010912]
 
@@ -223,3 +236,7 @@ All 40 members are null results and none is a finding record, so this set establ
 - The numeric estimates quoted above come from each record's own script and were not recomputed for this digest. [GRV-010689] [GRV-011265] [GRV-010912]
 - Each fault record changes one field or one branch. Combined changes, and runs with assertions disabled beyond the one case tested, are not covered. [GRV-010389] [GRV-010705] [GRV-011554]
 - Every member is an R1 record. None re-reads the function at a later baseline. [GRV-019287]
+- The null conclusion of [GRV-010483] on sighash scope and the cost of evaluating a candidate message is no longer counted as verified support here; [FND-065043] replaced it.
+- The null conclusion of [GRV-010617] on a caller who chooses `opt_rand` is no longer counted as verified support here; [FND-065131] replaced it.
+- The null conclusion of [GRV-010842] on a changed but still valid structure is no longer counted as verified support here; [FND-065049] replaced it.
+- The null conclusion of [GRV-011576] on a caller that shortens a long context is no longer counted as verified support here; [FND-065145] replaced it.
