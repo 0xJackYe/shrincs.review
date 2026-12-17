@@ -13,7 +13,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { BudgetExhaustedError, RateLimitedError } from "../lib/github.ts";
-import type { CheckRun, MergeQueueDeps, OpenPull, PullSummary, QueueRemoval } from "./ports.ts";
+import type { CheckRun, MergeQueueDeps, OpenPull, PullDetail, PullSummary, QueueRemoval } from "./ports.ts";
 
 // Matches merge_queue_schedule in infra/modules/github-app-broker/variables.tf (a test compares the two). It only
 // paces the scan rotation: one turn per scheduled scan.
@@ -29,7 +29,8 @@ export const MAX_SCAN_CONSECUTIVE_UNPROCESSABLE = 5;
 /** Stop starting new work before Lambda's 300 s hard timeout so the scan commits its cursor cleanly. */
 export const MAX_RUN_DURATION_MS = 240_000;
 // Port calls consider() makes for one PR: gate, queue history and the PR when it stops at an uncomputed
-// `mergeable`; those three plus files and the enqueue when it goes all the way.
+// `mergeable`; those three plus files and the enqueue when it goes all the way. With handOffRecordsToTrain the files
+// are read first, so a PR that stops at an uncomputed `mergeable` costs one more.
 export const CALLS_TO_UNKNOWN = 3;
 export const CALLS_TO_ENQUEUE = 5;
 // Wait after a queue removal before the one retry (ADR 5034). Real time, independent of the scan schedule.
@@ -86,7 +87,7 @@ export interface MergeQueueEvent {
   time?: string;
 }
 
-type QueueCandidate = PullSummary & { requireGateTag?: true };
+type QueueCandidate = (PullSummary | OpenPull | PullDetail) & { requireGateTag?: true };
 
 /** Platform PRs are merged by humans only (REQ-753); `baseline/**` is CODEOWNERS-gated but queued once approved (REQ-755). */
 export function touchesPlatform(paths: string[], isPlatformPath: (p: string) => boolean): boolean {
@@ -329,7 +330,7 @@ export class MergeQueue {
       yield* Effect.forEach(batch, (p) => this.requestMissingPrGate(p, res), { concurrency: 5 });
     }
     if (!candidates.length) return [];
-    const window = Math.max(1, Math.floor((c.maxApiCalls - this.calls) / (CALLS_TO_UNKNOWN + CALLS_TO_ENQUEUE)));
+    const window = Math.max(1, Math.floor((c.maxApiCalls - this.calls) / (CALLS_TO_UNKNOWN + (c.handOffRecordsToTrain ? 1 : 0) + CALLS_TO_ENQUEUE)));
     const start = (stride * (candidates.length > window ? window : 1)) % candidates.length;
     return candidates.slice(start).concat(candidates.slice(0, start));
   });
@@ -582,6 +583,25 @@ export class MergeQueue {
     if (p.draft) return skip("draft");
     if (p.base.ref !== c.baseRef) return skip("base");
     if (p.labels.some((l) => HOLD_LABELS.has(l.name))) return skip("held");
+    // Short-circuit train-owned record-only PRs before burning check-run, GraphQL queue-history, and second getPull
+    // calls on the shared App quota (webhooks arrive without GraphQL listing files; >5-file scan PRs lack them too).
+    let earlyFiles: Awaited<ReturnType<typeof gh.listPullFiles>> | undefined;
+    if (c.handOffRecordsToTrain && !p.head.ref.startsWith("m/")) {
+      const listingFiles = !("state" in p) && "files" in p ? p.files : undefined;
+      if (listingFiles !== undefined) {
+        if (isDirectMergeRecordFiles(listingFiles, p.head.ref)) return skip("train");
+      } else {
+        const changedFiles = "changed_files" in p ? p.changed_files : undefined;
+        const canVerifyComplete = "state" in p
+          ? changedFiles !== undefined && changedFiles > 0 && changedFiles <= 3000
+          : true;
+        if (canVerifyComplete) {
+          earlyFiles = yield* this.call(() => gh.listPullFiles(p.number));
+          const complete = changedFiles !== undefined ? earlyFiles.length >= changedFiles : earlyFiles.length < 3000;
+          if (complete && isDirectMergeRecordFiles(earlyFiles, p.head.ref)) return skip("train");
+        }
+      }
+    }
     const sha = p.head.sha;
     // One read of every check on the head: the gate, and whether any other check failed.
     const runs = yield* this.call(() => gh.listCheckRunsForRef(sha, {}));
@@ -659,7 +679,7 @@ export class MergeQueue {
       }
       return skip("not-mergeable");
     }
-    const files = yield* this.call(() => gh.listPullFiles(p.number));
+    const files = earlyFiles ?? (yield* this.call(() => gh.listPullFiles(p.number)));
     // A partial listing (GitHub stops at 3000 files) could hide a platform path: leave the PR to a human.
     if (detail.changed_files === undefined || files.length < detail.changed_files) return skip("files-incomplete");
     // A rename's old path counts too: moving a file out of a platform path changes that path.

@@ -60,6 +60,12 @@ export interface TrainConfig {
   readonly closeDropped?: boolean;
   /** When set, accept green-gated record PRs that never received a GitHub Actions run after this grace period (ms). */
   readonly allowMissingActionsAfterMs?: number;
+  /** Minimum interval (ms) between stale `refs/pull/*` prune passes (default 10 minutes). */
+  readonly refPruneIntervalMs?: number;
+  /** Minimum interval (ms) between idle-window `git repack`/`commit-graph` maintenance runs (default 6 hours). */
+  readonly gcIntervalMs?: number;
+  /** Per-command timeout (ms) for idle `git repack`/`commit-graph` maintenance (default 2 minutes). */
+  readonly gcTimeoutMs?: number;
 }
 
 export class TrainConfigError extends Schema.TaggedError<TrainConfigError>()(
@@ -127,6 +133,45 @@ export interface VerdictProviderInterface {
 export class VerdictProvider extends Context.Service<VerdictProvider, VerdictProviderInterface>()(
   "@shrincs/train/VerdictProvider",
 ) {}
+
+/**
+ * Memoize `VerdictProvider` decisions by `(number, head_sha)` within a single cycle so rebuilds/bisects do not
+ * re-invoke hygiene for unchanged PRs. `unavailable` and wait-only decisions are not cached.
+ */
+export function createCycleVerdictMemo(provider: VerdictProviderInterface): VerdictProviderInterface {
+  const cache = new Map<string, VerdictDecision>();
+  const keyOf = (p: { readonly number: number; readonly head_sha: string }) => `${p.number}:${p.head_sha}`;
+  return {
+    evaluate: Effect.fn("Train.verdictMemo")(function* (prs, batchId) {
+      const out = new Map<number, VerdictDecision>();
+      const missing: { readonly number: number; readonly head_sha: string }[] = [];
+      const seenMissing = new Set<string>();
+      for (const p of prs) {
+        const k = keyOf(p);
+        const hit = cache.get(k);
+        if (hit !== undefined) {
+          out.set(p.number, hit);
+        } else if (!seenMissing.has(k)) {
+          seenMissing.add(k);
+          missing.push(p);
+        }
+      }
+      if (missing.length > 0) {
+        const fresh = yield* provider.evaluate(missing, batchId);
+        for (const p of missing) {
+          const decision = fresh.get(p.number);
+          if (decision !== undefined) {
+            out.set(p.number, decision);
+            if (decision.conclusion !== "unavailable" && !isWaitOnlyDecision(decision)) {
+              cache.set(keyOf(p), decision);
+            }
+          }
+        }
+      }
+      return out as ReadonlyMap<number, VerdictDecision>;
+    }),
+  };
+}
 
 export interface CycleReport {
   readonly at: string;
@@ -197,6 +242,39 @@ const WAITING: ReadonlySet<string> = new Set([
   "check-missing",
 ]);
 
+export const DEFAULT_REF_PRUNE_INTERVAL_MS = 10 * 60_000;
+export const DEFAULT_GC_INTERVAL_MS = 6 * 3600_000;
+export const DEFAULT_GC_TIMEOUT_MS = 120_000;
+export const MAX_HEADS_CACHE = 20_000;
+export const MAX_CONFIRMED_GATES = 20_000;
+export const MAX_REFUSED_CACHE = 10_000;
+export const MAX_CLOSED_IN_PROCESS = 10_000;
+export const MAX_PARKED_ENTRIES = 10_000;
+export const MAX_PUSHED_ENTRIES = 5_000;
+const REF_PRUNE_BATCH_SIZE = 2_000;
+const PULL_REF_RE = /^refs\/pull\/(\d+)\/(?:head|merge)$/;
+const SCRATCH_REF_RE = /^refs\/shrincs-train\/batch-/;
+
+/** Key of a gate confirmed over REST. The PR number is part of it: two PRs can share a head commit. */
+const gateKey = (v: { readonly number: number; readonly headOid: string; readonly gateAt: string }): string =>
+  `${v.number}:${v.headOid}@${v.gateAt}`;
+
+function trimMap<K, V>(map: Map<K, V>, max: number): void {
+  if (map.size <= max) return;
+  for (const k of map.keys()) {
+    map.delete(k);
+    if (map.size <= max) break;
+  }
+}
+
+function trimSet<T>(set: Set<T>, max: number): void {
+  if (set.size <= max) return;
+  for (const v of set) {
+    set.delete(v);
+    if (set.size <= max) break;
+  }
+}
+
 const ParkedRow = Schema.Struct({
   n: Schema.Int,
   key: Schema.String,
@@ -217,6 +295,8 @@ interface TrainInternalState {
   lastFullScan: number;
   lastWaitingRefresh: number;
   lastScanAt: number;
+  lastRefPruneAt: number | undefined;
+  lastGcAt: number | undefined;
   readonly parked: Map<number, ParkedEntry>;
   /** PRs the checks refused, with the head and gate they had: offered again after every PR not tried yet. */
   readonly refused: Map<number, string>;
@@ -292,6 +372,8 @@ export const layer = Layer.effect(
       lastFullScan: 0,
       lastWaitingRefresh: 0,
       lastScanAt: 0,
+      lastRefPruneAt: undefined,
+      lastGcAt: undefined,
       parked: loadParkedMap(cfg.parkFile),
       refused: new Map(),
       pushed: new Map(),
@@ -309,7 +391,17 @@ export const layer = Layer.effect(
 
     const applyPull = (st: TrainInternalState, p: GqlPull, nowMs: number): void => {
       const v = evaluate(p, cfg.base, { allowMissingActionsAfterMs: cfg.allowMissingActionsAfterMs, nowMs });
-      if (p.headRefOid) st.heads.set(p.headRefOid, p.number);
+      const prevEligible = st.eligible.get(p.number);
+      if (v.ok || v.skip !== "closed") {
+        if (prevEligible && prevEligible.headOid !== p.headRefOid && st.heads.get(prevEligible.headOid) === p.number) {
+          st.heads.delete(prevEligible.headOid);
+        }
+        if (p.headRefOid) {
+          st.heads.delete(p.headRefOid);
+          st.heads.set(p.headRefOid, p.number);
+          trimMap(st.heads, MAX_HEADS_CACHE);
+        }
+      }
       // A new head on a PR still waiting to be closed: the author pushed a fix, so the close is not sent.
       const pending = pendingCloses.get(p.number);
       if (pending?.head !== undefined && p.headRefOid && p.headRefOid !== pending.head) pendingCloses.delete(p.number);
@@ -319,8 +411,11 @@ export const layer = Layer.effect(
       } else {
         st.eligible.delete(p.number);
         if (v.skip === "closed") {
+          if (p.headRefOid && st.heads.get(p.headRefOid) === p.number) st.heads.delete(p.headRefOid);
+          if (prevEligible && st.heads.get(prevEligible.headOid) === p.number) st.heads.delete(prevEligible.headOid);
           st.skips.delete(p.number);
           st.parked.delete(p.number);
+          st.refused.delete(p.number);
           st.pushed.delete(p.number);
           pendingCloses.delete(p.number);
         } else {
@@ -339,8 +434,14 @@ export const layer = Layer.effect(
       const retryMs = transient ? 2 * 60_000 : why === "checks-failed" ? 60 * 60_000 : Infinity;
       const nowMs = yield* Clock.currentTimeMillis;
       const st = yield* Ref.get(stRef);
+      st.parked.delete(n);
       st.parked.set(n, { key: keyOf(st, n), until: nowMs + retryMs, why });
-      if (why === "checks-failed") st.refused.set(n, keyOf(st, n));
+      trimMap(st.parked, MAX_PARKED_ENTRIES);
+      if (why === "checks-failed") {
+        st.refused.delete(n);
+        st.refused.set(n, keyOf(st, n));
+        trimMap(st.refused, MAX_REFUSED_CACHE);
+      }
       if (retryMs === Infinity) saveParkedMap(cfg.parkFile, st.parked);
     });
 
@@ -367,6 +468,8 @@ export const layer = Layer.effect(
 
     const scan = Effect.fn("Train.scan")(function* () {
       const st = yield* Ref.get(stRef);
+      const fullScan = st.scanCheckpoint === "";
+      const seenNumbers = fullScan ? new Set<number>() : undefined;
       let after: string | null = null;
       let newest = "";
       let seen = 0;
@@ -385,6 +488,7 @@ export const layer = Layer.effect(
             stop = true;
             break;
           }
+          seenNumbers?.add(p.number);
           applyPull(st, p, scanNowMs);
           seen++;
         }
@@ -396,6 +500,40 @@ export const layer = Layer.effect(
       }
       if (newest) st.scanCheckpoint = newest;
       st.lastScanAt = scanNowMs;
+      // Completed full open-PR scan: sweep entries for PRs that closed externally and no longer appear in OPEN_PRS_QUERY.
+      if (seenNumbers) {
+        for (const [num, el] of st.eligible) {
+          if (!seenNumbers.has(num)) {
+            st.eligible.delete(num);
+            if (st.heads.get(el.headOid) === num) st.heads.delete(el.headOid);
+          }
+        }
+        for (const num of st.skips.keys()) {
+          if (!seenNumbers.has(num)) st.skips.delete(num);
+        }
+        for (const num of st.refused.keys()) {
+          if (!seenNumbers.has(num)) st.refused.delete(num);
+        }
+        for (const num of pendingCloses.keys()) {
+          if (!seenNumbers.has(num)) pendingCloses.delete(num);
+        }
+        let parkedChanged = false;
+        for (const num of st.parked.keys()) {
+          if (!seenNumbers.has(num) && !st.pushed.has(num)) {
+            st.parked.delete(num);
+            parkedChanged = true;
+          }
+        }
+        if (parkedChanged) saveParkedMap(cfg.parkFile, st.parked);
+        for (const [sha, num] of st.heads) {
+          if (!seenNumbers.has(num) && !st.pushed.has(num)) st.heads.delete(sha);
+        }
+        const activeGateKeys = new Set<string>();
+        for (const v of st.eligible.values()) activeGateKeys.add(gateKey(v));
+        for (const key of st.confirmedGates) {
+          if (!activeGateKeys.has(key)) st.confirmedGates.delete(key);
+        }
+      }
       return seen;
     });
 
@@ -445,10 +583,10 @@ export const layer = Layer.effect(
     });
 
     const pick = (st: TrainInternalState, nowMs: number): Candidate[] => {
+      const hourAgo = nowMs - 3600_000;
+      while (st.batchedAt.length && st.batchedAt[0]! < hourAgo) st.batchedAt.shift();
       let allowance = cfg.maxBatch;
       if (cfg.maxPerHour) {
-        const hourAgo = nowMs - 3600_000;
-        while (st.batchedAt.length && st.batchedAt[0]! < hourAgo) st.batchedAt.shift();
         allowance = Math.max(0, Math.min(cfg.maxBatch, cfg.maxPerHour - st.batchedAt.length));
       }
       // Without this, the hourly retries (older gates) go first: on 2026-12-15 they took 281 of a batch's 300 places.
@@ -498,7 +636,7 @@ export const layer = Layer.effect(
         cands,
         (c) => {
           const v = st.eligible.get(c.number);
-          const key = `${c.number}:${c.headOid}@${v?.gateAt ?? ""}`;
+          const key = gateKey({ number: c.number, headOid: c.headOid, gateAt: v?.gateAt ?? "" });
           if (!v?.gateUnverified || st.confirmedGates.has(key)) {
             return Effect.succeed<GateOutcome>({ kind: "ok", candidate: c });
           }
@@ -525,7 +663,11 @@ export const layer = Layer.effect(
       const out: Candidate[] = [];
       for (const r of outcomes) {
         if (r.kind === "ok") {
-          if (r.confirmKey) st.confirmedGates.add(r.confirmKey);
+          if (r.confirmKey) {
+            st.confirmedGates.delete(r.confirmKey);
+            st.confirmedGates.add(r.confirmKey);
+            trimSet(st.confirmedGates, MAX_CONFIRMED_GATES);
+          }
           out.push(r.candidate);
         } else if (r.kind === "unconfirmed") {
           yield* park(r.number, "gate-unconfirmed", true);
@@ -619,7 +761,11 @@ export const layer = Layer.effect(
           })
           .pipe(Effect.as(true), Effect.catch(closeStepFailed(n, p, "close")));
       }
-      if (p.closed) closedInProcess.add(n);
+      if (p.closed) {
+        closedInProcess.delete(n);
+        closedInProcess.add(n);
+        trimSet(closedInProcess, MAX_CLOSED_IN_PROCESS);
+      }
       if ((p.commented && p.closed) || p.attempts >= CLOSE_ATTEMPTS) pendingCloses.delete(n);
     });
 
@@ -809,14 +955,121 @@ export const layer = Layer.effect(
       return Option.none<Batch>();
     });
 
+    /**
+     * Batch-prune stale `refs/pull/<n>/head`, `refs/pull/<n>/merge`, and orphaned `refs/shrincs-train/batch-*` refs
+     * from the bare mirror via `git update-ref --stdin`, keeping only PRs in active `eligible` or `pushed` sets.
+     */
+    const pruneStalePullRefs = Effect.fn("Train.pruneStalePullRefs")(function* (force = false) {
+      if (!existsSync(join(cfg.mirrorDir, "HEAD"))) return 0;
+      const st = yield* Ref.get(stRef);
+      if (!force && st.lastScanAt === 0) return 0;
+      const nowMs = yield* Clock.currentTimeMillis;
+      const intervalMs = cfg.refPruneIntervalMs ?? DEFAULT_REF_PRUNE_INTERVAL_MS;
+      if (!force && st.lastRefPruneAt !== undefined && nowMs - st.lastRefPruneAt < intervalMs) return 0;
+      st.lastRefPruneAt = nowMs;
+
+      const res = yield* git.run(["for-each-ref", "--format=%(refname)", "refs/pull/", "refs/shrincs-train/"]).pipe(
+        Effect.catchTag("TrainGit.CommandError", (e) =>
+          Effect.logWarning("train.ref-prune-failed").pipe(
+            Effect.annotateLogs({ step: "list", error: e.message.slice(0, 200) }),
+            Effect.as(undefined),
+          ),
+        ),
+      );
+      if (!res) return 0;
+
+      const stale: string[] = [];
+      for (const line of res.stdout.split("\n")) {
+        const ref = line.trim();
+        if (!ref) continue;
+        const m = PULL_REF_RE.exec(ref);
+        if (m) {
+          const prNum = Number(m[1]);
+          if (!st.eligible.has(prNum) && !st.pushed.has(prNum)) stale.push(ref);
+        } else if (SCRATCH_REF_RE.test(ref)) {
+          stale.push(ref);
+        }
+      }
+      if (stale.length === 0) return 0;
+
+      let pruned = 0;
+      for (let i = 0; i < stale.length; i += REF_PRUNE_BATCH_SIZE) {
+        const chunk = stale.slice(i, i + REF_PRUNE_BATCH_SIZE);
+        const input = `${chunk.map((r) => `delete ${r}`).join("\n")}\n`;
+        const ok = yield* git.run(["update-ref", "--stdin"], { input }).pipe(
+          Effect.as(true),
+          Effect.catchTag("TrainGit.CommandError", (e) =>
+            Effect.logWarning("train.ref-prune-failed").pipe(
+              Effect.annotateLogs({ step: "delete", count: chunk.length, error: e.message.slice(0, 200) }),
+              Effect.as(false),
+            ),
+          ),
+        );
+        if (ok) pruned += chunk.length;
+      }
+      if (pruned > 0) {
+        yield* Effect.logInfo("train.refs-pruned").pipe(Effect.annotateLogs({ pruned }));
+      }
+      return pruned;
+    });
+
+    /**
+     * Bounded idle-window mirror maintenance: consolidate packs with multi-pack-index + bitmaps and refresh the
+     * reachable commit-graph so `merge-tree`, `rev-list`, and `isAncestor` stay fast as the mirror grows.
+     */
+    const runMirrorGc = Effect.fn("Train.runMirrorGc")(function* (force = false) {
+      if (!existsSync(join(cfg.mirrorDir, "HEAD"))) return false;
+      const st = yield* Ref.get(stRef);
+      const nowMs = yield* Clock.currentTimeMillis;
+      const intervalMs = cfg.gcIntervalMs ?? DEFAULT_GC_INTERVAL_MS;
+      if (!force && st.lastGcAt !== undefined && nowMs - st.lastGcAt < intervalMs) return false;
+      st.lastGcAt = nowMs;
+      const timeoutMs = cfg.gcTimeoutMs ?? DEFAULT_GC_TIMEOUT_MS;
+
+      const gcStart = yield* Clock.currentTimeMillis;
+      const repacked = yield* git
+        .run(["repack", "-q", "-d", "-l", "--write-midx", "--write-bitmap-index"], { timeoutMs })
+        .pipe(
+          Effect.as(true),
+          Effect.catchTag("TrainGit.CommandError", (e) =>
+            Effect.logWarning("train.gc-failed").pipe(
+              Effect.annotateLogs({ step: "repack", error: e.message.slice(0, 200) }),
+              Effect.as(false),
+            ),
+          ),
+        );
+      if (!repacked) return false;
+
+      const graphed = yield* git
+        .run(["commit-graph", "write", "--reachable"], { timeoutMs })
+        .pipe(
+          Effect.as(true),
+          Effect.catchTag("TrainGit.CommandError", (e) =>
+            Effect.logWarning("train.gc-failed").pipe(
+              Effect.annotateLogs({ step: "commit-graph", error: e.message.slice(0, 200) }),
+              Effect.as(false),
+            ),
+          ),
+        );
+      if (graphed) {
+        yield* Effect.logInfo("train.gc").pipe(
+          Effect.annotateLogs({ ms: (yield* Clock.currentTimeMillis) - gcStart }),
+        );
+      }
+      return graphed;
+    });
+
     const cycle = Effect.fn("Train.cycle")(function* () {
       const st = yield* Ref.get(stRef);
       const t0 = yield* Clock.currentTimeMillis;
       const stats0 = yield* gh.stats();
       const ms = { fetch: 0, build: 0, checks: 0, verify: 0, verdict: 0, push: 0, total: 0 };
       const report: CycleReport = { at: DateTime.formatIso(DateTime.makeUnsafe(t0)), candidates: 0, ms, graphqlPoints: 0 };
+      const cycleVerdict = Option.map(verdictOpt, createCycleVerdictMemo);
 
-      const finish = Effect.fnUntraced(function* () {
+      const finish = Effect.fnUntraced(function* (idle = false) {
+        yield* pruneStalePullRefs();
+        if (idle) yield* runMirrorGc();
         const nowEnd = yield* Clock.currentTimeMillis;
         const statsEnd = yield* gh.stats();
         ms.total = nowEnd - t0;
@@ -829,7 +1082,7 @@ export const layer = Layer.effect(
       const remaining = stats0.lastRate?.remaining;
       if (remaining !== undefined && remaining < floor && Date.parse(stats0.lastRate!.resetAt) > t0) {
         report.held = `graphql-budget-low-${remaining}`;
-        return yield* finish();
+        return yield* finish(true);
       }
 
       yield* confirmPushed(report);
@@ -839,14 +1092,14 @@ export const layer = Layer.effect(
       const nowPick = yield* Clock.currentTimeMillis;
       const cands = pick(st, nowPick);
       report.candidates = cands.length;
-      if (cands.length === 0) return yield* finish();
+      if (cands.length === 0) return yield* finish(true);
 
       const held = yield* holdReason();
       if (held && cfg.mode === "dry-run" && cfg.ignoreHoldInDryRun) {
         report.held = `${held} (ignored: dry-run)`;
       } else if (held) {
         report.held = held;
-        return yield* finish();
+        return yield* finish(true);
       }
 
       let t = yield* Clock.currentTimeMillis;
@@ -919,22 +1172,27 @@ export const layer = Layer.effect(
       }
 
       // The merge-group gate for every PR in the batch (lease, approvals, tier, form), as GitHub's queue gets it today.
-      if (Option.isSome(verdictOpt)) {
-        t = yield* Clock.currentTimeMillis;
-        const v = yield* verdictOpt.value.evaluate(
-          batch.entries.map((e) => ({ number: e.number, head_sha: e.headOid })),
-          `train-${batch.tip.slice(0, 12)}`,
-        );
-        ms.verdict = (yield* Clock.currentTimeMillis) - t;
-        const failed = batch.entries.filter((e) => {
-          const verdict = v.get(e.number);
-          return verdict?.conclusion === "failure" && !isWaitOnlyDecision(verdict);
-        }).map((e) => e.number);
-        const unavailable = batch.entries.filter((e) => {
-          const verdict = v.get(e.number);
-          return !verdict || verdict.conclusion === "unavailable" || isWaitOnlyDecision(verdict);
-        }).map((e) => e.number);
-        if (failed.length || unavailable.length) {
+      // Verdicts are memoized by (pr, head_sha) within the cycle so rebuilds never re-invoke hygiene for unchanged PRs.
+      if (Option.isSome(cycleVerdict)) {
+        for (let vRound = 0; ; vRound++) {
+          t = yield* Clock.currentTimeMillis;
+          const v = yield* cycleVerdict.value.evaluate(
+            batch.entries.map((e) => ({ number: e.number, head_sha: e.headOid })),
+            `train-${batch.tip.slice(0, 12)}`,
+          );
+          ms.verdict += (yield* Clock.currentTimeMillis) - t;
+          const failed = batch.entries.filter((e) => {
+            const verdict = v.get(e.number);
+            return verdict?.conclusion === "failure" && !isWaitOnlyDecision(verdict);
+          }).map((e) => e.number);
+          const unavailable = batch.entries.filter((e) => {
+            const verdict = v.get(e.number);
+            return !verdict || verdict.conclusion === "unavailable" || isWaitOnlyDecision(verdict);
+          }).map((e) => e.number);
+          if (failed.length === 0 && unavailable.length === 0) {
+            if (b.verdict === undefined) b.verdict = "passed";
+            break;
+          }
           b.verdict = { failed, unavailable };
           for (const n of failed) {
             yield* park(n, "gate-failed");
@@ -952,7 +1210,7 @@ export const layer = Layer.effect(
           const keep = batch.entries
             .filter((e) => !out.has(e.number))
             .map((e) => ({ number: e.number, headOid: e.headOid, title: st.eligible.get(e.number)?.title ?? "" }));
-          if (keep.length === 0 || keep.some((c) => !c.title)) return yield* finish();
+          if (vRound >= 3 || keep.length === 0 || keep.some((c) => !c.title)) return yield* finish();
           const rebuiltOpt = yield* buildChecked(base, keep, when, b, ms);
           for (const d of b.dropped) {
             if (!st.parked.has(d.number)) {
@@ -968,11 +1226,33 @@ export const layer = Layer.effect(
           t = yield* Clock.currentTimeMillis;
           const again = yield* refresh(b.prs);
           ms.verify += (yield* Clock.currentTimeMillis) - t;
-          if (batch.entries.some((e) => !again.has(e.number) || st.eligible.get(e.number)?.headOid !== e.headOid)) {
-            return yield* finish();
+          const staleAfter = batch.entries.filter((e) => !again.has(e.number) || st.eligible.get(e.number)?.headOid !== e.headOid);
+          if (staleAfter.length > 0) {
+            for (const e of staleAfter) {
+              b.dropped.push({ number: e.number, reason: "head-moved", detail: "changed before the push" });
+              yield* park(e.number, "head-moved", true);
+            }
+            const staleNums = new Set(staleAfter.map((e) => e.number));
+            const survivors = batch.entries
+              .filter((e) => !staleNums.has(e.number))
+              .map((e) => ({ number: e.number, headOid: e.headOid, title: st.eligible.get(e.number)?.title ?? "" }));
+            if (vRound >= 2 || survivors.length === 0 || survivors.some((c) => !c.title)) return yield* finish();
+            const dropsBefore = b.dropped.length;
+            const rebuiltSurvivors = yield* buildChecked(base, survivors, when, b, ms);
+            yield* processDrops(b.dropped.slice(dropsBefore));
+            if (Option.isNone(rebuiltSurvivors)) return yield* finish();
+            batch = rebuiltSurvivors.value;
+            b.tip = batch.tip;
+            b.prs = batch.entries.map((e) => e.number);
+            b.rebuilds++;
+            // The checks took time again: no tree is pushed with a head that was last read before they ran.
+            t = yield* Clock.currentTimeMillis;
+            const last = yield* refresh(b.prs);
+            ms.verify += (yield* Clock.currentTimeMillis) - t;
+            if (batch.entries.some((e) => !last.has(e.number) || st.eligible.get(e.number)?.headOid !== e.headOid)) {
+              return yield* finish();
+            }
           }
-        } else {
-          b.verdict = "passed";
         }
       } else {
         b.verdict = "skipped-local";
@@ -1015,9 +1295,12 @@ export const layer = Layer.effect(
               }
               const nowMs = yield* Clock.currentTimeMillis;
               for (const e of batch.entries) {
+                st.pushed.delete(e.number);
                 st.pushed.set(e.number, { head: e.headOid, at: nowMs });
+                st.refused.delete(e.number);
                 st.batchedAt.push(nowMs);
               }
+              trimMap(st.pushed, MAX_PUSHED_ENTRIES);
               return { ok: true as const, nowMs };
             }),
           );
@@ -1092,6 +1375,7 @@ export const layer = Layer.effect(
 
           if (Option.isNone(verdictOpt)) return yield* finish();
           const verdictStart = yield* Clock.currentTimeMillis;
+          // Asked again for every PR, never from this cycle's memo: the new main can hold other policy (SEC-05).
           const replayVerdict = yield* verdictOpt.value.evaluate(
             batch.entries.map((e) => ({ number: e.number, head_sha: e.headOid })),
             `train-${batch.tip.slice(0, 12)}`,
