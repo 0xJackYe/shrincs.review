@@ -1,0 +1,57 @@
+l = 181709681073901722637330951972001133588410340171829515070372549795146003961539585716195755291692375963310293709091662304773755859649779
+r = 2^446 - l = 13818066809895115352007386748515426880336692474882178609894547503885
+l + r == 2^446: True
+4r < l: True
+
+boundary values: reduction mod l, LE encoding, top-byte check
+  s = l:
+    s mod l      = 0
+    LE hex       = f34458ab92c27823558fc58d72c26c219036d6ae49db4ec4e923ca7cffffffffffffffffffffffffffffffffffffffffffffffffffffff3f
+    passes top-byte<0x40 check: True
+  s = l - 1:
+    s mod l      = 181709681073901722637330951972001133588410340171829515070372549795146003961539585716195755291692375963310293709091662304773755859649778
+    LE hex       = f24458ab92c27823558fc58d72c26c219036d6ae49db4ec4e923ca7cffffffffffffffffffffffffffffffffffffffffffffffffffffff3f
+    passes top-byte<0x40 check: True
+  s = 2^446 - 1:
+    s mod l      = 13818066809895115352007386748515426880336692474882178609894547503884
+    LE hex       = ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff3f
+    passes top-byte<0x40 check: True
+  s = 2^446:
+    s mod l      = 13818066809895115352007386748515426880336692474882178609894547503885
+    LE hex       = 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040
+    passes top-byte<0x40 check: False
+  s = 2^448 - 1:
+    s mod l      = 55272267239580461408029546994061707521346769899528714439578190015539
+    LE hex       = ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+    passes top-byte<0x40 check: False
+
+alias identities
+  2^448 - 1 == (4r - 1) + 4l: True
+  2^446 - 1 == (r - 1) + l:   True
+  l == 0 + l:                  True
+
+counts
+  non-canonical 56-byte strings: 2^448 - l = 545129043221705167911992855916003400765231020515488545211117649385493284151858337609995295422071189597452227897174515628760845768964877
+  == 3l + 4r: True
+  fraction of 2^448: 0.75 (slightly above 3/4; excess r/2^448 ~= 1.9011186867191846e-68 )
+  canonical strings: l = 181709681073901722637330951972001133588410340171829515070372549795146003961539585716195755291692375963310293709091662304773755859649779  fraction: 0.25
+
+alias multiplicity (2^448 = 4l + 4r)
+  2^448 == 4l + 4r: True
+  k=3 alias always fits: 3l + (l-1) < 2^448: True
+  k=4 alias fits iff s < 2^448 - 4l = 55272267239580461408029546994061707521346769899528714439578190015540 (== 4r: True )
+  residues with 5 encodings: [0, 4r), count = 55272267239580461408029546994061707521346769899528714439578190015540
+  largest 5-alias residue 4r-1; its 5th alias (4r-1)+4l == 2^448-1: True
+  4r ~= 55272267239580461408029546994061707521346769899528714439578190015540 ~ 2^ 225.0357381498174
+
+parser variants on the three proposed vectors (l, 2^446-1, 2^448-1)
+  strict (s < l)           accepts: nothing (passes conformance)
+  reducing (s mod l)       accepts: ['l', '2^446 - 1', '2^448 - 1']
+  top-byte (s < 2^446)     accepts: ['l', '2^446 - 1']
+  off-by-one (s <= l)      accepts: ['l']
+  no check                 accepts: ['l', '2^446 - 1', '2^448 - 1']
+
+reducing-parser values for the three vectors:
+  l        -> 0
+  2^446-1  -> r-1 = 13818066809895115352007386748515426880336692474882178609894547503884
+  2^448-1  -> 4r-1 = 55272267239580461408029546994061707521346769899528714439578190015539
