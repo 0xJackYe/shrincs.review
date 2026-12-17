@@ -1,0 +1,6 @@
+securebuf_eq=1 securebuf_diff_byte31=0
+u64_4elem_32B_diff_bytes4_31=1 u64_diff_byte3=0
+u32_8elem_32B_diff_bytes8_31=1
+w56_4elem_224B_diff_bytes4_223=1
+cross_u8_4B_vs_u64_32B=1
+len_mismatch=0
