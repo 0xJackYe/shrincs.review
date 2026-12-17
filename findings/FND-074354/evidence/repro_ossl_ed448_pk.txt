@@ -1,0 +1,16 @@
+openssl_version: OpenSSL 3.0.13 30 Jan 2024
+pk_real: da918ba3e57fdca0326f46c7ec843ba8fcb0d57fa15f2588a57bae9df558210351e7e15581b24459c0a7cde1e835582d717c0699ea72e8c900
+a_true_mod_L: 0019049f4c920d71ad88c0793830811be110de84d446bd9224a6157d91a48edcdda2c2d7d886f7956095f6ef158b9c3cefda1fd3072af42b8f
+priv_only_checks (pub,priv,pair): (1, 1, 1)
+sig_real_R: f6168a95f5748a662468d2a5041e1cc4f27967bd4849442b1aa03c6ec613aa20364abfcab5ed7a1e79e6bb1ee3990f9b900cd25bce4948fa00
+sig_real_verify: 1
+case=1bit_flip fromdata_rc=1 checks(pub,priv,pair)=(1, 1, 0) sign_rc=1 R_eq=True s_eq=False ver_under_real=0 a_rec_eq_a_true=True
+case=identity_(0,1) fromdata_rc=1 checks(pub,priv,pair)=(1, 1, 0) sign_rc=1 R_eq=True s_eq=False ver_under_real=0 a_rec_eq_a_true=True
+case=order2_(0,-1) fromdata_rc=1 checks(pub,priv,pair)=(1, 1, 0) sign_rc=1 R_eq=True s_eq=False ver_under_real=0 a_rec_eq_a_true=True
+case=noncanon_0xff fromdata_rc=1 checks(pub,priv,pair)=(1, 1, 0) sign_rc=1 R_eq=True s_eq=False ver_under_real=0 a_rec_eq_a_true=True
+case=len56 fromdata_rc=0
+a_recovered: 0019049f4c920d71ad88c0793830811be110de84d446bd9224a6157d91a48edcdda2c2d7d886f7956095f6ef158b9c3cefda1fd3072af42b8f
+forged_sig: 2e50eb36195e6af85c488aac95946f6c14fdcb026b25656e56886353a97733c82e31398a5e1c588d9cd452415fdf7a751d9b61af7223089e0019ae246477fd4bffc071c66a027da6d3796ef54d66f58b019e95d9a26b975fa95e87b1aff7383db893692c808a3a04ef47ee806d83e9b31a00
+openssl_verify_forged=1 openssl_verify_forged_flipped=0
+two_mismatched_only R_eq=True a_rec_eq_a_true=True
+ALL ASSERTIONS PASSED
