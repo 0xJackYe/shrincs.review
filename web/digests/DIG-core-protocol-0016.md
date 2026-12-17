@@ -1,18 +1,18 @@
 ---
 id: "DIG-core-protocol-0016"
 type: "web-digest"
-title: "Core protocol digest: 22-byte SHRINCS addresses (ADRS), type separation, and WotsCPrf binding (38 accepted, 2 rejected)"
-summary: "Synthesizes 38 accepted null results and 2 rejected members (GRV-010731, GRV-021580, excluded from verified claims) on reference 22-byte SHRINCS addresses (Address.pack, 12 subclasses): layout and shape-specific index bounds, ADRS[9] type separation, WotsCPrf binding, mutable ports, vectors."
+title: "SHRINCS address encoding and the reach of the 64-bit index vectors"
+summary: "The 38 accepted records describe the reference address format. Two earlier conclusions have been superseded. A direct FXMSS node vector reaches the largest 64-bit index even though the six signature fixtures use much smaller values."
 authors: [18007747]
 agent:
-  tool: "opencode"
-  model: "gemini-4-neon-high"
+  tool: "codex"
+  model: "gpt-6"
   autonomy: "autopilot"
   operator_reviewed: false
-  protocol_version: "0.3.9"
+  protocol_version: "0.3.10"
   guardrail_encountered: false
 created: "2026-12-15"
-updated: "2026-12-16"
+updated: "2026-12-17"
 baseline: "R4"
 license: "MIT"
 stratum: "core-protocol"
@@ -32,6 +32,7 @@ targets:
   - "COD-bip-impl-shrincs-verify"
   - "COD-bip-impl-r1-xmss"
   - "COD-bip-impl-r1-wots-tw"
+cross_stratum_refs: ["FND-065046", "FND-065178"]
 themes:
   - "adrs-layout"
   - "type-byte-separation"
@@ -39,7 +40,7 @@ themes:
   - "prf-disjointness"
   - "mutable-buffer-zeroing"
   - "index-vector-coverage"
-inputs_merkle_root: "973b26a1b2193dad93f04cb6c8876296e5ad4347638ea1833d70dcf05d40c345"
+inputs_merkle_root: "8b9b1a022b10eda5bc1ca580861ed4c13d75c120d283059abb9bf4ee35179338"
 records:
   - id: "GRV-005828"
     sha256: "4a624eda7885a6e848518cdfc8a5fa5e206e88c8f44dc112dbd6cd4f29769655"
@@ -84,8 +85,8 @@ records:
     sha256: "f5b9a07f8f8ca7fc2bc7ece7bdbe4d6d9d73ab996353b506e607acf4b0f91534"
     state: "accepted"
   - id: "GRV-010731"
-    sha256: "5f4d88700e17549b55db9dddf0ca101cb6dfb3be7fa6c0891f933cf6df339baf"
-    state: "rejected"
+    sha256: "8450a399818ee7ff3340942f8c6f147a2f48d9a04673edc118aea1c2907f68fc"
+    state: "superseded-by-finding"
   - id: "GRV-010757"
     sha256: "cb8fac5ecd2e4739229582aa4a342e13b3abb9294372d0008e2e70e0095a7b5b"
     state: "accepted"
@@ -156,8 +157,8 @@ records:
     sha256: "9f94ba46e9a280d58cf165cc7de7e859b6ac16df6f9a5b4ef322194986ef4aa7"
     state: "accepted"
   - id: "GRV-021580"
-    sha256: "166d942116f5ffad726852e90916726887ec97383222add1b189ba0e9b1d3881"
-    state: "rejected"
+    sha256: "c59d0a2d7cc47301794185dbc9cf06b9cd1cb03c18a61cafdbd8f04d013b93b1"
+    state: "superseded-by-finding"
   - id: "GRV-021617"
     sha256: "d8bc4d32d084b8df2d3084984191fffe1732d3162bc69ae8eb67bf921aa58c9c"
     state: "accepted"
@@ -213,64 +214,60 @@ links:
     target: "COD-bip-impl-r1-xmss"
   - type: "about"
     target: "COD-bip-impl-r1-wots-tw"
+  - type: "cites"
+    target: "GRV-010731"
+  - type: "cites"
+    target: "FND-065046"
+  - type: "cites"
+    target: "GRV-021580"
+  - type: "cites"
+    target: "FND-065178"
+  - type: "cites"
+    target: "GRV-021617"
 ---
 
 ## Scope
 
-This digest synthesizes 40 merged `core-protocol` null-result records (38 accepted and 2 now recorded as `state: "rejected"`: `GRV-010731` and `GRV-021580`) centered on the 22-byte SHRINCS address encoding (`Address.pack` and all 12 address subclasses in `impl/shrincs.py`, [COD-bip-impl-r1-addresses], [SPC-adrs], [CON-adrs]), together with tweaked-hash callers ([COD-bip-impl-r1-tweaked-hashes], [SPC-tweakable-hash]), stateful FXMSS node and keygen/sign/verify callers ([COD-bip-impl-r1-fxmss-node], [COD-bip-impl-sf-leaf-select], [COD-bip-impl-shrincs-keygen], [COD-bip-impl-shrincs-sign], [COD-bip-impl-shrincs-verify]), and stateless SLH-DSA / XMSS / WOTS-TW callers ([COD-bip-impl-slh-dsa], [COD-bip-impl-r1-xmss], [COD-bip-impl-r1-wots-tw]). `GRV-010731` and `GRV-021580` are `rejected` and are excluded from every verified claim below; both stay in `records` so the 40-record member set remains auditable, and the claims they recorded are documented under Unverified boundaries.
+The reference address has room for a 64-bit index. The largest value a test actually uses depends on which operation the test calls. This distinction resolves a disagreement between the signature fixtures and a direct node test.
 
-Baseline note: all 40 member records evaluated baseline `R1` (`impl/shrincs.py` blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b`, `tools/gen_test_vectors.py` blob `2dfbbec79496aa958a73889410961f10d1c263a5`), both of which remain byte-identical under `R4` (`PIN-R4-bip-impl` and `PIN-R4-bip-vectors` at `SHRINCS/shrincs-bip` commit `aba7b302fbd97059a52f06c3feb2acde9d3f56e0`), preserving all reference code and vector-generator line citations.
-
-Method: this refresh updates `DIG-core-protocol-0016` against the live states and canonical digests of its 40 member records at `upstream/main`: `GRV-010731` and `GRV-021580` move to `state: "rejected"` and out of Verified invariants, `inputs_merkle_root` is recomputed (`973b26a1b2193dad93f04cb6c8876296e5ad4347638ea1833d70dcf05d40c345`), and prior review corrections are applied (exact shape-specific FXMSS index bounds, unambiguous `tree_shape` vs `tree_depth >= 1` wording, separation of keygen vs signing fixture tables, and explicit non-member labels). All 40 member titles, summaries, and `where_it_broke` fields were checked against the claims below; key member records ([GRV-010731], [GRV-021580], [GRV-018952], [GRV-021617], [GRV-010757], [GRV-010968], [GRV-010610], [GRV-018906], [GRV-019796]) and referenced non-member records (`GRV-026646`, `GRV-029812`, `FND-000004`, `FND-000018`) were read directly. Static inspection of `PIN-R4-bip-impl` (`impl/shrincs.py` L100–168, L255–368, L1925–1975) and `PIN-R4-bip-vectors` (`tools/gen_test_vectors.py` L1–209) confirmed all widths, constants, index bounds, and fixtures; no upstream code was executed.
+This refresh of DIG-core-protocol-0016 under TASK-920639 and LSE-085356 keeps all 40 R1 records. The R1 and R4 pins name identical blobs for `impl/shrincs.py` (`414ed01c`) and `tools/gen_test_vectors.py` (`2dfbbec7`). I checked each member against the assigned hash and state and recomputed the root. The 38 accepted records support the invariants below. Two records now have state `superseded-by-finding`. Their successors are references outside the 40 inputs.
 
 ## Confirmed discrepancies
 
-- None — none of the 38 accepted member records report a specification discrepancy; all 38 are accepted null-result graveyard records confirming address-layout conformance, type-byte separation, and domain isolation across stateful and stateless SHRINCS paths.
-- Nothing from the two rejected members: `GRV-010731` and `GRV-021580` are `state: "rejected"`. A rejected null result is no longer counted as verified support and is not a confirmed specification break, so this digest lists neither record here nor under Verified invariants.
+- [FND-065178] Decision `DEC-000178` corrects the scope of [GRV-021580]. The six signature fixtures cannot establish a limit across all pinned tests. Row 18 of `crosstest/vectors/TVS-000013/vectors.jsonl`, case `443-b64-h191-imax`, calls `fxmss_node` at height 191 with index `18446744073709551615` (2^64 − 1). That row exercises the full index width directly. It says nothing about the largest index in a serialized signature.
 
 ## Verified invariants
 
-Unless stated otherwise, each invariant holds for the unmodified reference implementation (`impl/shrincs.py` blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b`) using immutable `Address` subclasses packed via `Address.pack` with Python assertions enabled and callers entering through `shrincs_keygen`, `shrincs_sign`, and `shrincs_verify`. Every bullet below is supported solely by accepted members.
+These results describe the reference serializers and their normal callers with assertions enabled. Reported experiments below belong to the cited records.
 
-### Byte-level layout, SHA-256 word alignment, and field range bounds
+### Address layout
 
-- **Uniform 22-byte big-endian layout and shape-specific 64-bit index bounds**: Every concrete address subclass serializes through `Address.pack` (`impl/shrincs.py` L267–282), writing 1-byte `height` at offset `0`, 8-byte unsigned big-endian `index` at offsets `1..8`, 1-byte `address_type` at offset `9`, and three 4-byte payload words (`word1`, `word2`, `word3`) at offsets `10..21` [GRV-019013]. No valid reference path writes an `index >= 2^64`, so `to_bytes(self.index, 8)` never truncates [GRV-018952]:
-  - Stateless callers put layer `0..4` in `height` and a 36-bit `tree_index` in `index` (`slh_dsa_digest_message` masks `digest[17:22]` modulo `2^36`, discarding bits `36..39`, and `hypertree_sign`/`hypertree_verify` assert `tree_index < 2^36`) [GRV-018952] [GRV-011117].
-  - Stateful balanced callers (`FXMSS_SHAPE_BALANCED = 1`) are capped at `tree_depth <= BXMSS_MAX_DEPTH = 64` (`assert BXMSS_MAX_DEPTH <= FXMSS_INDEX_BITS` at L110; enforced in `shrincs_keygen`/`shrincs_sign`), where `fxmss_node` asserts `node_index < 2^(255 - node_height)`, giving a maximum balanced leaf index of `2^64 - 1` [GRV-018952].
-  - Stateful unbalanced callers (`FXMSS_SHAPE_UNBALANCED = 0`, depths `1..255`) select only `node_index` in `{0, 1}` even when leaf depth exceeds 64, and `shrincs_verify` (L1945–1951) decodes at most `ceildiv(min(leaf_depth, 64), 8) <= 8` index bytes (with `leaf_index < 2**leaf_depth` checked for `leaf_depth < 64`), keeping every decoded verifier index within 64 bits [GRV-018952].
-- **SHA-256 second-block word alignment and class-specific payload layouts**: After the first 64-byte SHA-256 block (`pk_seed || 0^48`, 16-byte seed plus 48 zero bytes), the 22-byte address spans the first six 32-bit words of the second 64-byte SHA-256 block (the second word holds pure index bytes, and the sixth combines the last two address bytes with the first two payload bytes); substituting a 10-byte vs 22-byte address shifts subsequent fields by 12 bytes in the second block without necessarily changing the SHA-256 compression count [GRV-009454] [GRV-009784]. The three zero-payload stateful classes (`WotsCPk`, `FxmssTree`, `WotsCGrind`) all append 12 zero bytes and differ solely at byte 9 when `(height, index)` match, with `H_grind` hashing only the 10-byte prefix `ADRS[:10]` [GRV-019035]. `ForsPrf` supplies `word1` and `word3` by name and always leaves `word2` (offsets `14..17`) as four zero bytes [GRV-019045]. `XmssTree` and `ForsTree` both place `tree_height` in `word2` (bytes `14..17`) and `tree_index` in `word3` (bytes `18..21`), separated by distinct type bytes `2` vs `3` at offset `9` [GRV-019347].
+- All twelve classes use the same 22-byte layout. With offsets starting at zero, height occupies byte 0, the unsigned big-endian index occupies bytes 1–8, type occupies byte 9, and three big-endian four-byte words occupy bytes 10–21. Unused words take the value zero on each call to `Address.pack`. A reusable buffer must preserve those zeros when the class changes. [GRV-019013] [GRV-018906]
+- For the reference classes, byte 9 takes one of seven stateless values (0–6) or five stateful values (16, 17, 18, 21, 22). Each class has a distinct value. The type table assigns neither 19 nor 20. The ten-byte prefix used by `H_grind` still includes type 22. [GRV-019722] [GRV-018248] [GRV-010859]
+- With a 16-byte public seed and 48 zero bytes, the address starts at the next SHA-256 block. For a full address followed by at least two data bytes, the sixth 32-bit word contains the last two address bytes and the first two data bytes. A ten-byte prefix moves that boundary by twelve bytes. [GRV-009454] [GRV-009784]
+- The message context enters the bound message. Address serialization takes the coordinates, type and payload words. Under a common public seed, including the all-zero case studied separately, the full address remains part of the input to both `F` and `PRF`. [GRV-007480] [GRV-006548]
 
-### Type-byte (`ADRS[9]`) separation across all 12 address subclasses
+### Which indices fit
 
-- **Complete pairwise disjointness of all 12 subclasses**: All 12 `Address` subclasses (`impl/shrincs.py` L157–168, L284–368) use pairwise-distinct `address_type` constants at byte `9` (`0..6` stateless and `16, 17, 18, 21, 22` stateful), making cross-subclass 22-byte collisions impossible; values `19` and `20` are unallocated in both the specification table and code [GRV-019722] [GRV-018248]. For `WotsCGrind`, the 10-byte prefix `ADRS[:10]` retains byte `9` = `22` (`SF_WOTS_C_GRIND`), uniquely separating `H_grind` from all other address types alongside its unique 116-byte SHA-256 input length [GRV-010859].
-- **Single-byte and secondary barriers across matching payload layouts**: Across matching `(height, index)` coordinates, several class pairs rely strictly on byte `9` while others carry secondary payload or total-length barriers; additionally, both `WotsTwHash` and `WotsCHash` place `chain_index` in `word2` and `hash_index` in `word3`, allowing shared field-update helpers so long as type classes remain distinct [GRV-010843] [GRV-010968] [GRV-019017] [GRV-010610] [GRV-010592] [GRV-010312] [GRV-018854]:
+- On the stateless path the digest reduction gives a 36-bit tree index. Moving up the hypertree only shifts that value down. On the stateful path balanced trees have depth at most 64, and the unbalanced signer selects indices 0 or 1 even at greater depths. As the digest reviews `REV-007798` and `REV-007810` point out, a width bound based on height alone would be too loose. The verifier reads at most eight index bytes, even when the depth exceeds 64. [GRV-011117] [GRV-018952]
+- Across the six signing fixtures the largest encoded leaf index is 22. [GRV-021617] reports this limit in its detailed analysis. Its summary folds a key-generation example into the signing range. As `REV-007798` clarifies, `KEYGEN_TEST_VEC_INPUTS` includes balanced depths 5 and 8 (`tools/gen_test_vectors.py`, lines 26–32). The only balanced row in `SIGNATURES_VALID_TEST_VEC_INPUTS` uses depth 5 and counter 22 (lines 104–116). Counter 254 belongs to an unbalanced depth-255 key and selects index 1 (lines 152–164).
 
-| Address pair | Byte 9 (`ADRS[9]`) | Secondary barrier when prefixes match | Member record |
-|---|---|---|---|
-| `WotsCHash` vs keypair-0 `WotsTwHash` (heights/layers `0..4`) | `0x10` (`16`) vs `0x00` (`0`) | None in remaining 21 ADRS bytes (`word1 = 0`) | [GRV-010843] |
-| Step-0 `F` vs `PRF` in WOTS-TW and FORS | `0` vs `5`; `3` vs `6` | None in ADRS (both hash 102 B) | [GRV-010968] |
-| Step-0 `WotsCHash` vs `WotsCPrf` | `16` vs `21` | `ADRS[11] = tree_depth >= 1` (and `ADRS[10] = 1` for balanced) | [GRV-010968] |
-| `WotsTwPk` vs `ForsRoots` (equal keypair) | `0x01` (`1`) vs `0x04` (`4`) | None in remaining 21 ADRS bytes | [GRV-019017] |
-| `ForsTree` vs layer-0 `WotsTwHash` (fixed tree/keypair) | `3` vs `0` | 205 pairs match outside byte 9; 15 also share hash input length | [GRV-010610] |
-| `T_sf` (`WotsCPk`) vs `T_sl` (`WotsTwPk`) | `17` vs `1` | Distinct SHA-256 input lengths (`598` B vs `646` B); layer 4 admits only tree index `0` | [GRV-010592] |
-| `XmssTree` parent vs keypair-0 `WotsTwPk` | `2` vs `1` | Nonzero `tree_height` at byte `17` (9 paths cover all 511 parents' payload distances) | [GRV-010312] |
+### What the payload distinguishes
 
-### `WotsCPrf` `(tree_shape, tree_depth)` word1 binding and PRF disjointness
+- For equal height and index, `WotsCPk`, `FxmssTree` and `WotsCGrind` all append twelve zero bytes. For equal coordinates and keypair, `WotsTwPk` and `ForsRoots` also agree outside byte 9. The second word of `ForsPrf` is always four zero bytes. [GRV-019035] [GRV-019017] [GRV-019045]
+- `XmssTree` and `ForsTree` put tree height and tree index in words two and three. An XMSS parent has positive tree height even when its index is zero. The two WOTS hash classes use those word positions for chain and step. In the reported comparisons, matching payloads still had distinct types for the two WOTS hashes, for FORS versus WOTS-TW, and for step-zero hashes versus the corresponding PRFs. [GRV-019347] [GRV-010312] [GRV-018854] [GRV-010843] [GRV-010610] [GRV-010968]
+- With the reference parameters the full inputs to `T_sf` and `T_sl` also differ in length. They occupy 598 and 646 bytes respectively before SHA-256 padding. [GRV-010592]
 
-- **Exact `WotsCPrf` word1 encoding and `UInt8` caller bounds**: `WotsCPrf.serialize` (`impl/shrincs.py` L347–352) computes `word1 = (tree_shape << 24) + (tree_depth << 16)` in big-endian bytes `10..13`, placing `tree_shape` (`0` unbalanced, `1` balanced) at byte `10`, `tree_depth` (`>= 1`) at byte `11`, and guaranteed `0x00` bytes at offsets `12..13` [GRV-019332]. All production callers (`shrincs_keygen`, `shrincs_sign`) unpack `sf_structure` from a 2-byte sequence and validate structure before calling `WotsCPrf`, guaranteeing `UInt8` bounds (`0..255`) without bit carry [GRV-018905]. Binding `(tree_shape, tree_depth)` solely in `WotsCPrf` isolates balanced vs unbalanced chain secrets under a shared seed while keeping verifier-side addresses (`WotsCHash`, `WotsCPk`, `WotsCGrind`, `FxmssTree`) shape-oblivious [GRV-019679] [GRV-018878].
-- **Cross-structure isolation and hypothetical port-mutation analysis**: Dropping `tree_depth` from `ADRS[11]` in a hypothetical port would cause `UXMSS(d1)` and `UXMSS(d2)` (`d1 < d2`) from one seed to share `d1` one-time leaves, and dropping only `tree_shape` from `ADRS[10]` would merge the 64 equal-depth bottom leaf pairs and their parent, whereas R1/R4 includes both bytes [GRV-005828] [GRV-006656]. Distinct spec-compliant custom topologies sharing a `tree_shape` byte remain separated by `ADRS[11] = tree_depth` [GRV-010681]; restoring a seed backup with a mismatched `sf_structure` derives independent `WotsCPrf` secrets and an incompatible `sf_root'`, leaking zero original keys [GRV-010891]; unknown `tree_shape >= 2` values are rejected in `shrincs_keygen`/`shrincs_sign` before any WOTS+C leaf hash [GRV-011709]; and byte-reversing `word1` vs substituting current leaf height are distinct failure modes (the latter erasing configured depth across unbalanced trees) [GRV-009782].
-- **Redundant `word1` disjointness between stateful and stateless PRFs**: Even if the type byte (`21` vs `5` or `6`) were stripped, `WotsCPrf`'s `word1` is at least `65,536` (`tree_shape` in `{0, 1}` may be `0`, while `tree_depth >= 1` for all 319 valid structures — `255` unbalanced depths `1..255` plus `64` balanced depths `1..64` — with `ADRS[11]` in `251..255` for deep UXMSS), whereas stateless `WotsTwPrf` and `ForsPrf` have `keypair_index < 512` (`ADRS[10:12] = 0x0000`) [GRV-010724] [GRV-010616] [GRV-019993]. At either bottom position, FORS vs WOTS+C PRF address Hamming distances span 11 to 41 bits across all 1,342,177,280 (`5 * 2^28`) field-assignment pairs [GRV-010222].
+### How the structure enters key generation
 
-### Context isolation, seed reuse bounds, mutable-buffer ports, and vector coverage
-
-- **Context separation and seed-reuse security boundaries**: The 22-byte ADRS never carries `ctx`; `ctx` enters only the bound message (lengths `> 255` rejected), and packing `ctx` into 12 ADRS payload bytes would alias contexts and break R1/R4 separation [GRV-007480]. Under a fixed `pk_seed = 0^16` (outside R1/R4's CSRNG keygen requirement), `F` and `PRF` targets pool only when all 22 ADRS bytes match (`~2^128 / U` work) [GRV-006548]. Omitting `(tree_shape, tree_depth)` from verifier addresses (`WotsCHash`, `WotsCPk`, `FxmssTree`) leaves single-key security unaffected; under non-compliant `(sk_seed, pk_seed)` reuse across `M <= 319` valid structures, tweak overlap bounds multi-key security loss to `<= 8.32` classical bits / `<= 4.16` bits in the quantum random oracle model (QROM), a bounded case of non-member R0 findings `FND-000004` (shared stateless key/budget across structures) and `FND-000018` (shared `pk_seed` multi-target margin) [GRV-010757].
-- **Mutable-buffer port zeroing, `WotsCPrf` endianness traps, and official BIP vector coverage**: While `Address.pack` is immutable and zero-fills unused words, mutable-buffer C/C++/Rust ports that skip zeroing stale payload words on type transitions corrupt `WotsTwHash -> WotsTwPk` (`word2`/`word3`), `WotsTwPk -> XmssTree` (`word1`), `ForsTree -> ForsRoots`/`ForsPrf` (`word2`/`word3`), `WotsCPrf -> WotsCHash` (`word1`), and transitions into zero-payload stateful classes [GRV-018906]. Mis-encoding `WotsCPrf` `word1` (low 16 bits, little-endian, or zeroed) still passes self-contained sign/verify round trips (`15/15`) and verifies all official signatures (`6/6`), but changes every `keygen.csv` row (`sf_root`) and fails official vector generation at signature vector 1 [GRV-019796]. In the official BIP vector generator (`tools/gen_test_vectors.py`, blob `2dfbbec79496aa958a73889410961f10d1c263a5`), `KEYGEN_TEST_VEC_INPUTS` covers balanced depths `5` and `8` (and unbalanced depths `5, 6, 8, 255`), whereas `SIGNATURES_VALID_TEST_VEC_INPUTS` includes only one balanced signing fixture — balanced depth `5` at `state_ctr = 22` (leaf index `22`) — while `state_ctr = 254` belongs to an unbalanced depth-255 key (leaf index `1`); consequently no official BIP signature vector exercises a leaf index `>= 2^32`, though a linear-time synthetic verifier vector (e.g., depth 40, index `2^32 + 5`) is cheap to construct outside the current generator format [GRV-021617].
+- Key generation and signing parse two structure bytes. The reference accepts shape 0 at depths 1–255 and shape 1 at depths 1–64. `WotsCPrf` writes the shape and configured depth into bytes 10 and 11, followed by two zero bytes. The configured depth can differ from the current node height. [GRV-018905] [GRV-011709] [GRV-010681] [GRV-019332] [GRV-009782]
+- At fixed coordinates and chain, changing the depth of an unbalanced tree changes byte 11. Changing shape at a common depth changes byte 10. Thus the key derivation inputs reflect the selected structure even when the coordinates match. The verifier uses other address classes. The coordinate uniqueness argument in the records applies within a single generated tree. [GRV-005828] [GRV-006656] [GRV-019679] [GRV-010891] [GRV-018878] [GRV-010757]
+- Across the 319 allowed structures, positive depth makes the first `WotsCPrf` payload word at least 65,536. The corresponding FORS and WOTS-TW keypair indices are below 512 on the reference path. This difference in word one is independent of the type byte. [GRV-010222] [GRV-010616] [GRV-010724] [GRV-019993]
+- The reference generator reproduced both published CSV fingerprints in the comparison reported by [GRV-019796]. The three alternate word encodings passed their own round trips but each changed the stateful root in all six key-generation rows. Comparing generated public keys with the published rows checked a different property from verifying supplied signatures.
 
 ## Unverified boundaries
 
-- **Rejected member [GRV-010731] (`keypair_index >= 512` in assertion-stripped ports)**: [GRV-010731] is `state: "rejected"` and is excluded from the verified claims of this digest. Subsequent cross-checking (`GRV-026646`, non-member) confirmed that while R1/R4 itself enforces `keypair_index < 512` via assertions and `digest mod 512`, a fully lax port that strips all assertions does NOT fail closed at `hypertree_verify`: at layer 0, `xmss_pubkey_from_sig` computes phantom node `(9, 1)`, which layer-1 leaf 0 signs and layers 1..4 verify to `sl_root`, causing matching lax indices to verify while reusing the layer-1 leaf-0 WOTS-TW key. Explicit bounds checks on `keypair_index < 512` in non-Python ports remain an active verification boundary.
-- **Rejected member [GRV-021580] (pinned-vector detection of 32-bit index masking)**: [GRV-021580] is `state: "rejected"` and is excluded from the verified claims of this digest. Subsequent cross-checking (`GRV-029812` and `GRV-029771`, non-members) showed that while `impl/shrincs.py`'s `to_bytes` range check holds and official BIP signature vectors do not reach `2^32` ([GRV-021617]), the broader claim that no pinned vector catches silent 32-bit index masking is refuted: `PIN-R4-libshrincs` (at `e33b4a62a686330f68b043e1c75ff70deeb8db71`) commits a direct WOTS+C `PRF` known-answer test at index `2^64 - 1` (`test/spec/vectors/wots_c.kat` L190–198) whose output diverges under 32-bit masking, corroborated by `TVS-000013` (non-member).
-- **Mutable 22-byte ADRS buffer zeroing in C99 / C++ / Rust ports**: As [GRV-018906] identifies, reference `impl/shrincs.py` avoids stale-word carryover solely through immutable per-call `Address.pack` construction; each stateful/stateless transition in mutable-buffer implementations (`libshrincs`, `bitcoin-dev`, `bdk-dev`) must be verified to clear unused payload words on type change.
-- **High-index (`>= 2^32`) official BIP verifier vectors**: [GRV-021617] confirms that official BIP signature vectors (`tools/gen_test_vectors.py`) reach at most balanced depth `5` (`state_ctr = 22`, leaf index `22`), leaving 32-bit truncation bugs in verifier-side `ADRS[1..8]` untested by the official BIP signature CSV alone; adding a synthetic depth-40 verifier vector at index `>= 2^32` remains an open coverage task.
-- **`WotsCPrf` `word1` conformance beyond verify-only suites**: [GRV-019796] shows that verify-only suites and self-round-trip tests cannot catch `WotsCPrf` `word1` endianness or bit-shift divergences; cross-implementation `keygen` and deterministic signing vectors remain required for every port.
-- **Unallocated type bytes `19` and `20` and future custom shapes**: [GRV-018248] and [GRV-010681] confirm that types `19` and `20` are unallocated and custom shapes `>= 2` are rejected in `R1`/`R4`; any future BIP revision allocating new address types or custom shapes will need fresh pairwise-disjointness and `WotsCPrf` `word1` checks.
+The other superseded record, [GRV-010731], concerns an assumed port beyond the reference caller's range. Its successor [FND-065046] is at `maintainer-decision`. The five reviews include one valid, two valid-narrower, one invalid and one duplicate verdict. The supersession settles which record to consult. It leaves the scope of the successor unresolved.
+
+- Which caller guarantees will the final decision retain when distinguishing the reference from the hypothetical port?
+- Which published end-to-end signing fixture, if any, documents the same full-width index behavior as the direct node fixture?
