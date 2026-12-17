@@ -28,13 +28,12 @@ const runCommand = Effect.fn("TrainWorkspace.runCommand")(function* (
   argv: readonly string[],
   cwd: string,
   env: Record<string, string | undefined>,
-  input?: Buffer,
 ) {
   return yield* Effect.callback<void, WorkspaceError>((resume) => {
     const child = spawn(argv[0]!, argv.slice(1), {
       cwd,
       env: env as Record<string, string>,
-      stdio: [input ? "pipe" : "ignore", "ignore", "pipe"],
+      stdio: ["ignore", "ignore", "pipe"],
     });
     let err = "";
     child.stderr!.on("data", (b: Buffer) => {
@@ -47,7 +46,6 @@ const runCommand = Effect.fn("TrainWorkspace.runCommand")(function* (
       if (code === 0) resume(Effect.void);
       else resume(Effect.fail(new WorkspaceError({ operation: argv[0] ?? "spawn", detail: `${argv[0]} exited ${code}: ${err.trim().slice(-500)}` })));
     });
-    if (input) child.stdin!.end(input);
     return Effect.sync(() => {
       child.kill("SIGKILL");
     });
@@ -111,6 +109,77 @@ export const ensureDeps = Effect.fn("TrainWorkspace.ensureDeps")(function* (
   return { dir, key, installed: true };
 });
 
+/**
+ * `git archive <tip> | tar -x` into `dir`. The archive is the whole repository and grows with every record, so it goes
+ * from one process to the other and is never held in memory. Incident 2026-12-17: buffering it (839 MB, twice over
+ * while the chunks were joined) took the daemon past its memory limit on almost every batch.
+ */
+const extractArchive = Effect.fn("TrainWorkspace.extractArchive")(function* (
+  mirrorDir: string,
+  tip: string,
+  dir: string,
+  env: Record<string, string | undefined>,
+) {
+  return yield* Effect.callback<void, WorkspaceError>((resume) => {
+    const childEnv = env as Record<string, string>;
+    const git = spawn("git", ["-C", mirrorDir, "archive", "--format=tar", tip], { env: childEnv, stdio: ["ignore", "pipe", "pipe"] });
+    const tar = spawn("tar", ["-x", "-f", "-", "--no-same-owner", "--no-same-permissions"], {
+      cwd: dir,
+      env: childEnv,
+      stdio: ["pipe", "ignore", "pipe"],
+    });
+    const kill = () => {
+      git.kill("SIGKILL");
+      tar.kill("SIGKILL");
+    };
+    let gitErr = "";
+    let tarErr = "";
+    git.stderr.on("data", (b: Buffer) => {
+      gitErr = (gitErr + b.toString()).slice(-4000);
+    });
+    tar.stderr.on("data", (b: Buffer) => {
+      tarErr = (tarErr + b.toString()).slice(-4000);
+    });
+    const spawnFailed = (operation: string) => (cause: Error) => {
+      kill();
+      resume(Effect.fail(new WorkspaceError({ operation, detail: String(cause), cause })));
+    };
+    git.on("error", spawnFailed("git-archive"));
+    tar.on("error", spawnFailed("tar"));
+    // A tar that exits early breaks the pipe; its exit code below says why. Without the destroy, git's unread output keeps
+    // its `close` event from ever firing.
+    const stopGit = () => {
+      git.stdout.destroy();
+      git.kill("SIGKILL");
+    };
+    tar.stdin.on("error", stopGit);
+    git.stdout.pipe(tar.stdin);
+
+    // Both must exit 0: tar accepts an archive cut off at a file boundary, so its exit code alone does not prove the
+    // tree is complete.
+    let gitExit: string | undefined;
+    let tarExit: string | undefined;
+    const settle = () => {
+      if (gitExit === undefined || tarExit === undefined) return;
+      if (gitExit === "0" && tarExit === "0") return resume(Effect.void);
+      // When tar fails first, git is only killed by the broken pipe: report tar.
+      const tarFirst = tarExit !== "0" && (gitExit === "0" || gitExit === "SIGKILL" || gitExit === "SIGPIPE");
+      const detail = tarFirst ? `tar exited ${tarExit}: ${tarErr.trim().slice(-500)}` : `git archive exited ${gitExit}: ${gitErr.trim().slice(-500)}`;
+      resume(Effect.fail(new WorkspaceError({ operation: tarFirst ? "tar" : "git-archive", detail })));
+    };
+    git.on("close", (code, signal) => {
+      gitExit = String(code ?? signal);
+      settle();
+    });
+    tar.on("close", (code, signal) => {
+      tarExit = String(code ?? signal);
+      if (gitExit === undefined) stopGit();
+      settle();
+    });
+    return Effect.sync(kill);
+  });
+});
+
 /** Extract `tip` into `dir` and link every node_modules the deps install produced. */
 export const materialize = Effect.fn("TrainWorkspace.materialize")(function* (
   mirrorDir: string,
@@ -128,26 +197,7 @@ export const materialize = Effect.fn("TrainWorkspace.materialize")(function* (
     catch: (cause) => new WorkspaceError({ operation: "materialize.mkdir", detail: "failed to prepare work dir", cause }),
   });
 
-  const archive = yield* Effect.callback<Buffer, WorkspaceError>((resume) => {
-    const chunks: Buffer[] = [];
-    const child = spawn("git", ["-C", mirrorDir, "archive", "--format=tar", tip], {
-      env: env as Record<string, string>,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    child.stdout.on("data", (b: Buffer) => chunks.push(b));
-    child.on("error", (cause) => {
-      resume(Effect.fail(new WorkspaceError({ operation: "git-archive", detail: String(cause), cause })));
-    });
-    child.on("close", (code) => {
-      if (code === 0) resume(Effect.succeed(Buffer.concat(chunks)));
-      else resume(Effect.fail(new WorkspaceError({ operation: "git-archive", detail: `git archive exited ${code}` })));
-    });
-    return Effect.sync(() => {
-      child.kill("SIGKILL");
-    });
-  });
-
-  yield* runCommand(["tar", "-x", "-f", "-", "--no-same-owner", "--no-same-permissions"], dir, env, archive);
+  yield* extractArchive(mirrorDir, tip, dir, env);
 
   yield* Effect.try({
     try: () => {
