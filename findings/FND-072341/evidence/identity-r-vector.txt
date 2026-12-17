@@ -1,0 +1,27 @@
+Identity-R distinguishing vector for bip-schnorr448sf.md Algorithm V (BP-WG/bips f0a434df688dda169b894e5f37ddb7bd65920ae7)
+
+All values hexadecimal, little-endian as in the draft.
+
+sk  = 0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+pk  = 6666666666666666666666666666666666666666666666666666666633333333333333333333333333333333333333333333333333333333
+m   = 0000000000000000000000000000000000000000000000000000000000000000
+sig = 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000d8d4fd20bc0d9df295dacc28ec60603501a37c8ef2f9feba5f637f91605d555ab57dbc4617c684c0356740b8e1dff5089d87efafe95f733a
+
+Construction:
+  r = 00^56 (canonical encoding of the identity element I, RFC 9496 Appendix B.1 entry B[0])
+  e = expandScalar("decaf448/schnorr/challenge", r || pk || m)
+  s = e * int_le(sk) mod l = e mod l
+  sig = r || bytes_le(s)
+
+Results (computed with my own Decaf448 implementation; nothing from BP-WG/schnorr448 or BP-WG/bips was run):
+  decode(r) succeeds and is_identity(R) is true
+  s*G equals R + e*P (the group equation of step V5 holds)
+  Algorithm V: FAIL at step V3 (is_identity(R))
+  A verifier that omits the step V3 identity check: SUCCESS
+
+Self-checks of the implementation used:
+  RFC 9496 Appendix B.1: the 16 generator multiples encode as listed and decode back
+  RFC 9496 Appendix B.2: every listed invalid encoding is rejected
+  l*G = I
+  bip-schnorr448sf.md Test Vectors 1 and 2 verify; bip-schnorr448util.md vectors 1 and 2 sign to the listed pk and sig
+  BP-WG/schnorr448 96710ea2 tests/profile.txt: all 33 fixtures recomputed equal (BIP-32-like keys, Schnorr, MuSig2)
