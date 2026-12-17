@@ -38,6 +38,7 @@ import {
   buildZeroSecretSandboxEnv,
   checkCombinedCompatibility,
   synthesizeAndVerifyProposal,
+  verifyBaselineTestCommand,
 } from "../../infra/mirror-patcher/src/sandbox.ts";
 import { enrichFindingsWithPaths, runMirrorTriage } from "../../infra/mirror-patcher/src/triage.ts";
 import type { ProposalPlan, ScreenedFindingEntry, TriageBucket, VerifiedProposal } from "../../infra/mirror-patcher/src/types.ts";
@@ -55,6 +56,7 @@ const DEFAULT_API_BASE = process.env.TASK_API_BASE ?? "https://shrincs.review";
 const DEFAULT_BROKER_FN = process.env.BROKER_FUNCTION_NAME ?? "shrincs-review-broker-mirror";
 const DEFAULT_STATE_TABLE = process.env.STATE_TABLE ?? "shrincs-review-mirror-state";
 const DEFAULT_HMAC_SECRET_ID = process.env.INTERNAL_HMAC_SECRET_ARN ?? "shrincs-review/internal-hmac";
+const DEFAULT_CACHE_ROOT = process.env.MIRROR_CACHE_ROOT ?? "/var/tmp/shrincs-mirror-caches";
 
 interface CliArgs {
   repoRoot: string;
@@ -66,6 +68,8 @@ interface CliArgs {
   consolidate: boolean;
   skipDossier: boolean;
   triageOnly: boolean;
+  verifyToolchains: boolean;
+  skipPreflight: boolean;
   dryRun: boolean;
   testTimeoutSec: number;
 }
@@ -80,8 +84,10 @@ function parseArgs(argv: string[]): CliArgs {
     consolidate: true,
     skipDossier: false,
     triageOnly: false,
+    verifyToolchains: false,
+    skipPreflight: false,
     dryRun: false,
-    testTimeoutSec: 240,
+    testTimeoutSec: 300,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
@@ -101,6 +107,8 @@ function parseArgs(argv: string[]): CliArgs {
       case "--consolidate": out.consolidate = true; break;
       case "--skip-dossier": out.skipDossier = true; break;
       case "--triage-only": out.triageOnly = true; break;
+      case "--verify-toolchains": out.verifyToolchains = true; break;
+      case "--skip-preflight": out.skipPreflight = true; break;
       case "--dry-run": out.dryRun = true; break;
       case "--test-timeout": out.testTimeoutSec = Number.parseInt(val(), 10); break;
       default: throw new Error(`Unknown flag: ${a}`);
@@ -571,13 +579,38 @@ async function processMirror(opts: {
 
   // Stage 2: Sandboxed patch synthesis & real test execution for Draft PR plans
   const mirrorCloneDir = prepareMirrorClone(mirror.mirror_repo);
+  const cacheDir = join(DEFAULT_CACHE_ROOT, mirror.key);
+  mkdirSync(cacheDir, { recursive: true });
   const testCommand = mirror.patch_writer?.test_command ?? "true";
+  const docsTestCommand = mirror.patch_writer?.docs_test_command;
+  const effectiveTimeoutSec = mirror.patch_writer?.test_timeout_sec ?? args.testTimeoutSec;
   const maxFiles = mirror.patch_writer?.max_files ?? 12;
   const maxChangedLines = mirror.patch_writer?.max_changed_lines ?? 400;
 
   const verifiedProposals: VerifiedProposal[] = [];
   const fallbackDecisionPlans: ProposalPlan[] = [];
   const selectedPrPlans = prPlans.slice(0, args.maxPrsPerMirror);
+
+  // Systemic baseline preflight: verify `test_command` compiles & passes on unmodified pinned `main` once per pinned commit.
+  if (selectedPrPlans.length > 0 && !args.skipPreflight && !args.dryRun && testCommand !== "true") {
+    const stampPath = join(cacheDir, `baseline-ok-${pinnedCommit.slice(0, 12)}.stamp`);
+    if (!existsSync(stampPath)) {
+      console.log(`[${mirror.key}] running baseline toolchain preflight on pinned main (${pinnedCommit.slice(0, 12)})...`);
+      const pre = verifyBaselineTestCommand({
+        mirrorCloneDir,
+        testCommand,
+        cacheDir,
+        timeoutMs: effectiveTimeoutSec * 1000,
+      });
+      if (!pre.passed) {
+        throw new Error(
+          `Baseline preflight failed for ${mirror.key} (\`${testCommand}\`, exit ${pre.exitCode}) — fix the repo's test_command or host toolchain before synthesizing PRs:\n${pre.output.slice(-800)}`,
+        );
+      }
+      writeFileSync(stampPath, `${new Date().toISOString()} exit=0 durationMs=${pre.durationMs}\n`, "utf8");
+      console.log(`[${mirror.key}] baseline preflight PASSED in ${(pre.durationMs / 1000).toFixed(1)}s`);
+    }
+  }
 
   for (const plan of selectedPrPlans) {
     const planFindings = plan.findingIds.map((id) => enrichedById.get(id)!).filter(Boolean);
@@ -590,9 +623,11 @@ async function processMirror(opts: {
       plan,
       findings: planFindings,
       testCommand,
+      docsTestCommand,
+      cacheDir,
       limits: { maxFiles, maxChangedLines },
       llmComplete,
-      testTimeoutMs: args.testTimeoutSec * 1000,
+      testTimeoutMs: effectiveTimeoutSec * 1000,
       renderPrBody: (rArgs) =>
         renderCuratedDraftPrBody({
           siteOrigin: DEFAULT_SITE_ORIGIN,
@@ -875,6 +910,42 @@ async function main(): Promise<void> {
   const cfg = loadMirrorsConfig(args.repoRoot);
   if (!cfg) throw new Error(`Missing config/mirrors.yaml in ${args.repoRoot}`);
   const pinsByKey = loadActivePins(args.repoRoot);
+  const onlySet = args.only ? new Set(args.only) : null;
+
+  if (args.verifyToolchains) {
+    let failures = 0;
+    for (const mirror of cfg.mirrors) {
+      if (!mirror.enabled) continue;
+      if (onlySet && !onlySet.has(mirror.key)) continue;
+      const pin = pinsByKey.get(mirror.pin_key);
+      if (!pin) continue;
+      const testCommand = mirror.patch_writer?.test_command ?? "true";
+      const timeoutSec = mirror.patch_writer?.test_timeout_sec ?? args.testTimeoutSec;
+      const cloneDir = prepareMirrorClone(mirror.mirror_repo);
+      const cacheDir = join(DEFAULT_CACHE_ROOT, mirror.key);
+      mkdirSync(cacheDir, { recursive: true });
+      process.stdout.write(`[preflight] ${mirror.key} (${mirror.mirror_repo}) ... `);
+      const res = verifyBaselineTestCommand({
+        mirrorCloneDir: cloneDir,
+        testCommand,
+        cacheDir,
+        timeoutMs: timeoutSec * 1000,
+      });
+      if (res.passed) {
+        writeFileSync(
+          join(cacheDir, `baseline-ok-${pin.commit.slice(0, 12)}.stamp`),
+          `${new Date().toISOString()} exit=0 durationMs=${res.durationMs}\n`,
+          "utf8",
+        );
+        console.log(`PASS (${(res.durationMs / 1000).toFixed(1)}s)`);
+      } else {
+        failures++;
+        console.log(`FAIL (exit ${res.exitCode}, ${(res.durationMs / 1000).toFixed(1)}s)\n${res.output.slice(-600)}`);
+      }
+    }
+    if (failures > 0) process.exit(1);
+    return;
+  }
 
   const snapUrl = `${DEFAULT_API_BASE.replace(/\/$/, "")}/api/v1/snapshot`;
   console.log(`[mirror-proposals] fetching live snapshot from ${snapUrl}...`);
@@ -886,7 +957,6 @@ async function main(): Promise<void> {
   const llmComplete = makeBedrockConverseComplete({ region: DEFAULT_REGION, modelId: args.modelId });
   const internalHmacSecret = args.dryRun || args.triageOnly ? "dry-run" : getInternalHmacSecret();
 
-  const onlySet = args.only ? new Set(args.only) : null;
   const runId = randomUUID().slice(0, 12);
   const startedAt = new Date().toISOString();
 
@@ -923,6 +993,15 @@ async function main(): Promise<void> {
       });
       summary.mirrorsProcessed++;
       summary.mirrorReports.push(res.report);
+      for (let i = 0; i < res.prsOpened; i++) {
+        summary.published.push({ mirrorRepo: mirror.mirror_repo, findingId: `${mirror.key}-pr-${i + 1}`, kind: "fix-pr", number: 0, url: "" });
+      }
+      for (let i = 0; i < res.decisionsOpened; i++) {
+        summary.published.push({ mirrorRepo: mirror.mirror_repo, findingId: `${mirror.key}-dec-${i + 1}`, kind: "issue", number: 0, url: "" });
+      }
+      for (let i = 0; i < res.consolidatedClosed; i++) {
+        summary.reconciledClosed.push({ mirrorRepo: mirror.mirror_repo, findingId: `${mirror.key}-closed-${i + 1}`, number: 0, url: "" });
+      }
       console.log(
         `[${mirror.key}] done: prsOpened=${res.prsOpened}, decisionsOpened=${res.decisionsOpened}, consolidatedClosed=${res.consolidatedClosed}, remainingPending=${res.report.pendingCount}`,
       );

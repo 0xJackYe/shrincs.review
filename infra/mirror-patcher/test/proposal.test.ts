@@ -11,8 +11,11 @@ import {
 } from "../src/render-proposal.ts";
 import {
   applyFileEdits,
+  buildZeroSecretSandboxEnv,
   checkCombinedCompatibility,
+  isDocsOnlyDiff,
   synthesizeAndVerifyProposal,
+  verifyBaselineTestCommand,
 } from "../src/sandbox.ts";
 import { extractJsonBlock, runMirrorTriage } from "../src/triage.ts";
 import type { EnrichedMirrorFinding } from "../src/types.ts";
@@ -272,6 +275,24 @@ describe("mirror-patcher curated proposal pipeline", () => {
         "review/validation.md",
       ]);
       expect(lintMirrorText(dossier["review/README.md"]!)).toEqual([]);
+
+      // Verify docs-only diff detector, zero-secret cache env, and baseline preflight gate.
+      expect(isDocsOnlyDiff(["README.md", "docs/state.md"])).toBe(true);
+      expect(isDocsOnlyDiff(["README.md", "src/wots.c"])).toBe(false);
+      expect(isDocsOnlyDiff([])).toBe(false);
+
+      const cacheDir = join(repoDir, ".test-cache");
+      const env = buildZeroSecretSandboxEnv({ cacheDir });
+      expect(env.CARGO_TARGET_DIR).toBe(join(cacheDir, "cargo-target"));
+      expect(env.CCACHE_DIR).toBe(join(cacheDir, "ccache"));
+      expect(env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+
+      const pre = verifyBaselineTestCommand({
+        mirrorCloneDir: repoDir,
+        testCommand: "python3 -m unittest discover -s . -p 'test_*.py'",
+        cacheDir,
+      });
+      expect(pre.passed).toBe(true);
     } finally {
       rmSync(repoDir, { recursive: true, force: true });
     }

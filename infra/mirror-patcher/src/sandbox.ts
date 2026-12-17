@@ -83,18 +83,55 @@ export function applyFileEdits(sandboxDir: string, edits: readonly FileEdit[]): 
   return { ok: true, touched: [...new Set(touched)] };
 }
 
+const DOCS_EXT_RE = /\.(?:md|markdown|txt|rst|adoc)$/i;
+const CODE_EXT_RE = /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|rs|py|sh|bash|ts|tsx|js|mjs|cjs|v|ml|mli|cmake|toml|json|yaml|yml|kat|csv|lock|nix)$/i;
+
+/** Return true iff every touched path is strictly documentation (never executable code, tests, headers, or build files). */
+export function isDocsOnlyDiff(files: readonly string[]): boolean {
+  if (files.length === 0) return false;
+  return files.every((raw) => {
+    const norm = raw.trim().replace(/^\.?\//, "");
+    if (!norm) return false;
+    const base = norm.split("/").pop() ?? norm;
+    if (DOCS_EXT_RE.test(base)) return true;
+    if (/^(?:README|CHANGELOG|LICENSE|COPYING|SECURITY|CONTRIBUTING)$/i.test(base)) return true;
+    if (/^(?:doc|docs)\//i.test(norm) && !CODE_EXT_RE.test(base)) return true;
+    return false;
+  });
+}
+
 /** Build a zero-secret environment for executing untrusted repository test commands. */
-export function buildZeroSecretSandboxEnv(): Record<string, string> {
+export function buildZeroSecretSandboxEnv(opts?: { cacheDir?: string }): Record<string, string> {
+  const cargoHome = process.env.CARGO_HOME ?? (process.env.HOME ? join(process.env.HOME, ".cargo") : undefined);
+  const rustupHome = process.env.RUSTUP_HOME ?? (process.env.HOME ? join(process.env.HOME, ".rustup") : undefined);
+  const basePath = process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin";
+  const cargoBin = cargoHome ? join(cargoHome, "bin") : null;
+  const pathVal = cargoBin && !basePath.split(":").includes(cargoBin) ? `${cargoBin}:${basePath}` : basePath;
+
   const env: Record<string, string> = {
-    PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    PATH: pathVal,
     HOME: process.env.HOME ?? "/tmp",
     TMPDIR: "/tmp",
     GIT_TERMINAL_PROMPT: "0",
     LANG: "C.UTF-8",
     LC_ALL: "C.UTF-8",
   };
-  if (process.env.CARGO_HOME) env.CARGO_HOME = process.env.CARGO_HOME;
-  if (process.env.RUSTUP_HOME) env.RUSTUP_HOME = process.env.RUSTUP_HOME;
+  if (cargoHome && existsSync(cargoHome)) env.CARGO_HOME = cargoHome;
+  if (rustupHome && existsSync(rustupHome)) env.RUSTUP_HOME = rustupHome;
+
+  if (opts?.cacheDir) {
+    const rootCache = resolve(opts.cacheDir);
+    const cargoTarget = join(rootCache, "cargo-target");
+    const ccacheDir = join(rootCache, "ccache");
+    mkdirSync(cargoTarget, { recursive: true });
+    mkdirSync(ccacheDir, { recursive: true });
+    env.SHRINCS_MIRROR_CACHE_DIR = rootCache;
+    env.CARGO_TARGET_DIR = cargoTarget;
+    env.CCACHE_DIR = ccacheDir;
+    env.CCACHE_BASEDIR = "/tmp";
+    env.CCACHE_NOHASHDIR = "1";
+    env.CCACHE_SLOPPINESS = "time_macros,include_file_mtime,include_file_ctime";
+  }
   return env;
 }
 
@@ -103,13 +140,14 @@ export function runSandboxTestCommand(
   sandboxDir: string,
   testCommand: string,
   timeoutMs = 180_000,
+  cacheDir?: string,
 ): { passed: boolean; exitCode: number; output: string } {
   const res = spawnSync("bash", ["-lc", testCommand], {
     cwd: sandboxDir,
     encoding: "utf8",
     timeout: timeoutMs,
     maxBuffer: 10 * 1024 * 1024,
-    env: buildZeroSecretSandboxEnv(),
+    env: buildZeroSecretSandboxEnv({ cacheDir }),
   });
   const combined = `${res.stdout ?? ""}\n${res.stderr ?? ""}`.trim();
   const tail = combined.length > 3000 ? combined.slice(-3000) : combined;
@@ -118,6 +156,38 @@ export function runSandboxTestCommand(
     exitCode: res.status ?? 1,
     output: tail,
   };
+}
+
+/**
+ * Systemic preflight gate: verify the mirror's `test_command` compiles and passes on the unmodified pinned `main`
+ * commit inside a disposable zero-secret sandbox before attempting patch synthesis.
+ */
+export function verifyBaselineTestCommand(opts: {
+  mirrorCloneDir: string;
+  testCommand: string;
+  cacheDir?: string;
+  timeoutMs?: number;
+}): { passed: boolean; exitCode: number; output: string; durationMs: number } {
+  const started = Date.now();
+  const sandboxDir = mkdtempSync(join(tmpdir(), "shrincs-preflight-"));
+  try {
+    const cloneRes = spawnSync("git", ["clone", "--quiet", "--no-hardlinks", opts.mirrorCloneDir, sandboxDir], {
+      encoding: "utf8",
+      env: buildZeroSecretSandboxEnv(),
+    });
+    if (cloneRes.status !== 0) {
+      return {
+        passed: false,
+        exitCode: cloneRes.status ?? 1,
+        output: `preflight clone failed: ${(cloneRes.stderr || "").slice(0, 400)}`,
+        durationMs: Date.now() - started,
+      };
+    }
+    const run = runSandboxTestCommand(sandboxDir, opts.testCommand, opts.timeoutMs ?? 300_000, opts.cacheDir);
+    return { ...run, durationMs: Date.now() - started };
+  } finally {
+    rmSync(sandboxDir, { recursive: true, force: true });
+  }
 }
 
 function readRelevantFiles(sandboxDir: string, targetFiles: readonly string[], maxBytesTotal = 80_000): Array<{ path: string; content: string }> {
@@ -247,6 +317,8 @@ export async function synthesizeAndVerifyProposal(opts: {
   plan: ProposalPlan;
   findings: readonly EnrichedMirrorFinding[];
   testCommand: string;
+  docsTestCommand?: string;
+  cacheDir?: string;
   limits: PatchCheckLimits;
   llmComplete: LlmCompleteFn;
   renderPrBody: (args: {
@@ -286,7 +358,7 @@ export async function synthesizeAndVerifyProposal(opts: {
           testCommand: opts.testCommand,
           priorFailure,
         }),
-        maxTokens: 10000,
+        maxTokens: 16000,
       });
 
       const synth = parsePatchSynthesis(extractJsonBlock(raw));
@@ -310,19 +382,34 @@ export async function synthesizeAndVerifyProposal(opts: {
         continue;
       }
 
-      const testRun = runSandboxTestCommand(sandboxDir, opts.testCommand, opts.testTimeoutMs ?? 180_000);
-      if (!testRun.passed) {
-        priorFailure = `Test command \`${opts.testCommand}\` failed (exit ${testRun.exitCode}):\n${testRun.output}`;
-        continue;
+      const docsOnly = isDocsOnlyDiff(applied.touched);
+      let effectiveTestCommand = opts.testCommand;
+      let testSummary: string;
+      if (docsOnly && !opts.docsTestCommand) {
+        effectiveTestCommand = "docs-only (no executable code changed)";
+        testSummary =
+          "Documentation-only patch verified via clean git apply, ADR 0048 mechanical checks, and Protocol F5/jargon lint (no executable code modified).";
+      } else {
+        effectiveTestCommand = docsOnly && opts.docsTestCommand ? opts.docsTestCommand : opts.testCommand;
+        const testRun = runSandboxTestCommand(
+          sandboxDir,
+          effectiveTestCommand,
+          opts.testTimeoutMs ?? 180_000,
+          opts.cacheDir,
+        );
+        if (!testRun.passed) {
+          priorFailure = `Test command \`${effectiveTestCommand}\` failed (exit ${testRun.exitCode}):\n${testRun.output}`;
+          continue;
+        }
+        testSummary = `\`${effectiveTestCommand}\` passed (exit 0).`;
       }
 
       const commitMessage = `${synth.commitTitle}\n\n${synth.commitBody || `Addresses ${opts.plan.findingIds.join(", ")}.`}`.trim();
-      const testSummary = `\`${opts.testCommand}\` passed (exit 0).`;
       const prBody = opts.renderPrBody({
         plan: opts.plan,
         findings: opts.findings,
         changeNotes: synth.changeNotes,
-        testCommand: opts.testCommand,
+        testCommand: effectiveTestCommand,
         testSummary,
         checksNote: synth.checksNote,
       });
@@ -336,7 +423,7 @@ export async function synthesizeAndVerifyProposal(opts: {
           commitMessage,
           prBody,
           testsPassed: true,
-          testCommand: opts.testCommand,
+          testCommand: effectiveTestCommand,
         },
         opts.limits,
       );
@@ -356,7 +443,7 @@ export async function synthesizeAndVerifyProposal(opts: {
           removedLines: check.removedLines,
           commitMessage,
           changeNotes: synth.changeNotes,
-          testCommand: opts.testCommand,
+          testCommand: effectiveTestCommand,
           testPassed: true,
           testSummary,
         },

@@ -34,7 +34,8 @@ mirrors:
     trusted_reviewers: []
     patch_writer:
       enabled: true
-      test_command: "ctest --test-dir build --output-on-failure -R shrincs"
+      test_command: "cmake -B build -G Ninja -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DBUILD_GUI=OFF -DENABLE_WALLET=OFF -DENABLE_IPC=OFF -DWITH_ZMQ=OFF -DBUILD_BENCH=OFF -DBUILD_TX=OFF -DBUILD_UTIL=OFF -DBUILD_DAEMON=OFF && cmake --build build --target test_bitcoin -j$(nproc) && ./build/bin/test_bitcoin --run_test=shrincs_tests,p2mr_tests"
+      test_timeout_sec: 300
 
   - key: net-wallet
     pin_key: net-wallet
@@ -48,6 +49,7 @@ mirrors:
     patch_writer:
       enabled: true
       test_command: "cargo test --workspace"
+      test_timeout_sec: 300
 
   - key: net-miniscript
     pin_key: net-miniscript
@@ -60,6 +62,7 @@ mirrors:
     patch_writer:
       enabled: true
       test_command: "cargo test --all-features"
+      test_timeout_sec: 300
 
   - key: libshrincs
     pin_key: libshrincs
@@ -75,7 +78,8 @@ mirrors:
     trusted_reviewers: []
     patch_writer:
       enabled: true
-      test_command: "ctest --test-dir build --output-on-failure"
+      test_command: "mkdir -p _build && (cd _build && gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all -I../src -I../include -c ../src/*.c && ar rcs libshrincs.a *.o) && gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all -Isrc -Iinclude -Itest -D_DEFAULT_SOURCE=1 -o _build/main test/common.c test/sha256/sha256.c test/wots/wots.c test/runner.c _build/libshrincs.a && _build/main && rm -rf _build"
+      test_timeout_sec: 120
 
   - key: ext-bdk-hashcover
     pin_key: ext-bdk-hashcover
@@ -89,7 +93,8 @@ mirrors:
     trusted_reviewers: []
     patch_writer:
       enabled: true
-      test_command: "cargo test"
+      test_command: "cargo test --workspace"
+      test_timeout_sec: 300
 
   - key: shrincs-bip
     pin_key: bip-src

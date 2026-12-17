@@ -29,6 +29,10 @@ export type MirrorSeveritySignal = "lower" | "higher";
 export interface MirrorPatchWriterConfig {
   enabled: boolean;
   test_command?: string;
+  /** Optional lightweight command run when a proposal ONLY edits docs/markdown (otherwise docs-only patches skip full compilation). */
+  docs_test_command?: string;
+  /** Optional per-mirror test timeout in seconds (defaults to 180). */
+  test_timeout_sec?: number;
   max_files?: number;
   max_changed_lines?: number;
 }
