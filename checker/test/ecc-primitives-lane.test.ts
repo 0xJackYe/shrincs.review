@@ -14,6 +14,15 @@ const ECC_PIN_KEYS = [
   "ext-libdecaf",
   "ext-schnorr448",
   "ext-golditree-bips",
+  "ext-boringssl-p521",
+  "ext-go-p521",
+  "ext-rustcrypto-p521",
+  "ext-noble-curves-p521",
+  "ext-pyca-cryptography-p521",
+  "ext-mbedtls-p521",
+  "ext-wolfssl-p521",
+  "ext-bc-java-p521",
+  "ext-ring-ecc",
 ] as const;
 
 describe("P-521 & Decaf448 cryptographic primitive review lane", () => {

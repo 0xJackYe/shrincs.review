@@ -291,7 +291,7 @@ export function classifySublayer(
 
   if (stratum === "core-protocol") {
     if (/(sa-lean|libshrincs|fiat-crypto|s2n-bignum|-sa\b|prf-|formal|rocq|lean|security-analysis)/.test(tokens)) return "formal-proofs";
-    if (/(bip-impl|bip-vectors|tvs-|cod-bip-|aws-lc-p521|openssl-ecc|botan-p521|libdecaf|schnorr448)/.test(tokens)) return "reference-vectors";
+    if (/(bip-impl|bip-vectors|tvs-|cod-bip-|aws-lc-p521|openssl-ecc|botan-p521|libdecaf|schnorr448|boringssl-p521|go-p521|rustcrypto-p521|noble-curves-p521|pyca-cryptography-p521|mbedtls-p521|wolfssl-p521|bc-java-p521|ring-ecc)/.test(tokens)) return "reference-vectors";
     return "spec-normative";
   }
   if (stratum === "core-consensus") {
