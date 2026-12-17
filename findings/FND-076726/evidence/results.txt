@@ -1,0 +1,70 @@
+Stack residue after schnorr448_sign: results and how to reproduce
+License: MIT (this file and the two .zig files beside it are original test code, not upstream code)
+
+Target: BP-WG/schnorr448 at 96710ea251eceb396934b4457f611421f7b0b9f8, submodule
+deps/decaf448.zig (cyphernet-labs/decaf448.zig) at af7a0c50c7006fb14a4b2c826fffaf4b6a1127c7.
+Blobs recomputed with git rev-parse and matching the pin: src/root.zig ca0328b5,
+src/schnorr.zig 23fa60ec, src/c_api.zig a0243f05, src/hash.zig 0e6a7d04;
+decaf448.zig src/scalar.zig 9be84dfe.
+Toolchain: Zig 0.17.1 (the package's minimum_zig_version), target x86_64-linux.
+Upstream sources compiled unchanged; every build and run under "unshare -rn" (no network).
+
+Build (MODE in Debug, ReleaseSafe, ReleaseFast, ReleaseSmall; T = checkout root):
+  zig build-exe -O MODE -target x86_64-linux \
+    --dep c_api --dep decaf448 -Mroot=stack-scan.zig \
+    --dep decaf448 -Mc_api=T/src/c_api.zig \
+    -Mdecaf448=T/deps/decaf448.zig/src/root.zig
+
+Method (stack-scan.zig): paint 68 KB of stack below main with 0xA5, read the stack pointer,
+call the exported schnorr448_sign through pointers only (the harness makes no copy of the key),
+then copy the 64 KB below the saved stack pointer into a global before any other call.
+Afterwards recompute every named secret from the inputs (sk, aux, mask, masked_x, the 112-byte
+nonce preimage, k, e*x) and check (R, s) against the produced signature (64/64 match).
+Count full 56-byte copies of each value in the snapshot. Scalars are 14 little-endian u32
+limbs, so their bytes in memory equal their 56-byte little-endian encoding.
+64 calls per mode. Numbers are full copies per call.
+
+                      Debug  ReleaseSafe  ReleaseFast  ReleaseSmall
+  secret key (sk = x)     9            4            4             2
+  aux_rand                6            3            3             2
+  mask                    1            0            0             0
+  masked_x                0            0            0             0
+  nonce preimage (112B)   0            0            0             0
+  nonce k                 6            3            3             0
+  e*x                    13            6            6             4
+  stack bytes touched 24528            -         8872          7216
+
+Attacker view (attacker-view-scan.zig, 4 calls per mode): using only the stack snapshot, the
+public key and the signature, every 4-byte-aligned 56-byte window c that decodes as a scalar is
+tested with c*G == R (nonce) and c*G + R == s*G (e*x). Hits per call:
+  ReleaseFast: 3 nonce windows, 6 e*x windows. ReleaseSmall: 0 nonce, 4 e*x.
+Either value gives the key: x = (s - k) / e or x = (e*x) / e mod l, with e public.
+
+Dead-store elimination control (mutant trees, upstream untouched):
+  plain:  every std.crypto.secureZero(T, buf) replaced by a non-volatile @memset helper
+  nowipe: every wipe replaced by a no-op
+  C API, copies per call      Debug  ReleaseSafe  ReleaseFast  ReleaseSmall
+    pinned: mask, masked_x    1, 0        0, 0         0, 0          0, 0
+    plain:  mask, masked_x    1, 0        1, 1         1, 1          1, 1
+  (Zig API harness: the nowipe mutant gives the same mask and masked_x numbers as plain.)
+  So the optimizer removes non-volatile wipes in release modes, and the pinned volatile wipes
+  are kept.
+Optimized LLVM IR (zig build-obj -femit-llvm-ir on src/c_api.zig), body of schnorr448_sign:
+  pinned ReleaseFast: 16 volatile llvm.memset calls + 114 store volatile
+  pinned ReleaseSmall: 13 volatile llvm.memset calls
+  plain mutant, both modes: 0 and 0
+
+Where the copies come from (standalone calls through noinline wrappers, 64 calls):
+  copies of the result left by     Debug  ReleaseFast  ReleaseSmall
+  Scalar.mul(e, x)                    14          5-6           6-7
+  Scalar.fromBytesWide(w)             14            5             7
+  Scalar.add(k, e*x) (copies of k)     5            0             1
+Both mul and fromBytesWide end in reduce28Limbs, whose final accumulator r3 and the condSubL
+argument and output are not wiped. A test patch that wipes r3 and the condSubL input left the
+release-mode residue the same (ReleaseFast 4/3/6 for key/k/e*x; ReleaseSmall e*x 4 -> 3),
+so most copies are compiler-managed temporaries (return slots, spills, argument copies) that
+no source-level defer reaches.
+
+Remedy check (stack-scan.zig with SCRUB = true): a noinline helper that volatile-zeroes a 64 KB
+local array right after schnorr448_sign returns left 0 copies of every value in Debug,
+ReleaseFast and ReleaseSmall (64 calls each).
