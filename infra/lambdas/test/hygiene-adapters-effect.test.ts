@@ -24,11 +24,13 @@ import {
   StepTimes,
   TreeValidation,
   TrustedConfigLoader,
+  VALIDATION_ARCHIVE_BYTE_LIMIT,
   designationsKey,
   makeGithubPort,
   makeTaskApiPort,
   postCheckRunEffect,
   resolveMergeResultEffect,
+  shouldKeepValidationPath,
   validateHeadTreeEffect,
   validateMergeTreeEffect,
   type TrustedConfig,
@@ -639,5 +641,59 @@ describe("DesignationsCache.getEffect & TreeValidation designationsKey", () => {
     expect(memo.get(HEAD, trusted, undefined, mapBA)).toEqual([issue]);
     expect(memo.get(HEAD, trusted, undefined, mapAOnly)).toBeUndefined();
     expect(memo.get(HEAD, trusted, undefined, undefined)).toBeUndefined();
+  });
+
+  it("raises ArchiveCheckout byte limit above 512 MiB, filters non-record dirs, and avoids /tmp spill", async () => {
+    expect(VALIDATION_ARCHIVE_BYTE_LIMIT).toBe(2 * 1024 * 1024 * 1024);
+    expect(shouldKeepValidationPath("findings/FND-000001/finding.md")).toBe(true);
+    expect(shouldKeepValidationPath("tasks/TASK-000001.md")).toBe(true);
+    expect(shouldKeepValidationPath("graveyard/GRV-000001.md")).toBe(true);
+    expect(shouldKeepValidationPath("baseline/CURRENT")).toBe(true);
+    expect(shouldKeepValidationPath("governance/maintainers.yaml")).toBe(true);
+    expect(shouldKeepValidationPath("campaigns/demo/campaign.yaml")).toBe(true);
+    expect(shouldKeepValidationPath("site/src/pages/index.astro")).toBe(false);
+    expect(shouldKeepValidationPath("rust-api/src/main.rs")).toBe(false);
+    expect(shouldKeepValidationPath("infra/lambdas/lib/tar.ts")).toBe(false);
+    expect(shouldKeepValidationPath("docs/README.md")).toBe(false);
+
+    const scratch = makeScratch();
+    const files = {
+      "baseline/CURRENT": "R4\n",
+      "tasks/TASK-000001.md": "---\nid: TASK-000001\nkind: lead-research\ntitle: Demo\n---\nbody\n",
+      "site/huge.md": "x".repeat(4096),
+      "rust-api/src/main.rs": "fn main() {}\n",
+    };
+
+    // With default 2 GiB cap (and non-record dirs filtered out), stays in memory (no spill).
+    const memTimes = new StepTimes(() => 0);
+    const memTrees = new HeadTrees(
+      { downloadArchive: async () => ({ body: makeTarGz(files) }) } as unknown as GitHubClient,
+      scratch,
+      undefined,
+      memTimes,
+    );
+    const memRepo = await Effect.runPromise(memTrees.loadValidationRepoEffect(HEAD, []));
+    expect(memRepo.baselineCurrent).toBe("R4");
+    expect(memRepo.tasks.map((t) => t.data.id)).toEqual(["TASK-000001"]);
+    expect(memTimes.report().tree_memory).toBe(1);
+    expect(memTimes.report().tree_spill).toBeUndefined();
+    expect(readdirSync(scratch)).toEqual([]);
+
+    // With an explicit tiny cap below the record payload, spills cleanly to /tmp and still loads identically.
+    const spillTimes = new StepTimes(() => 0);
+    const spillTrees = new HeadTrees(
+      { downloadArchive: async () => ({ body: makeTarGz(files) }) } as unknown as GitHubClient,
+      scratch,
+      undefined,
+      spillTimes,
+      undefined,
+      16,
+    );
+    const spillRepo = await Effect.runPromise(spillTrees.loadValidationRepoEffect(HEAD, []));
+    expect(spillRepo.baselineCurrent).toBe("R4");
+    expect(spillRepo.tasks.map((t) => t.data.id)).toEqual(["TASK-000001"]);
+    expect(spillTimes.report().tree_spill).toBe(1);
+    expect(spillTimes.report().tree_memory).toBeUndefined();
+    expect(readdirSync(scratch)).toEqual([]);
   });
 });

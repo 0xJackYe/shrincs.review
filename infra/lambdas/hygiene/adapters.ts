@@ -17,7 +17,8 @@ import { loadGovernance, loadRepo } from "../../../checker/src/loader.ts";
 import { loadPolicy, type Policy } from "../../../checker/src/policy.ts";
 import { validateContent } from "../../../checker/src/validate.ts";
 import { FOLLOW_UP_TREE_RULES } from "../../../checker/src/follow-ups.ts";
-import { RecordCache } from "../../../checker/src/record-cache.ts";
+import { LeanRecordCache } from "../../../checker/src/lean-records.ts";
+import type { RecordCache } from "../../../checker/src/record-cache.ts";
 import { err, type Issue } from "../../../checker/src/issues.ts";
 import type { GovernanceRoster, Tier } from "../../../checker/src/model.ts";
 import type { CommitInput, PrFile } from "../../../checker/src/pr.ts";
@@ -25,7 +26,7 @@ import { BudgetExhaustedError, GitHubClient, RateLimitedError, effectivePrAuthor
 import { TaskApiError, type TaskApiClient } from "../lib/task-api.ts";
 import { HttpAttemptTimeout, retryDelay, runHttpClient } from "../lib/http-attempt.ts";
 import type { Sleep } from "../lib/ports.ts";
-import { extractTarGz, safeRelative, type TarLimits } from "../lib/tar.ts";
+import { extractTarGz, safeRelative, type TarLimits, type TarPathFilter } from "../lib/tar.ts";
 import type { NormalizedEvent } from "../webhook-ingest/core.ts";
 import type { GithubPort, PrDetails, TaskApiPort } from "./handler.ts";
 import { ArchiveCheckout } from "./archive-checkout.ts";
@@ -210,6 +211,37 @@ export class HeadFileCache {
   }
 }
 
+/**
+ * In-memory byte cap for `ArchiveCheckout` during merged-tree validation.
+ * `hygiene` runs with 8 GiB RAM (and `TreeValidation` keeps bodies off-heap in `LeanRecordCache`),
+ * while `.md`/`.yaml` content on `main` passed 735 MiB on 2026-12-17 — overflowing the old 512 MiB
+ * default and forcing a synchronous ~125k-file spill to `/tmp` on every PR.
+ */
+export const VALIDATION_ARCHIVE_BYTE_LIMIT = 2 * 1024 * 1024 * 1024;
+
+const VALIDATION_ROOT_PREFIXES = [
+  "baseline/",
+  "tasks/",
+  "findings/",
+  "reviews/",
+  "decisions/",
+  "leads/",
+  "graveyard/",
+  "graph/",
+  "web/",
+  "explainer/",
+  "proofs/",
+  "crosstest/",
+  "people/",
+  "governance/",
+  "campaigns/",
+] as const;
+
+/** Repository paths `loadRepo` / `validateContent` inspect; skips platform/site/rust-api/infra/docs/tests/scripts. */
+export function shouldKeepValidationPath(relPath: string): boolean {
+  return VALIDATION_ROOT_PREFIXES.some((prefix) => relPath.startsWith(prefix));
+}
+
 const defaultGetHeadFile = GitHubClient.prototype.getHeadFile;
 const defaultGetHeadFileMode = GitHubClient.prototype.getHeadFileMode;
 const HEAD_FILE_MISS = Symbol("HeadFileMiss");
@@ -294,7 +326,8 @@ export class HeadTrees {
         const download = port(() => this.gh.downloadArchive(sha));
         const a = yield* (t ? t.timeEffect("archive", download) : download);
         // Includes streamed transfer and decompression even when we only write changed files.
-        const unpack = port(() => extractTarGz(a.body, targetDir, this.limits, paths, checkout?.add.bind(checkout)));
+        const filter: TarPathFilter | undefined = paths ?? (checkout ? shouldKeepValidationPath : undefined);
+        const unpack = port(() => extractTarGz(a.body, targetDir, this.limits, filter, checkout?.add.bind(checkout)));
         const r = yield* (t ? t.timeEffect(paths ? "extract_head" : "extract", unpack) : unpack);
         this.specials.set(sha, new Set(r.special));
         this.executables.set(sha, new Set(r.executable ?? []));
@@ -332,7 +365,7 @@ export class HeadTrees {
       const { dir, checkout } = yield* Effect.acquireRelease(
         Effect.sync(() => {
           const targetDir = join(this.scratch, `validation-${randomUUID()}`);
-          return { dir: targetDir, checkout: new ArchiveCheckout(targetDir) };
+          return { dir: targetDir, checkout: new ArchiveCheckout(targetDir, this.validationByteLimit) };
         }),
         ({ dir: targetDir }) => Effect.sync(() => rmSync(targetDir, { recursive: true, force: true })),
       );
@@ -353,6 +386,7 @@ export class HeadTrees {
     private readonly limits?: TarLimits,
     readonly times?: StepTimes,
     private readonly headFiles?: HeadFileCache,
+    private readonly validationByteLimit = VALIDATION_ARCHIVE_BYTE_LIMIT,
   ) {}
 
   private extractEffect(sha: string, paths?: ReadonlySet<string>, dir?: string, checkout?: ArchiveCheckout): Effect.Effect<string, unknown> {
@@ -439,9 +473,10 @@ const STATUS: Record<string, PrFile["status"]> = { added: "added", removed: "rem
 
 /**
  * Validation work kept by a warm instance between invocations (one per handler, like TrustedConfigLoader).
- * - `records`: parsed front matter and per-record checks by file text. Consecutive trees share almost every file, so
- *   a warm evaluation parses and checks only what changed (2026-12-13, Node 22, one core: 19.3 s to 1.2 s per tree,
- *   byte-identical issues, ~360 MB kept; peak memory over two trees fell from 2.8 to 1.8 GB).
+ * - `records`: parsed front matter and per-record checks via `LeanRecordCache` (SHA-256 content digests and an
+ *   unlinked body spool on disk instead of retaining raw file texts and Markdown bodies in V8 heap). Consecutive
+ *   trees share almost every file, so a warm evaluation parses and checks only what changed while keeping heap
+ *   usage bounded well inside `hygiene`'s 8 GiB RAM even as the repository grows past 700+ MiB.
  * - `results`: the full issue list of a tree already validated, by commit SHA, trusted policy and roster (by
  *   identity: TrustedConfigLoader keeps both objects while their files are unchanged), the live tiers (by content)
  *   and UTC day (eligibility exceptions expire by date). A retried or re-requested evaluation of the same tree skips
@@ -467,9 +502,20 @@ export function designationsKey(designations?: ReadonlyMap<string, Designation>)
 }
 
 export class TreeValidation {
-  readonly records = new RecordCache();
+  readonly records: RecordCache;
   private readonly results = new Map<string, { policy: Policy; governance: GovernanceRoster; issues: readonly Issue[] }>();
-  constructor(private readonly maxResults = 32, private readonly today: () => string = () => new Date().toISOString().slice(0, 10)) {}
+  constructor(
+    private readonly maxResults = 32,
+    private readonly today: () => string = () => new Date().toISOString().slice(0, 10),
+    spoolDir = tmpdir(),
+  ) {
+    this.records = new LeanRecordCache(spoolDir);
+  }
+
+  /** Release the underlying body spool when this cache is no longer needed. */
+  close(): void {
+    if (this.records instanceof LeanRecordCache) this.records.close();
+  }
 
   get(
     sha: string,

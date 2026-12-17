@@ -1,6 +1,7 @@
 // TreeValidation: a warm hygiene instance reuses parsed records between trees and skips a tree it already validated.
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { LeanRecordCache } from "../../../checker/src/lean-records.ts";
 import { loadGovernance, loadRepo } from "../../../checker/src/loader.ts";
 import { loadPolicy } from "../../../checker/src/policy.ts";
 import { HeadTrees, TreeValidation, validateHeadTree, type TrustedConfig } from "../hygiene/adapters.ts";
@@ -65,11 +66,13 @@ describe("validateHeadTree with TreeValidation", () => {
     expect(t.root).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps at most maxResults trees", () => {
+  it("keeps at most maxResults trees and backs records with LeanRecordCache", () => {
     const memo = new TreeValidation(2);
+    expect(memo.records).toBeInstanceOf(LeanRecordCache);
     const cfg = trusted();
     for (const c of ["1", "2", "3"]) memo.set(c.repeat(40), cfg, []);
     expect(memo.get("1".repeat(40), cfg)).toBeUndefined();
     expect(memo.get("3".repeat(40), cfg)).toEqual([]);
+    memo.close();
   });
 });

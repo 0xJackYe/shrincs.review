@@ -1,10 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
-import { DEFAULT_TAR_LIMITS, extractTarGz } from "../lib/tar.ts";
+import { DEFAULT_TAR_LIMITS, TarLimitError, extractTarGz } from "../lib/tar.ts";
 
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -62,13 +62,88 @@ describe("extractTarGz stops reading its source after a failure", () => {
   });
 });
 
-describe("default limits (2026-12-15: main passed 400 MiB unpacked and every gate evaluation failed)", () => {
+describe("default limits (2026-12-17: main passed 850 MiB unpacked / ~133k tar entries)", () => {
   it("leave the content repository room to grow, and fit the disk of the Lambdas that unpack it", () => {
     const MiB = 1024 * 1024;
-    expect(DEFAULT_TAR_LIMITS.maxTotalBytes).toBeGreaterThanOrEqual(2 * 410 * MiB);
+    expect(DEFAULT_TAR_LIMITS.maxCompressedBytes).toBe(600 * MiB);
+    expect(DEFAULT_TAR_LIMITS.maxTotalBytes).toBe(2 * 1024 * MiB);
+    expect(DEFAULT_TAR_LIMITS.maxEntries).toBe(400_000);
+    expect(DEFAULT_TAR_LIMITS.maxFileBytes).toBe(20 * MiB);
+    expect(DEFAULT_TAR_LIMITS.maxTotalBytes).toBeGreaterThanOrEqual(2 * 850 * MiB);
+
     const tf = readFileSync(new URL("../../modules/github-app-broker/main.tf", import.meta.url), "utf8");
     const m = /lookup\(\{ hygiene = (\d+), sweeper = (\d+) \}, each\.key, 512\)/.exec(tf);
     expect(m, "ephemeral_storage sizes").not.toBeNull();
-    for (const size of m!.slice(1)) expect(Number(size) * MiB).toBeGreaterThanOrEqual(2 * DEFAULT_TAR_LIMITS.maxTotalBytes);
+    const [hygieneMiB, sweeperMiB] = m!.slice(1).map(Number);
+    // hygiene can spill a full tree to /tmp; sweeper uses a selective path filter (skipping tasks/ and non-record dirs).
+    expect(hygieneMiB! * MiB).toBeGreaterThanOrEqual(2 * DEFAULT_TAR_LIMITS.maxTotalBytes);
+    expect(sweeperMiB! * MiB).toBeGreaterThanOrEqual(DEFAULT_TAR_LIMITS.maxTotalBytes);
+  });
+});
+
+function tarEntry(name: string, data: string | Buffer, type = "0", mode = "0000644"): Buffer {
+  const body = typeof data === "string" ? Buffer.from(data, "utf8") : data;
+  const h = Buffer.alloc(512);
+  h.write(name, 0, 100, "utf8");
+  h.write(`${mode}\0`, 100, 8, "ascii");
+  h.write("0000000\0", 108, 8, "ascii");
+  h.write("0000000\0", 116, 8, "ascii");
+  h.write(`${body.length.toString(8).padStart(11, "0")}\0`, 124, 12, "ascii");
+  h.write("00000000000\0", 136, 12, "ascii");
+  h.fill(0x20, 148, 156);
+  h.write(type, 156, 1, "ascii");
+  h.write("ustar\0", 257, 6, "ascii");
+  h.write("00", 263, 2, "ascii");
+  let sum = 0;
+  for (let i = 0; i < 512; i++) sum += h[i]!;
+  h.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, 8, "ascii");
+  const pad = (512 - (body.length % 512)) % 512;
+  return Buffer.concat([h, body, Buffer.alloc(pad)]);
+}
+
+function makeTgz(...entries: Buffer[]): Buffer {
+  return gzipSync(Buffer.concat([...entries, Buffer.alloc(1024)]));
+}
+
+describe("extractTarGz predicate path filter", () => {
+  it("materializes only matching paths while preserving symlink, traversal, executable, and limit checks", async () => {
+    const dir = scratch();
+    const seenByFilter: string[] = [];
+    const sunk: string[] = [];
+    const archive = makeTgz(
+      tarEntry("repo/findings/FND-000001/finding.md", "kept-finding"),
+      tarEntry("repo/tasks/TASK-000001.md", Buffer.alloc(4096, 0x78)), // filtered out & larger than maxFileBytes below
+      tarEntry("repo/scripts/run.sh", "#!/bin/sh\n", "0", "0000755"),
+      tarEntry("repo/findings/link", "", "2"),
+      tarEntry("repo/../escape.md", "bad"),
+    );
+
+    const keep = (relPath: string) => {
+      seenByFilter.push(relPath);
+      return relPath.startsWith("findings/");
+    };
+    const r = await extractTarGz(
+      [archive],
+      dir,
+      { ...DEFAULT_TAR_LIMITS, maxFileBytes: 1024 },
+      keep,
+      (abs) => sunk.push(abs),
+    );
+
+    expect(r.files).toBe(1);
+    expect(r.bytes).toBe("kept-finding".length);
+    expect(r.skipped).toEqual([]); // filtered-out oversized file is skipped by filter, not reported as oversized
+    expect(r.special).toEqual(["findings/link"]);
+    expect(r.executable).toEqual(["scripts/run.sh"]);
+    expect(sunk).toEqual([join(dir, "findings/FND-000001/finding.md")]);
+    expect(seenByFilter).toEqual(["findings/FND-000001/finding.md", "tasks/TASK-000001.md", "scripts/run.sh"]);
+    expect(existsSync(join(dir, "tasks/TASK-000001.md"))).toBe(false);
+    expect(existsSync(join(dir, "..", "escape.md"))).toBe(false);
+
+    // Archive-wide decompressed limit still rejects tar-bombs even when the predicate filters them out.
+    const bomb = makeTgz(tarEntry("repo/tasks/big.bin", Buffer.alloc(200_000)));
+    await expect(
+      extractTarGz([bomb], scratch(), { maxCompressedBytes: 1e9, maxTotalBytes: 64 * 1024, maxEntries: 10, maxFileBytes: 1e9 }, () => false),
+    ).rejects.toBeInstanceOf(TarLimitError);
   });
 });

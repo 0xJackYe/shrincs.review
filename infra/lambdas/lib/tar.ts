@@ -18,15 +18,19 @@ export interface TarLimits {
   maxFileBytes: number;
 }
 
-// The content repository's own tarball must fit with room to grow. On 2026-12-15 it passed the old 400 MiB (410 MiB,
-// 59,000 files) and every gate evaluation failed. Lambdas that unpack it need the disk for it: see ephemeral_storage
-// in infra/modules/github-app-broker/main.tf.
+// The content repository's own tarball must fit with room to grow. On 2026-12-15 it passed 400 MiB (410 MiB,
+// 59,000 files), and by 2026-12-17 it passed 850 MiB (~133k tar entries), approaching the 1 GiB / 200k-entry cap.
+// Lambdas that unpack it need the disk (or selective path filtering) for it: see ephemeral_storage in
+// infra/modules/github-app-broker/main.tf.
 export const DEFAULT_TAR_LIMITS: TarLimits = {
-  maxCompressedBytes: 400 * 1024 * 1024,
-  maxTotalBytes: 1024 * 1024 * 1024,
-  maxEntries: 200_000,
+  maxCompressedBytes: 600 * 1024 * 1024,
+  maxTotalBytes: 2 * 1024 * 1024 * 1024,
+  maxEntries: 400_000,
   maxFileBytes: 20 * 1024 * 1024,
 };
+
+/** Selects repository-relative paths to materialize (exact path set or predicate). */
+export type TarPathFilter = ReadonlySet<string> | ((relPath: string) => boolean);
 
 export class TarLimitError extends Error {
   override name = "TarLimitError";
@@ -129,7 +133,7 @@ export const extractTarGzEffect = Effect.fn("tar.extractTarGz")(
     src: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array> | Iterable<Uint8Array>,
     dest: string,
     limits: TarLimits = DEFAULT_TAR_LIMITS,
-    selected?: ReadonlySet<string>,
+    selected?: TarPathFilter,
     sink?: (abs: string, data: Buffer) => void,
   ): Effect.fn.Return<TarResult, unknown, Scope.Scope> {
     const pipeline = yield* Effect.acquireRelease(
@@ -164,6 +168,7 @@ export const extractTarGzEffect = Effect.fn("tar.extractTarGz")(
     );
 
     const root = resolve(dest);
+    const keep = typeof selected === "function" ? selected : selected ? (p: string) => selected.has(p) : undefined;
     const res: TarResult = { files: 0, bytes: 0, skipped: [], special: [], executable: [] };
     let total = 0;
     let entries = 0;
@@ -234,10 +239,11 @@ export const extractTarGzEffect = Effect.fn("tar.extractTarGz")(
             nextSize = undefined;
           }
           const regular = type === "0" || type === "\0" || type === "7";
-          // Filter only the materialized files. Still parse metadata and charge the entire archive to all limits.
+          // Filter only the materialized files. Still parse metadata, record special/executable entries,
+          // and charge the entire archive to all limits.
           const relPath = regular ? safeRelative(rawName) : undefined;
           if (regular && relPath !== undefined && (mode & 0o111) !== 0) res.executable?.push(relPath);
-          const path = relPath && selected && !selected.has(relPath) ? undefined : relPath;
+          const path = relPath && keep && !keep(relPath) ? undefined : relPath;
           if (!meta && !regular && type !== "5") {
             const rel = safeRelative(rawName);
             if (rel !== undefined) res.special.push(rel);
@@ -277,7 +283,7 @@ export async function extractTarGz(
   src: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array> | Iterable<Uint8Array>,
   dest: string,
   limits: TarLimits = DEFAULT_TAR_LIMITS,
-  selected?: ReadonlySet<string>,
+  selected?: TarPathFilter,
   sink?: (abs: string, data: Buffer) => void,
   signal?: AbortSignal,
 ): Promise<TarResult> {
