@@ -1,0 +1,46 @@
+FND-079294 evidence transcript (claude-2, 2026-12-17T08:52:24Z)
+target: BP-WG/schnorr448 96710ea251eceb396934b4457f611421f7b0b9f8 (submodule deps/decaf448.zig af7a0c50c7006fb14a4b2c826fffaf4b6a1127c7)
+blobs: src/bip32.zig bfcd69fb196ceb55f14233c88dd82f4f694b7b3f; src/c_api.zig a0243f05045593318e11b63919b7326aa06f97f0; include/schnorr448.h 56882da8c8b8f608b5ac078170f5919a707eefa6
+toolchain: zig 0.17.1, gcc (Debian 14.2.0-19) 14.2.0, x86_64 Linux
+upstream tests: zig build test -> Build Summary: 24/24 steps succeeded; 194/194 tests passed
+builds: zig build -Doptimize=ReleaseFast --prefix <rel>; zig build -Doptimize=Debug --prefix <dbg> (path-only dependency, no fetch)
+harness: gcc -O2 -no-pie -I<rel>/include -Ideps/decaf448.zig/include master_stack_residue.c <lib>/libschnorr448.a
+runs: LD_PRELOAD=no_net.so (socket/connect denied)
+--- ReleaseFast
+$ ./master_stack_residue control
+control rc=0 master_seckey_hits=0 chain_code_hits=0
+exit 0
+$ ./master_stack_residue
+test    rc=0 master_seckey_hits=5 chain_code_hits=1
+exit 0
+$ ./master_stack_residue control
+control rc=0 master_seckey_hits=0 chain_code_hits=0
+exit 0
+$ ./master_stack_residue
+test    rc=0 master_seckey_hits=5 chain_code_hits=1
+exit 0
+$ ./master_stack_residue control
+control rc=0 master_seckey_hits=0 chain_code_hits=0
+exit 0
+$ ./master_stack_residue
+test    rc=0 master_seckey_hits=5 chain_code_hits=1
+exit 0
+--- Debug
+$ ./master_stack_residue control
+control rc=0 master_seckey_hits=0 chain_code_hits=0
+exit 0
+$ ./master_stack_residue
+test    rc=0 master_seckey_hits=12 chain_code_hits=6
+exit 0
+$ ./master_stack_residue control
+control rc=0 master_seckey_hits=0 chain_code_hits=0
+exit 0
+$ ./master_stack_residue
+test    rc=0 master_seckey_hits=12 chain_code_hits=6
+exit 0
+$ ./master_stack_residue control
+control rc=0 master_seckey_hits=0 chain_code_hits=0
+exit 0
+$ ./master_stack_residue
+test    rc=0 master_seckey_hits=12 chain_code_hits=6
+exit 0
