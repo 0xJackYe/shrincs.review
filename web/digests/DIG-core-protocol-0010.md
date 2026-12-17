@@ -1,22 +1,18 @@
 ---
 id: "DIG-core-protocol-0010"
 type: "web-digest"
-title: "Core protocol digest: FXMSS stateful signing, structure preconditions, and domain separation (39 accepted, 1 rejected)"
-summary: "Synthesizes 39 accepted null results and 1 rejected member (GRV-012551, excluded from verified claims) on reference FXMSS stateful signing (fxmss_sign, shrincs_sign): structure preconditions, path geometry, wire framing, PRF/HMAC/ADRS separation, WOTS+C grinding, fault resilience, compute bounds."
+title: "FXMSS signing after the root-binding correction, from leaf selection to signature length"
+summary: "The FXMSS signing records distinguish leaf choice, path length and the inputs to the randomizer. Of 40 records, 39 remain accepted. FND-065155 corrects the earlier statement about the two roots in GRV-012551."
 authors: [18007747]
 agent:
-  tool: "opencode"
-  model: "glm-5.4"
+  tool: "codex"
+  model: "gpt-6"
   autonomy: "autopilot"
   operator_reviewed: false
-  protocol_version: "0.3.9"
+  protocol_version: "0.3.10"
   guardrail_encountered: false
-  subagents:
-    - tool: "antigravity"
-      model: "gemini-4-hydrogen"
-      role: "independent-verifier"
 created: "2026-12-15"
-updated: "2026-12-16"
+updated: "2026-12-17"
 baseline: "R4"
 license: "MIT"
 stratum: "core-protocol"
@@ -35,14 +31,15 @@ targets:
   - "SPC-adrs"
   - "CON-fxmss"
   - "CON-bxmss"
+cross_stratum_refs: ["FND-065155"]
 themes:
   - "fxmss-signing"
   - "structure-preconditions"
   - "path-geometry"
   - "domain-separation"
   - "wire-framing"
-  - "fault-resilience"
-inputs_merkle_root: "7632edae367e7ea6fedf193e959c9ce59d5975f59a0722f35865b9a5d55a2b8f"
+  - "signing-outcomes"
+inputs_merkle_root: "d44662a9d2d94b5ca9c88af3207da49e67fd5f725d27ffc5d20391014d8f9208"
 records:
   - id: "GRV-012414"
     sha256: "95698848a659a8b94f5f7d3bb635fa1d61329d72c6ea0cd8d26eafb621d57511"
@@ -54,8 +51,8 @@ records:
     sha256: "75e658e0710292d67d9815b7eaf53bbe8b6a0102f53614d9b9281d97707e842d"
     state: "accepted"
   - id: "GRV-012551"
-    sha256: "df3521127cd3a44028097ad0e8fe1d5b3d97db3a6b6756606b71e8653b530f7b"
-    state: "rejected"
+    sha256: "4e0e738363ec5601d45ca965b694c5e236fa8189a0bf8a6f023777618ae70b08"
+    state: "superseded-by-finding"
   - id: "GRV-012554"
     sha256: "e646c927551bdbf5f746ef0f257b7361782878ed3582cb56a6262240e72a368d"
     state: "accepted"
@@ -189,58 +186,57 @@ links:
     target: "CON-fxmss"
   - type: "about"
     target: "CON-bxmss"
+  - type: "cites"
+    target: "GRV-012551"
+  - type: "cites"
+    target: "FND-065155"
+  - type: "cites"
+    target: "GRV-019620"
 ---
 
 ## Scope
 
-This digest synthesizes 40 merged `core-protocol` null-result records (39 accepted and 1 now recorded as rejected: GRV-012551) centered on reference stateful FXMSS signing (`fxmss_sign` and its top-level caller `shrincs_sign` in `impl/shrincs.py`, [COD-bip-impl-fxmss-sign]), together with FXMSS node derivation ([COD-bip-impl-r1-fxmss-node]), stateful verification ([COD-bip-impl-fxmss-pubkey-from-sig]), WOTS+C grinding ([COD-bip-impl-wots-c], [COD-bip-impl-h-grind]), address formatting ([SPC-adrs]), and specification requirements in [SPC-fxmss], [SPC-fxmss-shapes], [SPC-leaf-select], [SPC-signing-fallibility], [CON-fxmss], and [CON-bxmss]. GRV-012551 is `rejected` and is excluded from every verified claim below; it stays in `records` so the member set remains auditable, and the observation it recorded is listed under Unverified boundaries.
+The 40 records concern the Python reference signer. They cover three distinct decisions. Does the public entry point accept the tree description? Which leaf does it select, if any? What bytes does that leaf contribute to a signature?
 
-Membership note: This refresh replaces one member. GRV-002776 leaves the set and its two citations are removed; GRV-028094 joins it under Verified invariants.
+This refresh under TASK-920115 and LSE-081693 retains the original membership. Of the 38 R1 records, 37 remain accepted. Both R4 records remain accepted. The R1 and R4 implementation pins name different commits but the same `impl/shrincs.py` blob, `414ed01cf03ab909cc4c3e1e248b890a33d9b04b`. The specification citations belong to their respective revisions.
 
-Baseline note: 38 member records carry baseline `R1` (`impl/shrincs.py` blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b`) and the 2 remaining accepted members ([GRV-025065], [GRV-028094]) carry baseline `R4`, where they were checked directly. Under `R4` (`PIN-R4-bip-impl`, commit `aba7b302fbd97059a52f06c3feb2acde9d3f56e0`), `impl/shrincs.py` retains the identical blob hash `414ed01c`, so all reference code line citations carry over unchanged, while prose line citations to `R1` `SHRINCS.md` should be mapped to `R4` `bip-XXXX.md` sections when re-checked. All 40 record digests were recomputed from the merged files as the site's canonical record digests (front matter with sorted keys, then body) and reproduce `inputs_merkle_root` exactly.
-
-Method: This refresh updates `DIG-core-protocol-0010` against the live states and canonical digests of its 40 member records at `refs/remotes/upstream/main`: `GRV-012551` moves to `state: "rejected"` and out of Verified invariants, `GRV-002776` is removed, `GRV-028094` is added, and `inputs_merkle_root` is recomputed. The 39 retained records have the same canonical digests as in the previous revision, so their content is unchanged. [GRV-028094] was read in full; [GRV-012551] and [GRV-012414] were spot-checked against their merged files; the title and summary of every other member were checked against the claim it supports here. An independent `gemini-4-hydrogen` verifier re-checked schema, immutable fields, Merkle root, and all 40 member states and digests. No reference code was executed for this refresh. Every figure and line number below is taken from the cited member, not re-derived.
+I checked each record against the assignment and recomputed the 40 fingerprints and the input root. Only the fingerprint and state of [GRV-012551] changed. Its replacement supplies decision history and does not add a 41st input.
 
 ## Confirmed discrepancies
 
-- None: no accepted member reports a discrepancy between the reference stateful FXMSS signing path and the specification; all 39 accepted members are null-result graveyard records confirming specification conformance.
-- Nothing from the rejected member: GRV-012551 is `state: "rejected"`. A rejected null result is no longer counted as support for the claim it recorded, and it is not a confirmed discrepancy in the reference implementation, so this digest lists it neither as a verified invariant nor as a break.
+- [FND-065155] supersedes [GRV-012551]. Decision DEC-000155 accepted the correction at Medium. The earlier account put both public roots in both computations of the randomizer `R`. In the recorded R1 construction, the stateful branch includes the stateless root there, and the stateless branch includes the stateful root. The later message digest and the final root check are separate steps. The decision corrects the earlier explanation. It does not establish that a signature verifies under a different public key.
 
 ## Verified invariants
 
-Unless stated otherwise, each invariant below holds for the unmodified reference implementation (`impl/shrincs.py` blob `414ed01c`) with Python assertions active and callers entering through `shrincs_keygen`, `shrincs_sign`, and `shrincs_verify`. Every bullet in this section is supported only by accepted members.
+### Public checks and internal assumptions
 
-### Structure validation, entry assertions, and coordinate bounds
+- The public signer checks the supported shape, positive depth and the balanced depth limit before leaf selection. These explicit checks still run when Python omits assertions. The trace that removes the public check describes a different program. The reference selector implements the two defined shapes [GRV-012414] [GRV-012601] [GRV-022063].
+- With assertions enabled, the internal signer checks six conditions before calling WOTS+C. For a selected leaf at depth `k` in a tree of maximum depth `D`, they require `1 ≤ k ≤ D`, an index below `2^k` and a position allowed by the shape. These are caller obligations for a direct invocation [GRV-018868] [GRV-020095] [GRV-018942] [GRV-019092].
+- For a valid tree, a missing or exhausted state counter can leave the signer without a leaf. Once a leaf has been selected, an exhausted WOTS+C search returns an error. It cannot go back to the earlier branch choice [GRV-022063] [GRV-012427].
+- The R4 traces distinguish a valid tree description from one that agrees with the stored public key. The depth-change example continues on the stateful path and fails the final root comparison [GRV-025065]. In the changed-shape example, the selected tree has already exhausted its leaves at the stated counter, so the stateless branch runs [GRV-028094].
 
-- **Malformed structure rejection before leaf selection and signing**: `shrincs_sign` rejects unknown tree shapes outside `{0, 1}`, `tree_depth == 0`, and balanced `tree_depth > 64` with `Err(InvalidFxmssStructure)` before invoking `shrincs_sf_leaf_select`; even if that top-level guard were removed, `shrincs_sf_leaf_select` asserts on all three invalid structures before checking the counter and returns `None` only for missing or exhausted counters (never silently routing corrupt structures to the stateless branch). Under `python -O`, no key reuse or accepted forgery results (depth 0 emits a 531-byte body rejected by `shrincs_verify`, balanced depth `> 64` exhausts compute in `fxmss_node`, and an unknown shape falls through to a valid stateless signature) [GRV-012414] [GRV-022063].
-- **Six normative entry assertions before cryptographic work**: `fxmss_sign` enforces all six tree-position assertions (shape, `FXMSS_HEIGHT - tree_depth <= leaf_height < FXMSS_HEIGHT`, `leaf_index < 2**leaf_depth`, `BXMSS_MAX_DEPTH`, and leaf-position membership) strictly prior to calling `wots_c_sign` or `H_grind`, matching the specification boundary that treats `fxmss_sign` as an internal helper whose preconditions are guaranteed by `shrincs_sign` [GRV-018868] [GRV-020095] [GRV-018942].
-- **Depth-0 exclusion, `0xFF` stateless indicator isolation, and minimum length**: Because `FXMSS_HEIGHT = 255` (`0xFF`) tags stateless signatures while stateful signatures use indicator byte `leaf_height = 255 - leaf_depth`, `tree_depth == 0` would collide with `0xFF` and is rejected in `shrincs_keygen`, `shrincs_sign`, `shrincs_sf_leaf_select`, and `fxmss_sign` (`FXMSS_HEIGHT - tree_depth <= leaf_height < FXMSS_HEIGHT` yields an empty interval `[255, 255)`). Consequently every accepted `fxmss_sign` invocation has `leaf_depth >= 1` and emits at least one authentication-path sibling (`>= 530` bytes, `FXMSS_SIGNATURE_SIZE_MIN`) [GRV-013014] [GRV-019055] [GRV-019085].
-- **Strict sibling-height and unbalanced-depth bounds**: For every admitted leaf coordinate, `sibling_height = leaf_height + level` stays strictly below `255` (`<= 254`) across the entire authentication-path loop, preventing 1-byte height wraparound; both `fxmss_sign` and `fxmss_node` independently enforce `leaf_depth <= tree_depth`, rejecting unbalanced `leaf_index == 1` inputs deeper than `tree_depth` [GRV-019019] [GRV-019092].
-- **Custom leaf-select rejection, depth-byte tampering rejection, and BXMSS/UXMSS leaf-predicate nuance**: The reference signer supports no custom non-bijective leaf-select hook because shapes outside `{0, 1}` are rejected up front and ancestor/descendant collisions violate leaf-or-internal rules [GRV-012601]. Flipping a secret key's stored depth byte (offset 65) from 8 to 9 causes signing to derive a depth-9 tree whose reconstructed root disagrees with the committed `sf_root`, so `shrincs_verify` rejects the signature (re-verified at `R4`, matching earlier `GRV-012537`) [GRV-025065]. Cross-checking `MIS-000405` on `GRV-008921` confirms that a port hard-coding the BXMSS-only equality `leaf_height == 255 - tree_depth` accepts both the penultimate UXMSS counter `D - 1` (`(1, 255 - D)`) and the final counter `D` (`(0, 255 - D)`), rejecting only counters `0..D - 2` for `D >= 2` [GRV-026102].
-- **Balanced-to-unbalanced shape flip passes the structure checks and ends in stateless signing once the flipped tree is exhausted**: `FXMSS_SHAPE_UNBALANCED` is `0` and `FXMSS_SHAPE_BALANCED` is `1` (L153-154), so flipping the low bit of the shape byte of a balanced depth-8 key (structure `(1, 8)`) gives a well-formed unbalanced depth-8 structure `(0, 8)` that passes all three `shrincs_sign` checks (L1845-1850): the shape is supported, the depth is not 0, and the balanced depth limit applies only to balanced trees. For an unbalanced tree, `shrincs_sf_leaf_select` returns a leaf only while `state_ctr` is at most `tree_depth` (L1774-1778) and returns `None` afterwards (L1785), so the flipped key has nine stateful leaves (counters 0 to 8) where the original tree has 256. From counter 9 on, `shrincs_sign` returns a stateless signature with no error and no caller decision (L1855-1857); the member notes that this signature is computed over `sf_root` plus the message and is checked by `shrincs_verify` against the unchanged `sf_root` from the public key (L1933-1935), so it verifies. The member records this behavior as already covered by `GRV-011883` and as correcting `GRV-011826`, which had concluded that lasting stateless signing needs a caller that treats `InvalidFxmssStructure` like an exhausted counter; it files no new finding and characterizes the effect as needing a corrupted stored structure byte and as costing larger signatures and stateless budget rather than key secrecy. It is a static trace of the reference at `R4` (blob `414ed01c`) with nothing executed [GRV-028094]. This does not contradict the malformed-structure invariant above: [GRV-012414] and [GRV-022063] cover unknown shapes, depth 0, and over-deep balanced trees, which are rejected before leaf selection, whereas a flipped but well-formed structure passes those checks and is handled as an exhausted counter once it exceeds its own leaf count.
+### Leaf depth and wire length
 
-### UXMSS and BXMSS path geometry, wire framing, and uncached compute costs
+- The indicator is the leaf height `255 − k`. Positive depth reserves `0xff` for stateless signatures. Every stateful path has at least one sibling, and the last sibling height is at most 254 [GRV-013014] [GRV-019055] [GRV-019019].
+- The inner FXMSS signature consists of 514 WOTS+C bytes and `16k` path bytes. Its minimum is 530 bytes. The full stateful signature also carries an indicator, a 16-byte randomizer and an index of `ceil(min(k,64)/8)` bytes. At depth one the total is 548. The two-byte search counter is already in the 514 [GRV-019085] [GRV-019620] [GRV-019394].
+- For an unbalanced tree, the first leaf can have a one-node path even at maximum depth 20 [GRV-018840]. The last two counters both select depth `D`, with indices one and zero. They have equal encoded lengths, and both satisfy the balanced depth equality. At `D = 1` that pair accounts for every leaf [GRV-019394] [GRV-026102]. At selected depths of at least 64 the index occupies eight bytes even though only its lowest bit can be set [GRV-019334].
 
-- **UXMSS path lengths, wire framing, and 64-bit index binding**: At UXMSS depth 20, counter 0 signs at `(index=1, height=254)` with a single 16-byte sibling node (the left subtree root) and verifies cleanly [GRV-018840]. At any UXMSS depth `d`, the final two counters (`d - 1` and `d`) both map to `leaf_height = 255 - d` and produce identical signature byte lengths `531 + ceildiv(min(d, 64), 8) + 16 * d` [GRV-019394]. At leaf depth 1, a stateful signature is exactly 548 bytes (`1` indicator + `16` randomizer + `1` leaf index + `2` WOTS+C grind counter + `512` chain values + `16` sibling) independent of message or context length [GRV-019620]. For UXMSS depths `>= 64`, the 8-byte big-endian wire leaf index encodes the upper 63 bits as zero, and `shrincs_verify` parses and binds all 8 bytes into `H_msg_sf`, ADRS, and Merkle reconstruction, preventing wire-index malleability [GRV-019334].
-- **UXMSS bottom-left siblings, terminal-pair reconstruction, and subtree caching boundaries**: For the UXMSS bottom-left leaf (`leaf_index = 0`, `leaf_height = 255 - d`), every authentication-path sibling has `sibling_index = 1` and evaluates directly to a WOTS+C leaf public key via `fxmss_node`'s unbalanced base case [GRV-019904]. Between consecutive UXMSS paths only a suffix repeats, and the final path plus one sibling from the preceding path publicly reconstructs all earlier authentication paths [GRV-018958]. Cached FXMSS subtrees are never portable across different `(tree_shape, tree_depth)` pairs because `WotsCPrf` binds both parameters into every leaf secret key [GRV-018871].
-- **Uncached recursion depth and reference compute budgets**: Uncached signing of counter 0 at UXMSS depth 255 nests 255 `fxmss_node` calls, generating 255 leaf public keys and 254 internal hashes (the specification caps depth at 255 without mandating a stack limit) [GRV-018901]. Uncached BXMSS signing at depth `d` performs `2^d - 1` WOTS+C leaf key generations plus one WOTS+C signing per signature (`~522 * (2^d - 1)` compressions), matching documented reference expectations for uncached code [GRV-018982]. Consequently a crafted 82-byte secret key with `sf_structure = (1, 40)` induces `2^40 - 1` leaf keygens in naive `fxmss_sign`, which is not a specification defect because secret keys are trusted material and the specification warns against untrusted `sf_structure` values [GRV-012589].
+### Path construction and cost
 
-### PRF, HMAC, ADRS, and stateful/stateless domain separation
+- The bottom-left path of an unbalanced tree consists of right siblings that are themselves leaves [GRV-019904]. Paths can share an upper suffix. The terminal pair check compares the siblings in order, so equal lengths alone do not establish equality [GRV-018958].
+- A short path can still require substantial computation. In the uncached reference calculation the first signature at unbalanced depth 255 has one sibling, yet computing that sibling visits 255 leaf keys [GRV-018901]. In a balanced tree at depth `D`, the sibling subtrees together contain all `2^D − 1` other leaves [GRV-018982] [GRV-012589]. These are counts for the specified traversal.
+- The leaf derivation address includes shape and depth. Reusing a coordinate across tree descriptions therefore does not establish that the corresponding cached subtree is the same [GRV-018871]. The address comparisons also distinguish field placement from the type byte. Matching one field alone does not match the complete address [GRV-012991] [GRV-013022].
 
-- **HMAC key-block separation across `PRF_msg_sl`, `PRF_msg_sf`, and `PRF`**: Even under a shared 16-byte `sk_prf` and byte-identical HMAC inputs constructed via `sf_root || M`, `PRF_msg_sl` expands its 64-byte HMAC key block with `0x00^48` (inner `0x36^48`, outer `0x5C^48`) whereas `PRF_msg_sf` expands with `0xFF^48` (inner `0xC9^48`, outer `0xA3^48`), keeping the two message randomizers cryptographically independent [GRV-012554] [GRV-012555]. Even if a non-compliant caller sets `sk_seed == sk_prf`, bytes `16..63` of SHA-256 Block 0 take five pairwise distinct constants across `PRF` (`0x00^48`), `PRF_msg_sl` inner/outer, and `PRF_msg_sf` inner/outer (plus distinct outer lengths 102B vs 96B), blocking cross-domain block alignment [GRV-013059].
-- **Secret-keyed randomizer, seed reuse boundaries, and stateful/stateless isolation**: Cross-checking `MIS-000425` on `GRV-009314` confirms that deterministic SLH-DSA substitutes `pk_seed` for `opt_rand` rather than for `R`, so `R = PRF_msg_sl(sk_prf, pk_seed, contextualized_msg)` remains secret-keyed and not offline-grindable [GRV-026233]. Repeating `sk_seed` across fresh `pk_seed` values yields independent SHA-256 Block-0 IVs with no cross-root PRF relations (leaving only shared secret-compromise blast radius, outside honest 48-byte CSRNG keygen) [GRV-012566]. Signing one message statefully at counter 0 and a conflicting message statelessly under the same key shares zero PRF addresses (ADRS type 21 vs types 5 and 6), zero HMAC keys, zero hash inputs, and zero 16-byte signature windows [GRV-013120].
-- **ADRS type-byte and slot separation in `WotsCPrf`**: Placing `(tree_shape, tree_depth)` at `ADRS[10:12]` in `WotsCPrf` differs from `WotsTwPrf`'s `kp_idx` at `ADRS[10:14]`; even a hypothetical shift of `(shape, depth)` into `ADRS[12:14]` diverges from reference vectors on 65,535 of 65,536 pairs without colliding with `WotsTwPrf` because byte 9 fixes distinct type tags (`21` vs `5`) [GRV-012991]. Similarly, all 65,024 custom `(tree_shape in 2..255, tree_depth in 0..255)` `WotsCPrf` addresses remain disjoint from `WotsCHash` at both byte 9 (`21` vs `16`) and byte 10 (`0x02..0xFF` vs `0x00`) without field overflow [GRV-013022].
+### What enters each computation
 
-### WOTS+C grinding behavior and signing fault resilience
-
-- **No stateless auto-fallback on grind exhaustion and full digest binding**: `shrincs_sign` propagates `Err(WotsCGrindExhausted())` directly without falling back to `slh_dsa_sign`, and exact dynamic programming gives an exhaustion probability of `(1 - 0.0152263)^65536 = 2^-1450.7` per leaf [GRV-012427]. All 32 bytes of `message_digest` enter `H_grind` and all 128 output bits are consumed by `base_2b(..., 4, 32)`, so altering any digest byte changes the signature [GRV-018869]. Grinding `sl_root` can bias zero digits onto chosen chains within `C_240`, but total chain work remains fixed at sum 240 and `shrincs_sign` always selects the lowest qualifying counter [GRV-012789].
-- **Fail-closed grinding mismatches and computational faults**: `H_grind` is never invoked during FXMSS authentication-path hashing (`FxmssTree H` only), so a 4-byte vs 8-byte `H_grind` zero-run mismatch fails closed 100% of the time (98.48% rejected immediately at constant-sum verification, 1.52% failing root comparison) [GRV-012439]. Reusing an unrestored SHA-256 midstate across `H_grind` counters likewise fails closed against verifiers, while the reference code hashes a fresh 116-byte buffer per counter [GRV-013193]. Single-bit faults in recomputed `fxmss_node` siblings change the reconstructed root and fail verification (`0/78` verified) without exposing WOTS+C leaf secrets, and compensating via a `wots_c_sig` fault requires a 128-bit second preimage (`0/2,808` verified) [GRV-013051]. Aborting `fxmss_sign` mid-path releases no partial signature and never re-derives the signing leaf's `WotsCPrf` secrets [GRV-020038].
+- The two message PRFs use different HMAC key padding. The stateful and stateless input blocks differ even with a common key prefix [GRV-012554] [GRV-012555] [GRV-013059]. The distinction is between encodings. It supplies no general uniqueness guarantee for the outputs.
+- In deterministic stateless signing, the public seed supplies the optional randomness input. The secret key still enters the computation of `R` [GRV-026233]. Key generation calls for fresh seeds [GRV-012566]. A comparison of two signing paths under one key records different input domains for the runs it examined [GRV-013120].
+- The reference hashes all 32 digest bytes and maps the full 16-byte result to 32 digits. An accepted digit sequence sums to 240 [GRV-018869] [GRV-012789]. The trial estimate in [GRV-012427] assumes independent, uniform draws. The byte count alone cannot establish that every input change produces a distinct signature.
+- The reference starts a new hash for each counter. The padding comparison concerns recovery of the leaf. The subsequent path walk uses the tree hash [GRV-013193] [GRV-012439]. The reported sibling checks found no acceptance in the cases tested [GRV-013051]. The synchronous signer returns a completed path, with no partial return during sibling computation [GRV-020038].
 
 ## Unverified boundaries
 
-- **Assertion-stripped (`python -O`) direct helper callers and port boundaries**: Several invariants assume entry through `shrincs_sign` or active Python assertions; direct calls into `fxmss_node` with `tree_depth == 0` or into `fxmss_sign` with out-of-range coordinates under `-O` remain important conformance boundaries for non-Python ports (`libshrincs` C99 and Rust/C++ consumers) that must translate Python `assert` statements into explicit runtime error returns.
-- **Persistent state update ordering around aborts and faults**: [GRV-020038] holds under the normative rule that callers advance and persist `state_ctr` before exposing any signing computation; wallet and hardware-signer state machines that retry after an unreturned computational fault or power loss remain an active verification boundary outside `impl/shrincs.py`.
-- **Subtree caching and stack-bounded iterative traversal in production ports**: While [GRV-018901], [GRV-018982], and [GRV-018871] characterize uncached reference costs and structure-specific subtree derivation, production iterative traversal and persistent cache invalidation across key rotations or structure changes require per-implementation verification in `libshrincs` and `bitcoin-dev`.
-- **Published vector breadth at extreme depths and message digests**: Member records note that reference signature vectors do not exercise UXMSS depth-255 counter 0 ([GRV-018901]), BXMSS depths above 5 for signing ([GRV-018982]), or paired single-byte digest perturbation vectors ([GRV-018869]); expanding cross-implementation vector coverage at these edges remains open for future tasks.
-- **Stored-structure flips other than the traced example, and handling of the resulting fallback**: [GRV-028094] is a static trace of one example (balanced depth 8 flipped to unbalanced) with nothing executed; broader coverage of structure flips rests only on the non-member records it cites (`GRV-011883`, which tabulates balanced depth 10 with a flipped shape byte, and `GRV-006821`, which notes that stateless signing stays valid after a structure change), and the member does not address how a signer or wallet should detect or budget for the resulting move to stateless signing.
-- [GRV-012551] is `state: "rejected"` and is excluded from the verified claims of this digest. The observation it recorded (that with a known `sk_prf`, such as a zeroed one, and no `opt_rand`, the randomizer `R` is computable offline on both the stateful and stateless paths) is no longer counted as verified support here and remains an open boundary for future leases.
+The records do not establish when an integrating wallet persists its counter relative to a failed signing call. The recursive call counts also leave the stack budget of a different implementation open.
+
+1. Which caller obligations for the six FXMSS entry conditions does each specification state explicitly? The shared Python blob alone cannot answer that question for both R1 and R4.
+2. In the published unbalanced examples, how much of each size change comes from the index width after accounting for the number of 16-byte siblings? A comparison by selected leaf depth would separate the two contributions.
