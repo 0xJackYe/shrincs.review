@@ -1,0 +1,88 @@
+Pinned source and toolchain
+===========================
+BP-WG/schnorr448 commit: 96710ea251eceb396934b4457f611421f7b0b9f8
+src/c_api.zig blob:      a0243f05045593318e11b63919b7326aa06f97f0
+src/bip32.zig blob:      bfcd69fb196ceb55f14233c88dd82f4f694b7b3f
+src/hash.zig blob:       0e6a7d0454b500b443bbc4e86eda1baf7bafd5e0
+include/schnorr448.h:    56882da8c8b8f608b5ac078170f5919a707eefa6
+decaf448.zig submodule:  af7a0c50c7006fb14a4b2c826fffaf4b6a1127c7
+Zig:                     0.17.1
+C compiler:              gcc (Debian 14.2.0-19) 14.2.0
+Host:                    x86-64 Debian
+
+Build
+=====
+EVIDENCE=/tmp/shrincs-fnd-074646/findings/FND-074646/evidence
+gcc -shared -fPIC -O2 "$EVIDENCE/no_net.c" -o /tmp/no_net.so
+
+cd /tmp/schnorr448-ecc
+LD_PRELOAD=/tmp/no_net.so /tmp/zig-0.17.1/zig build test --summary all
+# Build Summary: 24/24 steps succeeded; the uncached run reported 194/194 tests passed
+LD_PRELOAD=/tmp/no_net.so /tmp/zig-0.17.1/zig build -Doptimize=Debug --prefix /tmp/schnorr448-debug
+LD_PRELOAD=/tmp/no_net.so /tmp/zig-0.17.1/zig build -Doptimize=ReleaseFast --prefix /tmp/schnorr448-release
+
+INC="-I/tmp/schnorr448-release/include -I/tmp/schnorr448-ecc/.zig-cache/o/41c3b796e2507f0e5cc18ee73c438705"
+gcc -std=c11 -O0 -g -fno-omit-frame-pointer -no-pie $INC \
+  "$EVIDENCE/xprv_stack_residue.c" \
+  /tmp/schnorr448-release/lib/libschnorr448.a \
+  -o /tmp/xprv-residue-release
+gcc -std=c11 -O0 -g -fno-omit-frame-pointer -no-pie $INC \
+  "$EVIDENCE/xprv_stack_residue.c" \
+  /tmp/schnorr448-debug/lib/libschnorr448.a \
+  /tmp/schnorr448-ecc/.zig-cache/o/843fa8229f8d3ffce8ac26446453f3ed/libdecaf448.a \
+  -o /tmp/xprv-residue-debug
+
+The C caller keeps the parent and child in static storage and passes only
+pointers to the C ABI. spray_stack() fills a 32 KiB frame with 0xa5. After the
+derive call returns, scan_stack() maps an uninitialized volatile frame over the
+same stack region and searches for the static parent's exact 56-byte secret key
+and 32-byte chain code. The control runs omit only the derive calls. Exit 42
+means at least one exact residue was found. LD_PRELOAD=/tmp/no_net.so denies
+socket creation and transmission during every run.
+
+ReleaseFast results (three consecutive derive runs were identical)
+=================================================================
+$ LD_PRELOAD=/tmp/no_net.so /tmp/xprv-residue-release control
+mode=control rc=0 parent_seckey_hits=0 parent_chain_code_hits=0
+exit=0
+
+$ LD_PRELOAD=/tmp/no_net.so /tmp/xprv-residue-release derive
+residue offset=31820 len=56
+residue offset=32324 len=56
+residue offset=32496 len=56
+residue offset=32552 len=32
+mode=derive rc=0 parent_seckey_hits=3 parent_chain_code_hits=1
+exit=42
+
+Repeated derive runs 2 and 3:
+mode=derive rc=0 parent_seckey_hits=3 parent_chain_code_hits=1
+exit=42
+
+Debug results
+=============
+$ LD_PRELOAD=/tmp/no_net.so /tmp/xprv-residue-debug control
+mode=control rc=0 parent_seckey_hits=0 parent_chain_code_hits=0
+exit=0
+
+$ LD_PRELOAD=/tmp/no_net.so /tmp/xprv-residue-debug derive
+residue offset=28576 len=56
+residue offset=29952 len=56
+residue offset=30088 len=56
+residue offset=30208 len=56
+residue offset=30840 len=56
+residue offset=31348 len=56
+residue offset=31552 len=56
+residue offset=32008 len=56
+residue offset=32096 len=56
+residue offset=30144 len=32
+residue offset=31404 len=32
+residue offset=31624 len=32
+residue offset=32064 len=32
+residue offset=32152 len=32
+mode=derive rc=0 parent_seckey_hits=9 parent_chain_code_hits=5
+exit=42
+
+The exact frame offsets are compiler/layout dependent; the security-relevant
+result is the exact full-length match after a successful call, together with
+zero matches in the paired negative control. The ReleaseFast result rules out
+a Debug-only artifact. No network access or live key material was used.
