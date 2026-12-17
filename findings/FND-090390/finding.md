@@ -31,7 +31,15 @@ assumptions:
 evidence: "Static inspection of pinned starius/flockroot 246f2559e7447f2471f5b0cddfb625232b7ce00d with verified git blobs: (1) src/signer.rs L321-328 (blob 27d6e04c26e9c92f13c019a531800d2a6d437dbd, https://github.com/starius/flockroot/blob/246f2559e7447f2471f5b0cddfb625232b7ce00d/src/signer.rs#L321-L328) defines prf = SHA256(pk_seed || 0^48 || adrs || sk_seed)[:16]; (2) src/signer.rs L99-175 (https://github.com/starius/flockroot/blob/246f2559e7447f2471f5b0cddfb625232b7ce00d/src/signer.rs#L99-L175) sets adrs from (FXMSS_HEIGHT - depth, leaf_index, SF_WOTS_C_PRF, chain), emits raw prf when steps == 0, and imposes no pk_seed uniqueness check in keygen_balanced; (3) src/shrincs.rs L5-11 and L179-215 (blob 08661ffe45bae8db197291797ce9e998eda3f622, https://github.com/starius/flockroot/blob/246f2559e7447f2471f5b0cddfb625232b7ce00d/src/shrincs.rs#L179-L215) enforce 64 digit-0 chains and consume parsed.r from the signature without checking prf_msg_sf. Clean-room Python 3 stdlib check confirmed U = 1000 shared-pk_seed keys yield 500 O(1)-testable targets at chain 7 with 2nd-chain confirmation. test_network: none."
 finder_confidence: 0.99
 prior_art: "Confirms MIS-001745 challenging GRV-044118 (TASK-921837). Checked merged findings and open PRs: no existing finding or PR reports this discrepancy in GRV-044118."
-pins: []
+pins:
+  - pin: "PIN-R4-impl-flockroot"
+    path: "src/signer.rs"
+    lines: "321-328"
+    permalink: "https://github.com/starius/flockroot/blob/246f2559e7447f2471f5b0cddfb625232b7ce00d/src/signer.rs#L321-L328"
+  - pin: "PIN-R4-impl-flockroot"
+    path: "src/shrincs.rs"
+    lines: "179-215"
+    permalink: "https://github.com/starius/flockroot/blob/246f2559e7447f2471f5b0cddfb625232b7ce00d/src/shrincs.rs#L179-L215"
 links:
   - type: "about"
     target: "COD-flockroot-shrincs-params"
