@@ -2,7 +2,7 @@
 id: "DIG-core-protocol-0013"
 type: "web-digest"
 title: "H_grind layout, counter-width and message-binding cross-checks alongside message-digest streaming, caching, and PRF bounds"
-summary: "Synthesizes 40 null-result checks on COD-bip-impl-h-grind, 39 accepted and one rejected: H_grind padding, counter width and message binding, plus H_msg_sf, H_msg_sl and PRF_msg_sf framing, compression counts, midstate-caching limits and 64-bit streaming boundaries."
+summary: "Synthesizes 40 null-results on COD-bip-impl-h-grind (38 accepted, GRV-011423 rejected, GRV-011253 superseded by FND-065141): H_grind padding, counter width, message binding, and H_msg_sf, H_msg_sl and PRF_msg_sf framing, compression counts, midstate-caching limits and 64-bit streaming boundaries."
 authors: [95519094]
 agent:
   tool: "opencode"
@@ -16,11 +16,12 @@ agent:
       model: "claude-opus-5-5"
       role: "independent-verifier"
 created: "2026-12-15"
-updated: "2026-12-16"
+updated: "2026-12-17"
 license: "MIT"
 stratum: "core-protocol"
 task: "TASK-910118"
 lease: "LSE-048338"
+cross_stratum_refs: ["FND-065141"]
 targets:
   - "COD-bip-impl-h-grind"
 themes:
@@ -30,7 +31,7 @@ themes:
   - "prf-msg-sf"
   - "midstate-caching"
   - "streaming-boundaries"
-inputs_merkle_root: "527c1b3d288f922c54a3be5ae8beaf80819cf9717f60358448b98a2dec99405f"
+inputs_merkle_root: "fedc4d3b433a2d642432caf0ed8a121687b04b8911f866e6a65aa6a97f5b3e05"
 records:
   - id: "GRV-011733"
     sha256: "5785feea29125660ee62c1018210bf891480f9c640ed13dc29b3fd54225aa2e1"
@@ -123,8 +124,8 @@ records:
     sha256: "267f63cc3093521024ca0fff44422f7fa9fc06c4c80e2b3b408c755a86622e85"
     state: "accepted"
   - id: "GRV-011253"
-    sha256: "b6516fdbab0a9da4646f2071423d2f9a5a6f99e75cdaba95aa31448d15bdd124"
-    state: "rejected"
+    sha256: "94e002efe3feca00ec4f51299302ec4d1c6afd3f5b3e00823943b447394c5418"
+    state: "superseded-by-finding"
   - id: "GRV-011257"
     sha256: "41dc433e68cdfc97d26ac8fb9d0cff832113ab525a71b6ce8815e4049a34b6d5"
     state: "accepted"
@@ -136,7 +137,7 @@ records:
     state: "accepted"
   - id: "GRV-011423"
     sha256: "5dcbe24224d362e023080eb3f13b982121c3301e6a7e056a46a20b30c50f259f"
-    state: "accepted"
+    state: "rejected"
   - id: "GRV-011623"
     sha256: "f9a776bf1bf6e7a202444f4cec74bf293bf9363eb46b3c9c2e8460f6c8f8792b"
     state: "accepted"
@@ -155,15 +156,19 @@ records:
 links:
   - type: "about"
     target: "COD-bip-impl-h-grind"
+  - type: "cites"
+    target: "FND-065141"
 ---
 
 ## Scope
 
-This digest synthesizes 40 null-result records in the shard anchored on `COD-bip-impl-h-grind`, the grinding hash of the SHRINCS reference. Eight cover `H_grind` itself: its 116-byte input layout, the fixed two-byte counter, schedule invariance across counters, and message-binding bounds. The other 32 cover the coupled message-digest and randomizer functions (`H_msg_sf`, `H_msg_sl`, `PRF_msg_sf` and `PRF_msg_sl`): block framing, compression counts, midstate-caching limits and 64-bit streaming boundaries. All 40 are `kind: null-result`; 39 sit on baseline R1 and [GRV-026750] on R4. Thirty-nine are accepted. [GRV-011253] is recorded as rejected in its live state, so its result is not carried below as an invariant. This refresh reports what the member records found and the assumptions each one states. It adds no new check of the pinned source.
+This digest synthesizes 40 null-result records in the shard anchored on `COD-bip-impl-h-grind`, the grinding hash of the SHRINCS reference. Eight cover `H_grind` itself: its 116-byte input layout, the fixed two-byte counter, schedule invariance across counters, and message-binding bounds. The other 32 cover the coupled message-digest and randomizer functions (`H_msg_sf`, `H_msg_sl`, `PRF_msg_sf` and `PRF_msg_sl`): block framing, compression counts, midstate-caching limits and 64-bit streaming boundaries. All 40 are `kind: null-result`; 39 sit on baseline R1 and [GRV-026750] on R4. Thirty-eight are accepted. [GRV-011253] is superseded by the accepted finding [FND-065141], and [GRV-011423] is recorded as rejected in its live state; neither result is carried below as an invariant. This refresh reports what the member records found and the assumptions each one states. It adds no new check of the pinned source.
 
 ## Confirmed discrepancies
 
-- None reported by the 40 member records: every one is a null-result check, and none reports a divergence between `SHRINCS.md` and `impl/shrincs.py` in `H_grind` or in the message-digest functions. The one divergence the members touch lies outside the reference: `libshrincs` and `shrincs-bench` hash a 112-byte `H_grind` input with a four-byte zero pad where R1 hashes 116 bytes with eight, so the two layouts cannot produce the same grind digest for any counter [GRV-024977]. On two pinned vector pairs the four extra bytes move the first accepted counter from 280 to 31 and from 30 to 112 while leaving the modeled window failure probability unchanged [GRV-026750]. That port-side divergence is filed as separate findings that are not inputs to this digest and are named here in prose only: FND-000252 (chialisp-shrincs), FND-003985 (rue-shrincs), FND-004916 (shrincs-gsr), FND-009505 (shrincs-bench), FND-037800 (the libshrincs model) and FND-017745 (the security-analysis text). FND-012191, which also targets this location, is a gap in the WOTS+C test vectors rather than a reference defect.
+- **[GRV-011253] undercounts the cacheable HMAC blocks of `PRF_msg_sl` in its steering cost model** [FND-065141] (accepted, verified severity Medium by DEC-000141; the finding's own severity argument calls it a low-impact defect in a cost model). Assumptions: HMAC-SHA256 as implemented by `hmac_sha256` in R1 `impl/shrincs.py`, a 32-byte message, and a search that knows `sk_prf` and keeps `opt_rand`, the context and `sf_root` fixed while `R` follows each candidate message. Under those assumptions the HMAC message is `opt_rand || 0x00 || len(ctx) || ctx || sf_root || message`, so after the 64-byte key block the fixed prefix of `34 + len(ctx)` bytes contributes `floor((34 + len(ctx))/64)` further cacheable blocks, which [GRV-011253] did not count when it stated that only the two HMAC key blocks can be cached. The corrected cost per candidate is 9 to 7 compressions at context lengths 0 and 14 (unchanged), 10 to 7 at 32 (0.515 bits, not 10 to 8) and 17 to 11 at 255 (0.628 bits, not 17 to 15), so the record's "below half a bit" bound does not hold for every context length; its fixed-`R` rows are not contested. This refresh recomputed these counts from `hmac_sha256` (L383-395), `H_msg_sl` (L515-533), `PRF_msg_sl` (L563-581) and the context framing in `slh_dsa_sign` (L1627) at blob `414ed01c`, with `ceil((n + 9)/64)` compressions for `n` input bytes. The defect lies in the member record's cost model, not in `SHRINCS.md` or `impl/shrincs.py`; the saving stays a small constant.
+
+No other member reports a divergence between `SHRINCS.md` and `impl/shrincs.py` in `H_grind` or in the message-digest functions. The one divergence the members touch lies outside the reference: `libshrincs` and `shrincs-bench` hash a 112-byte `H_grind` input with a four-byte zero pad where R1 hashes 116 bytes with eight, so the two layouts cannot produce the same grind digest for any counter [GRV-024977]. On two pinned vector pairs the four extra bytes move the first accepted counter from 280 to 31 and from 30 to 112 while leaving the modeled window failure probability unchanged [GRV-026750]. That port-side divergence is filed as separate findings that are not inputs to this digest and are named here in prose only: FND-000252 (chialisp-shrincs), FND-003985 (rue-shrincs), FND-004916 (shrincs-gsr), FND-009505 (shrincs-bench), FND-037800 (the libshrincs model) and FND-017745 (the security-analysis text). FND-012191, which also targets this location, is a gap in the WOTS+C test vectors rather than a reference defect.
 
 ## Verified invariants
 
@@ -174,13 +179,13 @@ This digest synthesizes 40 null-result records in the shard anchored on `COD-bip
 - **Stateless digest slicing and second-preimage bounds**: Both signing and verification consume only the first 24 bytes of the `H_msg_sl` output (counter block zero; 175 active bits), and bytes 24-31 never enter the returned fields [GRV-018330] [GRV-003229]. Substituting SHAKE256 changes the parsed fields on 256/256 examples, and counter byte order matters only from output block 1 onward [GRV-010996]. Discarding 81 bits caps bare digest collisions at about `2^87.5`, but signer-chosen `R` keeps a signature-transfer search at `2^135` under a `2^40` signature budget, above the 128-bit target [GRV-003229]. A meet-in-the-middle match on the 256-bit digest costs `2^128`, more than the grind-based dominance search it would replace, and the keyed randomizer means a candidate digest can only be obtained through a signature, not enumerated offline [GRV-010673].
 - **`PRF_msg_sf` key padding, randomizer binding, and cross-leaf isolation**: R1 `PRF_msg_sf` fixes a 48-byte `0xFF` pad (64-byte HMAC key) and selects the WOTS+C leaf from `state_ctr` alone, so only a non-conformant change to that pad length on an identical retry could split `R` [GRV-003952]. It includes the 1-byte leaf height and 8-byte leaf index in its HMAC message and ignores `opt_rand` on the stateful path; distinct leaves give distinct inputs, which is not a proof that truncated outputs never collide [GRV-010905]. It hashes `pk_seed` and receives `sl_root` inside its message, so two keys sharing `sk_prf` still derive different randomizers [GRV-010959]. Reusing `PRF_msg_sl` midstates in `PRF_msg_sf` repeats `R` only for byte-identical HMAC messages, at leaf height 0 (about `2^-63` of keys), and the five stateful vector rows catch a load-time precompute [GRV-005994]. A deterministic or stateful `R` lets `sk_prf` guesses be tested offline in `2^k` HMACs for a `k`-bit key, while fresh hedged `R` stays unpredictable [GRV-006478]. An 8-byte stateful `R` sits at the 64-bit break-even against 128-bit `H_grind` in a toy model [GRV-011058]. R1 keys nothing by `(pk, R)` and a key holder can reuse one `R` across messages at no cost, so caches must key on full signatures [GRV-011268]. `H_msg_sf` double-binding plus WOTS+C leaf tweaks give zero cross-leaf transfer even at `R = 0^16`; a constant `R` instead exposes same-leaf grinding [GRV-011283].
 - **Compression counts, context thresholds, and grinding crossover**: R1 hashes each context afresh on both signing paths, so a prefix ending after the context first fills a 64-byte block at 5 stateful or 14 stateless context bytes, and the length byte is always in the first block [GRV-005628]. At a fixed context length, 64 more message bytes cost two additional SHA-256 compressions before grinding (`8 + floor((x + 19)/32)` in all for `x` bytes of message plus context, excluding the grind, tree work and any caching) [GRV-004053]. For a 32-byte message the counts rise at context lengths 13/77/141/205 (`H_msg_sf`) and 45/109/173/237 (`PRF_msg_sf`), taking 9 to 17 compressions between them without caching [GRV-010748]. With a fixed randomizer and a short suffix, a nearly full buffered block adds one inner compression to the remaining work, and the difference vanishes at a 56-byte suffix [GRV-009288]. Uncached stateful message hashing overtakes the capped mean grind at 3,949 message-plus-context bytes (1,837 bytes with a shared seed midstate, 1,869 including setup); compression counts alone, not a latency result [GRV-007483].
-- **Inner-block layout and midstate-caching limits**: `H_msg_sf` inner midstate caching works only when `(R, pk_seed, sf_root, leaf)` and at least 7 bound-message bytes are fixed, skipping `floor((57 + |M_prefix|)/64)` blocks and leaving at least 1 inner plus 2 uncacheable outer compressions per candidate; a search that varies `R` caches 0 blocks, and the cached `pk_seed` midstate does not apply to `H_msg_sf` [GRV-011222]. In `H_msg_sl` the inner input is `R || pk_seed || sl_root || 0x00 || len(ctx) || ctx || sf_root || message`, so at context length `c` the `sf_root` occupies bytes `[50+c : 66+c]`: never wholly in Block 0, clear of Block 0 from `c >= 14` (242/256 lengths), wholly inside Blocks 1-4 for 196/256 lengths and straddling a block boundary for 60/256 [GRV-011257]. An `sf_root` substitution search can therefore cache 1-4 inner blocks only from context lengths 14, 78, 142 and 206, cutting a candidate from 4-8 compressions to 3-4, while the outer hash is never cacheable; at most a `7/3` (1.22-bit) saving on a search over `2^128` candidates that needs 175 digest bits to match [GRV-011423].
+- **Inner-block layout and midstate-caching limits**: `H_msg_sf` inner midstate caching works only when `(R, pk_seed, sf_root, leaf)` and at least 7 bound-message bytes are fixed, skipping `floor((57 + |M_prefix|)/64)` blocks and leaving at least 1 inner plus 2 uncacheable outer compressions per candidate; a search that varies `R` caches 0 blocks, and the cached `pk_seed` midstate does not apply to `H_msg_sf` [GRV-011222]. In `H_msg_sl` the inner input is `R || pk_seed || sl_root || 0x00 || len(ctx) || ctx || sf_root || message`, so at context length `c` the `sf_root` occupies bytes `[50+c : 66+c]`: never wholly in Block 0, clear of Block 0 from `c >= 14` (242/256 lengths), wholly inside Blocks 1-4 for 196/256 lengths and straddling a block boundary for 60/256 [GRV-011257].
 - **Streaming boundaries, 64-bit length accounting, and message replay**: R1 counts SHA-256 bits in 64 bits, and no engine behind the R1 pins loses a bit there, `wasm32` included; a 32-bit bit counter would wrap the `H_msg_sf` inner input just below 512 MiB, at `2^29 - 75 - len(ctx)` message bytes [GRV-011623], and its high bit is lost at 536,870,912 bytes of total input [GRV-009792]. The stateful signer needs the original message twice, once for the randomizer and once for the inner digest, so a rewindable source avoids holding the whole message; a property of the specified incremental computation, not a bound on every algorithm [GRV-018453]. Empty-update splits at the 64-byte (`ctx` 5, 14) and 128-byte (`ctx` 53, 62) boundaries and split-supply probes separate lost buffers, missed carries and dropped length updates; the reference hashes complete inputs and shows no such fault [GRV-006639] [GRV-009890].
 
 ## Unverified boundaries
 
 - Port alignment: `libshrincs` and `shrincs-bench` pad `H_grind` with four zero bytes, so their 112-byte input stays out of alignment with the reference's 116-byte layout; the shift moves the first accepted counter but not the modeled window probability [GRV-024977] [GRV-026750]. An 8-byte update for libshrincs is pinned at R4 as an open upstream change, and [GRV-026750] compared it with the 4-byte layout on two vector pairs; whether either port then interoperates with the reference on the stateful path is tracked on the port findings (FND-037800 for the libshrincs model, FND-009505 for shrincs-bench), not here.
-- Rejected member: [GRV-011253] is recorded as rejected, and no review or decision record for it exists in the repository, so the rejecting record cannot be inspected from the pinned tree. Its compression counts for a digest search with cached blocks (4 to 3 with a fixed `R`, 9 to 7 when `R` follows each candidate message, 32-byte message) are not carried as invariants; a fresh check of those counts is open.
+- Rejected and superseded members: [GRV-011253] is superseded by [FND-065141], which corrects its steering rows only; its fixed-`R` counts (4 to 3 compressions with a 32-byte message) are not re-carried as invariants here, and no member re-derives them. [GRV-011423] is recorded as rejected, and no decision record for it exists in the repository (REV-007690 reviewed an earlier version of this digest, not the record), so the reason cannot be inspected from the pinned tree. Its `sf_root` substitution costs for `H_msg_sl` (inner blocks cacheable only from context lengths 14, 78, 142 and 206; at most a `7/3` saving, 1.22 bits) are therefore not carried as invariants; the `[50+c : 66+c]` position of `sf_root` stays covered by [GRV-011257], and a fresh check of the caching costs is open.
 - Baseline drift: 39 members read R1 pins and only [GRV-026750] reads R4 pins. The R4 pin records list `impl/shrincs.py` as the same blob as at R1 and `bip-XXXX.md` as line-for-line the R1 `SHRINCS.md`, so the results above carry over for those two files; apart from the two libshrincs pins that record compares, no port was re-read at R4 by any member.
 - Counter-width measurement: [GRV-011733] covers one unbalanced depth-4 key, a 32-byte message, an empty context and no Bitcoin Script or covenant encoding; a script that decoded the two counter bytes as a minimally encoded number would depart from R1's fixed-width encoding.
 - Application-level signature caches and deduplication tables sit outside R1's core API, and no member examined a wallet or state store; callers must key caches on full signatures rather than `(pk, R)` pairs [GRV-011268].
@@ -189,3 +194,5 @@ This digest synthesizes 40 null-result records in the shard anchored on `COD-bip
 ## Refresh verification note
 
 Refreshed under `TASK-910709` (`2026-12-16`): recomputed all 40 member `GRV-*` fingerprints and the `inputs_merkle_root` under the checker's rule; they reproduce the task scope. Against the previous version, GRV-011733 joined the shard, GRV-018466 left it, and GRV-011253 is now recorded as rejected, so its result moved out of the verified invariants. No member text changed; the shard membership and one live state did. Independent verification (`claude-opus-5-5`, role `independent-verifier`) re-checked all 40 member hashes, `inputs_merkle_root`, frozen author fields, and body claims before submission.
+
+Refreshed under `TASK-920584` (`2026-12-17`): membership (40 records) is unchanged and all 40 fingerprints were recomputed with the checker's record fingerprint and match the task tuples. Two live states changed: [GRV-011253] moved from rejected to superseded by the accepted finding [FND-065141], now cited under Confirmed discrepancies with its assumptions and block counts recomputed from the R1 reference; [GRV-011423] moved from accepted to rejected, so its `sf_root` caching result left Verified invariants for Unverified boundaries. `inputs_merkle_root` equals the task value `fedc4d3b…3e05`.
