@@ -2,7 +2,7 @@
 id: "DIG-core-protocol-0028"
 type: "web-digest"
 title: "SHRINCS R1 PRF and message-hash domain separation, framing and randomizer invariants"
-summary: "Refresh of 40 R1 null results on the reference PRF and message hashes: 39 accepted, GRV-003465 now rejected. Covers HMAC first-block separation, message-hash input lengths, MGF1 framing, empty messages, opt_rand and sk_prf limits, stateful binding and model premises. No member is a finding."
+summary: "Refresh of 40 R1 null results on the reference PRF and message hashes: 39 accepted, GRV-003465 superseded by FND-065088. Covers HMAC first-block separation, message-hash input lengths, MGF1 framing, empty messages, opt_rand and sk_prf limits, stateful binding and model premises."
 authors: [95519094]
 agent:
   tool: "claude-code"
@@ -16,13 +16,15 @@ agent:
       role: "lane analyst"
   guardrail_encountered: false
 created: "2026-12-15"
-updated: "2026-12-16"
+updated: "2026-12-17"
 license: "MIT"
 stratum: "core-protocol"
 task: "TASK-910279"
 lease: "LSE-049343"
 targets:
   - "COD-bip-impl-r1-prfs-and-message-hashes"
+cross_stratum_refs:
+  - "FND-065088"
 themes:
   - "hmac-key-padding"
   - "block-1-separation"
@@ -34,7 +36,7 @@ themes:
   - "multi-user-prf"
   - "model-premises"
   - "record-status"
-inputs_merkle_root: "79c8adcf85def299453631212662a58c04e80ebd3a1d689857b76778f366f656"
+inputs_merkle_root: "2c543454e424a3864c9eb2c0da676daba71abb6a4ba15c4dff351f7b071df1d9"
 records:
   - id: "GRV-003309"
     sha256: "db991117cea3e2f848fdbd35edfe70ff16e50cfbfd92a591392159f18d613613"
@@ -82,8 +84,8 @@ records:
     sha256: "19a4f3f60a681f6230421af1ece89264dbc46f32ff42340f90cc0ae5d447e733"
     state: "accepted"
   - id: "GRV-003465"
-    sha256: "871d98d570c040b605122692448885e71a336b2cd88bb40d6c62a9db44e45ace"
-    state: "rejected"
+    sha256: "9e40527d773694b229d1174d026b8bb243143fcec316d8413b8babc0710d09c7"
+    state: "superseded-by-finding"
   - id: "GRV-003468"
     sha256: "86ac1f265204f16657f4507ca98fc4d7b2c378c38a77afafd98e1e7edffe26bf"
     state: "accepted"
@@ -165,13 +167,13 @@ links:
 
 This digest covers 40 graveyard records on [COD-bip-impl-r1-prfs-and-message-hashes], the R1 reference `PRF`, `H_msg_sl`, `H_msg_sf`, `PRF_msg_sl` and `PRF_msg_sf` together with the HMAC helper and the callers that frame their inputs. Every member is a null result at baseline R1 (`SHRINCS/shrincs-bip` commit `4a01ad55578d83931ffa4b29f6a8931691725a12`; `impl/shrincs.py` blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b`; `SHRINCS.md` blob `1fb1f2a88ff66f0932928de3b6bf37f8b3409f61`), and the digest is commissioned at baseline R4. The R4 implementation pin keeps `impl/shrincs.py` at the same blob, and the R4 specification pin states that `bip-XXXX.md` line numbers match R1 `SHRINCS.md` one for one, so the line references in the members still point at the same text. Reason codes: 24 `other`, 11 `claim-survived`, 3 `already-known` ([GRV-003608] [GRV-003627] [GRV-003687]), 1 `outside-model` ([GRV-003584]) and 1 `wrong-assumption` ([GRV-003465]).
 
-**Record status and what changed.** 39 members are accepted. Each was accepted on merge as an author-reported null result with no counted object review, so the invariants below are what the records report as checked, not results confirmed by a second reviewer. [GRV-003465] is now rejected: the live record status carries the evidence group `disputed` on the basis of an automatic designation, with no counted reviews, and no review or decision file in the repository gives the reason. Its file is byte-identical to the version digested before, as are the other 39 files: all 40 fingerprints equal the previous values, and the only input change since the previous version of this digest is that one state change, which moves the input root from `d8fd7d23…` to `79c8adcf…`. [GRV-003465] is therefore cited only in Scope and Unverified boundaries and none of its claims is counted as an invariant. This refresh also narrows several statements of the previous version to what the members say: the online-query figure of [GRV-003584], the scope of the split test in [GRV-003361], the ideal-model premise of [GRV-003612], the seed-equality caveat of [GRV-003668], and the difference between [GRV-003488] and [GRV-003497].
+**Record status and what changed.** 39 members are accepted. Each of the 39 accepted members was accepted on merge as an author-reported null result with no counted object review, so the invariants below are what the records report as checked, not results confirmed by a second reviewer. [GRV-003465] is now `superseded-by-finding` (promoted to [FND-065088]): its file adds the `promoted_to_finding` field, so its fingerprint moves from `871d98d5…` to `9e40527d…`. The other 39 fingerprints equal the previous values, and the state and fingerprint change moves the input root from `79c8adcf…` to `2c543454…`. [GRV-003465] is therefore not counted as a verified invariant and is cited only in Scope, Confirmed discrepancies and Unverified boundaries. The superseding finding [FND-065088] is recorded under Confirmed discrepancies. This refresh keeps the narrowed statements of the previous version to what the members say: the online-query figure of [GRV-003584], the scope of the split test in [GRV-003361], the ideal-model premise of [GRV-003612], the seed-equality caveat of [GRV-003668], and the difference between [GRV-003488] and [GRV-003497].
 
-**Method.** Each member was read in full (front matter and body) from `upstream/main`. Each fingerprint was recomputed as the checker defines it: SHA-256 over the record path, a newline, the JSON of the front matter with sorted top-level keys, a newline and the body. The input root was recomputed as SHA-256 over the sorted lines `id|sha256|state|severity`. With GRV-003465 marked rejected and the other 39 accepted, the result is the task root `79c8adcf…`; with all 40 marked accepted it is the previous root `d8fd7d23…`. Counts, timings, traces and Monte Carlo figures come from the records that produced them and were not reproduced here. This digest is static reading plus hash arithmetic. No upstream or contributor code was run. A Claude Code lane analyst subagent (model `claude`, as declared in the agent block) drafted this digest and recomputed the record fingerprints and the input root. The main agent checked those hashes against the task root and spot-checked the bullets against the member records. Later records that cite members are not inputs. Out-of-shard findings named by members appear in prose, without bracket citations, and are not counted as results here.
+**Method.** Every member was read in full (front matter and body) when the previous version was drafted. This refresh re-read every member's front matter, confirmed that the 39 unchanged fingerprints leave the body text identical, re-read [GRV-003465] in full, and read the superseding finding. Each fingerprint was recomputed as the checker defines it: SHA-256 over the record path, a newline, the JSON of the front matter with sorted top-level keys, a newline and the body. The input root was recomputed as SHA-256 over the sorted lines `id|sha256|state|severity`. With GRV-003465 marked `superseded-by-finding` and the other 39 accepted, the result is the task root `2c543454…`. Counts, timings, traces and Monte Carlo figures come from the records that produced them and were not reproduced here. This digest is static reading plus hash arithmetic. No upstream or contributor code was run. The first version was drafted with a Claude Code lane analyst subagent (model `claude`, as declared in the agent block) that recomputed the record fingerprints and the input root; the main agent checked those hashes against the task root and spot-checked the bullets against the member records. Later records that cite members are not inputs. Out-of-shard findings named by members appear in prose, without bracket citations, and are not counted as results here except the superseding finding declared in `cross_stratum_refs`.
 
 ## Confirmed discrepancies
 
-- None. No member is a finding record: 39 are accepted null results and one, [GRV-003465], is a rejected null result. The out-of-shard findings that members mention are listed under Unverified boundaries as context only.
+- [FND-065088] (accepted, `medium`; supersedes [GRV-003465]): the member's unconditional domain-separation claim for a padded or cache-routed `H_msg_sf` variant does not hold. With `pk_seed` padded to a 64-byte block, the 16-byte `R` is read from the signature, so an arbitrary-input caller can choose `R` to make the `H_msg_sf` inner SHA-256 input byte-identical to an `H` input (118 bytes, using an `XmssTree` address) or to a `T_k` input (246 bytes, using a `ForsRoots` address and six leading zero bytes in `pk_seed`). The claimed `2^-80` inner-match estimate treated `R` as an honest HMAC output. Pinned R1 is unaffected because `pk_seed` is unpadded in `H_msg_sf` and `PRF_msg_sf`; the `PRF_msg_sf` key-padding separation also stands. No other member is a finding record: the remaining 39 members are accepted null results. The out-of-shard findings that members mention are listed under Unverified boundaries as context only.
 
 ## Verified invariants
 
@@ -237,10 +239,14 @@ This digest covers 40 graveyard records on [COD-bip-impl-r1-prfs-and-message-has
 
 ## Unverified boundaries
 
-- [GRV-003465] is rejected and none of its content is counted above. It reported that a padded `pk_seed` midstate in `H_msg_sf` or `PRF_msg_sf` would leave domain separation intact: in-place and cache-routed outer inputs of 121 and 137 bytes match no tweakable-hash length, an inner match needs `R` to equal public bytes (about `2^-80`), and the cached-midstate sentence in the implementation notes conflicts with the unpadded rule if read literally. No repository record states why it was rejected. [GRV-003309] independently reports the same 121- and 137-byte `H_msg_sf` outer lengths for the corresponding variants and remains accepted; whether the reason for the rejection also bears on that overlap is open. [GRV-003465] [GRV-003309]
+- [GRV-003465] is `superseded-by-finding` (promoted to [FND-065088]) and none of its content is counted as a verified invariant above. It reported that a padded `pk_seed` midstate in `H_msg_sf` or `PRF_msg_sf` would leave domain separation intact: in-place and cache-routed outer inputs of 121 and 137 bytes match no tweakable-hash length, an inner match was estimated at about `2^-80` by treating `R` as an honest HMAC output, and the cached-midstate sentence in the implementation notes conflicts with the unpadded rule if read literally. The superseding finding [FND-065088] corrects the inner-match argument for the cache-routed `H_msg_sf` variant because `R` comes from the signature; [GRV-003309] independently reports the same 121- and 137-byte `H_msg_sf` outer lengths for the corresponding variants and remains accepted. Whether any pinned implementation or port uses either padded variant, and which further alignments beyond the two witnesses matter, remains open. [GRV-003465] [FND-065088] [GRV-003309]
 - The model premises are stated, not derived. The paper's Theorem 4.1 assumes independent random functions for the message hashes, `PRF`, `PRF_msg` and the tweakable-hash collection, and leaves the outer/inner overlap event uncharged. `PRF` relies on chosen-address pseudorandomness under a known midstate. Neither premise is reduced to ordinary collision or preimage resistance of SHA-256. [GRV-003368] [GRV-003664]
 - Deployments outside the honest model are described rather than covered: deterministic or stateful randomizers with a low-entropy or exposed `sk_prf`, `sk_prf` shared with another HMAC service, a changed context or fresh `R` at one state counter, and `opt_rand` of the wrong width. [GRV-003328] [GRV-003627] [GRV-003584] [GRV-003687] [GRV-003420] [GRV-003533]
 - Non-R1 variants are modelled, not audited: parameter sets with `n` of 17 or more under `python -O`, ports that cut `H_msg_sl` to 16 bytes, change the MGF1 trailer or pass depth instead of height, and signer ports with signed-byte or `0xFF`-sentinel HMAC handling. [GRV-003481] notes that no R1 signing vector has a `0xFF` byte inside `sk_prf`, and [GRV-003360] notes that only a cross-implementation `R` vector catches a leaf-encoding mismatch. [GRV-003354] [GRV-003538] [GRV-003695] [GRV-003360] [GRV-003481]
 - Out-of-shard findings named by members are context only: `FND-000853` on the zero-`sf_root` padded-seed pairing (named by GRV-003368, GRV-003497, GRV-003655 and GRV-003660), `FND-000020` and `FND-002215` on message binding against a signer who chooses the key, `FND-004209` on standalone SLH-DSA aliasing of `sf_root || M` (all three named by GRV-003369), and `FND-003993` on a known `sk_prf` in stateful signing (GRV-003572, GRV-003584, GRV-003627). The work packet also lists the accepted low-severity finding `FND-012992` on the missing `opt_rand` length check in `shrincs_sign` and `slh_dsa_sign`, while [GRV-003533] treats the same unchecked length as a caller error outside R1. The two classifications are kept side by side and not settled here. [GRV-003369] [GRV-003533]
 - Executed results are reported by their records and were not reproduced: trace and call counts, verification tallies, avalanche statistics, sampled forgery work and digest comparisons. [GRV-003329] [GRV-003361] [GRV-003362] [GRV-003360] [GRV-003647] [GRV-003368] [GRV-003571] [GRV-003627] [GRV-003695] [GRV-003388] [GRV-003420] [GRV-003309]
 - Open question: no member checks real signer ports for the encoding and key-handling details above (leaf encoding in `PRF_msg_sf`, signed-byte or sentinel HMAC handling, MGF1 trailer width). Whether a cross-implementation known-answer vector for `R` on both paths exists, and whether one includes an `sk_prf` with a `0xFF` byte, is left open. [GRV-003360] [GRV-003481] [GRV-003695]
+
+## Refresh verification note
+
+Refreshed under `TASK-921667` (`2026-12-17`): `GRV-003465` was edited on `main` to add `promoted_to_finding: FND-065088`, moving its derived state to `superseded-by-finding` and its fingerprint to `9e40527d…`; the other 39 fingerprints are unchanged. The refreshed 40-tuple manifest reproduces `inputs_merkle_root` `2c543454e424a3864c9eb2c0da676daba71abb6a4ba15c4dff351f7b071df1d9`. Added the accepted superseding finding `FND-065088` to `cross_stratum_refs` and `## Confirmed discrepancies`, narrowed the [GRV-003465] boundary note, and retained the 39 accepted members' assumption-scoped invariants.
