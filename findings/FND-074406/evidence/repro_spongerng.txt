@@ -1,0 +1,4 @@
+len0: rc=0 errno=0
+enoent: rc=0 errno=2
+failed_outputs_identical=1 o1_prefix=f3001412
+short_eof: rc=0 errno_stale=42 sponge_bytes_0_3=deadbeef
