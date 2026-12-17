@@ -1,0 +1,105 @@
+Pinned source and toolchain
+===========================
+BP-WG/schnorr448 commit: 96710ea251eceb396934b4457f611421f7b0b9f8
+src/c_api.zig blob:      a0243f05045593318e11b63919b7326aa06f97f0
+src/schnorr.zig blob:    23fa60ecdb375b0c8efcee25f505cf06657b0232
+include/schnorr448.h:    56882da8c8b8f608b5ac078170f5919a707eefa6
+decaf448.zig submodule:  af7a0c50c7006fb14a4b2c826fffaf4b6a1127c7
+Zig:                     0.17.1
+C compiler:              gcc (Debian 14.2.0-19) 14.2.0
+Host:                    x86-64 Debian
+
+Build
+=====
+EVIDENCE=/tmp/shrincs-fnd-075044/findings/FND-075044/evidence
+gcc -shared -fPIC -O2 "$EVIDENCE/no_net.c" -o /tmp/no_net.so
+
+cd /tmp/schnorr448-ecc
+LD_PRELOAD=/tmp/no_net.so /tmp/zig-0.17.1/zig build test --summary all
+# Build Summary: 24/24 steps succeeded; the uncached run reported 194/194 tests passed
+LD_PRELOAD=/tmp/no_net.so /tmp/zig-0.17.1/zig build -Doptimize=Debug --prefix /tmp/schnorr448-debug
+LD_PRELOAD=/tmp/no_net.so /tmp/zig-0.17.1/zig build -Doptimize=ReleaseFast --prefix /tmp/schnorr448-release
+
+INC="-I/tmp/schnorr448-release/include -I/tmp/schnorr448-ecc/.zig-cache/o/41c3b796e2507f0e5cc18ee73c438705"
+gcc -std=c11 -O0 -g -fno-omit-frame-pointer -no-pie $INC \
+  "$EVIDENCE/sign_nonce_residue.c" \
+  /tmp/schnorr448-release/lib/libschnorr448.a \
+  -o /tmp/fnd-sign-release
+gcc -std=c11 -O0 -g -fno-omit-frame-pointer -no-pie $INC \
+  "$EVIDENCE/sign_nonce_residue.c" \
+  /tmp/schnorr448-debug/lib/libschnorr448.a \
+  /tmp/schnorr448-ecc/.zig-cache/o/843fa8229f8d3ffce8ac26446453f3ed/libdecaf448.a \
+  -o /tmp/fnd-sign-debug
+
+derive_nonce.py independently derives the expected k from the pinned
+tagged-SHA256 nonce transcript using the deterministic test key, zero auxiliary
+randomness, public key, and digest. All long-lived C objects are static. The caller sprays a 32
+KiB frame with 0xa5, calls schnorr448_sign, and scans the reused frame for the
+exact 56-byte k. The paired control omits only schnorr448_sign. Exit 42 means
+residue was found. Network creation and transmission are denied by
+LD_PRELOAD=/tmp/no_net.so for every run.
+
+Independent nonce derivation
+============================
+$ python3 "$EVIDENCE/derive_nonce.py"
+mask=5db95d4520ee24f867cc2ecb1075b113a5cd378abd02d7b4c0d4d103895e99415f2111d6cf4a9efc9d0ae65b1b318e2ae20ae04b8d96b783
+masked_x=5ecb7463037ff72a7ebee3b23f5929049d5e757df2597c5edf47eadebba7d2f9158f7f45160a427e07508b26c6e8acc07eb9e64d1ceeb69f
+derived_k=5504650924b9c5b076a664cc8e0be80a763f9ab6e8205c122b2f7e2c1bb01daeac325166b20bee218312560ff2387c6b73c02f1ed280bf3b
+expected_k=5504650924b9c5b076a664cc8e0be80a763f9ab6e8205c122b2f7e2c1bb01daeac325166b20bee218312560ff2387c6b73c02f1ed280bf3b
+DERIVED_K_MATCH=True
+exit=0
+
+ReleaseFast results (three consecutive sign runs were identical)
+================================================================
+$ LD_PRELOAD=/tmp/no_net.so /tmp/fnd-sign-release control
+mode=control rc=0 k_hits=0
+exit=0
+
+$ LD_PRELOAD=/tmp/no_net.so /tmp/fnd-sign-release sign > /tmp/fnd-sign-release-sign.out 2>&1
+residue offset=30304 len=56
+residue offset=31112 len=56
+residue offset=31616 len=56
+mode=sign rc=0 k_hits=3
+k=5504650924b9c5b076a664cc8e0be80a763f9ab6e8205c122b2f7e2c1bb01daeac325166b20bee218312560ff2387c6b73c02f1ed280bf3b
+sig=48f98951ecc260aa76711acfd53dd2ce940daac9c807cdc100066ed379c99402c5d37c582d17a6edf3efe257a185f4f19e77dc6ef775971191a34b4918dd4992b3605f7a01373f49d55a29d7ce7ec8b8e6ea17f36ff3f84316cc6c6cfdfabfb848bbeade309c640391aff80f0c962f3d
+pk=1aeef17b4b0ef2f64f95fece9df016bab3897f7f0157f3254b9d70178ce5b4cb6e248e34825a67f7cb704b211c9df55fe4e07245b0f8d963
+x=037229262391d3d21972cd792f2c9817389342f74f5babea1f933bdd32f94bb84aae6e93d940dc829a5a6d7dddd922ea9cb306069178011c
+exit=42
+
+Repeated sign runs 2 and 3:
+mode=sign rc=0 k_hits=3
+exit=42
+
+Debug results
+=============
+$ LD_PRELOAD=/tmp/no_net.so /tmp/fnd-sign-debug control
+mode=control rc=0 k_hits=0
+exit=0
+
+$ LD_PRELOAD=/tmp/no_net.so /tmp/fnd-sign-debug sign
+residue offset=26408 len=56
+residue offset=26520 len=56
+residue offset=28512 len=56
+residue offset=28568 len=56
+residue offset=28672 len=56
+residue offset=29696 len=56
+mode=sign rc=0 k_hits=6
+exit=42
+
+Key-recovery check
+==================
+The signature equation is s = k + e*x mod l. recover_x.py independently derives
+e from the pinned tagged-SHA256 challenge transcript over R || pk || digest and
+calculates x = (s-k)/e mod l using only residual k and public values:
+
+$ python3 "$EVIDENCE/recover_x.py" /tmp/fnd-sign-release-sign.out
+challenge=77c4f4f7b00707fda3ab27baa07281d027064407698c3561b8b059e4fe201f2b372037cb77357da455610f0086efb55b39b32c1de7c3f63c
+recovered_x=037229262391d3d21972cd792f2c9817389342f74f5babea1f933bdd32f94bb84aae6e93d940dc829a5a6d7dddd922ea9cb306069178011c
+expected_x=037229262391d3d21972cd792f2c9817389342f74f5babea1f933bdd32f94bb84aae6e93d940dc829a5a6d7dddd922ea9cb306069178011c
+MATCH=True
+exit=0
+
+The exact offsets are compiler/layout dependent. The security-relevant facts
+are the complete k matches after successful return, zero matches in the paired
+controls, and exact test-key recovery from the residue. No network access or
+live key material was used.
