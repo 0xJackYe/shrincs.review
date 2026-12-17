@@ -1,0 +1,30 @@
+== 1. identities ==
+790328 == 2^3*7*11*1283: True
+log2(n) = 521.000000 | sqrt(n) ~ 2^ 260.5000
+d1 bits: 131
+(n-1) % d1 = 0
+R_391 bits: 391
+R_391 == recorded P391: True
+R_391 hex: 0x5bc065010a97a162f78b610a077bb97b53886bb266481d591d2d02fd6aa2bf7392c391499b2d8f744518c799a7c35911a7
+2^3*7*11*1283*q1*q2*R_391 == n-1: True
+record factorization 2^3*7*11*1283*q1*q2*P391 == n-1: True
+
+== 2. primality of R_391 ==
+Miller-Rabin first 40 primes: pass
+Miller-Rabin 24 random bases (seed 921050): pass
+Lucas D used: 5 | jacobi(D, R_391) = -1
+Strong Lucas (BPSW-style): pass
+Lucas self-test known primes (3..104729): all pass
+Lucas control 2047 (composite): correctly composite
+VERDICT: R_391 passes MR(40 primes + 24 random bases) and strong Lucas -> probable prime
+
+== 3. Cheon cost thresholds ==
+cost(d1) = 195.259830
+cost(n-1) = cost(d1 * R_391) = 260.500000
+least f with cost(d1*f) < 2^192: f >= 92 ~ 2^ 6.52
+   cost(d1*f192) = 191.998049 | cost(d1*(f192-1)) = 192.005933
+least f with cost(d1*f) < 2^160: f >= 1692517198880537721473 ~ 2^ 70.52
+   cost(d1*f160) = 160.000000 | cost(d1*(f160-1)) = 160.000000
+cost with smallest possible factor 2^31 (GRV-053083 trial-division bound): 179.759830
+f160 bits: 71 | f160 = 1692517198880537721473
+f160 < R_391: True
