@@ -84,7 +84,7 @@ describe("mirror-patcher sandbox containment", () => {
       expect(spec.args).not.toContain(`HOME=${fakeHostHome}`);
       expect(spec.args.some((a) => a.startsWith("CARGO_HOME="))).toBe(false);
       expect(spec.args.some((a) => a.startsWith("RUSTUP_HOME="))).toBe(false);
-      expect(spec.args.slice(-4)).toEqual(["ghcr.io/shrincsnet/sandbox:test", "bash", "-lc", "pytest -q"]);
+      expect(spec.args.slice(-6)).toEqual(["ghcr.io/shrincsnet/sandbox:test", "bash", "--noprofile", "--norc", "-c", "pytest -q"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -120,9 +120,13 @@ describe("mirror-patcher sandbox containment", () => {
       expect(spec.args).toContain("--unshare-pid");
       expect(spec.args).toContain("--die-with-parent");
       expect(spec.args).toContain("--clearenv");
-      // Host HOME is masked with an empty tmpfs; cargo/bin is ro-bound without exposing credentials.toml.
-      const tmpfsHostIdx = spec.args.findIndex((a, i) => a === "--tmpfs" && spec.args[i + 1] === resolve(fakeHostHome));
-      expect(tmpfsHostIdx).toBeGreaterThan(-1);
+      // Host HOME is not mounted at all; cargo/bin is ro-bound without exposing credentials.toml.
+      const mountPoints = spec.args.flatMap((a, i) => (a === "--bind" || a === "--ro-bind" ? [spec.args[i + 2]!] : []));
+      expect(mountPoints.filter((m) => m === "/" || resolve(fakeHostHome).startsWith(m))).toEqual([]);
+      // One below a mounted system directory is masked with an empty tmpfs, after that mount.
+      const below = buildSandboxCommandSpec({ backend: "bwrap", sandboxDir, homeDir, testCommand: "true", env, hostHome: "/usr/local" }).args;
+      const maskIdx = below.findIndex((a, i) => a === "--tmpfs" && below[i + 1] === "/usr/local");
+      expect(maskIdx).toBeGreaterThan(below.indexOf("/usr"));
       const boundTargets: string[] = [];
       for (let i = 0; i < spec.args.length; i++) {
         if (spec.args[i] === "--bind" || spec.args[i] === "--ro-bind") {
@@ -136,7 +140,7 @@ describe("mirror-patcher sandbox containment", () => {
       const setHomeIdx = spec.args.findIndex((a, i) => a === "--setenv" && spec.args[i + 1] === "HOME");
       expect(setHomeIdx).toBeGreaterThan(-1);
       expect(spec.args[setHomeIdx + 2]).toBe(resolve(homeDir));
-      expect(spec.args.slice(-4)).toEqual(["--", "bash", "-lc", "cargo test --offline"]);
+      expect(spec.args.slice(-6)).toEqual(["--", "bash", "--noprofile", "--norc", "-c", "cargo test --offline"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -164,6 +168,12 @@ describe("mirror-patcher sandbox containment", () => {
         probeIsolator: () => false,
       }),
     ).toMatchObject({ ok: true, backend: "none" });
+
+    // Failing closed is the default (SEC-01); one variable opts out, and the strict one wins over it.
+    const none = { isolation: "auto", probeIsolator: () => false } as const;
+    expect(resolveSandboxIsolation({ ...none, env: {} }).ok).toBe(false);
+    expect(resolveSandboxIsolation({ ...none, env: { SHRINCS_MIRROR_ALLOW_HOST_SANDBOX: "1" } })).toMatchObject({ ok: true, backend: "none" });
+    expect(resolveSandboxIsolation({ ...none, env: { SHRINCS_MIRROR_ALLOW_HOST_SANDBOX: "1", SHRINCS_SANDBOX_STRICT: "1" } }).ok).toBe(false);
 
     const strictEnvFail = resolveSandboxIsolation({
       isolation: "auto",

@@ -70,6 +70,27 @@ export function extractFindingIdFromBody(body: string | null | undefined): strin
   return extractFindingIdsFromBody(body)[0] ?? null;
 }
 
+export const DEFAULT_MIRROR_BOT_LOGINS = ["shrincs-mirror-bot[bot]", "shrincs-review-bot[bot]"] as const;
+
+/**
+ * SEC-13: the finding markers of a mirror issue or PR, trusted only when a mirror bot wrote it and, for a pull
+ * request, when its head is in the mirror repository itself (not a fork, and not a deleted one). Anyone can open an
+ * issue with a marker in it: without this their thread would speak for that finding.
+ */
+export function extractTrustedFindingIds(
+  item: { body?: unknown; user?: { login?: unknown } | null; head?: { repo?: { full_name?: unknown } | null } | null } | undefined,
+  mirrorRepo: string,
+  opts: { botLogins: ReadonlySet<string>; pullHeadRequired: boolean },
+): string[] {
+  const author = typeof item?.user?.login === "string" ? item.user.login.trim().toLowerCase() : "";
+  if (!author || !opts.botLogins.has(author)) return [];
+  if (opts.pullHeadRequired) {
+    const head = item?.head?.repo?.full_name;
+    if (typeof head !== "string" || head.trim().toLowerCase() !== mirrorRepo.toLowerCase()) return [];
+  }
+  return extractFindingIdsFromBody(typeof item?.body === "string" ? item.body : null);
+}
+
 function header(headers: Record<string, string | undefined>, name: string): string | undefined {
   const lower = name.toLowerCase();
   for (const [k, v] of Object.entries(headers)) {
@@ -117,7 +138,7 @@ export async function handleMirrorWebhook(
   const sender = payload.sender as { id?: unknown; login?: unknown; type?: unknown } | undefined;
   const actorId = typeof sender?.id === "number" ? sender.id : 0;
   const actorLogin = typeof sender?.login === "string" ? sender.login : "";
-  const botLogins = new Set((cfg.botLogins ?? ["shrincs-mirror-bot[bot]", "shrincs-review-bot[bot]"]).map((b) => b.toLowerCase()));
+  const botLogins = new Set((cfg.botLogins ?? DEFAULT_MIRROR_BOT_LOGINS).map((b) => b.toLowerCase()));
   if (!actorId || !actorLogin || sender?.type === "Bot" || botLogins.has(actorLogin.toLowerCase())) {
     return { statusCode: 202, body: JSON.stringify({ ignored: "bot-sender" }) };
   }
@@ -134,7 +155,14 @@ export async function handleMirrorWebhook(
   }
 
   const issueOrPr = (payload.issue ?? payload.pull_request) as
-    | { number?: unknown; body?: unknown; labels?: Array<{ name?: unknown }>; merged?: unknown }
+    | {
+        number?: unknown;
+        body?: unknown;
+        labels?: Array<{ name?: unknown }>;
+        merged?: unknown;
+        user?: { login?: unknown };
+        head?: { repo?: { full_name?: unknown } | null };
+      }
     | undefined;
   const githubNumber = typeof issueOrPr?.number === "number" ? issueOrPr.number : 0;
   if (!githubNumber) {
@@ -147,7 +175,11 @@ export async function handleMirrorWebhook(
   const commentObj = (payload.comment ?? payload.review) as { body?: unknown; state?: unknown } | undefined;
   const bodyText = typeof commentObj?.body === "string" ? commentObj.body : "";
   const reviewState = typeof commentObj?.state === "string" ? commentObj.state : null;
-  const findingIds = extractFindingIdsFromBody(typeof issueOrPr?.body === "string" ? issueOrPr.body : null);
+  const findingIds = extractTrustedFindingIds(issueOrPr, repoFull, {
+    botLogins,
+    // `issue_comment` payloads on a PR carry no head: the author check decides alone, as GitHub lets no one edit it.
+    pullHeadRequired: Boolean(payload.pull_request),
+  });
   const findingId = findingIds[0] ?? null;
 
   const msg: MirrorFeedbackQueueMessage = {

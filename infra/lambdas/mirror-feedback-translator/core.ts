@@ -67,31 +67,23 @@ export function buildFeedbackGithubEventId(
   return `${deliveryId}:${eventName}:${action}:${findingId.trim().toUpperCase()}`;
 }
 
+const FINDING_ID_RE = /^FND-\d{6,}$/;
+
+/** Uppercased, unique, and well-formed only: queue messages and lookups carry text taken from GitHub. */
+const normalizeFindingIds = (ids: readonly unknown[]): string[] => [
+  ...new Set(ids.map((id) => (typeof id === "string" ? id.trim().toUpperCase() : "")).filter((id) => FINDING_ID_RE.test(id))),
+];
+
 async function resolveTargetFindingIds(
   msg: MirrorFeedbackQueueMessage,
   deps: TranslatorDeps,
 ): Promise<string[]> {
-  const candidates: string[] = [];
-  if (Array.isArray(msg.finding_ids)) {
-    for (const id of msg.finding_ids) {
-      if (typeof id === "string" && id.trim()) candidates.push(id.trim().toUpperCase());
-    }
-  }
-  if (typeof msg.finding_id === "string" && msg.finding_id.trim()) {
-    candidates.push(msg.finding_id.trim().toUpperCase());
-  }
-  const unique = [...new Set(candidates)];
-  if (unique.length > 0) return unique;
+  const declared = normalizeFindingIds([...(Array.isArray(msg.finding_ids) ? msg.finding_ids : []), msg.finding_id]);
+  if (declared.length > 0) return declared;
 
-  const lookedUpMany = await deps.lookupFindingIds?.(msg.mirror_repo, msg.github_number);
-  if (lookedUpMany && lookedUpMany.length > 0) {
-    return [...new Set(lookedUpMany.map((id) => id.trim().toUpperCase()).filter(Boolean))];
-  }
-  const lookedUpOne = await deps.lookupFindingId?.(msg.mirror_repo, msg.github_number);
-  if (lookedUpOne && lookedUpOne.trim()) {
-    return [lookedUpOne.trim().toUpperCase()];
-  }
-  return [];
+  const lookedUpMany = normalizeFindingIds((await deps.lookupFindingIds?.(msg.mirror_repo, msg.github_number)) ?? []);
+  if (lookedUpMany.length > 0) return lookedUpMany;
+  return normalizeFindingIds([await deps.lookupFindingId?.(msg.mirror_repo, msg.github_number)]);
 }
 
 export async function translateMirrorFeedback(
