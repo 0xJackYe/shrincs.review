@@ -184,7 +184,10 @@ const extractArchive = Effect.fn("TrainWorkspace.extractArchive")(function* (
     tar.on("error", spawnFailed("tar"));
     // A tar that exits early breaks the pipe; its exit code below says why. Without the destroy, git's unread output keeps
     // its `close` event from ever firing.
+    let stopped = false;
     const stopGit = () => {
+      // Still running: whatever git exits with from here on is the broken pipe, not a failure of its own.
+      if (git.exitCode === null && git.signalCode === null) stopped = true;
       git.stdout.destroy();
       git.kill("SIGKILL");
     };
@@ -198,8 +201,8 @@ const extractArchive = Effect.fn("TrainWorkspace.extractArchive")(function* (
     const settle = () => {
       if (gitExit === undefined || tarExit === undefined) return;
       if (gitExit === "0" && tarExit === "0") return resume(Effect.void);
-      // When tar fails first, git is only killed by the broken pipe: report tar.
-      const tarFirst = tarExit !== "0" && (gitExit === "0" || gitExit === "SIGKILL" || gitExit === "SIGPIPE");
+      // When tar fails first, git only dies of the broken pipe (by signal, or with exit 128 and "Broken pipe"): report tar.
+      const tarFirst = tarExit !== "0" && (stopped || gitExit === "0");
       const detail = tarFirst ? `tar exited ${tarExit}: ${tarErr.trim().slice(-500)}` : `git archive exited ${gitExit}: ${gitErr.trim().slice(-500)}`;
       resume(Effect.fail(new WorkspaceError({ operation: tarFirst ? "tar" : "git-archive", detail })));
     };
