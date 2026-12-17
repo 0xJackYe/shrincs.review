@@ -1,0 +1,55 @@
+l = 2^446 - c: 0x3fffffffffffffffffffffffffffffffffffffffffffffffffffffff7cca23e9c44edb49aed63690216cc2728dc58f552378c292ab5844f3
+constants check: True True True True True
+l byte55 = 63 l+1 byte55 = 63
+2^446 byte55 = 64 all_ff byte55 = 255
+2^446 - 1 bytes: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff3f top byte 0x3f
+2^447 bytes:     0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080 top byte 0x80
+2^446 - 1 < l? False  2^447 < l? False
+2^446-1 in sign list: False; in verify fixed list: False
+2^447 in sign list: False; in verify fixed list: False
+note: s+l is in [l, 2l-2] and < 2^447, so it cannot equal 2^447.
+
+Sign boundary test (L335-345) survival: sign returns InvalidSecretKey
+when the decoder rejects OR returns canonical zero (L71-73).
+  mask3f           survives=True  zero:InvalidSecretKey; l:InvalidSecretKey; l+1:InvalidSecretKey; 2^446:InvalidSecretKey; all_ff:InvalidSecretKey
+  mask7f           survives=True  zero:InvalidSecretKey; l:InvalidSecretKey; l+1:InvalidSecretKey; 2^446:InvalidSecretKey; all_ff:InvalidSecretKey
+  maskbf           survives=True  zero:InvalidSecretKey; l:InvalidSecretKey; l+1:InvalidSecretKey; 2^446:InvalidSecretKey; all_ff:InvalidSecretKey
+  ignore_top_byte  survives=False  zero:InvalidSecretKey; l:ACCEPTED_NONZERO; l+1:ACCEPTED_NONZERO; 2^446:InvalidSecretKey; all_ff:ACCEPTED_NONZERO
+  mod_l            survives=False  zero:InvalidSecretKey; l:InvalidSecretKey; l+1:ACCEPTED_NONZERO; 2^446:ACCEPTED_NONZERO; all_ff:ACCEPTED_NONZERO
+
+Verify fixed rejection list (L470-481) survival: test expects InvalidSignature.
+  mask3f           survives_list=False  l:InvalidSignature; l+1:InvalidSignature; 2^446:WRONG_ERROR_OR_SUCCESS; all_ff:InvalidSignature
+  mask7f           survives_list=True  l:InvalidSignature; l+1:InvalidSignature; 2^446:InvalidSignature; all_ff:InvalidSignature
+  maskbf           survives_list=False  l:InvalidSignature; l+1:InvalidSignature; 2^446:WRONG_ERROR_OR_SUCCESS; all_ff:InvalidSignature
+  ignore_top_byte  survives_list=False  l:WRONG_ERROR_OR_SUCCESS; l+1:WRONG_ERROR_OR_SUCCESS; 2^446:WRONG_ERROR_OR_SUCCESS; all_ff:WRONG_ERROR_OR_SUCCESS
+  mod_l            survives_list=False  l:WRONG_ERROR_OR_SUCCESS; l+1:WRONG_ERROR_OR_SUCCESS; 2^446:WRONG_ERROR_OR_SUCCESS; all_ff:WRONG_ERROR_OR_SUCCESS
+
+Verify single-bit flip loop (L426-435) and explicit bit-447 flip (L437-440):
+flipping bit 446 or 447 of a valid scalar s (s<l<2^446) yields s+2^446 or s+2^447.
+  mask3f           bit-446/447 flips caught=True
+  mask7f           bit-446/447 flips caught=True
+  maskbf           bit-446/447 flips caught=True
+  ignore_top_byte  bit-446/447 flips caught=True
+  mod_l            bit-446/447 flips caught=True
+
+Proposed additions (2^446-1, 2^447) against mutants:
+  2^446-1  mask3f           sign caught=False
+  2^446-1  mask7f           sign caught=False
+  2^446-1  maskbf           sign caught=False
+  2^446-1  ignore_top_byte  sign caught=True
+  2^446-1  mod_l            sign caught=True
+  2^446-1  mask3f           verify caught=False
+  2^446-1  mask7f           verify caught=False
+  2^446-1  maskbf           verify caught=False
+  2^446-1  ignore_top_byte  verify caught=True
+  2^446-1  mod_l            verify caught=True
+  2^447    mask3f           sign caught=False
+  2^447    mask7f           sign caught=False
+  2^447    maskbf           sign caught=False
+  2^447    ignore_top_byte  sign caught=False
+  2^447    mod_l            sign caught=True
+  2^447    mask3f           verify caught=True
+  2^447    mask7f           verify caught=True
+  2^447    maskbf           verify caught=False
+  2^447    ignore_top_byte  verify caught=True
+  2^447    mod_l            verify caught=True
