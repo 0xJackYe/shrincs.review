@@ -1,0 +1,6 @@
+openssl=OpenSSL 3.0.13 30 Jan 2024
+default_order_k=2^521        set_rc=-1 k_bits=522 m_gen=1 m_pt=1 gen==pt:1 gen==kG:1 pt==kG:1 gen==lowG:0 gen_inf:0
+default_order_k=2^521+7      set_rc=-1 k_bits=522 m_gen=1 m_pt=1 gen==pt:1 gen==kG:1 pt==kG:1 gen==lowG:0 gen_inf:0
+ord_2^521+1_k=2^521          set_rc= 1 k_bits=522 m_gen=1 m_pt=1 gen==pt:0 gen==kG:0 pt==kG:1 gen==lowG:1 gen_inf:1
+ord_2^522-1_k=2^521          set_rc= 1 k_bits=522 m_gen=1 m_pt=1 gen==pt:0 gen==kG:0 pt==kG:1 gen==lowG:1 gen_inf:1
+ord_2^522-1_k=2^521+7        set_rc= 1 k_bits=522 m_gen=1 m_pt=1 gen==pt:0 gen==kG:0 pt==kG:1 gen==lowG:1 gen_inf:0
