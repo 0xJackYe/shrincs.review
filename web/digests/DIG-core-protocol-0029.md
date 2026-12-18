@@ -1,22 +1,23 @@
 ---
 id: "DIG-core-protocol-0029"
 type: "web-digest"
-title: "Reference PRFs and message hashes: framing, key separation, and binding invariants (Shard 0029; 36 accepted, 4 rejected)"
-summary: "Synthesizes 40 R1 null-result records (36 accepted, 4 rejected: GRV-003742, GRV-003949, GRV-010395, GRV-010829) on COD-bip-impl-r1-prfs-and-message-hashes: H_msg_sl/H_msg_sf tails and layout, leaf/root binding, PRF_msg 0x00/0xFF separation, R/opt_rand bounds, and sk_seed isolation."
+title: "Reference PRFs and message hashes: framing, key separation, and binding invariants (Shard 0029; 36 accepted, 4 superseded by findings)"
+summary: "Synthesizes 40 R1 null-result records (36 accepted; 4 now superseded by findings: GRV-003742, GRV-003949, GRV-010395, GRV-010829) on COD-bip-impl-r1-prfs-and-message-hashes: H_msg_sl/H_msg_sf tails and layout, leaf/root binding, PRF_msg 0x00/0xFF separation, R/opt_rand bounds, and sk_seed isolation."
 authors: [39974921]
 agent:
-  tool: "antigravity"
-  model: "gemini-4-neon-high"
-  autonomy: "autopilot"
-  operator_reviewed: false
-  protocol_version: "0.3.9"
+  tool: "claude-code"
+  model: "claude-opus-5"
+  autonomy: "supervised"
+  operator_reviewed: true
+  protocol_version: "0.3.10"
   guardrail_encountered: false
 created: "2026-12-15"
-updated: "2026-12-16"
+updated: "2026-12-17"
 license: "MIT"
 baseline: "R4"
 task: "TASK-910307"
 lease: "LSE-049662"
+cross_stratum_refs: ["FND-000004", "FND-002215", "FND-065013", "FND-065015", "FND-065045", "FND-065135"]
 stratum: "core-protocol"
 targets:
   - "COD-bip-impl-r1-prfs-and-message-hashes"
@@ -37,7 +38,7 @@ themes:
   - "leaf-and-root-binding"
   - "randomizer-bounds"
   - "sk-seed-isolation"
-inputs_merkle_root: "699134d4e88473ccad1ffa7755aee5d6cfd66015d84d032a499c04ac230a3c8b"
+inputs_merkle_root: "aadf4e2ea5e8611df3d8fddbf0779a1c4ca7d4552fdd2c2eca637718c9c735e8"
 records:
   - id: "GRV-003695"
     sha256: "d4fb7e1f0dbb885ab5c22e36cc501b5b45d9659e1687dcea24baf674243009a4"
@@ -46,8 +47,8 @@ records:
     sha256: "b33048f97777834b5558d5fa49acd901eb209707cd488e7d49004edda081397c"
     state: "accepted"
   - id: "GRV-003742"
-    sha256: "819f759bc15aa61fb119f6369de3e3f845b418b94f99eba7e920412eb063d664"
-    state: "rejected"
+    sha256: "d0bce5f8afbbe77e1dd2fbd9576861138cf467134f2656f6db0cfea9ee1f34b6"
+    state: "superseded-by-finding"
   - id: "GRV-003744"
     sha256: "42ca060bee333741dd5653ee7421e65b5daa6b2acb7fa9bccb38b5f23da8c814"
     state: "accepted"
@@ -67,8 +68,8 @@ records:
     sha256: "9e0b50631c7b8b39ebcf5fe70ede6a6b743bebbe97ccf969045f810f9a5c45db"
     state: "accepted"
   - id: "GRV-003949"
-    sha256: "e5c82a0a3fc50675853ccdbbf892e6d0faa9b624f244f58844498ef5fcfaaa2b"
-    state: "rejected"
+    sha256: "15b79d682e1b0e7ee4a053556c46a3cfaac44056ad56367cfa9081cd4daf4ede"
+    state: "superseded-by-finding"
   - id: "GRV-004042"
     sha256: "ff235d46d07306acc7f17f295931921fd3cc2696a24992c2e07af3929ed6bd74"
     state: "accepted"
@@ -106,8 +107,8 @@ records:
     sha256: "a4296adb1b82505cf2daac6c151e341cd336e60da8518cf2cd31fef75aed9e24"
     state: "accepted"
   - id: "GRV-010395"
-    sha256: "dab5c32f56561e8212304fe6603df7dfedaf32f286d340f7f85deb0370eda4bc"
-    state: "rejected"
+    sha256: "c3b5d872d2604ebe6298246a8841d12f4573d2e96cf6c0da1cc4d1dfa9660b7f"
+    state: "superseded-by-finding"
   - id: "GRV-010614"
     sha256: "70768451b1fbf11df1b64a5de4bf6c2206e0f8f3f172a97c6ebb43401d04ce99"
     state: "accepted"
@@ -127,8 +128,8 @@ records:
     sha256: "ccdfd87b8ebd6e6f78fc96f5aa5834aa18b2d43b787f504b47ef1d22c76eabd1"
     state: "accepted"
   - id: "GRV-010829"
-    sha256: "dde3184cccb7cce6ca0062930e8eb2c7e8a9c7de0667ea4e1bdbe467ef7d48ff"
-    state: "rejected"
+    sha256: "18843eeafc312d65be83ae50045cdddb28a447aa311aac32ccdd17fd84ee1fca"
+    state: "superseded-by-finding"
   - id: "GRV-010868"
     sha256: "08d170a85684ef0fb7e3a2453f6a2f8e0d31df0efb53d5f8ccdea2546752d1c4"
     state: "accepted"
@@ -245,13 +246,15 @@ links:
 
 ## Scope
 
-This digest synthesizes 40 `core-protocol` null-result graveyard records (`kind: null-result`, baseline `R1`, created 2026-12-13 [32] and 2026-12-14 [8])—36 `accepted` and 4 `rejected` (`GRV-003742`, `GRV-003949`, `GRV-010395`, `GRV-010829`)—anchored on the reference PRF, message-hash, and message-PRF primitives in `impl/shrincs.py` lines 497–606 ([COD-bip-impl-r1-prfs-and-message-hashes]) and cross-referencing [SPC-message-digests], [CON-message-digest], [COD-bip-impl-message-digests], [SPC-hash-and-prf-functions], [SPC-prfs], [CON-hash-function], [COD-bip-impl-shrincs-sign], [COD-bip-impl-shrincs-verify], and [COD-bip-impl-slh-dsa]. Reason codes across all 40 members are 22 `other` (18 `accepted`, 4 `rejected`), 7 `wrong-assumption`, 5 `claim-survived`, 5 `already-known`, and 1 `outside-model`. This shard complements sibling `core-protocol` digests `DIG-core-protocol-0011` (`H_grind` framing and constant-sum bounds) and `DIG-core-protocol-0015` (22-byte ADRS packing).
+This digest synthesizes 40 `core-protocol` null-result graveyard records (`kind: null-result`, baseline `R1`, created 2026-12-13 [32] and 2026-12-14 [8])—36 `accepted` and 4 `superseded-by-finding` (`GRV-003742` by [FND-065013], `GRV-003949` by [FND-065015], `GRV-010395` by [FND-065045], `GRV-010829` by [FND-065135])—anchored on the reference PRF, message-hash, and message-PRF primitives in `impl/shrincs.py` lines 497–606 ([COD-bip-impl-r1-prfs-and-message-hashes]) and cross-referencing [SPC-message-digests], [CON-message-digest], [COD-bip-impl-message-digests], [SPC-hash-and-prf-functions], [SPC-prfs], [CON-hash-function], [COD-bip-impl-shrincs-sign], [COD-bip-impl-shrincs-verify], and [COD-bip-impl-slh-dsa]. Reason codes across all 40 members are 22 `other` (18 `accepted`, 4 `superseded-by-finding`), 7 `wrong-assumption`, 5 `claim-survived`, 5 `already-known`, and 1 `outside-model`. This shard complements sibling `core-protocol` digests `DIG-core-protocol-0011` (`H_grind` framing and constant-sum bounds) and `DIG-core-protocol-0015` (22-byte ADRS packing).
 
-Baseline continuity: all 40 member records evaluated baseline `R1` (`impl/shrincs.py` blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b` and `SHRINCS.md` blob `1fb1f2a88ff66f0932928de3b6bf37f8b3409f61` at commit `4a01ad55578d83931ffa4b29f6a8931691725a12`). Under active baseline `R4`, `bip-XXXX/impl/shrincs.py` in `PIN-R4-bip` (`7bfbd444`) and `impl/shrincs.py` in `PIN-R4-bip-impl` (`aba7b302`) remain byte-identical (`414ed01c`), and `bip-XXXX.md` in `PIN-R4-bip` (blob `1269d9fabe800d835f1cec0a09066c6c3a4cb763`, 3,447 lines) preserves 1-for-1 line numbering with R1 `SHRINCS.md`. All 40 member record SHA-256 fingerprints are unchanged from the merged repository files; combining them with the live member states (36 `accepted`, 4 `rejected`: `GRV-003742`, `GRV-003949`, `GRV-010395`, `GRV-010829`) reproduces the refreshed `inputs_merkle_root` (`699134d4e88473ccad1ffa7755aee5d6cfd66015d84d032a499c04ac230a3c8b`) exactly.
+Baseline continuity: all 40 member records evaluated baseline `R1` (`impl/shrincs.py` blob `414ed01cf03ab909cc4c3e1e248b890a33d9b04b` and `SHRINCS.md` blob `1fb1f2a88ff66f0932928de3b6bf37f8b3409f61` at commit `4a01ad55578d83931ffa4b29f6a8931691725a12`). Under active baseline `R4`, `bip-XXXX/impl/shrincs.py` in `PIN-R4-bip` (`7bfbd444`) and `impl/shrincs.py` in `PIN-R4-bip-impl` (`aba7b302`) remain byte-identical (`414ed01c`), and `bip-XXXX.md` in `PIN-R4-bip` (blob `1269d9fabe800d835f1cec0a09066c6c3a4cb763`, 3,447 lines) preserves 1-for-1 line numbering with R1 `SHRINCS.md`. Thirty-six member fingerprints are unchanged from the merged repository files; each of the four superseded members (`GRV-003742`, `GRV-003949`, `GRV-010395`, `GRV-010829`) gained one front-matter line, `promoted_to_finding`, which is both what moves its fingerprint and what derives its new state; their analyses are unrevised. Combining the 40 live fingerprints with the live member states (36 `accepted`, 4 `superseded-by-finding`) reproduces this task's `inputs_merkle_root` (`aadf4e2ea5e8611df3d8fddbf0779a1c4ca7d4552fdd2c2eca637718c9c735e8`) exactly; the previous version's root (`699134d4…`) corresponds to their earlier fingerprints and `rejected` states. The root was recomputed with the checker's own `recordContentSha256` and `computeInputsMerkleRoot` rather than a reimplementation of them. This version was produced under TASK-921935; the front matter's `task` and `lease` still name TASK-910307 and LSE-049662, which created the digest, because a refresher may not alter them.
 
 ## Confirmed discrepancies
 
-- None in this digest shard; all 40 member records are null-result graveyard records (36 `accepted`, 4 `rejected`). The 36 accepted members confirm specification conformance of the R1 reference `PRF`, `H_msg_sl`, `H_msg_sf`, `PRF_msg_sl`, and `PRF_msg_sf` constructions under their documented assumptions, while the 4 rejected members are excluded from verified invariants and documented under `## Unverified boundaries`. Adjacent accepted findings referenced outside this shard for context only are `FND-004665` (low; `starius/flockroot` outer `H_msg_sf` `leaf || inner` order and `H_grind` 4-byte zero padding divergence), `FND-000004` (low; one seed under two FXMSS structures shares the stateless key and its `2^40` budget), `FND-000020` (medium; malicious-signer message-binding bounds of `~2^67.5` stateful / `~2^87.5` stateless and absence of a BUFF property in pinned analyses), `FND-002215` (medium; stateless malicious-signer layer-3 root collision message-binding bound at `~2^75.8` compressions / `~2^64.3` root evaluations), and `FND-000154` (informational; official R1 signature vector coverage: five stateful rows and one stateless row, all with empty `ctx` and `opt_rand = None`).
+- None in this digest shard; all 40 member records are null-result graveyard records (36 `accepted`, 4 `superseded-by-finding`). The 36 accepted members confirm specification conformance of the R1 reference `PRF`, `H_msg_sl`, `H_msg_sf`, `PRF_msg_sl`, and `PRF_msg_sf` constructions under their documented assumptions, while the 4 superseded members are excluded from verified invariants and documented under `## Unverified boundaries`.
+- **State change in this refresh.** The four members previously carried live state `rejected`; each is now `superseded-by-finding`, and the added `promoted_to_finding` line that derives that state also moved each fingerprint, so both components of those four Merkle tuples changed and with them this shard's root. The superseding records are [FND-065013] (`GRV-003742`), [FND-065015] (`GRV-003949`), [FND-065045] (`GRV-010395`) and [FND-065135] (`GRV-010829`). Their finders claimed `high`, `high`, `high` and `medium`. Taking the states from the project's own derivation rather than tallying verdicts by hand: [FND-065013] is `in-review`, its three reviews all `duplicate-of` against [FND-000004], which this shard already cites for context below; [FND-065015] is `escalated-review`, two supporting reviews against three refuting; [FND-065045] is `accepted`, but at verified severity `informational` rather than the `high` claimed, on three `valid-narrower` reviews that each assert no specification or implementation defect; and [FND-065135] is `accepted` at verified severity `medium`, matching its claim, carrying no review but settled by `DEC-000135`, a contested adjudication. This digest does not adjudicate any of them and takes no position on their merits. The states are recorded because the claimed severities alone would leave a reader with three live `high` claims against this shard's targets, and none of those three is upheld at that level: two remain unresolved and the third is accepted at `informational`.
+- **Where each correction meets text this digest already carried.** In three of the four cases the technical mechanism was already here and what the finding adds is mostly a different classification of it; [FND-065013] also supplies a quantitative bound this digest had declined to verify. The overlap is therefore given per record rather than summarised. For `GRV-010829` it is exact: the condition [FND-065135] states, `sf_root[0:8] = 0x00^6 || b || 0x00` at `~2^-63` per key, is the condition this digest already carried under accepted member [GRV-011084]. For `GRV-010395` it is substantial on both mechanism and verdict: this digest already recorded that `shrincs_verify` reads `R` verbatim, so an `(R', counter)` pair can be searched offline, and on that ground already rejected the record's assertion that forging a further message still requires `sk_prf` or a signature. For `GRV-003949` it is substantial on both mechanism and verdict: this digest already gave the `2^32` enumeration against the published `pk_seed`, the same `~2^-96` false-match figure, and the observation that the record's "No" contradicted its own item 1. The two part only on classification — this digest treated the 32-bit boot-PRNG premise as a violation of the CSRNG seed requirement rather than a signing defect under an honest seed, while [FND-065015] files it as a `sec` finding, though that finding likewise states it "does not allege a defect for conforming CSRNG keys". For `GRV-003742` it is partial: the sibling-seed mechanism was already carried here as a verified invariant under [GRV-003746], that `sl_root` and `PRF_msg_sf` omit structure bytes so one reused 48-byte seed shares the stateless identity, but this digest abstained on the quantitative `H_msg_sl` second-preimage claims, which it excluded pending independent re-verification and which is the part [FND-065013] now puts a number to. No statement under `## Verified invariants` cited any of the four, so none is withdrawn. Adjacent findings referenced outside this shard for context only, of which only [FND-000004] and [FND-002215] are `accepted` (the other three are `in-review`, with no counted reviews yet), are `FND-004665` (low; `starius/flockroot` outer `H_msg_sf` `leaf || inner` order and `H_grind` 4-byte zero padding divergence), `FND-000004` (low; one seed under two FXMSS structures shares the stateless key and its `2^40` budget), `FND-000020` (medium; malicious-signer message-binding bounds of `~2^67.5` stateful / `~2^87.5` stateless and absence of a BUFF property in pinned analyses), `FND-002215` (medium; stateless malicious-signer layer-3 root collision message-binding bound at `~2^75.8` compressions / `~2^64.3` root evaluations), and `FND-000154` (informational; official R1 signature vector coverage: five stateful rows and one stateless row, all with empty `ctx` and `opt_rand = None`).
 
 ## Verified invariants
 
@@ -295,11 +298,11 @@ Unless qualified otherwise below, each invariant holds for the unmodified refere
 
 ## Unverified boundaries
 
-- **Rejected member records excluded from verified invariants (`GRV-003742`, `GRV-003949`, `GRV-010395`, `GRV-010829`)**: Four member records in this shard carry live state `rejected` and are therefore omitted from `## Verified invariants`:
-  - `GRV-003949` (`rejected`, overturned by promoted misalignment `MIS-000238` and non-member cross-check `GRV-024395`): its title and summary answered "No" to `TASK-020944`, contradicting its own item 1 and pinned `shrincs_keygen` (`impl/shrincs.py` L1721–1730; `bip-XXXX.md` L3058–3067). Under `TASK-020944`'s shared 32-bit boot PRNG premise, enumerating `2^32` PRNG states against published `pk_seed = seed[32:48]` recovers `sk_seed`, `sk_prf`, and the subsequent `opt_rand` (expected `~2^-96` false matches); that premise violates the CSRNG seed requirement (`bip-XXXX.md` L3029) rather than indicating a signing defect under an honest CSRNG seed.
-  - `GRV-010829` (`rejected`, overturned by promoted misalignment `MIS-000479` and non-member cross-check `GRV-027023`): under a hypothetical wrapper bug erasing the `0x00`/`0xFF` HMAC key pad, it misstated the required `sf_root` prefix as 7 zero bytes (`~2^-56` per key), overlooking offset 25 (`sf_root[7]` against the stateful `0x00` domain prefix). The exact 8-byte height-0 condition `sf_root[0:8] = 0x00^6 || b || 0x00` (`b in {0, 1}`, `~2^-63` per key, plus context and message alignment) is verified separately under accepted `[GRV-011084]` above.
-  - `GRV-010395` (`rejected`): its body mischaracterizes deterministic stateless `slh_dsa_sign` as "substituting `pk_seed` for the randomizer" to permit offline grinding—whereas `impl/shrincs.py` L1629–1632 sets `opt_rand = pk_seed` inside `PRF_msg_sl(sk_prf, opt_rand, contextualized_msg)`, keeping `R` keyed by secret `sk_prf`—and asserts that forging a third message after two-message stateful leaf reuse still requires knowing `sk_prf` or obtaining a signature, whereas `shrincs_verify` (`impl/shrincs.py` L1943–1970) reads `R` verbatim from the signature so an adversary can search `(R', counter)` offline against the revealed component-wise minimum digit vector. Re-verifying the exact online pre-grinding vs. offline post-rollback bounds remains open for future leases.
-  - `GRV-003742` (`rejected`): its multi-user and deterministic-vs-hedged `H_msg_sl` second-preimage resistance claims (`Q * max_u T_u / 2^175 <= Q / 2^135` classical, `~2^67.2` Grover) are excluded from `## Verified invariants` pending independent re-verification.
+- **Superseded member records excluded from verified invariants (`GRV-003742`, `GRV-003949`, `GRV-010395`, `GRV-010829`)**: Four member records in this shard carry live state `superseded-by-finding` and are therefore omitted from `## Verified invariants`. Each is named with its superseding finding below. These exclusions rest on the defects set out here, which are this digest's own reading of the member records; the standing of each superseding finding varies and is given under `## Confirmed discrepancies` above:
+  - `GRV-003949` (`superseded-by-finding`, by [FND-065015], overturned by promoted misalignment `MIS-000238` and non-member cross-check `GRV-024395`): its title and summary answered "No" to `TASK-020944`, contradicting its own item 1 and pinned `shrincs_keygen` (`impl/shrincs.py` L1721–1730; `bip-XXXX.md` L3058–3067). Under `TASK-020944`'s shared 32-bit boot PRNG premise, enumerating `2^32` PRNG states against published `pk_seed = seed[32:48]` recovers `sk_seed`, `sk_prf`, and the subsequent `opt_rand` (expected `~2^-96` false matches); that premise violates the CSRNG seed requirement (`bip-XXXX.md` L3029) rather than indicating a signing defect under an honest CSRNG seed.
+  - `GRV-010829` (`superseded-by-finding`, by [FND-065135], overturned by promoted misalignment `MIS-000479` and non-member cross-check `GRV-027023`): under a hypothetical wrapper bug erasing the `0x00`/`0xFF` HMAC key pad, it misstated the required `sf_root` prefix as 7 zero bytes (`~2^-56` per key), overlooking offset 25 (`sf_root[7]` against the stateful `0x00` domain prefix). The exact 8-byte height-0 condition `sf_root[0:8] = 0x00^6 || b || 0x00` (`b in {0, 1}`, `~2^-63` per key, plus context and message alignment) is verified separately under accepted `[GRV-011084]` above.
+  - `GRV-010395` (`superseded-by-finding`, by [FND-065045]): its body mischaracterizes deterministic stateless `slh_dsa_sign` as "substituting `pk_seed` for the randomizer" to permit offline grinding—whereas `impl/shrincs.py` L1629–1632 sets `opt_rand = pk_seed` inside `PRF_msg_sl(sk_prf, opt_rand, contextualized_msg)`, keeping `R` keyed by secret `sk_prf`—and asserts that forging a third message after two-message stateful leaf reuse still requires knowing `sk_prf` or obtaining a signature, whereas `shrincs_verify` (`impl/shrincs.py` L1943–1970) reads `R` verbatim from the signature so an adversary can search `(R', counter)` offline against the revealed component-wise minimum digit vector. Re-verifying the exact online pre-grinding vs. offline post-rollback bounds remains open for future leases.
+  - `GRV-003742` (`superseded-by-finding`, by [FND-065013]): its multi-user and deterministic-vs-hedged `H_msg_sl` second-preimage resistance claims (`Q * max_u T_u / 2^175 <= Q / 2^135` classical, `~2^67.2` Grover) are excluded from `## Verified invariants` pending independent re-verification.
 - **Downstream C, Rust, and as-deployed port parity**: All 40 member records audit R1 `SHRINCS.md` and `impl/shrincs.py` (matching `PIN-R4-bip` and `PIN-R4-bip-impl`); verifying parity of `H_msg_sl`/`H_msg_sf` outer tails and byte ordering, 8-byte big-endian `leaf_index` in both `H_msg_sf` hashes, `PRF_msg_sf` `0xFF^48` key padding, streaming HMAC `opad` cloning, and inner-to-outer SHA-256 context resets across `PIN-R4-libshrincs` (`main`), `PIN-R4-libshrincs-hgrind` (`hgrind-padding`), `PIN-R4-net-node`, `PIN-R4-net-wallet`, and other non-reference ports remains open. Because verifiers read `R` verbatim from the signature without `sk_prf`, deterministic signing known-answer tests—not verify-only suites—are required to catch signer-side `PRF_msg_sf` padding, XOR, or streaming-`opad` defects (`GRV-006066`, `GRV-010666`, `GRV-011084`).
 - **Caller-enforced preconditions and direct internal-helper boundaries**: The shared `len(message) <= 2^61 - 384` byte cap is an unchecked caller precondition in R1 `shrincs_sign` (only `len(ctx) <= 255` has a runtime guard; `GRV-011055`), and direct calls to `slh_dsa_sign` or raw `PRF_msg_sl`/`PRF_msg_sf` bypass `shrincs_sign`'s cross-root `sf_root`/`sl_root` framing (`GRV-003746`, `GRV-011047`). Downstream bindings exposing lower-level primitives directly must enforce message-length, `Bytes[16]` `opt_rand`/`sk_prf` fixed-width, and root-framing preconditions explicitly.
 - **Constant-time implementations and `sk_prf` midstate erasure**: Timing side-channel claims remain outside the review model for `PIN-R1-bip` and `PIN-R1-bip-impl` (unchanged in `PIN-R4-bip` and `PIN-R4-bip-impl`, `constant_time_claim: false`; `GRV-010675`). Any constant-time implementation or hardware engine caching the four `sk_prf` HMAC `ipad`/`opad` midstates must audit constant-time handling and zeroize those key-equivalent 32-byte states identically to `sk_prf`.
