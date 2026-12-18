@@ -127,6 +127,12 @@ pub fn held_by_releases(ctx: &Ctx, pol: &GuardrailPolicy) -> Res<Arc<HeldByRelea
     ctx.once_for_all(|| held_task_ids_from_releases(ctx, pol, &ctx.db.all(RELEASES_SQL, [])?).map(HeldByReleases))
 }
 
+/// `held_by_releases`, read for these tasks only.
+pub fn held_by_releases_among(ctx: &Ctx, pol: &GuardrailPolicy, tasks: &[&str]) -> Res<IndexSet<String>> {
+    let sql = format!("{RELEASES_SQL} AND l.task IN (SELECT value FROM json_each(?))");
+    held_task_ids_from_releases(ctx, pol, &ctx.db.all(&sql, [js::stringify(&json!(tasks))])?)
+}
+
 pub fn is_guardrail_held(ctx: &Ctx, task: &str) -> Res<bool> {
     let pol = guardrail_policy(ctx);
     if !pol.holds() {

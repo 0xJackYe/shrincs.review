@@ -136,6 +136,9 @@ pub struct Settings {
     pub snapshots_aside: bool,
     /// MAX_CONNECTIONS: more wait in the listen queue.
     pub max_connections: usize,
+    /// SQLITE_WAL_AUTOCHECKPOINT: `PRAGMA wal_autocheckpoint` in pages; None leaves SQLite's 1000. With 0 nothing but Litestream
+    /// checkpoints, so the WAL grows without a limit while Litestream is down. That is an operator's decision, never inferred.
+    pub sqlite_wal_autocheckpoint: Option<u32>,
 }
 
 fn outside(env: &Env) -> Result<Outside, String> {
@@ -224,6 +227,7 @@ pub fn load_api_config(env: &Env, log: &dyn Fn(&str)) -> Result<Settings, String
     };
     let issue_filer = env.get("ISSUE_FILER").map(String::as_str);
     let issue_filer_absence = if issue_filer_enabled(issue_filer, outside.broker.as_deref()).is_some() { None } else if issue_filer == Some("0") { Some("disabled") } else { Some("unconfigured") };
+    let sqlite_wal_autocheckpoint = number(env, "SQLITE_WAL_AUTOCHECKPOINT", |n| n.fract() == 0.0 && (0.0..=f64::from(i32::MAX)).contains(&n))?.map(|n| n as u32);
     Ok(Settings {
         secrets: ApiSecrets { internal_hmac_key: required(env, "INTERNAL_HMAC_KEY")?, address_hash_key: required(env, "ADDRESS_HASH_KEY")?, bot_request_key: required(env, "BOT_REQUEST_KEY")? },
         config, db_path, port, repo_root: boot.root.clone(), boot, content_sync, auto_review, issue_filer_absence, outside,
@@ -233,5 +237,6 @@ pub fn load_api_config(env: &Env, log: &dyn Fn(&str)) -> Result<Settings, String
         fixed_now: env.get("FIXED_NOW").map(|s| js::parse_date(s).ok_or("invalid environment variable FIXED_NOW")).transpose()?,
         snapshots_aside: env.get("READ_WORKERS").is_none_or(|v| v != "0"),
         max_connections: number(env, "MAX_CONNECTIONS", |n| n.fract() == 0.0 && (1.0..=100_000.0).contains(&n))?.map_or(800, |n| n as usize),
+        sqlite_wal_autocheckpoint,
     })
 }

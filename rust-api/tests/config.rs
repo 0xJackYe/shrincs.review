@@ -36,6 +36,14 @@ fn defaults() {
     assert_eq!(lines.borrow()[..], [format!("{{\"msg\":\"content.boot\",\"source\":\"release\",\"sha\":null,\"root\":\"{}\"}}", checkout().display())]);
 }
 
+/// A backup bucket alone must not stop SQLite's own checkpoints: with Litestream down, the WAL would fill the disk.
+#[test]
+fn checkpoints_are_the_hosts_only_when_it_says_so() {
+    let pages = |more: &[(&str, &str)]| load(checkout(), more).unwrap().sqlite_wal_autocheckpoint;
+    assert_eq!(pages(&[("BACKUP_BUCKET", "b")]), None);
+    assert_eq!((pages(&[("SQLITE_WAL_AUTOCHECKPOINT", "0")]), pages(&[("SQLITE_WAL_AUTOCHECKPOINT", "5000")])), (Some(0), Some(5000)));
+}
+
 /// Everything that could reach the world has to be named twice.
 #[test]
 fn real_addresses_are_refused() {
@@ -138,7 +146,7 @@ fn numbers_are_checked_by_name_without_their_values() {
     let with = |more: &[&'static str]| invalid.iter().copied().chain(more.iter().copied()).collect::<Vec<_>>();
     for (name, values) in [
         ("API_PORT", with(&["-1", "65536", "1.5"])), ("PORT", with(&["65536"])), ("JOB_QUOTA_PER_DAY", with(&["-1", "1.5", "9007199254740992"])), ("CONTENT_SYNC_MIN_GAP_SECONDS", with(&[])),
-        ("CONTENT_SYNC_INTERVAL_SECONDS", with(&[])), ("AUTO_REVIEW_MAX_IN_FLIGHT", with(&["0"])), ("MAX_CONNECTIONS", with(&["0", "1.5"])),
+        ("CONTENT_SYNC_INTERVAL_SECONDS", with(&[])), ("AUTO_REVIEW_MAX_IN_FLIGHT", with(&["0"])), ("MAX_CONNECTIONS", with(&["0", "1.5"])), ("SQLITE_WAL_AUTOCHECKPOINT", with(&["-1", "1.5"])),
     ] {
         for v in values {
             let more = [("GITHUB_API_BASE", FAKE), ("LAMBDA_BASE", FAKE), ("AWS_REGION", "x"), ("AWS_METADATA_BASE", FAKE), ("AUTO_REVIEW_FUNCTION_NAME", "reviewer"), ("CONTENT_STATE_DIR", "/nonexistent"), (name, v)];

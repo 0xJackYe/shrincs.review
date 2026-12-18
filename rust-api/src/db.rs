@@ -451,9 +451,26 @@ pub fn is_unique_violation(e: &rusqlite::Error) -> bool {
 
 // ---- opening ----------------------------------------------------------------------------------------------------
 
-fn tune(c: &Connection) -> rusqlite::Result<()> {
+/// Page cache budget per connection (negative = KiB): 64 MiB for writer, 16 MiB for readers.
+pub const WRITER_CACHE_KIB: i64 = -65_536;
+pub const READER_CACHE_KIB: i64 = -16_384;
+
+/// Connection options for opening the writer database.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DbOptions {
+    /// Override `PRAGMA wal_autocheckpoint` (pages). `Some(0)`: only Litestream checkpoints, and the WAL grows while it is down.
+    pub wal_autocheckpoint: Option<u32>,
+}
+
+fn tune(c: &Connection, reader: bool) -> rusqlite::Result<()> {
+    let cache = if reader { READER_CACHE_KIB } else { WRITER_CACHE_KIB };
     // rusqlite's build turns foreign keys on by default; Bun's does not. No table declares one.
-    c.execute_batch("PRAGMA foreign_keys = OFF")?;
+    // `synchronous` stays FULL, SQLite's default: an answered write (points, the audit chain) survives a power cut.
+    c.execute_batch(&format!(
+        "PRAGMA foreign_keys = OFF;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = {cache};"
+    ))?;
     c.busy_timeout(Duration::from_millis(5000))?;
     c.set_prepared_statement_cache_capacity(512);
     Ok(())
@@ -461,10 +478,18 @@ fn tune(c: &Connection) -> rusqlite::Result<()> {
 
 /// The writer: opens or creates the database and brings its schema up to date.
 pub fn open_db(path: Option<&Path>) -> Res<Shared> {
+    open_db_with(path, DbOptions::default())
+}
+
+/// The writer with explicit SQLite connection options (e.g. `wal_autocheckpoint = Some(0)` under Litestream).
+pub fn open_db_with(path: Option<&Path>, opts: DbOptions) -> Res<Shared> {
     let c = match path { Some(p) => Connection::open(p)?, None => Connection::open_in_memory()? };
-    tune(&c)?;
+    tune(&c, false)?;
     if path.is_some() {
         c.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+        if let Some(pages) = opts.wal_autocheckpoint {
+            c.execute_batch(&format!("PRAGMA wal_autocheckpoint = {pages}"))?;
+        }
     }
     let shared = Arc::new(Mutex::new(c));
     migrate(&Db::hold(&shared))?;
@@ -475,21 +500,21 @@ pub fn open_db(path: Option<&Path>) -> Res<Shared> {
 pub fn open_image(image: &[u8]) -> Res<Shared> {
     let mut c = Connection::open_in_memory()?;
     c.deserialize_read_exact("main", image, image.len(), false)?;
-    tune(&c)?;
+    tune(&c, false)?;
     Ok(Arc::new(Mutex::new(c)))
 }
 
 /// One of the pool of read-only connections.
 pub fn open_reader(path: &Path) -> Res<Shared> {
     let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-    tune(&c)?;
+    tune(&c, true)?;
     Ok(Arc::new(Mutex::new(c)))
 }
 
 /// The database of the server, for a command that runs beside it: neither created nor migrated here.
 pub fn open_existing(path: &Path) -> Res<Shared> {
     let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-    tune(&c)?;
+    tune(&c, false)?;
     // The server holds the writer for most of a content import (40 s): an operator's `pause` has to get through all the same.
     c.busy_timeout(Duration::from_secs(90))?;
     let shared = Arc::new(Mutex::new(c));
@@ -538,6 +563,20 @@ mod tests {
         let shared = open_db(None).unwrap();
         let v = Db::hold(&shared).get::<(String, String)>("SELECT sqlite_version(), sqlite_source_id()", []).unwrap().unwrap();
         assert_eq!(v, ("3.54.1".into(), "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76".into()));
+    }
+
+    /// A committed write is on the disk, and the checkpoints are SQLite's unless the host says otherwise.
+    #[test]
+    fn durability() {
+        let dir = std::env::temp_dir().join(format!("shrincs-db-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pragma = |s: &Shared, name: &str| s.lock().query_row(&format!("PRAGMA {name}"), [], |r| r.get::<_, i64>(0)).unwrap();
+        for (file, set, pages) in [("a.sqlite", None, 1000), ("b.sqlite", Some(0), 0), ("c.sqlite", Some(5000), 5000)] {
+            let writer = open_db_with(Some(&dir.join(file)), DbOptions { wal_autocheckpoint: set }).unwrap();
+            assert_eq!((pragma(&writer, "synchronous"), pragma(&writer, "wal_autocheckpoint"), pragma(&writer, "mmap_size")), (2, pages, 0));
+            assert_eq!(pragma(&open_reader(&dir.join(file)).unwrap(), "synchronous"), 2);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// What node:sqlite under Bun 1.4.5 stores and gives back.
