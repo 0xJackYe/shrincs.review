@@ -291,7 +291,7 @@ export function classifySublayer(
 
   if (stratum === "core-protocol") {
     if (/(sa-lean|libshrincs|fiat-crypto|s2n-bignum|-sa\b|prf-|formal|rocq|lean|security-analysis)/.test(tokens)) return "formal-proofs";
-    if (/(bip-impl|bip-vectors|tvs-|cod-bip-|aws-lc-p521|openssl-ecc|botan-p521|libdecaf|schnorr448|boringssl-p521|go-p521|rustcrypto-p521|noble-curves-p521|pyca-cryptography-p521|mbedtls-p521|wolfssl-p521|bc-java-p521|ring-ecc)/.test(tokens)) return "reference-vectors";
+    if (/(bip-impl|bip-vectors|tvs-|cod-bip-|aws-lc-p521|openssl-ecc|botan-p521|libdecaf|schnorr448|boringssl-p521|go-p521|rustcrypto-p521|noble-curves-p521|pyca-cryptography-p521|mbedtls-p521|wolfssl-p521|bc-java-p521|ring-ecc|libsecp521r1)/.test(tokens)) return "reference-vectors";
     return "spec-normative";
   }
   if (stratum === "core-consensus") {
@@ -2888,6 +2888,24 @@ export function buildFindingWeb(
     const trimmed = maxLen !== undefined && text.length > maxLen ? `${text.slice(0, maxLen - 1)}…` : text;
     return envelope(neutralizeForContext(trimmed), sourceId, author, boundary);
   };
+  const isCompactOriginSlug = (text: string): boolean =>
+    text.length > 0 && text.length <= 64 && /^[A-Za-z0-9._/-]+$/.test(text);
+  const originText = (text: string, objectId: string, author: number | null): string | Envelope => {
+    const clean = neutralizeForContext(text);
+    return clean !== text || !isCompactOriginSlug(clean) ? envelope(clean, objectId, author, boundary) : clean;
+  };
+  const mapOrigin = (origin: MisalignmentOrigin, id: string, author: number | null): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(origin)) {
+      if (value === undefined) continue;
+      const objectId = `${id}#misalignment_origin.${key}`;
+      if (typeof value === "string") out[key] = originText(value, objectId, author);
+      else if (Array.isArray(value))
+        out[key] = value.map((item, i) => (typeof item === "string" ? originText(item, `${objectId}-${i}`, author) : item));
+      else out[key] = value;
+    }
+    return out;
+  };
 
   // 1. Resolve region anchors and scope
   const seedAnchors = new Set<string>();
@@ -3441,7 +3459,7 @@ export function buildFindingWeb(
     state: f.state,
     severity: f.severity,
     ...(f.finding_type ? { finding_type: f.finding_type } : {}),
-    ...(f.misalignment_origin ? { misalignment_origin: f.misalignment_origin } : {}),
+    ...(f.misalignment_origin ? { misalignment_origin: mapOrigin(f.misalignment_origin, f.id, f.authors[0] ?? null) } : {}),
     stratum: f.stratum,
     sublayer: f.sublayer,
     reproduction: f.reproduction,

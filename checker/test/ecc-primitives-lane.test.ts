@@ -23,6 +23,7 @@ const ECC_PIN_KEYS = [
   "ext-wolfssl-p521",
   "ext-bc-java-p521",
   "ext-ring-ecc",
+  "ext-libsecp521r1",
 ] as const;
 
 describe("P-521 & Decaf448 cryptographic primitive review lane", () => {
