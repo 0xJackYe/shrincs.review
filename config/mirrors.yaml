@@ -146,3 +146,16 @@ mirrors:
     trusted_reviewers: []
     patch_writer:
       enabled: false
+
+  - key: ext-libsecp521r1
+    pin_key: ext-libsecp521r1
+    source_repo: rbitcoin-org/libsecp521r1
+    mirror_repo: shrincsnet/review-libsecp521r1
+    enabled: true
+    sync_mode: pin
+    upstream_maintainers: []
+    trusted_reviewers: []
+    patch_writer:
+      enabled: true
+      test_command: "make -C p521 check -j$(nproc)"
+      test_timeout_sec: 180

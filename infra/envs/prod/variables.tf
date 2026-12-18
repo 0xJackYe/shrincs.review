@@ -484,6 +484,7 @@ variable "mirror_allowed_repos" {
     "shrincsnet/review-shrincs-bip",
     "shrincsnet/review-aws-lc",
     "shrincsnet/review-schnorr448",
+    "shrincsnet/review-libsecp521r1",
   ]
 }
 
@@ -499,5 +500,6 @@ variable "mirror_key_map" {
     "shrincsnet/review-shrincs-bip"         = "shrincs-bip"
     "shrincsnet/review-aws-lc"              = "ext-aws-lc-p521"
     "shrincsnet/review-schnorr448"          = "ext-schnorr448"
+    "shrincsnet/review-libsecp521r1"        = "ext-libsecp521r1"
   }
 }
